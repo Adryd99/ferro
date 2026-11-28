@@ -69,13 +69,13 @@ mancante (`EvalError::is_missing`) vuol dire "non corrisponde", e così un confr
 `<=`, `>`, `>=`) con `null`, cioè con un `Option` non impostato: `Health.current < 50` non trova
 un bot a vita piena invece di fallire. Ogni altro errore di valutazione, come un errore di
 sintassi, ferma il comando con `validation` (codice 1), il messaggio con la colonna e una
-diagnostica con `column`, `expected` e `found`. Risultato: per ogni entità che corrisponde
+diagnostica con `column` (per la sintassi anche `expected` e `found`). Risultato: per ogni entità che corrisponde
 nome, handle e valori dei percorsi usati (`Expr::path_values`); con `--json` anche `paths` e
 `count`.
 
 **`ferro diff a.json b.json [--check]`** legge due snapshot (`Snapshot::load`, file di `inspect` o
-`snapshot.json` di `sim`) e stampa `SnapshotDiff` (una riga per cambiamento, oppure `identical`);
-con `--json` `data` ha `identical`, `count` e `changes`. Esce con 0 sia se sono identici sia se
+`snapshot.json` di `sim`) e stampa `SnapshotDiff` (una riga per cambiamento e il numero dei
+cambiamenti, oppure che sono identici); con `--json` `data` ha `identical`, `count` e `changes`. Esce con 0 sia se sono identici sia se
 differiscono: è uno strumento di ispezione. Con `--check` due snapshot diversi sono un controllo
 fallito: codice 2, envelope di fallimento (`error.kind: "test_failed"`, messaggio con il numero di
 differenze e la prima) e in più `data` con le differenze, come `git diff --exit-code`.
@@ -110,7 +110,8 @@ poi i componenti, le risorse e gli eventi registrati dal gioco con il loro nome 
 suggerimento e l'elenco.
 
 **Envelope.** Un errore `validation` porta `error.diagnostics` (ADR-0002); in uscita umana le
-diagnostiche vanno su stderr prima della riga `error:`. Il nuovo tipo `test_failed` (codice 2) è
+diagnostiche che hanno un file vanno su stderr prima della riga `error:` (quella di un'espressione
+della riga di comando è già nel messaggio). Il nuovo tipo `test_failed` (codice 2) è
 quello dei controlli falliti (`diff --check`, poi `scenario` e `golden`); un comando che fallisce
 così può aggiungere `data` con il proprio risultato.
 
