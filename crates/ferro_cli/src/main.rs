@@ -3,17 +3,20 @@
 //! The CLI is the editor. Every command prints human-readable text by default and exactly one
 //! JSON document on stdout with `--json`; logs always go to stderr (JSON Lines with `--json`).
 //! Exit codes: 0 ok, 1 user or validation error, 2 test failed, 3 internal error (ADR-0002).
+//! Each command lives in its own module under `commands/` (ADR-0014).
 
 mod cli;
+mod commands;
 mod logging;
 mod output;
+mod scenes;
 
 use std::panic::{self, AssertUnwindSafe};
 use std::process::ExitCode;
 
 use clap::{CommandFactory as _, Parser as _};
 
-use crate::cli::Cli;
+use crate::cli::{Cli, Command};
 use crate::output::{Exit, Failure};
 
 fn main() -> ExitCode {
@@ -31,6 +34,7 @@ fn main() -> ExitCode {
     }
     tracing::debug!(version = env!("CARGO_PKG_VERSION"), "ferro started");
 
+    let command = cli.command.as_ref().map(Command::name);
     let result = panic::catch_unwind(AssertUnwindSafe(|| run(&cli))).unwrap_or_else(|_| {
         Err(Failure::internal(
             "the command panicked; see the log on stderr",
@@ -38,7 +42,7 @@ fn main() -> ExitCode {
     });
     match result {
         Ok(exit) => exit.into(),
-        Err(failure) => output::report_failure(&failure, cli.global.json),
+        Err(failure) => output::report_failure(&failure, command, cli.global.json),
     }
 }
 
@@ -48,9 +52,14 @@ fn run(cli: &Cli) -> Result<Exit, Failure> {
         output::print_version(cli.global.json)?;
         return Ok(Exit::Ok);
     }
-    if !cli.global.json {
-        // Same text clap prints for a bare `ferro`, so humans see the available options.
-        let _ = Cli::command().write_long_help(&mut std::io::stderr());
+    match &cli.command {
+        Some(command) => commands::run(command, &cli.global),
+        None => {
+            if !cli.global.json {
+                // Same text clap prints for a bare `ferro`, so humans see the commands.
+                let _ = Cli::command().write_long_help(&mut std::io::stderr());
+            }
+            Err(Failure::usage("no command given; run `ferro --help`"))
+        }
     }
-    Err(Failure::usage("no command given; run `ferro --help`"))
 }

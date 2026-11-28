@@ -13,11 +13,12 @@ path = "src/main.rs"
 [features]
 default = ["window"]
 # Windowed runner (`ferro run`). Headless builds use `--no-default-features` (ADR-0001).
-# Forwards to `ferro_app/window` once the CLI depends on ferro_app (M1).
-window = []
+window = ["ferro_app/window"]
 
 [dependencies]
 clap.workspace = true
+ferro_app.workspace = true
+ferro_core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true

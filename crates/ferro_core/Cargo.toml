@@ -8,10 +8,13 @@ publish.workspace = true
 
 [dependencies]
 glam.workspace = true
+rand_core.workspace = true
+rand_pcg.workspace = true
 ron.workspace = true
 schemars.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+xxhash-rust.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

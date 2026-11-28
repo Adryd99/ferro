@@ -61,6 +61,8 @@ schemars = { version = "1.2.3", features = ["indexmap2"] }
 serde = { version = "1.0.229", features = ["derive"] }
 # Default (sorted, BTreeMap) maps; float_roundtrip makes f32/f64 JSON round-trips bit-exact.
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
+# Field paths in deserialization errors (`Health.current: invalid type ...`).
+serde_path_to_error = "0.1.20"
 syn = { version = "3.0.10", features = ["full"] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"

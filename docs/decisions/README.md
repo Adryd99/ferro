@@ -42,3 +42,8 @@ Cosa cambia per il codice, i test, la CI e il lavoro dell'agente.
 | [0007](0007-stato-simulato.md) | Cosa entra nello stato simulato: hitbox, animazione, particelle | Accettata |
 | [0008](0008-golden-lavapipe.md) | Golden image canoniche su lavapipe con Mesa bloccata | Accettata |
 | [0009](0009-sparo-subtick.md) | Sparo sub-tick | Accettata |
+| [0010](0010-ecs-storage-query-eventi-comandi.md) | ECS: entità, storage, query, nomi, eventi e command buffer | Accettata |
+| [0011](0011-reflection-snapshot-hash.md) | Registro di reflection, snapshot e hash dello stato | Accettata |
+| [0012](0012-rng-deterministico.md) | RNG deterministico e sotto-stream per sistema | Accettata |
+| [0013](0013-game-loop-fasi-passo-fisso.md) | Game loop: app, fasi, ordine del tick, passo fisso e runner headless | Accettata |
+| [0014](0014-output-esecuzione-ferro-sim.md) | Output di un'esecuzione e comando `ferro sim` | Accettata |

@@ -6,9 +6,10 @@ use serde::{Deserialize, Serialize};
 
 /// Position, rotation and scale in engine conventions: meters, +Y up, right-handed, a camera
 /// or character looks along -Z. Serialized as `{translation: [x,y,z], rotation: [x,y,z,w],
-/// scale: [x,y,z]}`; missing fields take their identity value.
+/// scale: [x,y,z]}`; missing fields take their identity value, unknown fields (typos) are an
+/// error.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Transform {
     /// Position in meters.
     #[schemars(with = "[f32; 3]")]
@@ -166,6 +167,12 @@ mod tests {
         assert_eq!(
             partial,
             Transform::from_translation(Vec3::new(0.0, 5.0, 0.0))
+        );
+        let typo = serde_json::from_str::<Transform>(r#"{"tranlation":[0,5,0]}"#)
+            .expect_err("a misspelled field is not silently dropped");
+        assert!(
+            typo.to_string().starts_with("unknown field `tranlation`"),
+            "{typo}"
         );
     }
 }
