@@ -21,6 +21,9 @@
 //!   types and the `propagate_transforms` system come before the game's setup (ADR-0097).
 //! - [`App::restore`] continues from a snapshot with the same per-tick hashes as the original
 //!   run; [`ContentWatcher`] and [`ReloadPlan`] are hot reload (ADR-0098).
+//! - [`gameplay`] is the engine gameplay the games share: sub-tick hitscan shots tested against
+//!   the hitboxes where the screen showed them, with a pose history and the `Shot` event
+//!   (ADR-0009, ADR-0120).
 //!
 //! ```
 //! use ferro_app::{App, Phase, RunOptions, run_headless};
@@ -45,6 +48,7 @@ mod builder;
 pub mod demo;
 mod fixed_step;
 mod game;
+pub mod gameplay;
 mod headless;
 pub mod output;
 mod phase;

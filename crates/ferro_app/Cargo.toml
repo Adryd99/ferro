@@ -14,6 +14,8 @@ window = []
 [dependencies]
 ferro_core.workspace = true
 ferro_ecs.workspace = true
+ferro_input.workspace = true
+ferro_physics.workspace = true
 ferro_scene.workspace = true
 indexmap.workspace = true
 # Content watcher for hot reload (ADR-0098); the debouncer groups the events of one save.
