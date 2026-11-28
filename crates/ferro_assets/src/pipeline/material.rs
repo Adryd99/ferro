@@ -15,8 +15,8 @@ use crate::pipeline::filter::{Edge, to_oklab};
 use crate::pipeline::maps::{
     OrmSources, color_levels, encode, flip_green, normal_levels, pack_orm,
 };
-use crate::pipeline::model::{load_previous, remove_stale, save_manifest, write_output};
 use crate::pipeline::options::ImportOptions;
+use crate::pipeline::outputs::{load_previous, remove_stale, save_manifest, write_output};
 use crate::pipeline::report::{ImportReport, TextureReport, TextureRole};
 use crate::pipeline::source::check_raw;
 use crate::pipeline::stylize::{stylize_albedo, stylize_normals};

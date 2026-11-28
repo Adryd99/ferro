@@ -12,6 +12,8 @@ The job is a JSON object:
     merge_distance   vertices closer than this (meters) are welded
     min_island_area  connected pieces with less than this fraction of the total area are removed
     target_triangles decimation target, or null to keep every triangle
+    lock_seams       true keeps every UV-seam and border vertex out of the decimation: exact
+                     seams and holes, but atlases with many charts may not reach the target
     sharp_angle      edges between faces at a larger angle (radians) get split normals
 
 The result is a JSON object: blender, triangles_in, islands, islands_removed,
@@ -130,12 +132,37 @@ def drop_custom_normals(mesh):
         mesh.attributes.remove(attribute)
 
 
+def protected_vertices(mesh):
+    """Indices of vertices on a border or on a UV seam (loops with different UVs)."""
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    layer = bm.loops.layers.uv.active
+    keep = []
+    for vert in bm.verts:
+        if vert.is_boundary:
+            keep.append(vert.index)
+            continue
+        if layer is None or not vert.link_loops:
+            continue
+        uvs = [loop[layer].uv for loop in vert.link_loops]
+        if any((uv - uvs[0]).length > 1e-6 for uv in uvs[1:]):
+            keep.append(vert.index)
+    bm.free()
+    return keep
+
+
 def decimated_mesh(obj, ratio):
-    """A new mesh: `obj` through a Collapse decimation with `ratio`."""
+    """A new mesh: `obj` through a Collapse decimation with `ratio`. Vertices of the
+    `ferro_keep` group, if any, are never collapsed."""
     modifier = obj.modifiers.new("ferro_decimate", "DECIMATE")
     modifier.decimate_type = "COLLAPSE"
     modifier.ratio = ratio
     modifier.use_collapse_triangulate = True
+    if "ferro_keep" in obj.vertex_groups:
+        # Collapse skips edges with a vertex of weight 0; the group lists the kept vertices,
+        # so it is inverted (kept 0, every other vertex 1).
+        modifier.vertex_group = "ferro_keep"
+        modifier.invert_vertex_group = True
     depsgraph = bpy.context.evaluated_depsgraph_get()
     mesh = bpy.data.meshes.new_from_object(
         obj.evaluated_get(depsgraph), preserve_all_data_layers=True, depsgraph=depsgraph
@@ -144,24 +171,33 @@ def decimated_mesh(obj, ratio):
     return mesh
 
 
-def decimate(obj, target):
+def decimate(obj, target, lock_seams):
     """Decimates `obj` to at most `target` triangles; returns the ratio used."""
     count = triangle_count(obj.data)
     if target is None or count <= target:
         return 1.0
+    if lock_seams:
+        keep = protected_vertices(obj.data)
+        if keep:
+            obj.vertex_groups.new(name="ferro_keep").add(keep, 1.0, "REPLACE")
     ratio = target / count
     for _ in range(8):
         mesh = decimated_mesh(obj, ratio)
         reached = triangle_count(mesh)
-        if reached <= target or ratio < 1e-6:
+        if reached <= target:
             old = obj.data
             obj.data = mesh
             bpy.data.meshes.remove(old)
             mesh.name = obj.name
+            for group in list(obj.vertex_groups):
+                obj.vertex_groups.remove(group)
             return ratio
         bpy.data.meshes.remove(mesh)
+        if ratio < 1e-6:
+            break
         ratio *= 0.995 * target / reached
-    raise RuntimeError(f"decimation could not reach {target} triangles")
+    hint = " with locked seams; set cleanup.lock_seams to false" if lock_seams else ""
+    raise RuntimeError(f"decimation could not reach {target} triangles{hint} (got {reached})")
 
 
 def export_glb(obj, path, tangents):
@@ -204,7 +240,7 @@ def main():
     islands, removed = clean(low, job["merge_distance"], job["min_island_area"])
     triangles_cleaned = triangle_count(low.data)
     drop_custom_normals(low.data)
-    ratio = decimate(low, job["target_triangles"])
+    ratio = decimate(low, job["target_triangles"], job["lock_seams"])
     low.data.shade_smooth()
     low.data.set_sharp_from_angle(angle=job["sharp_angle"])
 

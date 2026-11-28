@@ -229,6 +229,9 @@ pub struct CleanupSettings {
     pub min_island_area: f32,
     /// Edges between faces at a larger angle (degrees) get split normals.
     pub sharp_angle_degrees: f32,
+    /// Keep every UV-seam and border vertex out of Blender's decimation: exact seams and
+    /// holes, but atlases with many charts may not reach the budget (ADR-0032).
+    pub lock_seams: bool,
 }
 
 impl Default for CleanupSettings {
@@ -237,6 +240,7 @@ impl Default for CleanupSettings {
             merge_distance: 1e-5,
             min_island_area: 0.001,
             sharp_angle_degrees: 60.0,
+            lock_seams: false,
         }
     }
 }

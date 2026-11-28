@@ -346,7 +346,7 @@ const EXPECTED_PIPELINE: [(&str, &str); 14] = [
     ("BC7 opaque", "xxh3:74d91a32d2cafc53"),
     ("BC7 alpha", "xxh3:3221d00afee5f705"),
     ("BC5", "xxh3:6f11f665a0e1f2a1"),
-    ("builtin import manifest", "xxh3:183ec9b279de2a45"),
+    ("builtin import manifest", "xxh3:f9eaf4429cd2ecfc"),
 ];
 
 #[test]

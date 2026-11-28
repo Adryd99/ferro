@@ -17,6 +17,31 @@ pub const RAW: &str = "raw";
 /// Folder of processed outputs inside the content folder.
 pub const PROCESSED: &str = "processed";
 
+/// Which import a source file needs, by extension.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportKind {
+    /// `glb` or `gltf`: [`import_model`](crate::pipeline::import_model).
+    Model,
+    /// `png`, `jpg` or `jpeg` (the albedo of a set):
+    /// [`import_material`](crate::pipeline::import_material).
+    Material,
+    /// `hdr` or `exr`: [`import_hdri`](crate::pipeline::import_hdri).
+    Hdri,
+}
+
+impl ImportKind {
+    /// The import for a file name or path, if its extension is one the pipeline handles.
+    pub fn of(file: &str) -> Option<Self> {
+        let extension = file.rsplit_once('.')?.1.to_ascii_lowercase();
+        match extension.as_str() {
+            "glb" | "gltf" => Some(Self::Model),
+            "png" | "jpg" | "jpeg" => Some(Self::Material),
+            "hdr" | "exr" => Some(Self::Hdri),
+            _ => None,
+        }
+    }
+}
+
 /// The `raw/` and `processed/` subfolder of a profile: `weapons`, `characters`, `props` or
 /// `architecture`.
 pub fn category_folder(profile: ImportProfile) -> &'static str {
@@ -170,7 +195,7 @@ fn external_uris(bytes: &[u8]) -> Result<Vec<String>, String> {
 mod tests {
     use ferro_core::AssetPath;
 
-    use super::{category_folder, check_output, default_output, stage_source};
+    use super::{ImportKind, category_folder, check_output, default_output, stage_source};
     use crate::meta::ImportProfile;
     use crate::root::ContentRoot;
 
@@ -194,6 +219,17 @@ mod tests {
         assert!(check_output(&asset("raw/a.glb"), "glb").is_err());
         assert!(check_output(&asset("processed/a.ktx2"), "glb").is_err());
         assert_eq!(category_folder(ImportProfile::PropLarge), "props");
+        assert_eq!(
+            ImportKind::of("raw/props/Crate.GLB"),
+            Some(ImportKind::Model)
+        );
+        assert_eq!(
+            ImportKind::of("rock_diff_1k.jpg"),
+            Some(ImportKind::Material)
+        );
+        assert_eq!(ImportKind::of("noon.exr"), Some(ImportKind::Hdri));
+        assert_eq!(ImportKind::of("model.fbx"), None);
+        assert_eq!(ImportKind::of("README"), None);
     }
 
     #[test]

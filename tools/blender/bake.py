@@ -5,27 +5,29 @@ Run (Blender 5.x) on the .blend written by clean.py:
 
 The job is a JSON object:
     output_glb        `ferro_low` as GLB with normals, UVs, tangents and material names
-    threads           render threads, or 0 to let Blender decide (the result does not depend on it)
     normal_samples    Cycles samples per texel for the normal map (anti-aliasing)
     ao_samples        Cycles samples per texel for the ambient occlusion
     cage_extrusion    how far (meters) the reduced mesh is inflated to cast rays at the high one
     max_ray_distance  longest ray (meters) between the two meshes
     ao_distance       occluders farther than this (meters) do not darken
     margin            texels the baked islands are extended by
-    maps              list of {material, size, normal, ao}: the reduced mesh's material name
-                      (`ferro_mat_none` for faces without a material), the square image size, and
-                      where to write the raw normal and AO texels
+    maps              list of {material, size, ao_size, normal, ao}: the reduced mesh's material
+                      name (`ferro_mat_none` for faces without a material), the square sizes of
+                      the normal map and of the AO map, and where to write their raw texels
 
 Every map is written as raw little-endian float32 RGBA, rows from the top of the image, no
 header: Rust reads exact values, with no file format or color management in between. Normals
 are tangent space, OpenGL convention (+X right, +Y up the image, +Z out), encoded as n * 0.5 +
-0.5. The AO is in the red, green and blue channels. Texels outside the UV islands and their
-margin keep the clear color; Rust knows the islands from the mesh and does not read alpha.
+0.5. The AO is in the red, green and blue channels. Alpha is always written as 1: Blender's
+margin filter leaves it undefined in a few texels outside the islands. Texels outside the UV
+islands and their margin keep the clear color; Rust knows the islands from the mesh.
 
 The result is a JSON object: blender, triangles, maps (as given, plus `baked`).
 
-Cycles runs on the CPU with a fixed seed, no adaptive sampling and no denoiser, so the same
-.blend and job give the same texels on the same machine and Blender build.
+Cycles runs on the CPU with a fixed seed, no adaptive sampling, no denoiser and one thread:
+with several threads it adds the samples of a texel in a varying order and the last bit of a
+few hundred values changes from run to run. So the same .blend and job give the same texels on
+the same machine and Blender build.
 """
 
 import json
@@ -55,9 +57,8 @@ def configure(scene, job):
     cycles.use_denoising = False
     cycles.seed = 0
     cycles.use_animated_seed = False
-    if job["threads"]:
-        scene.render.threads_mode = "FIXED"
-        scene.render.threads = job["threads"]
+    scene.render.threads_mode = "FIXED"
+    scene.render.threads = 1
     if scene.world is None:
         scene.world = bpy.data.worlds.new("ferro_world")
     scene.world.light_settings.distance = job["ao_distance"]
@@ -94,8 +95,9 @@ def restore_materials(low, originals):
         slot.material = original
 
 
-def target_images(by_name, maps, kind):
-    """A float image per map, set as the active image node of its bake material."""
+def target_images(by_name, maps, kind, size_key):
+    """A float image per map (`size_key` texels square), set as the active image node of its
+    bake material."""
     images = []
     for spec in maps:
         material = by_name.get(spec["material"])
@@ -104,8 +106,8 @@ def target_images(by_name, maps, kind):
             continue
         image = bpy.data.images.new(
             f"ferro_{kind}_{spec['material']}",
-            spec["size"],
-            spec["size"],
+            spec[size_key],
+            spec[size_key],
             alpha=True,
             float_buffer=True,
             is_data=True,
@@ -149,11 +151,12 @@ def bake(kind, samples, high, low, job):
 
 
 def write_raw(image, path):
-    """Writes the image's float RGBA texels, rows from the top, little-endian."""
+    """Writes the image's float RGBA texels, rows from the top, little-endian, alpha 1."""
     width, height = image.size
     texels = numpy.empty(width * height * 4, dtype=numpy.float32)
     image.pixels.foreach_get(texels)
-    texels = texels.reshape(height, width, 4)[::-1]
+    texels = texels.reshape(height, width, 4)[::-1].copy()
+    texels[:, :, 3] = 1.0
     texels.astype("<f4").tofile(path)
 
 
@@ -197,7 +200,7 @@ def main():
     originals, by_name = bake_materials(low)
     maps = job["maps"]
 
-    normals = target_images(by_name, maps, "normal")
+    normals = target_images(by_name, maps, "normal", "size")
     if any(image is not None for image in normals):
         bake("NORMAL", job["normal_samples"], high, low, job)
     for spec, image in zip(maps, normals):
@@ -209,7 +212,7 @@ def main():
     low.visible_diffuse = False
     low.visible_glossy = False
     low.visible_transmission = False
-    occlusion = target_images(by_name, maps, "ao")
+    occlusion = target_images(by_name, maps, "ao", "ao_size")
     if any(image is not None for image in occlusion):
         bake("AO", job["ao_samples"], high, low, job)
     for spec, image in zip(maps, occlusion):

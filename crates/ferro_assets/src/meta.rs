@@ -416,7 +416,7 @@ impl AssetMeta {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use ferro_core::AssetPath;
 
     use super::{

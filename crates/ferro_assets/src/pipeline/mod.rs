@@ -12,6 +12,7 @@
 //! Profiles and every tunable parameter live in [`ImportConfig`] (RON, with the design's
 //! defaults).
 
+pub mod bake;
 pub mod blender;
 pub mod cleanup;
 pub mod collision;
@@ -27,11 +28,13 @@ pub mod material;
 pub mod model;
 pub mod normalize;
 pub mod options;
+pub mod outputs;
 pub mod preview;
 pub mod report;
 pub mod source;
 pub mod stylize;
 pub mod texel;
+pub mod textures;
 
 pub use blender::{Blender, BlenderError};
 pub use collision::{CollisionAsset, CollisionShape};
@@ -47,4 +50,4 @@ pub use model::{ModelImport, import_model};
 pub use options::{BUILTIN_TOOLS, ImportOptions, MeshTools};
 pub use preview::{PreviewRenderer, PreviewRequest, PreviewView};
 pub use report::{BudgetCheck, ImportReport, LodReport, TextureReport, TextureRole};
-pub use source::{category_folder, default_output, stage_source};
+pub use source::{ImportKind, StagedSource, category_folder, default_output, stage_source};

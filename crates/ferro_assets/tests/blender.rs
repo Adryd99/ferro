@@ -8,19 +8,23 @@ mod common;
 
 use std::path::Path;
 
+use block_compression::decode::decompress_blocks_as_rgba8;
+use block_compression::{BC7Settings, CompressionVariant};
 use common::{bumpy_sphere, test_license, textured_model};
+use ferro_assets::pipeline::maps::read_raw_map;
 use ferro_assets::pipeline::{
     Blender, ImportConfig, ImportOptions, ImportReport, MeshTools, ModelImport, TriangleBudget,
     default_output, import_model,
 };
 use ferro_assets::{
-    AssetMeta, ContentRoot, ImportProfile, ImportSettings, MeshData, load_gltf_file, write_glb,
+    AssetMeta, ContentRoot, ImportProfile, ImportSettings, Mesh, MeshData, Rgba8Image,
+    TextureFormat, load_gltf_file, read_ktx2, write_glb,
 };
 use ferro_core::AssetPath;
 
 fn blender() -> Option<Blender> {
     match Blender::locate() {
-        Ok(blender) => Some(blender.with_threads(4)),
+        Ok(blender) => Some(blender),
         Err(error) => {
             println!("skipped: {error}");
             None
@@ -132,6 +136,11 @@ fn blender_steps_run_twice_with_the_same_bytes() {
     );
 }
 
+/// Size of the AO bake for maps of `size` (ADR-0032: half, at least 32).
+fn ao_size(size: u32) -> u32 {
+    (size / 2).max(32).min(size)
+}
+
 /// Mean and minimum of a raw float map channel over the texels inside the UV square.
 fn channel_stats(path: &Path, size: u32, channel: usize) -> (f32, f32) {
     let bytes = std::fs::read(path).expect("raw map");
@@ -164,8 +173,8 @@ fn bakes_of_a_smooth_convex_shape_are_nearly_flat_and_unoccluded() {
     assert!(z_mean > 0.9, "normal map blue mean {z_mean}");
     let (x_mean, _) = channel_stats(&work.join("ferro_mat_0_normal.f32"), size, 0);
     assert!((x_mean - 0.5).abs() < 0.05, "normal map red mean {x_mean}");
-    // A convex ball occludes itself only in its small bumps.
-    let (ao_mean, _) = channel_stats(&work.join("ferro_mat_0_ao.f32"), size, 0);
+    // A convex ball occludes itself only in its small bumps (AO is baked at half size).
+    let (ao_mean, _) = channel_stats(&work.join("ferro_mat_0_ao.f32"), ao_size(size), 0);
     assert!(ao_mean > 0.8, "AO mean {ao_mean}");
 }
 
@@ -204,6 +213,42 @@ fn blender_tangents_match_mikktspace() {
 }
 
 #[test]
+fn locked_seams_stay_on_the_seam() {
+    let Some(blender) = blender() else { return };
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = content(dir.path(), 32, 64, 32);
+    let tools = MeshTools::Blender(blender);
+    // The UV sphere's seam is the meridian at z = 0 (u = 0 on one side, u = 1 on the other).
+    let seam_drift = |config: &ImportConfig, work: &str| {
+        let report = import(
+            &root,
+            &prop_request(),
+            config,
+            &tools,
+            &dir.path().join(work),
+        );
+        assert!(report.lods[0].triangles <= 1500, "{:?}", report.lods);
+        let lod0 = load_gltf_file(&dir.path().join(work).join("lod0.glb")).expect("lod0");
+        let data = &lod0.meshes[0].primitives[0].data;
+        data.positions
+            .iter()
+            .zip(&data.uvs)
+            .filter(|(_, uv)| uv[0] < 1e-4 || uv[0] > 1.0 - 1e-4)
+            .map(|(p, _)| p[2].abs())
+            .fold(0.0f32, f32::max)
+    };
+    let mut locked = small_config(1500);
+    locked.cleanup.lock_seams = true;
+    let drift = seam_drift(&locked, "locked");
+    assert!(
+        drift < 1e-4,
+        "locked seam vertices moved off the seam by {drift}"
+    );
+    let free = seam_drift(&small_config(1500), "free");
+    println!("seam drift: locked {drift}, free {free}");
+}
+
+#[test]
 #[ignore = "slow: a 512k-triangle source and 1024 px bakes; run by hand with --nocapture"]
 fn real_import_end_to_end() {
     let Some(blender) = blender() else { return };
@@ -221,7 +266,7 @@ fn real_import_end_to_end() {
     .expect("write source");
     println!("source written in {:?}", started.elapsed());
     let config = ImportConfig::default();
-    let tools = MeshTools::Blender(blender.with_threads(8));
+    let tools = MeshTools::Blender(blender);
     let started = std::time::Instant::now();
     let report = import(&root, &prop_request(), &config, &tools, &dir.join("work"));
     println!("import took {:?}", started.elapsed());
@@ -230,4 +275,142 @@ fn real_import_end_to_end() {
         serde_json::to_string_pretty(&report).expect("json report")
     );
     assert!(report.within_budget(), "{:?}", report.checks);
+
+    // Images to look at: decoded textures, the raw bakes and two software renders of LOD0.
+    let looks = dir.join("looks");
+    std::fs::create_dir_all(&looks).expect("looks folder");
+    for texture in &report.textures {
+        let image = decoded(&root, &texture.path);
+        std::fs::write(
+            looks.join(format!("{}.png", texture.role)),
+            common::png(&image),
+        )
+        .expect("png");
+    }
+    let size = report.textures[0].size;
+    for (name, file, size) in [
+        ("baked_normal", "ferro_mat_0_normal.f32", size),
+        ("baked_ao", "ferro_mat_0_ao.f32", ao_size(size)),
+    ] {
+        let bytes = std::fs::read(dir.join("work").join(file)).expect("raw map");
+        let map = read_raw_map(&bytes, size, size).expect("map");
+        let image = map.to_rgba8(ferro_assets::ColorSpace::Linear);
+        std::fs::write(looks.join(format!("{name}.png")), common::png(&image)).expect("png");
+    }
+    let output = load_gltf_file(&root.resolve(&report.outputs[0].path)).expect("output glb");
+    let albedo = decoded(&root, &report.textures[0].path);
+    for (name, side) in [("render_front", false), ("render_side", true)] {
+        let image = render(&output.meshes[0], &albedo, side, 512);
+        std::fs::write(looks.join(format!("{name}.png")), common::png(&image)).expect("png");
+    }
+    println!("images written to {}", looks.display());
+}
+
+/// Level 0 of a BC7 or BC5 KTX2 decoded to RGBA8 (for BC5, Z is rebuilt into blue).
+fn decoded(root: &ContentRoot, path: &AssetPath) -> Rgba8Image {
+    let texture = read_ktx2(&root.read(path).expect("read")).expect("ktx2");
+    let (width, height) = (texture.width, texture.height);
+    let bc5 = texture.format == TextureFormat::Bc5RgUnorm;
+    let variant = if bc5 {
+        CompressionVariant::BC5
+    } else {
+        CompressionVariant::BC7(BC7Settings::opaque_basic())
+    };
+    let mut rgba = vec![0u8; (width * height * 4) as usize];
+    decompress_blocks_as_rgba8(variant, width, height, &texture.mips[0], &mut rgba);
+    if bc5 {
+        for pixel in rgba.as_chunks_mut::<4>().0 {
+            let x = f32::from(pixel[0]) / 127.5 - 1.0;
+            let y = f32::from(pixel[1]) / 127.5 - 1.0;
+            let z = (1.0 - x * x - y * y).max(0.0).sqrt();
+            pixel[2] = ((z * 0.5 + 0.5) * 255.0).round() as u8;
+            pixel[3] = 255;
+        }
+    }
+    Rgba8Image::new(width, height, rgba).expect("decoded image")
+}
+
+/// A tiny orthographic software render of `mesh` with `albedo` and one directional light,
+/// from the front (looking along -Z) or the side (along -X): a way to look at an import
+/// before the renderer's contact sheet exists.
+fn render(mesh: &Mesh, albedo: &Rgba8Image, side: bool, size: u32) -> Rgba8Image {
+    let project = |p: [f32; 3]| if side { [-p[2], p[1], p[0]] } else { p };
+    let (min, max) = mesh.bounds().expect("bounds");
+    let extent = (0..3).map(|i| max[i] - min[i]).fold(0.0f32, f32::max) * 1.1;
+    let center = project([0, 1, 2].map(|i| (min[i] + max[i]) * 0.5));
+    let n = size as usize;
+    let screen = |p: [f32; 3]| {
+        let q = project(p);
+        [
+            ((q[0] - center[0]) / extent + 0.5) * size as f32,
+            (0.5 - (q[1] - center[1]) / extent) * size as f32,
+            q[2],
+        ]
+    };
+    let light = project([0.4, 0.6, 0.7].map(|c: f32| c / 1.0247));
+    let (width, height) = (albedo.width() as usize, albedo.height() as usize);
+    let mut depth = vec![f32::MIN; n * n];
+    let mut color = vec![[40u8, 44, 52, 255]; n * n];
+    for primitive in &mesh.primitives {
+        let data = &primitive.data;
+        for triangle in data.indices.as_chunks::<3>().0 {
+            let v = triangle.map(|i| i as usize);
+            let s = v.map(|i| screen(data.positions[i]));
+            let area = (s[1][0] - s[0][0]) * (s[2][1] - s[0][1])
+                - (s[1][1] - s[0][1]) * (s[2][0] - s[0][0]);
+            if area.abs() < 1e-12 {
+                continue;
+            }
+            let lo = |axis: usize| s.iter().map(|p| p[axis]).fold(f32::MAX, f32::min);
+            let hi = |axis: usize| s.iter().map(|p| p[axis]).fold(f32::MIN, f32::max);
+            let (x0, x1) = (
+                lo(0).floor().max(0.0) as usize,
+                (hi(0).ceil() as usize).min(n),
+            );
+            let (y0, y1) = (
+                lo(1).floor().max(0.0) as usize,
+                (hi(1).ceil() as usize).min(n),
+            );
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                    let edge = |a: [f32; 3], b: [f32; 3]| {
+                        ((a[0] - px) * (b[1] - py) - (a[1] - py) * (b[0] - px)) / area
+                    };
+                    let w = [edge(s[1], s[2]), edge(s[2], s[0]), edge(s[0], s[1])];
+                    if w.iter().any(|&w| w < 0.0) {
+                        continue;
+                    }
+                    let z = w[0] * s[0][2] + w[1] * s[1][2] + w[2] * s[2][2];
+                    let at = y * n + x;
+                    if z <= depth[at] {
+                        continue;
+                    }
+                    depth[at] = z;
+                    let blend = |values: &[[f32; 3]], c: usize| {
+                        w[0] * values[v[0]][c] + w[1] * values[v[1]][c] + w[2] * values[v[2]][c]
+                    };
+                    let normal = project([0, 1, 2].map(|c| blend(&data.normals, c)));
+                    let length = normal.iter().map(|c| c * c).sum::<f32>().sqrt().max(1e-6);
+                    let dot: f32 = (0..3).map(|c| normal[c] * light[c]).sum::<f32>() / length;
+                    let lit = 0.3 + 0.7 * dot.max(0.0);
+                    let uv = [0, 1].map(|c| {
+                        w[0] * data.uvs[v[0]][c]
+                            + w[1] * data.uvs[v[1]][c]
+                            + w[2] * data.uvs[v[2]][c]
+                    });
+                    let tx = ((uv[0].rem_euclid(1.0) * width as f32) as usize).min(width - 1);
+                    let ty = ((uv[1].rem_euclid(1.0) * height as f32) as usize).min(height - 1);
+                    let texel = &albedo.pixels()[(ty * width + tx) * 4..][..3];
+                    color[at] = [
+                        (f32::from(texel[0]) * lit) as u8,
+                        (f32::from(texel[1]) * lit) as u8,
+                        (f32::from(texel[2]) * lit) as u8,
+                        255,
+                    ];
+                }
+            }
+        }
+    }
+    Rgba8Image::new(size, size, color.concat()).expect("render")
 }

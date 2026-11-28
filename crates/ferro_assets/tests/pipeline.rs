@@ -239,7 +239,7 @@ fn profiles_decide_scale_collision_and_lods() {
     );
     assert_eq!(
         character.removed,
-        [collision.clone()],
+        std::slice::from_ref(&collision),
         "the prop's hull is gone"
     );
     assert!(!root.exists(&collision));
@@ -371,8 +371,10 @@ fn bad_requests_explain_themselves() {
     let error = run(&root, &missing, &config, &work).expect_err("missing");
     assert!(matches!(error, ImportError::Asset(_)), "{error}");
 
-    let mut bad_config = ImportConfig::default();
-    bad_config.texel_density = -1.0;
+    let bad_config = ImportConfig {
+        texel_density: -1.0,
+        ..ImportConfig::default()
+    };
     let error = run(&root, &request(ImportProfile::Prop), &bad_config, &work).expect_err("config");
     assert_eq!(
         error.diagnostics()[0].field.as_deref(),

@@ -39,7 +39,12 @@ minimo si ha solo un avviso. Il file di configurazione usato entra negli `inputs
 2. *Pulizia e decimazione* (Blender, `tools/blender/clean.py`): fusione dei vertici
    coincidenti, rimozione delle isole con area sotto lo 0,1% del totale (pezzi fluttuanti) e
    delle facce degeneri, triangolazione, decimazione Collapse fino al massimo del budget,
-   normali lisce con spigoli vivi oltre 60°. La mesh alta resta intatta per il bake.
+   normali lisce con spigoli vivi oltre 60°. La mesh alta resta intatta per il bake. Il
+   Collapse di Blender non distingue le cuciture UV e può spostarne i vertici di un triangolo:
+   la texture del sorgente si stira appena vicino alle cuciture (le mappe bakeate seguono le UV
+   ridotte e restano coerenti). `cleanup.lock_seams` esclude dalla decimazione i vertici di
+   cuciture e bordi (gruppo di vertici invertito): cuciture esatte, ma con atlanti a molte isole
+   il budget può diventare irraggiungibile, quindi è spento di default.
 3. *Bake* (Blender, `tools/blender/bake.py`, Cycles su CPU): normal map in spazio tangente
    (convenzione OpenGL, ADR-0030) e AO dalla mesh alta sulla ridotta (selected to active, cage
    e distanze relative alla diagonale del modello, la ridotta invisibile ai raggi d'ombra
@@ -96,9 +101,12 @@ input cambiato come il sorgente cambiato (avviso, rifare l'import).
   Windows e verificate su Linux.
 - I passi in Blender sono deterministici a parità di versione di Blender e di macchina (seed
   fisso, campionamento non adattivo, niente denoiser): un test esegue due volte pulizia e bake
-  e confronta i byte. Tra macchine diverse Cycles può scegliere kernel CPU diversi: per questo
-  il manifest registra la versione di Blender e gli hash vanno rigenerati su un'altra
-  macchina.
+  e confronta i byte. Il bake gira con **un solo thread**: con più thread Cycles somma i
+  campioni di un texel in ordine variabile (misurato: centinaia di valori diversi di 1 ulp tra
+  due bake identici a 8 thread, nessuno a 1 thread). Per contenere il costo l'AO, che è a
+  bassa frequenza, si bakea a metà risoluzione e Rust lo ingrandisce con filtro lineare. Tra
+  macchine diverse Cycles può scegliere kernel CPU diversi: per questo il manifest registra la
+  versione di Blender e gli hash vanno rigenerati su un'altra macchina.
 
 ## Alternative considerate
 

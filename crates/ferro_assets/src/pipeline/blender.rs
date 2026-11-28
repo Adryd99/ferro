@@ -110,7 +110,6 @@ pub enum BlenderError {
 pub struct Blender {
     executable: PathBuf,
     version: String,
-    threads: u32,
 }
 
 impl Blender {
@@ -147,15 +146,7 @@ impl Blender {
         Ok(Self {
             executable,
             version,
-            threads: 0,
         })
-    }
-
-    /// The same Blender with a render thread limit for the bake (0: Blender decides). The
-    /// result does not depend on it.
-    pub fn with_threads(mut self, threads: u32) -> Self {
-        self.threads = threads;
-        self
     }
 
     /// The executable.
@@ -166,11 +157,6 @@ impl Blender {
     /// The version line, e.g. `Blender 5.2.1 LTS`.
     pub fn version(&self) -> &str {
         &self.version
-    }
-
-    /// The render thread limit given to scripts.
-    pub fn threads(&self) -> u32 {
-        self.threads
     }
 
     /// Runs `script` in `work` with `job`, optionally opening `blend` first, and parses its
