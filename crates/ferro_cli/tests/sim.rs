@@ -237,6 +237,7 @@ fn help_lists_the_sim_command() {
         "--hash-every",
         "--from",
         "--set",
+        "--input",
         "--game",
         "--content",
     ] {
