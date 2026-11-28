@@ -7,7 +7,7 @@ mod maps;
 mod sheet;
 mod wireframe;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use ferro_assets::pipeline::{PreviewRenderer, PreviewRequest, PreviewView, TextureRole};
@@ -57,8 +57,8 @@ impl PreviewRenderer for GpuPreview {
             format!("{error}; `ferro import --no-preview` skips the contact sheet")
         })?;
         tracing::info!(adapter = %gpu.info().name, "rendering the contact sheet");
-        let mut scene = GpuScene::new(Renderer::new(gpu).map_err(|error| error.to_string())?);
-        scene.upload(&request.model.to_string(), &model, &textures)?;
+        let renderer = Renderer::new(gpu).map_err(|error| error.to_string())?;
+        let mut scene = GpuScene::new(renderer, &request.model.to_string(), &model, &textures)?;
         let sections = [
             scene.views(&model, &request.views)?,
             scene.lods(&model)?,
@@ -81,59 +81,34 @@ struct Map {
 struct GpuScene {
     renderer: Renderer,
     lods: Vec<Vec<RenderInstance>>,
-    framing: Option<Framing>,
+    framing: Framing,
     captures: BTreeMap<(usize, PreviewView, DebugView), RgbaImage>,
 }
 
 impl GpuScene {
-    fn new(renderer: Renderer) -> Self {
-        Self {
-            renderer,
-            lods: Vec::new(),
-            framing: None,
-            captures: BTreeMap::new(),
-        }
-    }
-
-    /// Uploads the textures, one material per material of the GLB (and one for primitives
-    /// without material) and every primitive of every mesh.
-    fn upload(&mut self, label: &str, model: &Model, maps: &[Map]) -> Result<(), String> {
-        let bc = self.renderer.gpu().features().bc_textures;
-        let mut slots: BTreeMap<Option<usize>, Slots> = BTreeMap::new();
-        for map in maps {
-            let handle = upload_texture(&mut self.renderer, &map.label, &map.texture, bc)?;
-            let slot = slots.entry(map.material).or_default();
-            match map.role {
-                TextureRole::Albedo => slot.albedo = Some(handle),
-                TextureRole::Normal => slot.normal = Some(handle),
-                TextureRole::Orm => slot.orm = Some(handle),
-                // The M3 material has no emissive texture: the map is only shown on the sheet.
-                TextureRole::Emissive | TextureRole::Environment => {}
-            }
-        }
-        let default = Material::default();
-        let mut materials: BTreeMap<Option<usize>, MaterialHandle> = BTreeMap::new();
-        for mesh in &model.meshes {
-            for primitive in &mesh.primitives {
-                let key = primitive.material;
-                if materials.contains_key(&key) {
-                    continue;
-                }
-                let source = key.and_then(|i| model.materials.get(i)).unwrap_or(&default);
-                let desc = material_desc(source, slots.get(&key).copied().unwrap_or_default());
-                let name = key.map_or_else(|| "none".to_owned(), |i| i.to_string());
-                let handle = self
-                    .renderer
-                    .add_material(&format!("{label} material {name}"), &desc)
-                    .map_err(|error| error.to_string())?;
-                materials.insert(key, handle);
-            }
-        }
+    /// `model` (labeled `label`) on `renderer`: its textures, one material per material of the
+    /// GLB (and one for primitives without material) and every primitive of every mesh.
+    fn new(
+        mut renderer: Renderer,
+        label: &str,
+        model: &Model,
+        maps: &[Map],
+    ) -> Result<Self, String> {
+        let lod0 = model.meshes.first().map(|lod0| {
+            lod0.primitives
+                .iter()
+                .flat_map(|primitive| primitive.data.positions.iter().copied())
+        });
+        let framing = lod0
+            .and_then(Framing::new)
+            .ok_or_else(|| format!("`{label}` has no vertices in mesh 0 (LOD0)"))?;
+        let slots = upload_textures(&mut renderer, maps)?;
+        let materials = upload_materials(&mut renderer, label, model, &slots)?;
+        let mut lods = Vec::with_capacity(model.meshes.len());
         for (level, mesh) in model.meshes.iter().enumerate() {
             let mut instances = Vec::with_capacity(mesh.primitives.len());
             for (index, primitive) in mesh.primitives.iter().enumerate() {
-                let handle = self
-                    .renderer
+                let handle = renderer
                     .add_mesh(&format!("{label}#mesh{level}/{index}"), &primitive.data)
                     .map_err(|error| error.to_string())?;
                 let material = materials
@@ -146,18 +121,14 @@ impl GpuScene {
                     transform: Mat4::IDENTITY,
                 });
             }
-            self.lods.push(instances);
+            lods.push(instances);
         }
-        let lod0 = model.meshes.first().map(|lod0| {
-            lod0.primitives
-                .iter()
-                .flat_map(|primitive| primitive.data.positions.iter().copied())
-        });
-        self.framing = Some(
-            lod0.and_then(Framing::new)
-                .ok_or_else(|| format!("`{label}` has no vertices in mesh 0 (LOD0)"))?,
-        );
-        Ok(())
+        Ok(Self {
+            renderer,
+            lods,
+            framing,
+            captures: BTreeMap::new(),
+        })
     }
 
     /// The cells of `views`, all of LOD0.
@@ -167,7 +138,7 @@ impl GpuScene {
             let image = match view {
                 PreviewView::Wireframe => {
                     let mut image = self.capture(0, view, DebugView::Final)?;
-                    let camera = self.framing()?.camera(Framing::direction(view));
+                    let camera = self.framing.camera(Framing::direction(view));
                     if let Some(lod0) = model.meshes.first() {
                         wireframe::draw_edges(&mut image, lod0, camera.view_projection(1.0));
                     }
@@ -199,12 +170,6 @@ impl GpuScene {
         Ok(cells)
     }
 
-    fn framing(&self) -> Result<&Framing, String> {
-        self.framing
-            .as_ref()
-            .ok_or_else(|| "the model was not uploaded".to_owned())
-    }
-
     /// Mesh `level` seen from the camera of `view`, with the neutral sun and sky.
     fn capture(
         &mut self,
@@ -231,7 +196,7 @@ impl GpuScene {
         view: PreviewView,
         debug_view: DebugView,
     ) -> Result<RgbaImage, String> {
-        let camera = self.framing()?.camera(Framing::direction(view));
+        let camera = self.framing.camera(Framing::direction(view));
         let instances = self
             .lods
             .get(level)
@@ -290,6 +255,54 @@ fn material_desc(material: &Material, slots: Slots) -> MaterialDesc {
             .map(|channel| channel * material.emissive_strength),
         ..MaterialDesc::default()
     }
+}
+
+/// Uploads the maps and sorts them into the texture slots of their materials. The M3 material
+/// has no emissive texture: that map is only shown on the sheet.
+fn upload_textures(
+    renderer: &mut Renderer,
+    maps: &[Map],
+) -> Result<BTreeMap<Option<usize>, Slots>, String> {
+    let bc = renderer.gpu().features().bc_textures;
+    let mut slots: BTreeMap<Option<usize>, Slots> = BTreeMap::new();
+    for map in maps {
+        let slot = slots.entry(map.material).or_default();
+        let target = match map.role {
+            TextureRole::Albedo => &mut slot.albedo,
+            TextureRole::Normal => &mut slot.normal,
+            TextureRole::Orm => &mut slot.orm,
+            TextureRole::Emissive | TextureRole::Environment => continue,
+        };
+        *target = Some(upload_texture(renderer, &map.label, &map.texture, bc)?);
+    }
+    Ok(slots)
+}
+
+/// One material for every material the primitives of `model` use (the glTF default for
+/// primitives without one), with the textures of `slots`.
+fn upload_materials(
+    renderer: &mut Renderer,
+    label: &str,
+    model: &Model,
+    slots: &BTreeMap<Option<usize>, Slots>,
+) -> Result<BTreeMap<Option<usize>, MaterialHandle>, String> {
+    let default = Material::default();
+    let used: BTreeSet<Option<usize>> = model
+        .meshes
+        .iter()
+        .flat_map(|mesh| mesh.primitives.iter().map(|primitive| primitive.material))
+        .collect();
+    let mut materials = BTreeMap::new();
+    for key in used {
+        let source = key.and_then(|i| model.materials.get(i)).unwrap_or(&default);
+        let desc = material_desc(source, slots.get(&key).copied().unwrap_or_default());
+        let name = key.map_or_else(|| "none".to_owned(), |i| i.to_string());
+        let handle = renderer
+            .add_material(&format!("{label} material {name}"), &desc)
+            .map_err(|error| error.to_string())?;
+        materials.insert(key, handle);
+    }
+    Ok(materials)
 }
 
 /// Uploads `texture`, decoded to RGBA8 with all its mips when it is block-compressed and the
@@ -351,10 +364,215 @@ fn map_cells(maps: &[Map]) -> Result<Vec<Cell>, String> {
 
 #[cfg(test)]
 mod tests {
-    use ferro_assets::Material;
+    use std::io::Write as _;
+    use std::sync::Arc;
+
+    use ferro_assets::pipeline::{
+        BcFormat, PreviewRenderer, PreviewRequest, PreviewView, TextureRole, compress_levels,
+    };
+    use ferro_assets::{
+        ColorSpace, Material, Mesh, Mips, Model, Node, Primitive, Rgba8Image, TextureData,
+        TextureFormat, write_content, write_glb, write_ktx2,
+    };
+    use ferro_core::{AssetPath, ContentRoot};
     use ferro_render::MaterialModel;
 
-    use super::{Slots, material_desc};
+    use super::{GpuPreview, Map, Slots, decompressed, map_cells, material_desc};
+
+    fn asset(text: &str) -> AssetPath {
+        AssetPath::parse(text).expect("valid path")
+    }
+
+    /// A 16 px texture of one color with its mips: BC7 or RGBA8 in `space`.
+    fn texture(rgba: [u8; 4], space: ColorSpace, bc7: bool) -> TextureData {
+        let image = Rgba8Image::filled(16, 16, rgba).expect("valid");
+        let plain = image.to_texture(space, Mips::Full);
+        if !bc7 {
+            return plain;
+        }
+        let levels: Vec<Rgba8Image> = (0..plain.mips.len())
+            .map(|level| {
+                let (w, h) = plain.level_extent(level);
+                Rgba8Image::new(w, h, plain.mips[level].clone()).expect("level")
+            })
+            .collect();
+        compress_levels(&levels, BcFormat::Bc7Srgb, 1)
+    }
+
+    fn map(material: Option<usize>, role: TextureRole, texture: TextureData) -> Map {
+        Map {
+            material,
+            role,
+            label: format!("{role}"),
+            texture: Arc::new(texture),
+        }
+    }
+
+    #[test]
+    fn map_cells_name_the_material_when_there_are_several() {
+        let red = || texture([200, 30, 30, 255], ColorSpace::Srgb, false);
+        let one = [map(Some(0), TextureRole::Albedo, red())];
+        let cells = map_cells(&one).expect("cells");
+        assert_eq!(cells[0].label, "albedo 16 px");
+        assert_eq!(
+            cells[0].image.dimensions(),
+            (256, 256),
+            "enlarged to the cell"
+        );
+        let several = [
+            map(Some(0), TextureRole::Albedo, red()),
+            map(Some(1), TextureRole::Orm, red()),
+            map(None, TextureRole::Normal, red()),
+            map(None, TextureRole::Environment, red()),
+        ];
+        let labels: Vec<String> = map_cells(&several)
+            .expect("cells")
+            .into_iter()
+            .map(|cell| cell.label)
+            .collect();
+        assert_eq!(
+            labels,
+            ["m0 albedo 16 px", "m1 orm 16 px", "none normal 16 px"]
+        );
+    }
+
+    #[test]
+    fn block_compressed_textures_decompress_for_adapters_without_bc() {
+        let bc7 = texture([10, 120, 240, 255], ColorSpace::Srgb, true);
+        let plain = decompressed(&bc7).expect("decoded");
+        assert_eq!(plain.format, TextureFormat::Rgba8UnormSrgb);
+        assert_eq!(plain.mips.len(), bc7.mips.len());
+        assert_eq!(plain.validate(), Ok(()));
+        let pixel = &plain.mips[0][..4];
+        assert!(pixel[2].abs_diff(240) < 6 && pixel[3] == 255, "{pixel:?}");
+    }
+
+    /// A processed model with two levels of detail of three cubes, drawn with material 0,
+    /// material 1 and no material, and maps for some of them.
+    fn processed(root: &ContentRoot) -> PreviewRequest {
+        let cube = |x: f32| {
+            let mut data = ferro_render::procedural::cube(0.8);
+            for position in &mut data.positions {
+                position[0] += x;
+                position[1] += 0.4;
+            }
+            data
+        };
+        let lod = |name: &str| Mesh {
+            name: Some(name.to_owned()),
+            primitives: [Some(0), Some(1), None]
+                .into_iter()
+                .zip([-1.0, 0.0, 1.0])
+                .map(|(material, x)| Primitive {
+                    data: cube(x),
+                    material,
+                })
+                .collect(),
+        };
+        let model = Model {
+            meshes: vec![lod("lod0"), lod("lod1")],
+            materials: vec![
+                Material {
+                    metallic_factor: 0.0,
+                    ..Material::default()
+                },
+                Material {
+                    base_color_factor: [0.3, 0.6, 1.0, 1.0],
+                    metallic_factor: 0.0,
+                    ..Material::default()
+                },
+            ],
+            nodes: vec![Node {
+                name: Some("cubes".to_owned()),
+                mesh: Some(0),
+                ..Node::default()
+            }],
+            scene: vec![0],
+            ..Model::default()
+        };
+        let glb = asset("processed/props/cubes.glb");
+        write_content(root, &glb, &write_glb(&model).expect("glb")).expect("write");
+        let maps = [
+            (
+                Some(0),
+                TextureRole::Albedo,
+                [220, 120, 40, 255],
+                ColorSpace::Srgb,
+                true,
+            ),
+            (
+                Some(1),
+                TextureRole::Albedo,
+                [40, 200, 90, 255],
+                ColorSpace::Srgb,
+                true,
+            ),
+            (
+                Some(1),
+                TextureRole::Orm,
+                [255, 140, 0, 255],
+                ColorSpace::Linear,
+                false,
+            ),
+            (
+                None,
+                TextureRole::Normal,
+                [128, 128, 255, 255],
+                ColorSpace::Linear,
+                false,
+            ),
+        ];
+        let mut textures = Vec::new();
+        for (index, (material, role, rgba, space, bc7)) in maps.into_iter().enumerate() {
+            let path = asset(&format!("processed/props/cubes_{index}_{role}.ktx2"));
+            let bytes = write_ktx2(&texture(rgba, space, bc7)).expect("ktx2");
+            write_content(root, &path, &bytes).expect("write");
+            textures.push((material, role, path));
+        }
+        PreviewRequest {
+            model: glb,
+            textures,
+            views: PreviewView::ALL.to_vec(),
+            title: "cubes".to_owned(),
+            output: asset("processed/previews/props/cubes.png"),
+        }
+    }
+
+    #[test]
+    fn several_materials_and_primitives_without_one_are_drawn() {
+        let dir = tempfile::tempdir().expect("temporary folder");
+        let root = ContentRoot::new(dir.path());
+        let request = processed(&root);
+        let png = match GpuPreview.render(&root, &request) {
+            Ok(png) => png,
+            Err(reason) if reason.starts_with("no GPU adapter") => {
+                let required = std::env::var("FERRO_GPU_REQUIRE")
+                    .is_ok_and(|value| matches!(value.trim(), "1" | "true"));
+                assert!(!required, "FERRO_GPU_REQUIRE is set: {reason}");
+                let _ = writeln!(std::io::stderr(), "skipped a GPU preview test: {reason}");
+                return;
+            }
+            Err(reason) => panic!("{reason}"),
+        };
+        let sheet = image::load_from_memory(&png).expect("a PNG").to_rgba8();
+        // Three rows of six 256 px cells: the views, two levels of detail, four maps.
+        assert_eq!(sheet.dimensions(), (8 + 6 * 264, 24 + 8 + 3 * 284));
+        let center = |column: u32, row: u32| {
+            sheet
+                .get_pixel(8 + column * 264 + 128, 32 + row * 284 + 128)
+                .0
+        };
+        let background = [24, 24, 24, 255];
+        for column in 0..6 {
+            assert_ne!(center(column, 0), background, "view {column}");
+            assert_eq!(center(column, 1) == background, column >= 2, "lod {column}");
+            assert_eq!(center(column, 2) == background, column >= 4, "map {column}");
+        }
+        // The middle cube of the front view has material 1: its albedo map (green) times its
+        // blue tint.
+        let middle = center(0, 0);
+        assert!(middle[1] > middle[0] && middle[2] > middle[0], "{middle:?}");
+    }
 
     #[test]
     fn materials_keep_the_factors_of_the_glb() {
