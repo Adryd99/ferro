@@ -1,8 +1,9 @@
 //! The import pipeline with Blender headless (ADR-0032): cleanup, decimation and bake twice
-//! with the same bytes, bake sanity, tangents that match MikkTSpace. Without Blender these tests
-//! print a `skipped` line and pass. `real_import_end_to_end` (ignored) imports a 512k-triangle
-//! textured sphere and prints the report: `cargo test -p ferro_assets --test blender --
-//! --ignored --nocapture`.
+//! with the same bytes, bake sanity, tangents that match MikkTSpace, locked seams. Without
+//! Blender these tests print a `skipped` line and pass. `real_import_end_to_end` (ignored)
+//! imports a 512k-triangle textured sphere as a prop, prints the report and writes decoded
+//! textures, raw bakes and two software renders to `<FERRO_E2E_DIR>/looks/` (default: the
+//! system temp folder): `cargo test -p ferro_assets --test blender -- --ignored --nocapture`.
 
 mod common;
 
