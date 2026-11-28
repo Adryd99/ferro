@@ -2,49 +2,41 @@
 
 use std::collections::BTreeSet;
 
-use ferro_core::{Diagnostic, TickRate};
+use ferro_core::{Diagnostic, RonSlice, TickRate, field_path, suggest};
 
 use super::{FORMAT_VERSION, InputRecording};
 use crate::bindings::{ActionKind, Bindings};
 use crate::frame::{InputFrame, Press};
-use crate::locate::FieldIndex;
-use crate::suggest;
 use crate::view::LookSettings;
 
-/// Diagnostics with the file and, when the source text is known, the line of the field.
+/// Diagnostics with the file and, when the source text is known, the position of the field.
 struct Report<'a> {
     file: &'a str,
-    index: Option<&'a FieldIndex>,
+    document: Option<&'a RonSlice<'a>>,
     diagnostics: Vec<Diagnostic>,
 }
 
 impl Report<'_> {
-    /// Records `diagnostic` at the field `name` of the struct that holds the `occurrence`-th
-    /// field `anchor` (the anchor itself when `name` is not written there).
-    fn push(&mut self, diagnostic: Diagnostic, name: &str, anchor: &str, occurrence: usize) {
-        let mut diagnostic = diagnostic.in_file(self.file);
-        if let Some((line, column)) = self
-            .index
-            .and_then(|index| index.find_sibling(name, anchor, occurrence))
-        {
-            diagnostic = diagnostic.at(line, column);
-        }
+    /// Records `diagnostic` in the file and, when the source text is known, at the position of
+    /// its field (a field that is not written points at the frame or press that lacks it).
+    fn push(&mut self, diagnostic: Diagnostic) {
+        let diagnostic = match (self.document, diagnostic.field.clone()) {
+            (Some(document), Some(field)) => document.place(diagnostic, &field),
+            _ => diagnostic.in_file(self.file),
+        };
         self.diagnostics.push(diagnostic);
     }
 }
-
-/// A problem and the field of its frame or press it is about.
-type Located = (Diagnostic, &'static str);
 
 /// Problems that make the recording itself invalid (ADR-0051).
 pub(super) fn structure(
     recording: &InputRecording,
     file: &str,
-    index: Option<&FieldIndex>,
+    document: Option<&RonSlice<'_>>,
 ) -> Vec<Diagnostic> {
     let mut report = Report {
         file,
-        index,
+        document,
         diagnostics: Vec::new(),
     };
     if recording.version != FORMAT_VERSION {
@@ -55,7 +47,7 @@ pub(super) fn structure(
         .field("version")
         .expected(FORMAT_VERSION.to_string())
         .found(recording.version.to_string());
-        report.push(diagnostic, "version", "version", 0);
+        report.push(diagnostic);
     }
     let mouse_action = recording.mouse_motion_action.as_deref();
     if mouse_action == Some("") {
@@ -63,23 +55,19 @@ pub(super) fn structure(
             .field("mouse_motion_action")
             .expected("the name of the Axis2 action bound to MouseMotion, e.g. \"Look\"")
             .found("\"\"");
-        report.push(diagnostic, "mouse_motion_action", "mouse_motion_action", 0);
+        report.push(diagnostic);
     }
     let mut previous_tick = None;
-    let mut press_index = 0;
     for (i, frame) in recording.frames.iter().enumerate() {
-        for (diagnostic, field) in
-            frame_problems(frame, i, previous_tick, recording.ticks, mouse_action)
-        {
-            report.push(diagnostic, field, "tick", i);
+        for diagnostic in frame_problems(frame, i, previous_tick, recording.ticks, mouse_action) {
+            report.push(diagnostic);
         }
         previous_tick = Some(frame.tick.0);
         let mut last_at = 0.0_f32;
         for (j, press) in frame.presses.iter().enumerate() {
-            for (diagnostic, field) in press_problems(frame, i, j, press, &mut last_at) {
-                report.push(diagnostic, field, "action", press_index);
+            for diagnostic in press_problems(frame, i, j, press, &mut last_at) {
+                report.push(diagnostic);
             }
-            press_index += 1;
         }
     }
     report.diagnostics
@@ -94,14 +82,10 @@ pub(super) fn frame_alone(
     mouse_action: Option<&str>,
 ) -> Vec<Diagnostic> {
     let ticks = frame.tick.0.saturating_add(1);
-    let mut problems: Vec<Diagnostic> = frame_problems(frame, i, None, ticks, mouse_action)
-        .into_iter()
-        .map(|(diagnostic, _)| diagnostic)
-        .collect();
+    let mut problems = frame_problems(frame, i, None, ticks, mouse_action);
     let mut last_at = 0.0_f32;
     for (j, press) in frame.presses.iter().enumerate() {
-        let press_problems = press_problems(frame, i, j, press, &mut last_at);
-        problems.extend(press_problems.into_iter().map(|(diagnostic, _)| diagnostic));
+        problems.extend(press_problems(frame, i, j, press, &mut last_at));
     }
     problems
 }
@@ -114,7 +98,7 @@ fn frame_problems(
     previous_tick: Option<u64>,
     ticks: u64,
     mouse_action: Option<&str>,
-) -> Vec<Located> {
+) -> Vec<Diagnostic> {
     let tick = frame.tick.0;
     let problem = |field: String, message: &str| {
         Diagnostic::error(format!("frame of tick {tick}: {message}")).field(field)
@@ -129,7 +113,7 @@ fn frame_problems(
         )
         .expected(format!("a tick greater than {previous}"))
         .found(tick.to_string());
-        problems.push((diagnostic, "tick"));
+        problems.push(diagnostic);
     }
     if tick >= ticks {
         let diagnostic = problem(
@@ -138,7 +122,7 @@ fn frame_problems(
         )
         .expected(format!("a tick below `ticks` ({ticks})"))
         .found(tick.to_string());
-        problems.push((diagnostic, "tick"));
+        problems.push(diagnostic);
     }
     let mouse_is_finite = frame.mouse.iter().all(|v| v.is_finite());
     if !mouse_is_finite {
@@ -148,23 +132,23 @@ fn frame_problems(
         )
         .expected("finite counts")
         .found(pair(frame.mouse));
-        problems.push((diagnostic, "mouse"));
+        problems.push(diagnostic);
     }
     for (name, value) in &frame.axes {
         if !(-1.0..=1.0).contains(value) {
             let diagnostic = problem(
-                format!("frames[{i}].axes.{name}"),
+                field_path::join_key(&format!("frames[{i}].axes"), name),
                 "an Axis1 value is outside [-1, 1]",
             )
             .expected("a value in [-1, 1]")
             .found(format!("{value:?}"));
-            problems.push((diagnostic, "axes"));
+            problems.push(diagnostic);
         }
     }
     for (name, value) in &frame.axes2 {
         if Some(name.as_str()) != mouse_action && !value.iter().all(|v| (-1.0..=1.0).contains(v)) {
             let diagnostic = problem(
-                format!("frames[{i}].axes2.{name}"),
+                field_path::join_key(&format!("frames[{i}].axes2"), name),
                 "a stick position is outside [-1, 1]",
             )
             .expected(format!(
@@ -172,7 +156,7 @@ fn frame_problems(
                  `mouse_motion_action`)"
             ))
             .found(pair(*value));
-            problems.push((diagnostic, "axes2"));
+            problems.push(diagnostic);
         }
     }
     if let Some(action) = mouse_action
@@ -181,19 +165,19 @@ fn frame_problems(
         let value = frame.axes2.get(action).copied().unwrap_or([0.0; 2]);
         if value != frame.mouse {
             let diagnostic = problem(
-                format!("frames[{i}].axes2.{action}"),
+                field_path::join_key(&format!("frames[{i}].axes2"), action),
                 &format!("`{action}` follows the mouse, so its value is the tick's mouse motion"),
             )
             .expected(format!("{} (the frame's `mouse`)", pair(frame.mouse)))
             .found(pair(value));
-            problems.push((diagnostic, "axes2"));
+            problems.push(diagnostic);
         }
     }
     if names(frame).any(str::is_empty) {
         let diagnostic = problem(format!("frames[{i}]"), "an action name is empty")
             .expected("the name of a declared action")
             .found("\"\"");
-        problems.push((diagnostic, "tick"));
+        problems.push(diagnostic);
     }
     problems
 }
@@ -205,7 +189,7 @@ fn press_problems(
     j: usize,
     press: &Press,
     last_at: &mut f32,
-) -> Vec<Located> {
+) -> Vec<Diagnostic> {
     let problem = |field: &str, message: &str| {
         Diagnostic::error(format!(
             "frame of tick {}: press of `{}` {message}",
@@ -218,7 +202,7 @@ fn press_problems(
         let diagnostic = problem("at", "is outside the tick")
             .expected("a fraction of the tick in [0, 1]")
             .found(format!("{:?}", press.at));
-        problems.push((diagnostic, "at"));
+        problems.push(diagnostic);
     } else if press.at < *last_at {
         let diagnostic = problem("at", "is earlier than the press before it")
             .expected(format!(
@@ -226,7 +210,7 @@ fn press_problems(
                 *last_at
             ))
             .found(format!("{:?}", press.at));
-        problems.push((diagnostic, "at"));
+        problems.push(diagnostic);
     } else {
         *last_at = press.at;
     }
@@ -239,19 +223,19 @@ fn press_problems(
                 "between 1 (the previous tick) and {most_behind} (the world before tick 0)"
             ))
             .found(press.ticks_behind.to_string());
-        problems.push((diagnostic, "ticks_behind"));
+        problems.push(diagnostic);
     }
     if !(0.0..=1.0).contains(&press.alpha) {
         let diagnostic = problem("alpha", "has an interpolation factor outside [0, 1]")
             .expected("an alpha in [0, 1]")
             .found(format!("{:?}", press.alpha));
-        problems.push((diagnostic, "alpha"));
+        problems.push(diagnostic);
     }
     if !press.mouse.iter().all(|v| v.is_finite()) {
         let diagnostic = problem("mouse", "has a mouse motion that is not finite")
             .expected("finite counts")
             .found(pair(press.mouse));
-        problems.push((diagnostic, "mouse"));
+        problems.push(diagnostic);
     }
     problems
 }
@@ -403,7 +387,7 @@ fn unknown_action(tick: u64, action: &str, kind: ActionKind, bindings: &Bindings
         .filter(|declared| declared.kind == kind)
         .map(|declared| declared.name.as_str())
         .collect();
-    let hint = suggest::closest(action, declared.iter().copied())
+    let hint = suggest(action, declared.iter().copied())
         .map(|close| format!(" (did you mean `{close}`?)"))
         .unwrap_or_default();
     let expected = if declared.is_empty() {
@@ -532,9 +516,32 @@ mod tests {
         let errors = problems("        (tick: 1, pressed: [\"Fire\"]),");
         assert_eq!(errors[0].found.as_deref(), Some("`pressed`"));
         assert_eq!(errors[0].line, Some(9));
+        assert_eq!(errors[0].field.as_deref(), Some("frames[0].pressed"));
+        assert!(
+            errors[0].message.ends_with("did you mean `presses`?"),
+            "{}",
+            errors[0]
+        );
         let text = "InputRecording(version: 1, tick_rate: 128, bindings_hash: \"x\", ticks: 0, frames: [])";
         let errors = InputRecording::from_ron(text, "a.ron").expect_err("no look");
         assert_eq!(errors[0].expected.as_deref(), Some("field `look`"));
+    }
+
+    #[test]
+    fn map_keys_that_are_not_identifiers_are_quoted_in_field_paths() {
+        let errors = problems("        (tick: 1, axes: {\"Move Forward\": 5.0}),");
+        let [error] = errors.as_slice() else {
+            panic!("one problem expected: {errors:#?}");
+        };
+        assert_eq!(
+            error.field.as_deref(),
+            Some("frames[0].axes[\"Move Forward\"]")
+        );
+        assert_eq!(
+            (error.line, error.column),
+            (Some(9), Some(26)),
+            "points at the key"
+        );
     }
 
     #[test]

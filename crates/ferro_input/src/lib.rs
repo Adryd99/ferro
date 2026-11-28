@@ -47,14 +47,12 @@ mod fixtures;
 mod frame;
 mod intent;
 mod key;
-mod locate;
 mod recording;
 mod replay;
 mod ron_text;
 mod script;
 mod sensitivity;
 mod source;
-mod suggest;
 mod view;
 
 pub use accumulator::InputAccumulator;

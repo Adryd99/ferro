@@ -12,8 +12,6 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize, Serializer};
 
-use crate::suggest;
-
 /// Calls `$callback! { Backquote, Backslash, ... }` with every key name, in winit's declaration
 /// order: the single list from which [`Key`] and the winit translation are generated.
 macro_rules! with_key_names {
@@ -111,7 +109,7 @@ impl Key {
         {
             return Some(key);
         }
-        let closest = suggest::closest(name, Self::ALL.iter().map(|key| key.name()))?;
+        let closest = ferro_core::suggest(name, Self::ALL.iter().map(|key| key.name()))?;
         Self::from_name(closest)
     }
 }
