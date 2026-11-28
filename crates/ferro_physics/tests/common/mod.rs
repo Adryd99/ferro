@@ -2,6 +2,8 @@
 
 #![allow(dead_code)]
 
+pub mod ecs;
+
 use ferro_core::math::Vec3;
 use ferro_physics::{
     CharacterController, Collider, ColliderShape, CollisionLayers, MoveInput, MoveState,

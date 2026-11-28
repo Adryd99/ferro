@@ -8,6 +8,7 @@ use std::collections::BTreeSet;
 
 use ferro_core::Diagnostic;
 use ferro_core::math::Vec3;
+use ferro_ecs::Component;
 use rapier3d::geometry::Ray as RapierRay;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -38,8 +39,9 @@ fn default_multiplier() -> f32 {
 }
 
 /// The hitboxes of an entity: `Hitboxes(parts: [(name: "head", shape: Sphere(radius: 0.12),
-/// offset: (translation: (0.0, 1.62, 0.0)), damage_multiplier: 4.0), ...])`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+/// offset: (translation: (0.0, 1.62, 0.0)), damage_multiplier: 4.0), ...])`. As a component the
+/// volumes follow the entity's `Transform` (ADR-0007, ADR-0042).
+#[derive(Component, Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Hitboxes {
     /// The volumes; where they overlap, the one the ray enters first is hit.

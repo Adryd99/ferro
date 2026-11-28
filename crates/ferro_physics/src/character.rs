@@ -9,7 +9,7 @@
 //! edge the capsule rides, a ramp: the slide keeps only `cos²` of the move up a slope) and the
 //! farther move wins, so walkable ramps and stairs keep the full horizontal move. Rapier's snap
 //! casts from inside the skin, so on large boxes the GJK error accumulates tick after tick and
-//! the capsule sinks: our casts toward the ground start [`GROUND_LIFT`] above the capsule.
+//! the capsule sinks: our casts toward the ground start `GROUND_LIFT` (5 cm) above the capsule.
 //!
 //! Two details keep the feet still against walls: a vertical cast that only grazed a wall the
 //! capsule rests against is repeated a skin away from it, and walking only rises up walkable
@@ -18,6 +18,7 @@
 
 use ferro_core::Diagnostic;
 use ferro_core::math::Vec3;
+use ferro_ecs::Component;
 use rapier3d::control::{CharacterLength, KinematicCharacterController};
 use rapier3d::geometry::{
     Collider as RapierCollider, ColliderHandle, Ray as RapierRay, Shape, ShapeCastHit,
@@ -37,8 +38,9 @@ use crate::world::{PhysicsWorld, collider_info};
 
 /// The character's capsule and how it climbs, loadable from RON. The body origin is at the
 /// feet: the capsule floats `skin` above it, so a character standing on the ground has its
-/// origin exactly on the ground. Defaults: ADR-0041.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+/// origin exactly on the ground. Defaults: ADR-0041. As a component, with a `Transform`, it makes
+/// the entity a character (ADR-0042).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct CharacterController {
     /// Capsule radius in meters (default 0.3).

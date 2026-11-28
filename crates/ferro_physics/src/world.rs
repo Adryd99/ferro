@@ -5,20 +5,26 @@ use std::fmt;
 
 use ferro_core::math::Vec3;
 use ferro_core::{Diagnostic, Transform};
+use ferro_ecs::Resource;
 use rapier3d::dynamics::{RigidBodyBuilder, RigidBodyHandle};
-use rapier3d::geometry::{Collider as RapierCollider, ColliderHandle};
+use rapier3d::geometry::{
+    BroadPhaseBvh, BvhOptimizationStrategy, Collider as RapierCollider, ColliderHandle,
+};
 use rapier3d::pipeline::PhysicsWorld as RapierWorld;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::body::{BodyKind, Collider, RigidBody};
 use crate::character::CharacterController;
+use crate::ecs::SyncState;
 use crate::error::{InvalidValue, PhysicsError, diagnostics};
 use crate::layers::{CollisionLayers, LayerMask};
 use crate::pose::Pose;
 
-/// World settings, loadable from RON: `PhysicsConfig(gravity: (0.0, -9.81, 0.0))`.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+/// World settings, loadable from RON: `PhysicsConfig(gravity: (0.0, -9.81, 0.0))`. As a
+/// registered ECS resource it is simulated state; the sync applies its gravity every tick
+/// (ADR-0042).
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct PhysicsConfig {
     /// Acceleration of dynamic bodies in m/s² (default `(0, -9.81, 0)`; characters use
@@ -38,15 +44,18 @@ impl Default for PhysicsConfig {
 impl PhysicsConfig {
     /// Content checks beyond parsing; empty when valid.
     pub fn validate(&self) -> Vec<Diagnostic> {
-        if self.gravity.is_finite() {
-            Vec::new()
-        } else {
-            diagnostics(vec![InvalidValue::new(
+        diagnostics(self.problem().into_iter().collect())
+    }
+
+    /// What is wrong with the settings, if anything.
+    pub(crate) fn problem(&self) -> Option<InvalidValue> {
+        (!self.gravity.is_finite()).then(|| {
+            InvalidValue::new(
                 "gravity",
                 "three finite values",
                 format!("{:?}", self.gravity.to_array()),
-            )])
-        }
+            )
+        })
     }
 }
 
@@ -75,10 +84,17 @@ impl BodySlot {
 /// (ADR-0040). It only advances when [`PhysicsWorld::step`] is called; everything that lists
 /// bodies does so in ascending id order. Structural changes (add, remove, teleport, new colliders
 /// or layers) become visible to queries at the next `step` or [`PhysicsWorld::refresh`].
+///
+/// In an ECS world it is a resource that is **not registered**: derived state, rebuilt from the
+/// components by [`crate::ecs::sync_bodies`] and never part of snapshots or state hashes
+/// (ADR-0042). Its bodies then belong to that sync, with ids from [`crate::ecs::body_id`].
+#[derive(Resource)]
 pub struct PhysicsWorld {
     pub(crate) rapier: RapierWorld,
     pub(crate) bodies: BTreeMap<u64, BodySlot>,
     pending: bool,
+    /// What the ECS sync applied to its bodies (empty when the world is used directly).
+    pub(crate) sync: SyncState,
 }
 
 impl Default for PhysicsWorld {
@@ -88,14 +104,27 @@ impl Default for PhysicsWorld {
 }
 
 impl PhysicsWorld {
-    /// An empty world (`config` should pass [`PhysicsConfig::validate`]).
+    /// An empty world with the gravity of `config`; a gravity that is not finite (which
+    /// [`PhysicsConfig::validate`] reports) is ignored and the default one is used.
     pub fn new(config: &PhysicsConfig) -> Self {
         let mut rapier = RapierWorld::new();
-        rapier.gravity = config.gravity;
+        // rapier 0.36.1 can defer the incremental optimization of its BVH, moving the tree
+        // out of the broad phase until the next step joins it back; a zero-length step (our
+        // `refresh`) returns before that join, so every query and character cast after it
+        // would see no collider at all. Without the (quality-only) optimization nothing is
+        // ever deferred: at the scale of the trainer the tree stays small (ADR-0042).
+        rapier.broad_phase =
+            BroadPhaseBvh::with_optimization_strategy(BvhOptimizationStrategy::None);
+        rapier.gravity = if config.gravity.is_finite() {
+            config.gravity
+        } else {
+            PhysicsConfig::default().gravity
+        };
         Self {
             rapier,
             bodies: BTreeMap::new(),
             pending: false,
+            sync: SyncState::default(),
         }
     }
 
@@ -104,9 +133,14 @@ impl PhysicsWorld {
         self.rapier.gravity
     }
 
-    /// Changes the gravity of dynamic bodies.
-    pub fn set_gravity(&mut self, gravity: Vec3) {
+    /// Changes the gravity of dynamic bodies; nothing changes if it is not finite.
+    pub fn set_gravity(&mut self, gravity: Vec3) -> Result<(), PhysicsError> {
+        let config = PhysicsConfig { gravity };
+        if let Some(problem) = config.problem() {
+            return Err(PhysicsError::InvalidConfig { problem });
+        }
         self.rapier.gravity = gravity;
+        Ok(())
     }
 
     /// Adds body `id` at `pose` with its colliders, all sharing `layers`. Nothing is added if
@@ -165,13 +199,21 @@ impl PhysicsWorld {
 
     /// Removes body `id` and its colliders.
     pub fn remove_body(&mut self, id: u64) -> Result<(), PhysicsError> {
-        let slot = self
-            .bodies
-            .remove(&id)
-            .ok_or(PhysicsError::UnknownId { id })?;
+        if self.discard(id) {
+            Ok(())
+        } else {
+            Err(PhysicsError::UnknownId { id })
+        }
+    }
+
+    /// Removes body `id` if it exists; true if it did.
+    pub(crate) fn discard(&mut self, id: u64) -> bool {
+        let Some(slot) = self.bodies.remove(&id) else {
+            return false;
+        };
         self.rapier.remove_body(slot.handle);
         self.pending = true;
-        Ok(())
+        true
     }
 
     /// Changes the kind and options of body `id`, keeping its pose and colliders. Characters
@@ -315,6 +357,29 @@ impl PhysicsWorld {
         Ok(())
     }
 
+    /// Sets the angular velocity of body `id` in rad/s around each world axis (meaningful for
+    /// dynamic bodies).
+    pub fn set_angular_velocity(&mut self, id: u64, velocity: Vec3) -> Result<(), PhysicsError> {
+        if !velocity.is_finite() {
+            return Err(PhysicsError::Invalid {
+                id,
+                problem: InvalidValue::new(
+                    "angular_velocity",
+                    "three finite values",
+                    format!("{:?}", velocity.to_array()),
+                ),
+            });
+        }
+        let slot = self.bodies.get(&id).ok_or(PhysicsError::UnknownId { id })?;
+        let body = self
+            .rapier
+            .bodies
+            .get_mut(slot.handle)
+            .ok_or(PhysicsError::UnknownId { id })?;
+        body.set_angvel(velocity, true);
+        Ok(())
+    }
+
     /// Advances the simulation by `dt` seconds (the fixed tick, e.g. 1/128 s).
     pub fn step(&mut self, dt: f32) -> Result<(), PhysicsError> {
         if !(dt.is_finite() && dt > 0.0) {
@@ -418,6 +483,15 @@ impl PhysicsWorld {
             .get(slot.handle)
             .map(|body| body.linvel())
     }
+
+    /// The angular velocity of body `id` in rad/s around each world axis.
+    pub fn angular_velocity(&self, id: u64) -> Option<Vec3> {
+        let slot = self.bodies.get(&id)?;
+        self.rapier
+            .bodies
+            .get(slot.handle)
+            .map(|body| body.angvel())
+    }
 }
 
 impl fmt::Debug for PhysicsWorld {
@@ -426,6 +500,7 @@ impl fmt::Debug for PhysicsWorld {
             .field("bodies", &self.bodies.len())
             .field("gravity", &self.rapier.gravity)
             .field("pending", &self.pending)
+            .field("synced", &self.sync.len())
             .finish_non_exhaustive()
     }
 }
@@ -478,9 +553,10 @@ mod tests {
     use super::{PhysicsConfig, PhysicsWorld, collider_user_data};
     use crate::body::{BodyKind, Collider, RigidBody};
     use crate::error::PhysicsError;
-    use crate::layers::CollisionLayers;
+    use crate::layers::{CollisionLayers, Layer, QueryFilter};
     use crate::pose::Pose;
-    use crate::shapes::ColliderShape;
+    use crate::query::Ray;
+    use crate::shapes::{ColliderShape, PrimitiveShape};
 
     fn ball() -> Collider {
         Collider::new(ColliderShape::Sphere { radius: 0.5 })
@@ -661,6 +737,80 @@ mod tests {
             world.step(1.0 / 128.0).expect("step");
         }
         assert!(world.pose(2).expect("ghost").translation.y > 0.4);
+    }
+
+    #[test]
+    fn existing_colliders_stay_visible_after_a_refresh() {
+        // A ball falling for a while degrades rapier's tree, so the insertion below asks for
+        // an optimization pass that rapier 0.36.1 defers and, in a zero-length step, never
+        // joins: the query tree stayed empty until the next step (ADR-0042).
+        let mut world = PhysicsWorld::default();
+        world
+            .add_body(
+                1,
+                Pose::from_translation(Vec3::new(0.0, -0.5, 0.0)),
+                &RigidBody::fixed(),
+                &[ground()],
+                CollisionLayers::world(),
+            )
+            .expect("ground");
+        world
+            .add_body(
+                2,
+                Pose::from_translation(Vec3::new(3.0, 5.0, 0.0)),
+                &RigidBody::dynamic(),
+                &[ball()],
+                CollisionLayers::debris(),
+            )
+            .expect("ball");
+        let above = Vec3::new(-5.0, 2.0, 0.0);
+        let down = Ray::new(above, Vec3::NEG_Y);
+        let floor = QueryFilter::from(Layer::World);
+        let probe = PrimitiveShape::Sphere { radius: 0.3 };
+        for tick in 0..64_u64 {
+            world.step(1.0 / 128.0).expect("step");
+            let far = Pose::from_translation(Vec3::new(-9.0, 1.0, 9.0 - tick as f32 * 0.25));
+            world
+                .add_body(
+                    100 + tick,
+                    far,
+                    &RigidBody::fixed(),
+                    &[ball()],
+                    CollisionLayers::trigger(),
+                )
+                .expect("far ball");
+            world.refresh();
+            let ray = world.raycast(down, 10.0, &floor);
+            assert_eq!(ray.map(|hit| hit.id), Some(1), "tick {tick}: ray");
+            let cast = world.shapecast(
+                &probe,
+                Pose::from_translation(above),
+                Vec3::NEG_Y,
+                10.0,
+                &floor,
+            );
+            assert_eq!(cast.map(|hit| hit.id), Some(1), "tick {tick}: shape cast");
+        }
+    }
+
+    #[test]
+    fn gravity_must_be_finite() {
+        let nan = PhysicsConfig {
+            gravity: Vec3::new(0.0, f32::NAN, 0.0),
+        };
+        let mut world = PhysicsWorld::new(&nan);
+        assert_eq!(world.gravity(), PhysicsConfig::default().gravity);
+        let refused = world.set_gravity(nan.gravity).expect_err("not finite");
+        assert!(
+            matches!(&refused, PhysicsError::InvalidConfig { problem } if problem.field == "gravity"),
+            "{refused:?}"
+        );
+        assert_eq!(world.gravity(), PhysicsConfig::default().gravity);
+        world
+            .set_gravity(Vec3::new(0.0, -1.0, 0.0))
+            .expect("finite");
+        assert_eq!(world.gravity().y, -1.0);
+        assert_eq!(nan.validate().len(), 1);
     }
 
     #[test]

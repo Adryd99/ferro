@@ -113,6 +113,12 @@ pub enum PhysicsError {
         /// The rejected step in seconds.
         dt: f32,
     },
+    /// A world setting ([`crate::PhysicsConfig`]) is invalid.
+    #[error("physics config: {problem}")]
+    InvalidConfig {
+        /// What is wrong, with the field path.
+        problem: InvalidValue,
+    },
 }
 
 #[cfg(test)]
