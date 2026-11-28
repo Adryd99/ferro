@@ -87,12 +87,14 @@ fn artifacts() -> Vec<(&'static str, ContentHash)> {
             height: Some(1.25),
             stylize: true,
         },
+        inputs: Vec::new(),
         license: License {
             name: "CC0-1.0".to_owned(),
             author: "Ferro".to_owned(),
             source: "generated".to_owned(),
             url: Some("https://example.com/sphere".to_owned()),
         },
+        tools: Vec::new(),
         outputs: vec![OutputFile {
             path: AssetPath::parse("processed/sphere.ktx2").expect("valid"),
             hash: ContentHash::of(&ktx2),

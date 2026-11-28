@@ -37,10 +37,27 @@ pub struct AssetMeta {
     /// Settings the import ran with.
     #[serde(default)]
     pub settings: ImportSettings,
+    /// Other raw files the import read, with their hashes: external glTF buffers and images,
+    /// the other maps of a material, the import configuration (ADR-0032).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<InputFile>,
     /// License and provenance of the source.
     pub license: License,
+    /// External tools that produced the outputs, with their version (`Blender 5.2.1 LTS`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<String>,
     /// Every file the import produced, in the order it wrote them.
     pub outputs: Vec<OutputFile>,
+}
+
+/// A raw file an import read besides its source, with its hash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct InputFile {
+    /// Path inside the content folder.
+    pub path: AssetPath,
+    /// Hash of the bytes read.
+    pub hash: ContentHash,
 }
 
 /// Settings of `ferro import`; fields added later get defaults so old manifests stay valid.
@@ -264,6 +281,26 @@ impl AssetMeta {
                 "the import produced no files",
             );
         }
+        let mut inputs = BTreeSet::new();
+        for (i, input) in self.inputs.iter().enumerate() {
+            let field = format!("inputs[{i}].path");
+            if input.path.label().is_some() {
+                error(
+                    &field,
+                    "a file path without `#label`",
+                    format!("`{}`", input.path),
+                    "inputs are whole files",
+                );
+            }
+            if input.path == self.source || !inputs.insert(input.path.path()) {
+                error(
+                    &field,
+                    "each input listed once and different from the source",
+                    format!("`{}` again", input.path),
+                    "duplicate input",
+                );
+            }
+        }
         let mut seen = BTreeSet::new();
         for (i, output) in self.outputs.iter().enumerate() {
             let field = format!("outputs[{i}].path");
@@ -322,6 +359,33 @@ impl AssetMeta {
                 .field("source"),
             ),
         }
+        for (i, input) in self.inputs.iter().enumerate() {
+            let field = format!("inputs[{i}]");
+            match root.read(&input.path) {
+                Ok(bytes) => {
+                    let hash = ContentHash::of(&bytes);
+                    if hash != input.hash {
+                        problems.push(
+                            Diagnostic::warning(format!(
+                                "`{}` changed since the import; run `ferro import` again",
+                                input.path
+                            ))
+                            .in_file(file)
+                            .field(format!("{field}.hash"))
+                            .expected(input.hash.to_string())
+                            .found(hash.to_string()),
+                        );
+                    }
+                }
+                Err(read_error) => problems.push(
+                    Diagnostic::warning(format!(
+                        "an input of the import cannot be read: {read_error}"
+                    ))
+                    .in_file(file)
+                    .field(format!("{field}.path")),
+                ),
+            }
+        }
         for (i, output) in self.outputs.iter().enumerate() {
             let field = format!("outputs[{i}]");
             match root.read(&output.path) {
@@ -355,7 +419,9 @@ impl AssetMeta {
 mod tests {
     use ferro_core::AssetPath;
 
-    use super::{AssetMeta, ImportProfile, ImportSettings, License, OutputFile, manifest_path};
+    use super::{
+        AssetMeta, ImportProfile, ImportSettings, InputFile, License, OutputFile, manifest_path,
+    };
     use crate::hash::ContentHash;
     use crate::root::ContentRoot;
 
@@ -372,12 +438,14 @@ mod tests {
                 height: Some(0.8),
                 stylize: false,
             },
+            inputs: Vec::new(),
             license: License {
                 name: "CC0-1.0".to_owned(),
                 author: "Ferro".to_owned(),
                 source: "Tripo".to_owned(),
                 url: None,
             },
+            tools: Vec::new(),
             outputs: vec![
                 OutputFile {
                     path: asset("processed/props/crate.glb"),
@@ -518,6 +586,58 @@ mod tests {
                 (false, Some("source_hash".to_owned())),
                 (true, Some("outputs[0].path".to_owned())),
                 (true, Some("outputs[1].hash".to_owned())),
+            ]
+        );
+    }
+
+    #[test]
+    fn inputs_and_tools_round_trip_and_are_verified() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = ContentRoot::new(dir.path());
+        let mut meta = sample();
+        let config = asset("import.ron");
+        meta.inputs = vec![InputFile {
+            path: config.clone(),
+            hash: ContentHash::of(b"config"),
+        }];
+        meta.tools = vec!["Blender 5.2.1 LTS".to_owned()];
+        let text = meta.to_ron().expect("serialize");
+        assert!(
+            text.contains("inputs: [") && text.contains("tools: ["),
+            "{text}"
+        );
+        assert_eq!(AssetMeta::from_ron(&text, "m").expect("parse"), meta);
+        assert_eq!(meta.validate("m"), vec![]);
+
+        root.write(&meta.source, b"raw crate").expect("write");
+        root.write(&meta.outputs[0].path, b"crate glb")
+            .expect("write");
+        root.write(&meta.outputs[1].path, b"crate albedo")
+            .expect("write");
+        let fields = |meta: &AssetMeta| -> Vec<(bool, Option<String>)> {
+            meta.verify(&root, "m")
+                .into_iter()
+                .map(|d| (d.is_error(), d.field))
+                .collect()
+        };
+        assert_eq!(fields(&meta), [(false, Some("inputs[0].path".to_owned()))]);
+        root.write(&config, b"config").expect("write");
+        assert_eq!(fields(&meta), []);
+        root.write(&config, b"config v2").expect("write");
+        assert_eq!(fields(&meta), [(false, Some("inputs[0].hash".to_owned()))]);
+
+        meta.inputs.push(meta.inputs[0].clone());
+        meta.inputs.push(InputFile {
+            path: meta.source.clone(),
+            hash: ContentHash::new(1),
+        });
+        let problems: Vec<Option<String>> =
+            meta.validate("m").into_iter().map(|d| d.field).collect();
+        assert_eq!(
+            problems,
+            [
+                Some("inputs[1].path".to_owned()),
+                Some("inputs[2].path".to_owned())
             ]
         );
     }

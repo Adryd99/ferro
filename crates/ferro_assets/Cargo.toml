@@ -8,10 +8,16 @@ publish.workspace = true
 
 [dependencies]
 ferro_core.workspace = true
+# BC7/BC5 on the CPU in pure Rust: deterministic (no ISPC kernels that vary per CPU).
+block_compression.workspace = true
 gltf.workspace = true
 half = "2.7.1"
 image.workspace = true
 ktx2.workspace = true
+# LOD and builtin decimation (meshoptimizer, single-threaded and deterministic).
+meshopt.workspace = true
+# Convex hulls and VHACD convex decomposition for collision shapes.
+parry3d.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true

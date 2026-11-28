@@ -1,0 +1,126 @@
+# ADR-0032: Pipeline di import dei modelli — profili, passi, Blender, output
+
+- Stato: Accettata
+- Data: 2026-11-28
+- Milestone: M7 (fase 2: pipeline)
+
+## Contesto
+
+Il design (§7) elenca gli otto passi di `ferro import model.glb --profile prop` e la tabella dei
+budget per profilo, vuole Blender headless per pulizia, decimazione e bake e una pipeline
+ripetibile (stesso sorgente e stesse impostazioni → stessi byte). Non dice come si
+configurano i budget, quali passi fa Blender e quali Rust, come si chiamano gli script, come
+sono fatti gli output (LOD, texture, collisioni), dove finiscono i file intermedi né cosa vuol
+dire "deterministico" per un programma esterno come Blender.
+
+## Decisione
+
+**Profili e budget come dati.** `ImportConfig` (RON, `deny_unknown_fields`, JSON Schema) ha i
+default della tabella del design e si sovrascrive solo dove serve (`content/import.ron`, campo
+per campo: `profiles: (prop: (texture_size: 512))`):
+
+| Profilo | Triangoli LOD0 | Texture max | Collisione | Altezza di default | Densità di texel | Decimazione e bake |
+|---|---|---|---|---|---|---|
+| `hero_weapon` | 15.000–25.000 | 2048 | nessuna | sorgente | no (dimensione massima) | sì |
+| `character` | 15.000–30.000 | 2048 | hitbox del prefab (ADR-0007) | 1,8 m | no | sì |
+| `prop` | 500–5.000 | 1024 | convex hull | sorgente | 512 px/m | sì |
+| `prop_large` | 5.000–15.000 | 2048 | convex decomposition (VHACD) | sorgente | 512 px/m | sì |
+| `architecture` | libero | 2048 | trimesh | sorgente | 512 px/m | no |
+
+LOD di default: 50%, 25% e 10% dei triangoli del LOD0; nessuno per `architecture` (i moduli
+devono combaciare ai bordi). Il massimo dei triangoli è l'obiettivo della decimazione; sotto il
+minimo si ha solo un avviso. Il file di configurazione usato entra negli `inputs` del manifest.
+
+**Passi e chi li fa.**
+1. *Normalizzazione* (Rust): tutte le istanze della scena di default si fondono in **una sola
+   mesh** con le trasformazioni dei nodi applicate, una primitiva per materiale; pivot al
+   centro della base (x e z al centro del box, y al minimo); scala uniforme all'altezza di
+   `--height` o del profilo, altrimenti invariata. glTF è già in metri con +Y in alto.
+2. *Pulizia e decimazione* (Blender, `tools/blender/clean.py`): fusione dei vertici
+   coincidenti, rimozione delle isole con area sotto lo 0,1% del totale (pezzi fluttuanti) e
+   delle facce degeneri, triangolazione, decimazione Collapse fino al massimo del budget,
+   normali lisce con spigoli vivi oltre 60°. La mesh alta resta intatta per il bake.
+3. *Bake* (Blender, `tools/blender/bake.py`, Cycles su CPU): normal map in spazio tangente
+   (convenzione OpenGL, ADR-0030) e AO dalla mesh alta sulla ridotta (selected to active, cage
+   e distanze relative alla diagonale del modello, la ridotta invisibile ai raggi d'ombra
+   durante l'AO), una coppia di immagini per materiale. Blender esporta poi la mesh ridotta con
+   i **suoi** tangenti: sono quelli usati dal bake, così normal map e shader coincidono.
+4. *Delighting*, 7. *texture* e la scelta delle dimensioni: ADR-0033.
+5. *LOD* (Rust, meshoptimizer): ogni LOD semplifica il LOD0 con le cuciture UV preservate;
+   i vertici restano quelli del LOD0 (stessi tangenti, stessa normal map).
+6. *Collisione* (Rust, parry3d): ADR-0034.
+8. *Anteprima*: un hook (`PreviewRenderer`) che il chiamante implementa con il renderer
+   (strato superiore); scrive `processed/previews/<nome>.png`. Non entra negli output del
+   manifest, perché dipende da GPU e driver.
+
+**Script di Blender.** Stanno in `tools/blender/` e sono incorporati nel binario
+(`include_str!`), poi scritti nella cartella di lavoro: la versione dello script è sempre
+quella del codice che lo chiama. Si eseguono con
+`blender -b --factory-startup -noaudio --python-exit-code 1 [file.blend] -P <script> -- <job.json> <result.json>`:
+niente preferenze o add-on dell'utente, errore Python → codice di uscita non nullo. Parametri
+e risultati viaggiano in JSON; le immagini bakeate tornano come float RGBA grezzi
+(little-endian, righe dall'alto), senza formati di file né gestione del colore di mezzo.
+Ricerca di Blender: `FERRO_BLENDER`, poi `blender` nel `PATH`, poi
+`C:\Program Files\Blender Foundation\Blender 5.2\blender.exe` (o `/usr/bin/blender`). Gli
+script usano l'API Python di Blender 5.x.
+
+**Strumenti integrati.** Senza Blender, e solo se chiesto esplicitamente
+(`MeshTools::Builtin`, per test e CI), la pulizia e la decimazione si fanno in Rust
+(saldatura, isole, meshoptimizer) e il bake si salta: si riusano normal map e occlusion del
+sorgente. Il risultato è dichiarato nel manifest (`tools`) e nel report.
+
+**Output** (per `processed/props/crate.glb`):
+- `crate.glb`: le mesh `lod0`, `lod1`, ... (indice della mesh = livello, quindi `#mesh0` e
+  `#lod0` sono il LOD0); un solo nodo `crate` con il LOD0 nella scena; i materiali del
+  sorgente con i loro fattori, senza texture.
+- `crate_albedo.ktx2`, `crate_normal.ktx2`, `crate_orm.ktx2`, `crate_emissive.ktx2` (solo i
+  ruoli presenti); con più materiali testurizzati `crate_m<i>_<ruolo>.ktx2`.
+- `crate.collision.ron` (ADR-0034), `crate.glb.meta.ron` (ADR-0031).
+- Il sorgente deve stare sotto `raw/`; un file da fuori `content/` viene prima copiato in
+  `raw/<weapons|characters|props|architecture>/` (con i file esterni di un `.gltf`). L'output
+  di default rispecchia il percorso: `raw/props/crate.glb` → `processed/props/crate.glb`.
+- I file intermedi (GLB normalizzato, `.blend`, mappe grezze, JSON) restano nella cartella di
+  lavoro scelta dal chiamante (`out/import/<nome>/` per la CLI), per poterli ispezionare.
+- Import di HDRI (`.hdr`, `.exr` → KTX2 `Rgba16Float` con mip) e di materiali tileable
+  (ADR-0033) seguono le stesse regole di manifest e cartelle.
+
+**Manifest** (estensione compatibile di ADR-0031): `inputs` (altri file grezzi letti, con
+hash: buffer e immagini esterni, mappe di un materiale, configurazione) e `tools` (strumenti
+esterni e versione, es. `Blender 5.2.1 LTS`); entrambi con default vuoto. `verify` tratta un
+input cambiato come il sorgente cambiato (avviso, rifare l'import).
+
+**Determinismo.**
+- I passi in Rust danno gli stessi byte su ogni piattaforma: `libm` per le funzioni
+  trascendenti, niente iterazione di `HashMap`, compressione BC per blocchi indipendenti (i
+  thread non cambiano il risultato). Un test confronta gli hash con costanti registrate su
+  Windows e verificate su Linux.
+- I passi in Blender sono deterministici a parità di versione di Blender e di macchina (seed
+  fisso, campionamento non adattivo, niente denoiser): un test esegue due volte pulizia e bake
+  e confronta i byte. Tra macchine diverse Cycles può scegliere kernel CPU diversi: per questo
+  il manifest registra la versione di Blender e gli hash vanno rigenerati su un'altra
+  macchina.
+
+## Alternative considerate
+
+- Decimazione e bake tutti in Rust: contro il design (Blender headless), e un bake di qualità
+  (cage, AO con Cycles) è molto lavoro da rifare.
+- Un solo script Blender per pulizia e bake: meno avvii, ma il design nomina `clean.py` e i
+  passi separati si testano e si ispezionano meglio; il `.blend` tra i due evita di
+  reimportare la mesh alta in glTF.
+- LOD in file separati: più file da gestire; LOD come mesh dello stesso GLB si selezionano già
+  con `#mesh<N>`.
+- Bake anche dell'albedo (emission bake): serve solo per sorgenti senza UV o con UV
+  sovrapposte; la decimazione Collapse conserva le UV, quindi si riusa la texture del
+  sorgente.
+- Mesh separate per ogni nodo del sorgente: budget, bake e collisione riguardano l'oggetto
+  intero; i modelli Tripo hanno una sola mesh.
+
+## Conseguenze
+
+- `ferro import` (CLI) chiama `import_model`, `import_material` o `import_hdri` con la
+  configurazione caricata e gli strumenti trovati; senza Blender fallisce con un messaggio che
+  spiega come installarlo o impostare `FERRO_BLENDER`, salvo `--no-blender`.
+- Il renderer carica `#mesh0` (o `#lod<k>`) e le texture KTX2 accanto al GLB; il materiale RON
+  si scrive a mano o con un comando successivo, con i nomi del report.
+- I test che usano Blender girano solo se Blender c'è; altrimenti stampano `skipped` e
+  passano.

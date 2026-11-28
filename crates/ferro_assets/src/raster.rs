@@ -236,9 +236,10 @@ impl LinearImage {
         }
     }
 
-    /// The image resampled to `width` × `height` with a box filter: each output pixel averages
-    /// the input area it covers, with fractional weights at the edges. Meant for shrinking;
-    /// zero sizes are raised to 1.
+    /// The image resampled to `width` × `height`, separately per axis: shrinking uses a box
+    /// filter (each output pixel averages the input area it covers, with fractional weights at
+    /// the edges), enlarging interpolates linearly between pixel centers. Zero sizes are raised
+    /// to 1.
     pub fn resized(&self, width: u32, height: u32) -> LinearImage {
         let (width, height) = (width.max(1), height.max(1));
         let columns = box_taps(self.width, width);
@@ -296,8 +297,12 @@ impl LinearImage {
     }
 }
 
-/// For each destination index, the source indices it covers and their weights (summing to 1).
+/// For each destination index, the source indices it reads and their weights (summing to 1):
+/// the covered area when shrinking, the two nearest pixel centers when enlarging.
 fn box_taps(src: u32, dst: u32) -> Vec<Vec<(usize, f32)>> {
+    if dst > src {
+        return linear_taps(src, dst);
+    }
     let scale = f64::from(src) / f64::from(dst);
     (0..dst)
         .map(|i| {
@@ -320,6 +325,26 @@ fn box_taps(src: u32, dst: u32) -> Vec<Vec<(usize, f32)>> {
             taps.into_iter()
                 .map(|(j, w)| (j, (w / total) as f32))
                 .collect()
+        })
+        .collect()
+}
+
+/// Linear interpolation between the source pixel centers around each destination center
+/// (edges clamp).
+fn linear_taps(src: u32, dst: u32) -> Vec<Vec<(usize, f32)>> {
+    let scale = f64::from(src) / f64::from(dst);
+    let last = src as usize - 1;
+    (0..dst)
+        .map(|i| {
+            let center = ((f64::from(i) + 0.5) * scale - 0.5).clamp(0.0, last as f64);
+            let first = center.floor() as usize;
+            let second = (first + 1).min(last);
+            let t = center - first as f64;
+            if second == first || t == 0.0 {
+                vec![(first, 1.0)]
+            } else {
+                vec![(first, (1.0 - t) as f32), (second, t as f32)]
+            }
         })
         .collect()
 }
@@ -436,6 +461,17 @@ mod tests {
         assert_eq!(texture.level_extent(3), (1, 1));
         let base_only = image.to_texture(ColorSpace::Linear, Mips::None);
         assert_eq!(base_only.mips.len(), 1);
+    }
+
+    #[test]
+    fn enlarging_interpolates_between_pixel_centers() {
+        let image = LinearImage::new(2, 1, vec![[0.0; 4], [1.0; 4]]).expect("valid");
+        let big = image.resized(4, 3);
+        let row: Vec<f32> = (0..4)
+            .map(|x| big.pixel(x, 1).expect("inside")[0])
+            .collect();
+        assert_eq!(row, [0.0, 0.25, 0.75, 1.0]);
+        assert_eq!(big.pixel(1, 0), big.pixel(1, 2), "a single row is repeated");
     }
 
     #[test]

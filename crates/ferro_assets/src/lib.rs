@@ -13,6 +13,9 @@
 //! - Textures: [`decode_texture`] (PNG, JPEG, HDR, EXR, mips filtered in linear light),
 //!   [`read_ktx2`] and [`write_ktx2`].
 //! - Manifests: [`AssetMeta`] (`*.meta.ron`, ADR-0031) and [`collect_licenses`].
+//! - The import pipeline behind `ferro import` ([`pipeline`], ADR-0032 to ADR-0034): models
+//!   (Blender cleanup, decimation and bake, delighting, LODs, collision, BC7/BC5 KTX2),
+//!   tileable materials and HDRIs.
 
 pub mod color;
 pub mod db;
@@ -27,6 +30,7 @@ pub mod licenses;
 pub mod mesh;
 pub mod meta;
 pub mod model;
+pub mod pipeline;
 pub mod raster;
 pub mod root;
 pub mod texture;
@@ -42,7 +46,9 @@ pub use hash::{ContentHash, ContentHashError};
 pub use ktx::{Ktx2Error, read_ktx2, write_ktx2};
 pub use licenses::{LicenseEntry, LicenseReport, collect_licenses};
 pub use mesh::{MeshData, MeshError};
-pub use meta::{AssetMeta, ImportProfile, ImportSettings, License, OutputFile, manifest_path};
+pub use meta::{
+    AssetMeta, ImportProfile, ImportSettings, InputFile, License, OutputFile, manifest_path,
+};
 pub use model::{
     AlphaMode, Material, Mesh, MeshInstance, Model, ModelImage, Node, Primitive, SelectError,
     TextureRef, TextureSlot,

@@ -91,12 +91,14 @@ mod tests {
             source: AssetPath::parse(source).expect("valid"),
             source_hash: ContentHash::new(7),
             settings: ImportSettings::default(),
+            inputs: Vec::new(),
             license: License {
                 name: license.to_owned(),
                 author: author.to_owned(),
                 source: "Poly Haven".to_owned(),
                 url: None,
             },
+            tools: Vec::new(),
             outputs: vec![OutputFile {
                 path: AssetPath::parse(output).expect("valid"),
                 hash: ContentHash::new(8),
