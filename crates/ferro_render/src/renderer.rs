@@ -279,6 +279,7 @@ impl Renderer {
             return Err(RenderError::InvalidSize { width, height, max });
         }
         scene.validate()?;
+        settings.validate()?;
         self.check_handles(scene)?;
         let frame = plan(&scene.instances, |material| {
             self.materials[material.slot()].desc.model

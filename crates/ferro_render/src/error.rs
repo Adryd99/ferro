@@ -78,6 +78,16 @@ pub enum RenderError {
         /// What was found.
         found: String,
     },
+    /// A render setting is invalid.
+    #[error("render settings: field `{field}`: expected {expected}, found {found}")]
+    InvalidSettings {
+        /// Field name (e.g. `clear_color`).
+        field: &'static str,
+        /// What a valid value looks like.
+        expected: String,
+        /// What was found.
+        found: String,
+    },
     /// The requested image size is out of range.
     #[error("image size {width}x{height} is invalid: both sides must be between 1 and {max}")]
     InvalidSize {

@@ -7,6 +7,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::error::RenderError;
+
 /// What a frame shows: the final image or one surface channel (design §6). Debug views store
 /// raw values in the 8-bit output (ADR-0021).
 #[derive(
@@ -138,11 +140,40 @@ impl RenderSettings {
             [0.0; 3]
         }
     }
+
+    /// Fails with the offending field if a setting is out of range.
+    pub fn validate(&self) -> Result<(), RenderError> {
+        if self.clear_color.iter().any(|c| !c.is_finite() || *c < 0.0) {
+            return Err(RenderError::InvalidSettings {
+                field: "clear_color",
+                expected: "finite linear values >= 0".to_owned(),
+                found: format!("{:?}", self.clear_color),
+            });
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{DebugView, RenderSettings};
+    use crate::error::RenderError;
+
+    #[test]
+    fn invalid_clear_colors_are_rejected() {
+        assert!(RenderSettings::default().validate().is_ok());
+        let settings = RenderSettings {
+            clear_color: [0.1, f32::NAN, 0.2],
+            ..RenderSettings::default()
+        };
+        assert!(matches!(
+            settings.validate(),
+            Err(RenderError::InvalidSettings {
+                field: "clear_color",
+                ..
+            })
+        ));
+    }
 
     #[test]
     fn views_parse_from_their_names() {

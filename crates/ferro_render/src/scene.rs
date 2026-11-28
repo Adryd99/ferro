@@ -82,7 +82,7 @@ impl Camera {
     }
 
     /// Fails with the offending field if the camera cannot produce a valid projection.
-    pub(crate) fn validate(&self) -> Result<(), RenderError> {
+    pub fn validate(&self) -> Result<(), RenderError> {
         let fov = self.fov_y_degrees;
         if !(fov.is_finite() && fov > 0.0 && fov < 180.0) {
             return Err(invalid(
@@ -202,7 +202,7 @@ pub struct RenderScene {
 
 impl RenderScene {
     /// Checks camera, lights and instance transforms (handles are checked by the renderer).
-    pub(crate) fn validate(&self) -> Result<(), RenderError> {
+    pub fn validate(&self) -> Result<(), RenderError> {
         self.camera.validate()?;
         let finite_color = |c: [f32; 3], i: f32| c.iter().all(|v| v.is_finite()) && i.is_finite();
         if !(self.sun.direction.is_finite() && self.sun.direction.length() > 1e-6) {
