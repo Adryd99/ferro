@@ -5,13 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use ferro_core::math::Vec2;
 use ferro_core::{Diagnostic, Tick, TickRate};
 
+use crate::actions::FIRE;
 use crate::bindings::{ActionKind, Bindings};
 use crate::frame::{InputFrame, Press, Shown};
 use crate::recording::{InputRecorder, InputRecording};
 use crate::view::LookSettings;
-
-/// Name of the action [`ScriptedInput::fire`] clicks: the shot of ADR-0009.
-pub const FIRE: &str = "Fire";
 
 /// Builds an [`InputRecording`] from operations at given ticks: what a test or a bot does in
 /// place of a player.

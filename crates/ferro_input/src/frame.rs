@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ferro_core::Tick;
 use ferro_core::math::Vec2;
+use ferro_ecs::Resource;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -97,7 +98,11 @@ impl From<f32> for Shown {
 
 /// Everything the simulation learns about input at one tick. Sets and maps are sorted, so the
 /// frame (and its serialization) never depends on event or binding order.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+///
+/// In a world it is also a registered resource, part of the simulated state (ADR-0052): the
+/// frame of the tick being simulated, written by [`crate::input_read`] at the start of every
+/// tick; between ticks, the frame of the last tick that ran.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, JsonSchema, Resource)]
 #[serde(deny_unknown_fields)]
 pub struct InputFrame {
     /// The tick this input belongs to.

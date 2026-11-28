@@ -2,6 +2,7 @@
 //! ticks, and the aim at a press (ADR-0050, ADR-0009).
 
 use ferro_core::math::{Quat, Vec2, Vec3};
+use ferro_ecs::{Component, Resource};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -14,7 +15,10 @@ pub const DEFAULT_MAX_PITCH: f32 = 89.0;
 /// How mouse motion turns the view. Part of the simulation's configuration: recordings store it
 /// so that a replay turns the view exactly as the session did (ADR-0051). In RON:
 /// `(sensitivity: 0.028, invert_y: false, max_pitch: 89.0)`; the last two may be omitted.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+///
+/// In a world it is a registered resource (ADR-0052): the player's settings for live input, the
+/// recording's header for a replay.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema, Resource)]
 #[serde(deny_unknown_fields)]
 pub struct LookSettings {
     /// Degrees per mouse count.
@@ -55,6 +59,13 @@ impl LookSettings {
     }
 }
 
+impl Default for LookSettings {
+    /// The default sensitivity ([`Sensitivity::default`]), no inversion, the default pitch limit.
+    fn default() -> Self {
+        Self::new(Sensitivity::default())
+    }
+}
+
 fn default_max_pitch() -> f32 {
     DEFAULT_MAX_PITCH
 }
@@ -62,7 +73,11 @@ fn default_max_pitch() -> f32 {
 /// Yaw and pitch of a first-person view, in degrees. Yaw turns around +Y and is positive to
 /// the left (as `Transform::from_yaw_degrees`), kept in [0, 360) by [`ViewAngles::rotated`];
 /// pitch is positive up. Yaw 0 and pitch 0 look along -Z.
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, JsonSchema)]
+///
+/// As a registered component (ADR-0052) it is the view of an entity marked
+/// [`crate::InputControlled`] after the input of the last tick: [`crate::input_look`] turns it
+/// by each frame's mouse motion.
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize, JsonSchema, Component)]
 #[serde(deny_unknown_fields)]
 pub struct ViewAngles {
     /// Degrees around +Y, positive to the left.

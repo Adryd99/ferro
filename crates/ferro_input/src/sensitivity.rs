@@ -10,6 +10,10 @@ pub const VALORANT_DEGREES_PER_COUNT: f64 = 0.07;
 /// Degrees of view rotation per mouse count in CS2 at in-game sensitivity 1 (`m_yaw` 0.022).
 pub const CS2_DEGREES_PER_COUNT: f64 = 0.022;
 
+/// Degrees per count of [`Sensitivity::default`]: Valorant 0.4, the example of ADR-0050, until
+/// the player's settings or a recording replace it (ADR-0052).
+pub const DEFAULT_DEGREES_PER_COUNT: f64 = 0.028;
+
 /// Centimeters per inch: DPI is counts per inch.
 const CM_PER_INCH: f64 = 2.54;
 
@@ -33,6 +37,15 @@ impl TryFrom<f64> for Sensitivity {
 impl From<Sensitivity> for f64 {
     fn from(sensitivity: Sensitivity) -> f64 {
         sensitivity.degrees_per_count
+    }
+}
+
+impl Default for Sensitivity {
+    /// [`DEFAULT_DEGREES_PER_COUNT`] degrees per count.
+    fn default() -> Self {
+        Self {
+            degrees_per_count: DEFAULT_DEGREES_PER_COUNT,
+        }
     }
 }
 
