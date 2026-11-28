@@ -1,3 +1,6 @@
 # `unwrap()` is forbidden outside tests (workspace lint `clippy::unwrap_used`).
 allow-unwrap-in-tests = true
 allow-dbg-in-tests = true
+# `ferro_core::Diagnostic` (file, line, field, expected, found: ~150 bytes) is the error type of
+# every content parser; errors are not a hot path, so it is returned unboxed.
+large-error-threshold = 256

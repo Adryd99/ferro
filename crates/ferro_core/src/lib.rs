@@ -6,6 +6,7 @@
 //! draws them).
 
 pub mod asset_path;
+pub mod content;
 pub mod debug_draw;
 pub mod diagnostic;
 pub mod tick;
@@ -17,6 +18,7 @@ pub mod math {
 }
 
 pub use asset_path::{AssetPath, AssetPathError};
+pub use content::{from_ron, to_ron};
 pub use debug_draw::{DebugLine, DebugLines};
 pub use diagnostic::{Diagnostic, Severity};
 pub use tick::{Tick, TickRate, TickRateError};

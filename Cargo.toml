@@ -26,6 +26,7 @@ ferro_testkit = { path = "crates/ferro_testkit" }
 # Never bump from memory: read the release notes and the docs of the new version first.
 anyhow = "1.0.105"
 glam = { version = "0.34.3", features = ["serde"] }
+ron = "0.12.3"
 schemars = "1.2.3"
 clap = { version = "4.6.10", features = ["derive"] }
 serde = { version = "1.0.229", features = ["derive"] }
