@@ -4,7 +4,7 @@
 use ferro_core::math::{Mat4, Vec3, Vec4};
 
 /// A sphere in world (or view) space.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub(crate) struct Sphere {
     pub center: Vec3,
     pub radius: f32,
@@ -28,18 +28,34 @@ impl Sphere {
         Some(Self { center, radius })
     }
 
-    /// This sphere after `transform`: the center moves with the matrix, the radius grows with
-    /// the longest axis, so the result contains the transformed sphere (also with shear).
+    /// This sphere after `transform`: the center moves with the matrix and the radius grows by
+    /// [`max_stretch`] of its 3x3 part, so the result contains the transformed sphere for any
+    /// matrix, sheared ones included.
     pub(crate) fn transformed(&self, transform: &Mat4) -> Self {
-        let scale = [transform.x_axis, transform.y_axis, transform.z_axis]
-            .map(|axis| axis.truncate().length())
-            .into_iter()
-            .fold(0.0_f32, f32::max);
         Self {
             center: transform.transform_point3(self.center),
-            radius: self.radius * scale,
+            radius: self.radius * max_stretch(transform),
         }
     }
+}
+
+/// An upper bound of how much the 3x3 part `M` of `transform` can lengthen a vector: its
+/// largest singular value, the square root of the largest eigenvalue of the Gram matrix
+/// `MᵀM` (entries `cᵢ·cⱼ` of the columns `cᵢ`).
+///
+/// That eigenvalue is at most the largest absolute row sum of the Gram matrix (Gershgorin) and
+/// at most its trace (the eigenvalues are not negative); the smaller of the two is used. With
+/// orthogonal columns (any translation × rotation × scale) the row sums are the squared column
+/// lengths and the bound is exact: the longest axis. A shear, such as a non-uniform parent
+/// scale times a rotated child, stretches some vectors more than its longest column, at most
+/// √3 times.
+fn max_stretch(transform: &Mat4) -> f32 {
+    let columns = [transform.x_axis, transform.y_axis, transform.z_axis].map(|c| c.truncate());
+    let gram = columns.map(|a| columns.map(|b| a.dot(b)));
+    let row_sums = gram.map(|row| row.iter().map(|g| g.abs()).sum::<f32>());
+    let gershgorin = row_sums.into_iter().fold(0.0_f32, f32::max);
+    let trace = gram[0][0] + gram[1][1] + gram[2][2];
+    gershgorin.min(trace).sqrt()
 }
 
 /// The six planes of a view frustum, pointing inwards (`dot(n, p) + d >= 0` inside).
@@ -108,6 +124,50 @@ mod tests {
         assert!((moved.radius - 3.0).abs() < 1e-5);
         let mirrored = sphere.transformed(&Mat4::from_scale(Vec3::new(-2.0, 1.0, 1.0)));
         assert_eq!(mirrored.radius, 2.0);
+        // Any rotation keeps the columns orthogonal: the radius stays the longest axis.
+        let turned = sphere.transformed(&Mat4::from_scale_rotation_translation(
+            Vec3::new(2.0, 0.5, 3.0),
+            Quat::from_axis_angle(Vec3::new(0.3, -0.8, 0.5).normalize(), 1.1),
+            Vec3::ZERO,
+        ));
+        assert!((turned.radius - 3.0).abs() < 1e-4, "{}", turned.radius);
+    }
+
+    #[test]
+    fn sheared_transforms_keep_the_whole_mesh_in_the_sphere() {
+        // A non-uniform parent scale times a rotated child (S·R), as a scene hierarchy builds
+        // it: the columns are 57.7, 2 and 57.7 long, but the matrix stretches some directions
+        // 80 times.
+        let transform = Mat4::from_translation(Vec3::new(0.0, 0.0, -72.0))
+            * Mat4::from_scale(Vec3::new(16.0, 2.0, 80.0))
+            * Mat4::from_rotation_y(45f32.to_radians());
+        let cube = crate::procedural::cube(1.0);
+        let sphere = Sphere::around(&cube.positions)
+            .expect("points")
+            .transformed(&transform);
+        let corners: Vec<Vec3> = cube
+            .positions
+            .iter()
+            .map(|&p| transform.transform_point3(Vec3::from(p)))
+            .collect();
+        for corner in &corners {
+            assert!(
+                corner.distance(sphere.center) <= sphere.radius * (1.0 + 1e-5),
+                "{corner} lies outside the sphere of radius {}",
+                sphere.radius
+            );
+        }
+        // The nearest corner is 15.4 m in front of a camera whose far plane is at 20 m: the
+        // box is visible next to the far plane and must not be culled.
+        let nearest = corners.iter().map(|c| c.z).fold(f32::MIN, f32::max);
+        assert!((nearest + 15.43).abs() < 0.01, "{nearest}");
+        let camera = Camera {
+            near: 0.1,
+            far: 20.0,
+            ..Camera::look_at(Vec3::ZERO, Vec3::NEG_Z)
+        };
+        let frustum = Frustum::from_view_projection(&camera.view_projection(16.0 / 9.0));
+        assert!(frustum.intersects(&sphere), "radius {}", sphere.radius);
     }
 
     #[test]

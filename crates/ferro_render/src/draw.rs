@@ -1,6 +1,8 @@
 //! Per-instance GPU data and the draw lists of a frame: CPU frustum culling, automatic
 //! instancing (ADR-0020), back-to-front transparents, outlines and the casters of every shadow
-//! cascade (ADR-0029, ADR-0101). Pure CPU code: the plan depends only on its input.
+//! cascade (ADR-0029, ADR-0101). Pure CPU code: the plan depends only on its input. The lists
+//! are refilled frame after frame ([`plan_into`]), so the frame path stops allocating once they
+//! have grown to the scene.
 
 use std::ops::Range;
 
@@ -98,7 +100,7 @@ pub(crate) struct FramePlan {
     pub opaque: Vec<Batch>,
     /// Camera-visible `Transparent` instances, farthest first.
     pub transparent: Vec<Batch>,
-    /// Camera-visible instances with an outline (`highlight.w` is the width in pixels).
+    /// Camera-visible opaque instances with an outline (`highlight.w` is the width in pixels).
     pub outlines: Vec<Batch>,
     /// Casters of each cascade.
     pub shadows: Vec<Vec<Batch>>,
@@ -126,6 +128,7 @@ pub(crate) struct PlannedInstance {
 }
 
 /// One instance on its way into a list: its sort key and its data.
+#[derive(Debug)]
 struct Entry {
     model: MaterialModel,
     mirrored: bool,
@@ -134,8 +137,20 @@ struct Entry {
     raw: InstanceRaw,
 }
 
+/// The working lists of [`plan_into`], kept between frames for their capacity: their content
+/// never outlives a call.
+#[derive(Debug, Default)]
+pub(crate) struct PlanScratch {
+    raws: Vec<(InstanceRaw, bool)>,
+    opaque: Vec<Entry>,
+    transparent: Vec<(f32, Entry)>,
+    outlines: Vec<Entry>,
+    casters: Vec<Entry>,
+}
+
 /// Plans the frame: `info[i]` describes `instances[i]`, `frustum` and `eye` are the camera's
 /// and `cascades` the shadow cascades with their caster indices (indices into `instances`).
+#[cfg(test)]
 pub(crate) fn plan(
     instances: &[RenderInstance],
     info: &[PlannedInstance],
@@ -144,10 +159,45 @@ pub(crate) fn plan(
     cascades: &[Cascade],
 ) -> FramePlan {
     let mut plan = FramePlan::default();
-    let raws: Vec<(InstanceRaw, bool)> = instances
-        .iter()
-        .map(|instance| InstanceRaw::new(&instance.transform))
-        .collect();
+    let mut scratch = PlanScratch::default();
+    plan_into(
+        &mut plan,
+        &mut scratch,
+        instances,
+        info,
+        frustum,
+        eye,
+        cascades,
+    );
+    plan
+}
+
+/// [`plan`] into `plan`, replacing what it held: its lists and those of `scratch` keep their
+/// capacity, so a frame like the previous one allocates nothing.
+pub(crate) fn plan_into(
+    plan: &mut FramePlan,
+    scratch: &mut PlanScratch,
+    instances: &[RenderInstance],
+    info: &[PlannedInstance],
+    frustum: &Frustum,
+    eye: Vec3,
+    cascades: &[Cascade],
+) {
+    plan.instances.clear();
+    plan.culled = 0;
+    let PlanScratch {
+        raws,
+        opaque,
+        transparent,
+        outlines,
+        casters,
+    } = scratch;
+    raws.clear();
+    raws.extend(
+        instances
+            .iter()
+            .map(|instance| InstanceRaw::new(&instance.transform)),
+    );
     let entry = |index: usize, highlight: [f32; 4]| {
         let (raw, mirrored) = raws[index];
         Entry {
@@ -159,9 +209,9 @@ pub(crate) fn plan(
         }
     };
 
-    let mut opaque = Vec::new();
-    let mut transparent = Vec::new();
-    let mut outlines = Vec::new();
+    opaque.clear();
+    transparent.clear();
+    outlines.clear();
     for (index, instance) in instances.iter().enumerate() {
         if !frustum.intersects(&info[index].bounds) {
             plan.culled += 1;
@@ -173,11 +223,13 @@ pub(crate) fn plan(
             [r, g, b, h.tint]
         });
         if info[index].model.is_transparent() {
+            // No outline: the hull would be drawn in the opaque pass, before the glass is in
+            // the depth buffer, and fill the whole silhouette (ADR-0101).
             let distance = info[index].bounds.center.distance(eye);
             transparent.push((distance, entry(index, tint)));
-        } else {
-            opaque.push(entry(index, tint));
+            continue;
         }
+        opaque.push(entry(index, tint));
         if let Some(highlight) = instance.highlight.filter(|h| h.outline_px > 0.0) {
             let [r, g, b] = highlight.color;
             outlines.push(entry(index, [r, g, b, highlight.outline_px]));
@@ -186,49 +238,68 @@ pub(crate) fn plan(
 
     // Opaque: by pipeline, material and mesh, so equal keys become one instanced draw.
     opaque.sort_by_key(|e| (e.model, e.mirrored, e.material, e.mesh));
-    plan.opaque = push_batches(&mut plan.instances, opaque, |_| true);
+    push_batches(
+        &mut plan.instances,
+        &mut plan.opaque,
+        opaque.drain(..),
+        |_| true,
+    );
     // Transparent: farthest first; a stable sort keeps the scene order on ties.
     transparent.sort_by(|(a, _), (b, _)| b.total_cmp(a));
-    let transparent = transparent.into_iter().map(|(_, e)| e).collect();
-    plan.transparent = push_batches(&mut plan.instances, transparent, |_| true);
+    push_batches(
+        &mut plan.instances,
+        &mut plan.transparent,
+        transparent.drain(..).map(|(_, e)| e),
+        |_| true,
+    );
     // Outlines: the outline pipeline ignores the material.
     outlines.sort_by_key(|e| (e.mirrored, e.mesh, e.material));
-    plan.outlines = push_batches(&mut plan.instances, outlines, |_| false);
+    push_batches(
+        &mut plan.instances,
+        &mut plan.outlines,
+        outlines.drain(..),
+        |_| false,
+    );
 
     // Casters: the shadow pass only tells alpha-tested models from the others, and only they
-    // need their material.
-    for cascade in cascades {
-        let mut casters: Vec<Entry> = cascade
-            .casters
-            .iter()
-            .filter(|&&index| !info[index].model.is_transparent())
-            .map(|&index| {
-                let mut caster = entry(index, [0.0; 4]);
-                if !caster.model.is_alpha_tested() {
-                    caster.model = MaterialModel::StandardPbr;
-                }
-                caster
-            })
-            .collect();
+    // need their material. Each cascade refills the list it had in the previous frame.
+    plan.shadows.truncate(cascades.len());
+    plan.shadows.resize_with(cascades.len(), Vec::new);
+    for (cascade, batches) in cascades.iter().zip(&mut plan.shadows) {
+        casters.clear();
+        casters.extend(
+            cascade
+                .casters
+                .iter()
+                .filter(|&&index| !info[index].model.is_transparent())
+                .map(|&index| {
+                    let mut caster = entry(index, [0.0; 4]);
+                    if !caster.model.is_alpha_tested() {
+                        caster.model = MaterialModel::StandardPbr;
+                    }
+                    caster
+                }),
+        );
         casters.sort_by_key(|e| {
             let alpha = e.model.is_alpha_tested();
             (alpha, e.mirrored, alpha.then_some(e.material), e.mesh)
         });
-        let batches = push_batches(&mut plan.instances, casters, |e| e.model.is_alpha_tested());
-        plan.shadows.push(batches);
+        push_batches(&mut plan.instances, batches, casters.drain(..), |e| {
+            e.model.is_alpha_tested()
+        });
     }
-    plan
 }
 
-/// Appends `entries` (already sorted) to `instances` and merges runs into batches: consecutive
-/// entries with the same model, mirroring and mesh share a draw call, and also the same
-/// material when `by_material` says the material matters.
+/// Replaces `batches` with `entries` (already sorted), whose data goes at the end of
+/// `instances`: consecutive entries with the same model, mirroring and mesh share a draw call,
+/// and also the same material when `by_material` says the material matters.
 fn push_batches(
     instances: &mut Vec<InstanceRaw>,
-    entries: Vec<Entry>,
+    batches: &mut Vec<Batch>,
+    entries: impl IntoIterator<Item = Entry>,
     by_material: impl Fn(&Entry) -> bool,
-) -> Vec<Batch> {
-    let mut batches: Vec<Batch> = Vec::new();
+) {
+    batches.clear();
     for entry in entries {
         let index = u32::try_from(instances.len()).unwrap_or(u32::MAX);
         instances.push(entry.raw);
@@ -250,7 +321,6 @@ fn push_batches(
             }),
         }
     }
-    batches
 }
 
 #[cfg(test)]
@@ -478,6 +548,29 @@ mod tests {
             "the width replaces the tint"
         );
         assert_eq!(outline.model[3][0], 1.0);
+    }
+
+    #[test]
+    fn transparent_instances_get_the_tint_but_no_outline() {
+        let mut glass = instance(0, 0, 1.0);
+        glass.highlight = Some(Highlight {
+            color: [0.0, 1.0, 0.0],
+            tint: 0.5,
+            outline_px: 3.0,
+        });
+        let instances = [glass];
+        let (frustum, eye) = camera();
+        let plan = plan(
+            &instances,
+            &info(&instances, MaterialModel::Transparent),
+            &frustum,
+            eye,
+            &[],
+        );
+        assert_eq!(plan.transparent.len(), 1);
+        assert!(plan.outlines.is_empty(), "{:?}", plan.outlines);
+        assert_eq!(plan.instances.len(), 1);
+        assert_eq!(plan.instances[0].highlight, [0.0, 1.0, 0.0, 0.5]);
     }
 
     #[test]

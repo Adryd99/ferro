@@ -41,10 +41,18 @@ wireframe. I nomi dei modelli e dei campi sono un contratto: il `Material` dei c
   normali, le facce posteriori della mesh spostate lungo la normale proiettata sullo schermo, a
   colore pieno `color`, con test e scrittura di profondità (gli occlusori lo coprono: niente
   wallhack). Funziona sulle mesh a normali morbide (capsule dei bot); sugli spigoli vivi il
-  contorno si apre. Solo nella vista finale.
+  contorno si apre. Solo nella vista finale. Le istanze `Transparent` prendono solo la tinta:
+  lo scafo, disegnato nella passata opaque prima che il vetro sia nel depth buffer, riempirebbe
+  tutta la sagoma del colore del contorno.
 - **Frustum culling sulla CPU** per istanza: sfera di ingombro della mesh (centro del box delle
   posizioni, raggio fino al vertice più lontano), trasformata (centro per la matrice, raggio per
-  la scala massima degli assi) e confrontata con i sei piani di `view_proj` (reverse-Z). Le istanze
+  l'allungamento massimo della parte 3×3 `M` della matrice, cioè il suo valore singolare massimo,
+  maggiorato dal minore tra la massima somma per riga dei valori assoluti di `MᵀM` (Gershgorin)
+  e la sua traccia) e confrontata con i sei piani di `view_proj` (reverse-Z). Con colonne
+  ortogonali (traslazione × rotazione × scala) il raggio è esatto, la scala dell'asse più lungo;
+  le matrici delle istanze possono contenere shear (una scala non uniforme del genitore per un
+  figlio ruotato), che allunga alcune direzioni più della colonna più lunga, fino a √3 volte, e
+  il raggio lo copre. Le istanze
   scartate non entrano in prepass, opaque, transparent e contorni e si contano in
   `culled_instances`. I caster delle ombre si scartano per cascade (ADR-0029), le luci contro il
   frustum (ADR-0100).
@@ -52,7 +60,9 @@ wireframe. I nomi dei modelli e dei campi sono un contratto: il `Material` dei c
   (ADR-0100), `overdraw` (frammenti che superano il test di profondità nelle passate opaque e
   transparent, sommati e mostrati su una rampa: 1 blu, 2 verde, 3 giallo, 4 arancio, 5 o più
   rosso), `wireframe` (spigoli bianchi antialiasati su superfici grigie con le linee nascoste
-  rimosse). Il wireframe usa sempre lo shader con coordinate baricentriche e lettura dei vertici
+  rimosse; mostra le facce che disegnano le altre passate, entrambe per i materiali a doppia
+  faccia come `Foliage`, e i triangoli interi, anche dove l'alpha test taglia). Il wireframe
+  usa sempre lo shader con coordinate baricentriche e lettura dei vertici
   da storage buffer (una sola strada su tutti gli adapter, niente `POLYGON_MODE_LINE`): i buffer
   delle mesh hanno anche l'uso `STORAGE`. `ao` e `probes` arrivano con SSAO e light probe nella
   seconda parte di M4.
@@ -76,3 +86,12 @@ wireframe. I nomi dei modelli e dei campi sono un contratto: il `Material` dei c
 - `InstanceRaw` porta l'evidenziazione (un `vec4` in più per istanza).
 - I test GPU verificano il taglio dell'alpha test, l'ordine delle trasparenze, l'emissione HDR,
   tinta e contorno e lo scarto delle istanze fuori schermo nelle metriche.
+
+## Revisione di M4 (2026-11-28)
+
+Dopo la revisione del ramo `w2/lighting`: il raggio della sfera trasformata copre anche le
+matrici con shear (prima la colonna più lunga, che le sottostimava e scartava istanze visibili e
+le loro ombre); le istanze `Transparent` non hanno più il contorno (prima riempiva la sagoma); il
+wireframe disegna entrambe le facce dei materiali a doppia faccia (prima spariva il retro del
+fogliame). Test: matrice con shear accanto al piano lontano, piano e immagine di un vetro
+evidenziato, wireframe del fogliame visto da dietro.

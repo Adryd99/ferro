@@ -154,11 +154,14 @@ fn highlighted(color: vec3<f32>, highlight: vec4<f32>) -> vec3<f32> {
 }
 
 // Output of a lit surface (StandardPbr, Foliage, Transparent) for the current view.
-fn lit_output(in: VertexOutput, surface: Surface, screen_ao: bool) -> vec3<f32> {
+fn lit_output(in: VertexOutput, sampled: Surface, screen_ao: bool) -> vec3<f32> {
     let view = frame.options.x;
+    var surface = sampled;
+    // Slot of the projected decals (M8, ADR-0028): they will modify `surface` (albedo, normal,
+    // roughness) here, with the decals of the fragment's cluster (`cluster_index` needs only
+    // `in.clip_position` and the view depth of `in.world_position`). Everything below reads
+    // `surface` after this point: the shading input, the final color and the debug views.
     var input = shading_input(in, surface, screen_ao);
-    // Slot of the projected decals (M8, ADR-0028): they will modify `surface` here, before the
-    // shading, with the decals of the fragment's cluster.
     if view == DEBUG_VIEW_FINAL {
         return highlighted(shade_standard(input) + surface.emissive, in.highlight);
     }

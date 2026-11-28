@@ -112,12 +112,13 @@ fn invalid(field: String, expected: &str, found: impl std::fmt::Display) -> Rend
     }
 }
 
-/// Fails unless every channel is finite and not negative.
-fn check_color(field: String, color: [f32; 3]) -> Result<(), RenderError> {
+/// Fails unless every channel is finite and not negative; `field` names the color and is
+/// called only on failure.
+fn check_color(field: impl FnOnce() -> String, color: [f32; 3]) -> Result<(), RenderError> {
     match color.iter().position(|c| !(c.is_finite() && *c >= 0.0)) {
         None => Ok(()),
         Some(channel) => Err(invalid(
-            format!("{field}[{channel}]"),
+            format!("{}[{channel}]", field()),
             "a finite value >= 0",
             color[channel],
         )),
@@ -125,7 +126,8 @@ fn check_color(field: String, color: [f32; 3]) -> Result<(), RenderError> {
 }
 
 impl Light {
-    /// Checks every field; errors name it as `lights[<index>].<field>`.
+    /// Checks every field; errors name it as `lights[<index>].<field>`. Field names are built
+    /// only on failure: this runs for every light of every frame.
     pub fn validate(&self, index: usize) -> Result<(), RenderError> {
         let field = |name: &str| format!("lights[{index}].{name}");
         let (position, color, intensity, range) = match self {
@@ -139,7 +141,7 @@ impl Light {
                 format!("{position:?}"),
             ));
         }
-        check_color(field("color"), color)?;
+        check_color(|| field("color"), color)?;
         if !(intensity.is_finite() && intensity >= 0.0) {
             return Err(invalid(
                 field("intensity"),
@@ -280,20 +282,32 @@ pub(crate) struct FrameLights {
 impl FrameLights {
     /// The lights of `lights` that `visible` accepts (by their world bounding sphere), with
     /// bounds moved into view space by `view`.
+    #[cfg(test)]
     pub(crate) fn new(lights: &[Light], view: &Mat4, visible: impl Fn(&Sphere) -> bool) -> Self {
         let mut frame = Self::default();
+        frame.refill(lights, view, visible);
+        frame
+    }
+
+    /// Replaces the content with [`Self::new`]'s, keeping the capacity of the lists.
+    pub(crate) fn refill(
+        &mut self,
+        lights: &[Light],
+        view: &Mat4,
+        visible: impl Fn(&Sphere) -> bool,
+    ) {
+        self.lights.clear();
+        self.view_bounds.clear();
         for light in lights {
             let bounds = light.bounds();
             if !visible(&bounds) {
                 continue;
             }
             let center = view.transform_point3(bounds.center);
-            frame.lights.push(GpuLight::new(light));
-            frame
-                .view_bounds
+            self.lights.push(GpuLight::new(light));
+            self.view_bounds
                 .push([center.x, center.y, center.z, bounds.radius]);
         }
-        frame
     }
 
     /// Number of lights sent to the GPU.

@@ -102,7 +102,74 @@ fn check_equirect(label: &str, image: &TextureData, max_side: u32) -> Result<(),
     }
     image
         .validate()
-        .map_err(|err| invalid("consistent pixel data".to_owned(), err.to_string()))
+        .map_err(|err| invalid("consistent pixel data".to_owned(), err.to_string()))?;
+    // One infinite texel would turn every SH coefficient and much of the specular cube into
+    // NaN, and with them the light of every surface (ADR-0102).
+    match first_non_finite(image) {
+        Some((x, y, value)) => Err(invalid(
+            "finite radiance in every texel".to_owned(),
+            format!("{value} at texel ({x}, {y})"),
+        )),
+        None => Ok(()),
+    }
+}
+
+/// `nan`, `inf` or `-inf` for a value that is not finite, from whether it is a NaN and its sign.
+fn non_finite_name(nan: bool, negative: bool) -> &'static str {
+    match (nan, negative) {
+        (true, _) => "nan",
+        (false, false) => "inf",
+        (false, true) => "-inf",
+    }
+}
+
+/// The name of the little-endian `f16` in `bytes` if it is not finite (all exponent bits set).
+fn non_finite_f16(bytes: [u8; 2]) -> Option<&'static str> {
+    let bits = u16::from_le_bytes(bytes);
+    (bits & 0x7c00 == 0x7c00).then(|| non_finite_name(bits & 0x03ff != 0, bits & 0x8000 != 0))
+}
+
+/// The name of the little-endian `f32` in `bytes` if it is not finite.
+fn non_finite_f32(bytes: [u8; 4]) -> Option<&'static str> {
+    let value = f32::from_le_bytes(bytes);
+    (!value.is_finite()).then(|| non_finite_name(value.is_nan(), value.is_sign_negative()))
+}
+
+/// The first texel of level 0 of the HDR `image` (row by row) whose radiance (RGB) is not
+/// finite, with its value: `inf`, `-inf` or `nan`.
+fn first_non_finite(image: &TextureData) -> Option<(u32, u32, &'static str)> {
+    let level = image.mips.first()?;
+    let (index, value) = match image.format {
+        TextureFormat::Rgba16Float => {
+            level
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .enumerate()
+                .find_map(|(index, texel)| {
+                    let rgb = &texel.as_chunks::<2>().0[..3];
+                    rgb.iter()
+                        .find_map(|&c| non_finite_f16(c))
+                        .map(|v| (index, v))
+                })
+        }
+        TextureFormat::Rgba32Float => {
+            level
+                .as_chunks::<16>()
+                .0
+                .iter()
+                .enumerate()
+                .find_map(|(index, texel)| {
+                    let rgb = &texel.as_chunks::<4>().0[..3];
+                    rgb.iter()
+                        .find_map(|&c| non_finite_f32(c))
+                        .map(|v| (index, v))
+                })
+        }
+        _ => None,
+    }?;
+    let index = u32::try_from(index).ok()?;
+    Some((index % image.width, index / image.width, value))
 }
 
 /// Uploads level 0 of the checked equirectangular `image` for the bake to read.
@@ -393,6 +460,40 @@ mod tests {
         let mut short = ok;
         short.mips[0].pop();
         assert!(check_equirect("sky", &short, 8192).is_err());
+    }
+
+    #[test]
+    fn environment_texels_must_be_finite() {
+        // Texel (5, 3) of a 16 x 8 image, channel g: one bad value poisons the whole bake.
+        let texel = 3 * 16 + 5;
+        let mut hot = image(TextureFormat::Rgba32Float, 16, 8);
+        let at = texel * 16 + 4;
+        hot.mips[0][at..at + 4].copy_from_slice(&f32::INFINITY.to_le_bytes());
+        let err = check_equirect("hdri/noon.exr", &hot, 8192).expect_err("an infinite texel");
+        assert_eq!(
+            err.to_string(),
+            "environment `hdri/noon.exr`: expected finite radiance in every texel, found inf \
+             at texel (5, 3)"
+        );
+        hot.mips[0][at..at + 4].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert_eq!(
+            found(check_equirect("sky", &hot, 8192)),
+            "nan at texel (5, 3)"
+        );
+        // Half floats: +inf is 0x7c00, -inf 0xfc00, a NaN has mantissa bits too. The largest
+        // finite half (65504, 0x7bff) is fine, and so is a non-finite alpha (never read).
+        let mut half = image(TextureFormat::Rgba16Float, 16, 8);
+        let at = texel * 8 + 2;
+        for (bits, expected) in [(0x7c00_u16, "inf"), (0xfc00, "-inf"), (0x7e01, "nan")] {
+            half.mips[0][at..at + 2].copy_from_slice(&bits.to_le_bytes());
+            assert_eq!(
+                found(check_equirect("sky", &half, 8192)),
+                format!("{expected} at texel (5, 3)")
+            );
+        }
+        half.mips[0][at..at + 2].copy_from_slice(&0x7bff_u16.to_le_bytes());
+        half.mips[0][at + 4..at + 6].copy_from_slice(&0x7c00_u16.to_le_bytes());
+        assert!(check_equirect("sky", &half, 8192).is_ok());
     }
 
     #[test]

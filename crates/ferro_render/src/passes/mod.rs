@@ -12,8 +12,6 @@ pub(crate) mod ssao;
 pub(crate) mod tonemap;
 pub(crate) mod transparent;
 
-use std::collections::BTreeSet;
-
 use crate::capture::PassMetrics;
 use crate::draw::{Batch, FramePlan};
 use crate::material::GpuMaterial;
@@ -181,15 +179,21 @@ impl FrameContext<'_> {
         pass.set_vertex_buffer(0, self.instances.slice(..));
         for batch in batches {
             let mesh = &self.meshes[batch.mesh.slot()];
-            let key = PipelineKey::Wireframe {
-                mirrored: batch.mirrored,
-            };
+            let key = wireframe_pipeline(batch);
             pass.set_pipeline(self.pipelines.mesh(key));
             pass.set_bind_group(1, &mesh.wireframe_group, &[]);
             pass.draw(0..mesh.index_count, batch.instances.clone());
             counts.add(batch_counts(mesh, batch));
         }
         counts
+    }
+}
+
+/// The wireframe pipeline of `batch`: it draws the faces the other passes draw.
+fn wireframe_pipeline(batch: &Batch) -> PipelineKey {
+    PipelineKey::Wireframe {
+        alpha_tested: batch.model.is_alpha_tested(),
+        mirrored: batch.mirrored,
     }
 }
 
@@ -201,54 +205,61 @@ fn batch_counts(mesh: &GpuMesh, batch: &Batch) -> DrawCounts {
     }
 }
 
-/// The mesh pipelines a frame of `plan` in `view` draws with.
-pub(crate) fn required_pipelines(plan: &FramePlan, view: DebugView) -> BTreeSet<PipelineKey> {
-    let mut keys = BTreeSet::new();
-    for batch in plan.shadows.iter().flatten() {
-        keys.insert(shadow::pipeline(batch));
-    }
-    for batch in &plan.opaque {
-        keys.insert(prepass::pipeline(batch));
-    }
+/// The mesh pipelines a frame of `plan` in `view` draws with, once per batch that uses them
+/// (repeats included: creating a pipeline that exists is a lookup); `ssao` says whether its
+/// SSAO computes occlusion, and so whether the depth prepass draws.
+pub(crate) fn required_pipelines(
+    plan: &FramePlan,
+    view: DebugView,
+    ssao: bool,
+) -> impl Iterator<Item = PipelineKey> + '_ {
+    let shadows = plan.shadows.iter().flatten().map(shadow::pipeline);
+    let prepass = plan
+        .opaque
+        .iter()
+        .filter(move |_| prepass::draws(ssao))
+        .map(prepass::pipeline);
     let camera = plan.opaque.iter().chain(&plan.transparent);
-    match view {
-        DebugView::Wireframe => {
-            keys.extend(camera.map(|batch| PipelineKey::Wireframe {
-                mirrored: batch.mirrored,
-            }));
-        }
-        DebugView::Overdraw => {
-            keys.extend(camera.map(|batch| PipelineKey::Overdraw {
-                model: batch.model,
-                mirrored: batch.mirrored,
-            }));
-        }
-        _ => {
-            keys.extend(camera.map(|batch| PipelineKey::Forward {
-                model: batch.model,
-                mirrored: batch.mirrored,
-            }));
-            if view == DebugView::Final {
-                keys.extend(plan.outlines.iter().map(|batch| PipelineKey::Outline {
-                    mirrored: batch.mirrored,
-                }));
-            }
-        }
-    }
-    keys
+    let wireframe = camera
+        .clone()
+        .filter(move |_| view == DebugView::Wireframe)
+        .map(wireframe_pipeline);
+    let overdraw = camera
+        .clone()
+        .filter(move |_| view == DebugView::Overdraw)
+        .map(|batch| PipelineKey::Overdraw {
+            model: batch.model,
+            mirrored: batch.mirrored,
+        });
+    let forward = camera
+        .filter(move |_| !matches!(view, DebugView::Wireframe | DebugView::Overdraw))
+        .map(|batch| PipelineKey::Forward {
+            model: batch.model,
+            mirrored: batch.mirrored,
+        });
+    let outlines = plan
+        .outlines
+        .iter()
+        .filter(move |_| view == DebugView::Final)
+        .map(|batch| PipelineKey::Outline {
+            mirrored: batch.mirrored,
+        });
+    shadows
+        .chain(prepass)
+        .chain(wireframe)
+        .chain(overdraw)
+        .chain(forward)
+        .chain(outlines)
 }
 
 /// The effect pipelines a frame draws with: the SSAO chain when it computes occlusion, the
 /// bloom chain when it has bloom levels.
-pub(crate) fn required_effects(ssao: bool, bloom_levels: u32) -> Vec<EffectKey> {
-    let mut keys = Vec::new();
-    if ssao {
-        keys.extend(EffectKey::SSAO);
-    }
-    if bloom_levels > 0 {
-        keys.extend(EffectKey::BLOOM);
-    }
-    keys
+pub(crate) fn required_effects(ssao: bool, bloom_levels: u32) -> impl Iterator<Item = EffectKey> {
+    let ssao = EffectKey::SSAO.into_iter().filter(move |_| ssao);
+    let bloom = EffectKey::BLOOM
+        .into_iter()
+        .filter(move |_| bloom_levels > 0);
+    ssao.chain(bloom)
 }
 
 /// Records the passes of one frame, in the order of [`FRAME_PASSES`]; the tonemap pass writes
@@ -273,6 +284,8 @@ pub(crate) fn encode_frame(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use super::{
         BLOOM, FRAME_PASSES, FrameResource, LIGHT_CULLING, OPAQUE, PREPASS, SHADOW, SKY, SSAO,
         TONEMAP, TRANSPARENT, pass_counters, required_effects, required_pipelines,
@@ -318,10 +331,15 @@ mod tests {
 
     #[test]
     fn effects_compile_only_for_the_chains_that_run() {
-        assert!(required_effects(false, 0).is_empty());
-        assert_eq!(required_effects(true, 0), EffectKey::SSAO);
-        let both = required_effects(true, 6);
+        assert_eq!(required_effects(false, 0).count(), 0);
+        assert_eq!(
+            required_effects(true, 0).collect::<Vec<_>>(),
+            EffectKey::SSAO
+        );
+        let both: Vec<_> = required_effects(true, 6).collect();
         assert!(both.contains(&EffectKey::BloomUp) && both.contains(&EffectKey::Gtao));
+        let bloom: Vec<_> = required_effects(false, 6).collect();
+        assert_eq!(bloom, EffectKey::BLOOM);
     }
 
     #[test]
@@ -362,6 +380,11 @@ mod tests {
         }
     }
 
+    /// The distinct pipelines of a frame.
+    fn pipeline_set(plan: &FramePlan, view: DebugView, ssao: bool) -> BTreeSet<PipelineKey> {
+        required_pipelines(plan, view, ssao).collect()
+    }
+
     #[test]
     fn views_choose_their_pipelines() {
         let plan = FramePlan {
@@ -374,7 +397,7 @@ mod tests {
             shadows: vec![vec![batch(MaterialModel::Foliage, false)]],
             ..FramePlan::default()
         };
-        let final_view = required_pipelines(&plan, DebugView::Final);
+        let final_view = pipeline_set(&plan, DebugView::Final, true);
         assert!(final_view.contains(&PipelineKey::Outline { mirrored: false }));
         assert!(final_view.contains(&PipelineKey::Forward {
             model: MaterialModel::Transparent,
@@ -388,19 +411,33 @@ mod tests {
             alpha_tested: true,
             mirrored: false
         }));
-        let albedo = required_pipelines(&plan, DebugView::Albedo);
+        let albedo = pipeline_set(&plan, DebugView::Albedo, false);
         assert!(
             !albedo.contains(&PipelineKey::Outline { mirrored: false }),
             "final view only"
         );
-        let wireframe = required_pipelines(&plan, DebugView::Wireframe);
-        assert!(wireframe.contains(&PipelineKey::Wireframe { mirrored: true }));
+        assert!(
+            !albedo
+                .iter()
+                .any(|key| matches!(key, PipelineKey::Prepass { .. })),
+            "no prepass without SSAO"
+        );
+        let wireframe = pipeline_set(&plan, DebugView::Wireframe, false);
+        // The foliage batch keeps both faces in the wireframe, as in every other pass.
+        assert!(wireframe.contains(&PipelineKey::Wireframe {
+            alpha_tested: true,
+            mirrored: true
+        }));
+        assert!(wireframe.contains(&PipelineKey::Wireframe {
+            alpha_tested: false,
+            mirrored: false
+        }));
         assert!(
             !wireframe
                 .iter()
                 .any(|key| matches!(key, PipelineKey::Forward { .. }))
         );
-        let overdraw = required_pipelines(&plan, DebugView::Overdraw);
+        let overdraw = pipeline_set(&plan, DebugView::Overdraw, false);
         assert!(overdraw.contains(&PipelineKey::Overdraw {
             model: MaterialModel::Transparent,
             mirrored: false

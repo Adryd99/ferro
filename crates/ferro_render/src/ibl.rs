@@ -30,7 +30,7 @@ const SKY_SOURCE_SIZE: u32 = 64;
 const SKY_SPECULAR_SIZE: u32 = 32;
 /// GGX samples per texel of the specular prefilter.
 const PREFILTER_SAMPLES: u32 = 64;
-/// Side of the BRDF LUT (WGSL `BRDF_LUT_SIZE`) and its samples per texel.
+/// Side of the BRDF LUT and its samples per texel (visible-normal sampling, ADR-0102).
 pub(crate) const BRDF_LUT_SIZE: u32 = 64;
 const BRDF_SAMPLES: u32 = 128;
 /// Invocations per workgroup edge of the 2D bake kernels.
@@ -241,6 +241,7 @@ impl EnvironmentMaps {
 /// The split-sum BRDF LUT, computed once per renderer.
 #[derive(Debug)]
 pub(crate) struct BrdfLut {
+    /// `BRDF_LUT_SIZE`² texels; the texture is also a copy source (read back by the tests).
     pub view: wgpu::TextureView,
 }
 
@@ -633,7 +634,9 @@ impl Baker {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: CUBE_FORMAT,
-            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::TEXTURE_BINDING,
+            usage: wgpu::TextureUsages::STORAGE_BINDING
+                | wgpu::TextureUsages::TEXTURE_BINDING
+                | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());

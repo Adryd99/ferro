@@ -256,7 +256,10 @@ fn ssao_targets(
     prepass_depth: &wgpu::TextureView,
     prepass_normals: &wgpu::TextureView,
 ) -> SsaoTargets {
-    let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+    // A copy source too, so tests can read the occlusion back.
+    let usage = wgpu::TextureUsages::RENDER_ATTACHMENT
+        | wgpu::TextureUsages::TEXTURE_BINDING
+        | wgpu::TextureUsages::COPY_SRC;
     let half = half_size(size);
     let ao = |label| {
         texture(

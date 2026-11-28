@@ -264,7 +264,8 @@ impl Sky {
 const MAX_OUTLINE_PX: f32 = 16.0;
 
 /// The "enemy highlight" of design §6, switched on per instance by the game (ADR-0101): a tint
-/// of the shaded color and an outline around the silhouette, both of `color`.
+/// of the shaded color and an outline around the silhouette, both of `color`. `Transparent`
+/// materials take the tint only: they get no outline.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Highlight {
@@ -272,7 +273,8 @@ pub struct Highlight {
     pub color: [f32; 3],
     /// How far the shaded color moves towards `color`, 0 to 1 (0 = no tint).
     pub tint: f32,
-    /// Width of the outline in pixels, 0 to 16 (0 = no outline).
+    /// Width of the outline in pixels, 0 to 16 (0 = no outline; ignored on `Transparent`
+    /// materials).
     pub outline_px: f32,
 }
 
@@ -288,19 +290,24 @@ impl Default for Highlight {
 }
 
 impl Highlight {
-    /// Fails with the offending field (prefixed by `field`, e.g. `instances[2].highlight`).
-    fn validate(&self, field: &str) -> Result<(), RenderError> {
-        check_color(&format!("{field}.color"), self.color)?;
-        if !(0.0..=1.0).contains(&self.tint) {
+    /// Fails with the offending field of the highlight of instance `index`, e.g.
+    /// `instances[2].highlight.tint`. Field names are built only on failure: this runs for
+    /// every highlighted instance of every frame.
+    fn validate(&self, index: usize) -> Result<(), RenderError> {
+        let field = |name: &str| format!("instances[{index}].highlight.{name}");
+        if let Some(channel) = invalid_channel(self.color) {
             return Err(invalid(
-                format!("{field}.tint"),
-                "a value between 0 and 1",
-                self.tint,
+                format!("{}[{channel}]", field("color")),
+                NON_NEGATIVE,
+                self.color[channel],
             ));
+        }
+        if !(0.0..=1.0).contains(&self.tint) {
+            return Err(invalid(field("tint"), "a value between 0 and 1", self.tint));
         }
         if !(0.0..=MAX_OUTLINE_PX).contains(&self.outline_px) {
             return Err(invalid(
-                format!("{field}.outline_px"),
+                field("outline_px"),
                 format!("pixels between 0 and {MAX_OUTLINE_PX}"),
                 self.outline_px,
             ));
@@ -376,10 +383,15 @@ fn check_non_negative(field: &str, value: f32) -> Result<(), RenderError> {
     }
 }
 
+/// The first channel of `color` that is not finite or negative.
+fn invalid_channel(color: [f32; 3]) -> Option<usize> {
+    color.iter().position(|&value| !is_non_negative(value))
+}
+
 /// Fails with the offending channel (`sky.ground[1]`) unless every channel of `color` is
 /// finite and not negative.
 fn check_color(field: &str, color: [f32; 3]) -> Result<(), RenderError> {
-    match color.iter().position(|&value| !is_non_negative(value)) {
+    match invalid_channel(color) {
         None => Ok(()),
         Some(channel) => Err(invalid(
             format!("{field}[{channel}]"),
@@ -429,7 +441,7 @@ impl RenderScene {
                 ));
             }
             if let Some(highlight) = &instance.highlight {
-                highlight.validate(&format!("instances[{index}].highlight"))?;
+                highlight.validate(index)?;
             }
         }
         Ok(())

@@ -60,6 +60,16 @@ fn equirect_bilinear(d: vec3<f32>) -> vec3<f32> {
     return max(mix(top, bottom, f.y), vec3<f32>(0.0));
 }
 
+// Largest finite value of the `Rgba16Float` cube maps.
+const MAX_HALF: f32 = 65504.0;
+
+// A texel of the source cube from the mean `radiance` of its samples: clamped to the range of
+// the half floats, so that a bright but finite input never becomes an infinity in the cube and
+// then NaN in the SH and the prefiltered mips (ADR-0102).
+fn cube_texel(radiance: vec3<f32>) -> vec4<f32> {
+    return vec4<f32>(clamp(radiance, vec3<f32>(0.0), vec3<f32>(MAX_HALF)), 1.0);
+}
+
 // Unit direction of texel `id.xy` of face `id.z` of a cube of side `size`, at the offset `sub`
 // within the texel (0.5, 0.5 is its center).
 fn texel_direction(id: vec3<u32>, size: f32, sub: vec2<f32>) -> vec3<f32> {
@@ -76,7 +86,7 @@ fn cs_equirect_to_cube(@builtin(global_invocation_id) id: vec3<u32>) {
     for (var i = 0u; i < 4u; i++) {
         sum += equirect_bilinear(texel_direction(id, size, SUBSAMPLES[i]));
     }
-    textureStore(cube_out, id.xy, id.z, vec4<f32>(sum * 0.25, 1.0));
+    textureStore(cube_out, id.xy, id.z, cube_texel(sum * 0.25));
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -90,7 +100,7 @@ fn cs_sky_to_cube(@builtin(global_invocation_id) id: vec3<u32>) {
         let d = texel_direction(id, size, SUBSAMPLES[i]);
         sum += procedural_sky(d, bake.zenith.rgb, bake.horizon.rgb, bake.ground.rgb);
     }
-    textureStore(cube_out, id.xy, id.z, vec4<f32>(sum * 0.25, 1.0));
+    textureStore(cube_out, id.xy, id.z, cube_texel(sum * 0.25));
 }
 
 // One mip of the source cube from the one above it: the average of 2x2 texels.
@@ -189,8 +199,31 @@ fn cs_prefilter(@builtin(global_invocation_id) id: vec3<u32>) {
     textureStore(cube_out, id.xy, id.z, vec4<f32>(color / max(total, 1e-6), 1.0));
 }
 
-// The split-sum DFG term (Karis 2013) over (n.v, roughness) at texel centers: r is the scale A
-// and g the bias B of F0, with the visibility of the direct light (ADR-0025).
+// Half vector of the GGX lobe of `alpha` for the unit view `v` (in the frame of the normal
+// +Z) and the uniform sample `xi`, distributed like the normals visible from `v` (Heitz 2018):
+// pdf G1(v) max(v.h, 0) D(h) / v.z. Unlike sampling D alone, no sample is wasted below the
+// horizon at grazing angles.
+fn sample_visible_ggx(xi: vec2<f32>, v: vec3<f32>, alpha: f32) -> vec3<f32> {
+    // The view stretched to the hemisphere configuration (alpha = 1).
+    let vh = normalize(vec3<f32>(alpha * v.x, alpha * v.y, v.z));
+    let length2 = vh.x * vh.x + vh.y * vh.y;
+    let t1 = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(-vh.y, vh.x, 0.0) * inverseSqrt(max(length2, 1e-12)), length2 > 0.0);
+    let t2 = cross(vh, t1);
+    // A point of the disk the hemisphere projects to, squeezed into its visible part.
+    let r = sqrt(xi.x);
+    let phi = 2.0 * PI * xi.y;
+    let p1 = r * cos(phi);
+    let p2 = mix(sqrt(max(1.0 - p1 * p1, 0.0)), r * sin(phi), 0.5 * (1.0 + vh.z));
+    let nh = p1 * t1 + p2 * t2 + sqrt(max(1.0 - p1 * p1 - p2 * p2, 0.0)) * vh;
+    // Back to the ellipsoid configuration.
+    return normalize(vec3<f32>(alpha * nh.x, alpha * nh.y, max(nh.z, 0.0)));
+}
+
+// The split-sum DFG term (Karis 2013) at texel centers: texel (i, j) holds n.v = (i + 0.5) /
+// size and roughness (j + 0.5) / size, so a lookup samples it at uv = (n.v, roughness). r is
+// the scale A and g the bias B of F0, with the visibility of the direct light (ADR-0025).
+// Visible-normal sampling: each sample weighs G2(v, l) / G1(v), the Fresnel term split in A
+// and B; within 0.01 of the converged integral with 128 samples (the CPU check of the tests).
 @compute @workgroup_size(8, 8, 1)
 fn cs_brdf_lut(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = bake.size.x;
@@ -200,24 +233,26 @@ fn cs_brdf_lut(@builtin(global_invocation_id) id: vec3<u32>) {
     let n_dot_v = (f32(id.x) + 0.5) / size;
     let roughness = (f32(id.y) + 0.5) / size;
     let alpha = roughness * roughness;
+    let a2 = alpha * alpha;
     let v = vec3<f32>(sqrt(1.0 - n_dot_v * n_dot_v), 0.0, n_dot_v);
-    let n = vec3<f32>(0.0, 0.0, 1.0);
+    let g1_v = 2.0 * n_dot_v / (n_dot_v + sqrt(a2 + (1.0 - a2) * n_dot_v * n_dot_v));
     let samples = u32(bake.sampling.x);
     var a = 0.0;
     var b = 0.0;
     for (var i = 0u; i < samples; i++) {
-        let h = importance_sample_ggx(hammersley(i, samples), n, alpha);
-        let l = 2.0 * dot(v, h) * h - v;
-        let n_dot_l = saturate(l.z);
-        let n_dot_h = saturate(h.z);
-        let v_dot_h = saturate(dot(v, h));
+        // Stratified radius, radical-inverse angle.
+        let xi = vec2<f32>((f32(i) + 0.5) / f32(samples), hammersley(i, samples).y);
+        let h = sample_visible_ggx(xi, v, alpha);
+        let v_dot_h = dot(v, h);
+        let l = 2.0 * v_dot_h * h - v;
+        let n_dot_l = l.z;
         if n_dot_l > 0.0 {
-            let visibility = visibility_smith_ggx(n_dot_v, n_dot_l, alpha);
-            let g_vis = visibility * 4.0 * n_dot_l * v_dot_h / max(n_dot_h, 1e-6);
-            let m = 1.0 - v_dot_h;
+            let g2 = visibility_smith_ggx(n_dot_v, n_dot_l, alpha) * 4.0 * n_dot_l * n_dot_v;
+            let weight = g2 / g1_v;
+            let m = 1.0 - saturate(v_dot_h);
             let fc = m * m * m * m * m;
-            a += (1.0 - fc) * g_vis;
-            b += fc * g_vis;
+            a += (1.0 - fc) * weight;
+            b += fc * weight;
         }
     }
     textureStore(lut_out, id.xy, vec4<f32>(a / f32(samples), b / f32(samples), 0.0, 1.0));

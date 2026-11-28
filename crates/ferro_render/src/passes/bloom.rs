@@ -32,37 +32,35 @@ pub(crate) fn encode(ctx: &FrameContext<'_>, encoder: &mut wgpu::CommandEncoder)
         drop(pass);
         return pass_counters(BLOOM, 0, 0);
     }
-    let mut draws = vec![Draw {
+    let prefilter = std::iter::once(Draw {
         key: EffectKey::BloomPrefilter,
         target: &bloom.levels[0],
         group: &bloom.prefilter_group,
         load: false,
-    }];
-    for mip in 1..levels {
-        draws.push(Draw {
-            key: EffectKey::BloomDown,
-            target: &bloom.levels[mip],
-            group: &bloom.down_groups[mip - 1],
-            load: false,
-        });
-    }
-    for mip in (0..levels - 1).rev() {
-        draws.push(Draw {
-            key: EffectKey::BloomUp,
-            target: &bloom.levels[mip],
-            group: &bloom.up_groups[mip],
-            load: true,
-        });
-    }
-    for (index, draw) in draws.iter().enumerate() {
-        let timestamps = (index == 0, index + 1 == draws.len());
+    });
+    let down = (1..levels).map(|mip| Draw {
+        key: EffectKey::BloomDown,
+        target: &bloom.levels[mip],
+        group: &bloom.down_groups[mip - 1],
+        load: false,
+    });
+    let up = (0..levels - 1).rev().map(|mip| Draw {
+        key: EffectKey::BloomUp,
+        target: &bloom.levels[mip],
+        group: &bloom.up_groups[mip],
+        load: true,
+    });
+    // One prefilter, then a downsample and an upsample per level below the first.
+    let count = 2 * levels - 1;
+    for (index, draw) in prefilter.chain(down).chain(up).enumerate() {
+        let timestamps = (index == 0, index + 1 == count);
         let mut pass = begin(ctx, encoder, draw.target, draw.load, timestamps);
         pass.set_pipeline(ctx.pipelines.effect(draw.key));
         pass.set_bind_group(0, ctx.frame_group, &[]);
         pass.set_bind_group(1, draw.group, &[]);
         pass.draw(0..3, 0..1);
     }
-    let draws = u32::try_from(draws.len()).unwrap_or(u32::MAX);
+    let draws = u32::try_from(count).unwrap_or(u32::MAX);
     pass_counters(BLOOM, draws, u64::from(draws))
 }
 

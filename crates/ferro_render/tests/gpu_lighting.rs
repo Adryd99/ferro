@@ -248,6 +248,143 @@ fn a_point_light_lights_only_within_its_range() {
     assert_rgb_near(clusters.image.pixel(between.0, between.1), [0, 0, 0], 0);
 }
 
+/// Pixels along `row` from `from` to `to` (inclusive, either order) whose luma lies strictly
+/// inside the middle 80% between `low` and `high`: the width of an edge.
+fn edge_width(
+    image: &ferro_render::Image,
+    row: u32,
+    (from, to): (u32, u32),
+    low: f32,
+    high: f32,
+) -> usize {
+    let span = high - low;
+    (from.min(to)..=from.max(to))
+        .map(|x| luma(image.pixel(x, row)))
+        .filter(|&l| l > low + 0.1 * span && l < high - 0.1 * span)
+        .count()
+}
+
+#[test]
+fn shadow_softness_widens_the_penumbra() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let (plane, gray) = floor(&mut renderer, 0.5);
+    let wall = renderer
+        .add_mesh("test/wall", &procedural::block(Vec3::new(0.2, 3.0, 12.0)))
+        .expect("mesh");
+    // A 3 m wall along z under a sun 45 degrees high from +x: the shadow of its top edge falls
+    // on the floor along x = -3.1, seen from above.
+    let mut scene = scene(
+        Vec3::new(-3.0, 6.0, 3.0),
+        Vec3::new(-3.0, 0.0, 0.0),
+        vec![
+            instance(plane, gray, Transform::IDENTITY),
+            instance(
+                wall,
+                gray,
+                Transform::from_translation(Vec3::new(0.0, 1.5, 0.0)),
+            ),
+        ],
+    );
+    scene.sun = Sun {
+        direction: Vec3::new(-1.0, -1.0, 0.0),
+        intensity: 2.0,
+        ..Sun::default()
+    };
+    scene.sky = Sky::uniform([0.1; 3]);
+    let shaded = pixel_of(&scene, Vec3::new(-1.6, 0.0, 0.0));
+    let open = pixel_of(&scene, Vec3::new(-4.8, 0.0, 0.0));
+    assert_eq!(shaded.1, open.1, "the scan runs along one row");
+    let mut widths = Vec::new();
+    for softness in [0.0, 1.0, 4.0] {
+        // One coarse cascade, so a texel covers a few pixels.
+        let settings = RenderSettings {
+            shadows: ShadowSettings {
+                cascades: 1,
+                resolution: 256,
+                distance: 12.0,
+                softness,
+                ..ShadowSettings::default()
+            },
+            ..linear()
+        };
+        let image = renderer
+            .capture(&scene, &settings, WIDTH, HEIGHT)
+            .expect("capture")
+            .image;
+        let (low, high) = (
+            luma(image.pixel(shaded.0, shaded.1)),
+            luma(image.pixel(open.0, open.1)),
+        );
+        assert!(
+            high > low + 60.0,
+            "softness {softness}: shadow {low}, light {high}"
+        );
+        widths.push(edge_width(&image, open.1, (shaded.0, open.0), low, high));
+    }
+    // The PCF taps sit `softness` texels apart: the edge widens with them.
+    assert!(
+        widths[0] <= widths[1] && widths[1] < widths[2] && widths[2] >= widths[0] + 6,
+        "penumbra widths in pixels for softness 0, 1 and 4: {widths:?}"
+    );
+}
+
+#[test]
+fn a_full_cluster_keeps_its_first_lights() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let (plane, white) = floor(&mut renderer, 1.0);
+    let base = dark(scene(
+        Vec3::new(0.0, 5.0, 7.0),
+        Vec3::ZERO,
+        vec![instance(plane, white, Transform::IDENTITY)],
+    ));
+    // 130 lights around the same point, more than a cluster holds (ADR-0100: 127, the lowest
+    // indices first): 127 dim white ones, then three bright red ones that must be left out.
+    let light = |i: usize, color: [f32; 3], intensity: f32| {
+        let angle = i as f32 * 0.7;
+        Light::Point(PointLight {
+            position: Vec3::new(0.05 * angle.cos(), 1.0, 0.05 * angle.sin()),
+            color,
+            intensity,
+            range: 3.0,
+        })
+    };
+    let kept: Vec<Light> = (0..127).map(|i| light(i, [1.0; 3], 0.005)).collect();
+    let mut crowded = base.clone();
+    crowded.lights = kept.clone();
+    crowded
+        .lights
+        .extend((127..130).map(|i| light(i, [1.0, 0.0, 0.0], 1.0)));
+    let mut first_only = base;
+    first_only.lights = kept;
+    let below = pixel_of(&crowded, Vec3::ZERO);
+    let render = |renderer: &mut Renderer, scene: &RenderScene, settings: &RenderSettings| {
+        renderer
+            .capture(scene, settings, WIDTH, HEIGHT)
+            .expect("capture")
+    };
+    let full = render(&mut renderer, &crowded, &linear());
+    assert_eq!(full.info.metrics.visible_lights, 130);
+    let pixel = full.image.pixel(below.0, below.1);
+    assert!(
+        pixel[0] > 20 && pixel[0].abs_diff(pixel[1]) <= 1 && pixel[1] == pixel[2],
+        "the floor below is lit by the white lights only: {pixel:?}"
+    );
+    let reference = render(&mut renderer, &first_only, &linear());
+    assert_eq!(
+        pixel,
+        reference.image.pixel(below.0, below.1),
+        "the same light as the first 127 lights alone"
+    );
+    // The light clusters view shows a full cluster in white.
+    let clusters = RenderSettings::with_view(DebugView::LightClusters);
+    let view = render(&mut renderer, &crowded, &clusters);
+    assert_rgb_near(view.image.pixel(below.0, below.1), [255; 3], 0);
+}
+
 #[test]
 fn a_spot_light_lights_its_cone_only() {
     let Some(mut renderer) = renderer() else {

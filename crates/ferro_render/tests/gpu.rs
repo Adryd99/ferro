@@ -11,9 +11,10 @@ use ferro_assets::{TextureData, TextureFormat};
 use ferro_core::Transform;
 use ferro_core::math::{Mat3, Mat4, Quat, Vec3};
 use ferro_render::{
-    AdapterRequest, Camera, DebugView, FrameOutput, Gpu, MaterialDesc, MaterialHandle,
-    MaterialModel, MeshHandle, RenderError, RenderScene, RenderSettings, Renderer, Sky,
-    StyleParams, Sun, TextureUploadError, Tonemapper, demo, procedural, wgpu,
+    AdapterRequest, Camera, DebugView, FrameMetrics, FrameOutput, Gpu, MaterialDesc,
+    MaterialHandle, MaterialModel, MeshHandle, RenderError, RenderScene, RenderSettings, Renderer,
+    ShadowSettings, Sky, SsaoSettings, StyleParams, Sun, TextureUploadError, Tonemapper, demo,
+    procedural, wgpu,
 };
 use support::{
     HEIGHT, WIDTH, assert_rgb_near, emitter, instance, linear, lit, luma, no_adapter, normal_byte,
@@ -100,20 +101,33 @@ fn objects_cover_the_background() {
     }
     assert_eq!(image.pixel(WIDTH / 2, HEIGHT / 2)[3], 255, "opaque");
     let metrics = &capture.info.metrics;
-    // The mesh in the prepass and the opaque pass, plus the sky and tonemap fullscreen
-    // triangles; no shadows in the linear settings, no compute draws.
+    // The mesh in the opaque pass, plus the sky and tonemap fullscreen triangles; the linear
+    // settings have no shadows and no SSAO, so no depth prepass either (ADR-0028), and the
+    // compute pass draws nothing.
     assert_eq!(
         (metrics.draw_calls, metrics.instances, metrics.triangles),
-        (4, 1, 26)
+        (3, 1, 14)
     );
+    let opaque = metrics.pass("opaque").expect("pass");
+    assert_eq!((opaque.draw_calls, opaque.triangles), (1, 12));
+    for name in ["shadow", "depth_prepass", "light_culling", "transparent"] {
+        let pass = metrics.pass(name).expect("pass");
+        assert_eq!((pass.draw_calls, pass.triangles), (0, 0), "{name}");
+    }
+    // With SSAO the prepass draws the mesh for it.
+    let with_ssao = RenderSettings {
+        ssao: SsaoSettings::default(),
+        ..linear()
+    };
+    let capture = renderer
+        .capture(&scene, &with_ssao, WIDTH, HEIGHT)
+        .expect("capture");
+    let metrics = &capture.info.metrics;
     for name in ["depth_prepass", "opaque"] {
         let pass = metrics.pass(name).expect("pass");
         assert_eq!((pass.draw_calls, pass.triangles), (1, 12), "{name}");
     }
-    for name in ["shadow", "light_culling", "transparent"] {
-        let pass = metrics.pass(name).expect("pass");
-        assert_eq!((pass.draw_calls, pass.triangles), (0, 0), "{name}");
-    }
+    assert_eq!(metrics.pass("ssao").map(|p| p.draw_calls), Some(3));
 }
 
 #[test]
@@ -1102,6 +1116,78 @@ fn rendering_twice_gives_identical_bytes() {
 
 fn renderer_on(gpu: &Gpu) -> Renderer {
     Renderer::new(gpu.clone()).expect("renderer")
+}
+
+/// The counters of a frame, without its GPU times (they vary from run to run).
+fn counters(metrics: &FrameMetrics) -> Vec<(String, u32, u64)> {
+    let mut counters: Vec<_> = metrics
+        .passes
+        .iter()
+        .map(|p| (p.name.clone(), p.draw_calls, p.triangles))
+        .collect();
+    counters.push((
+        format!(
+            "frame: {} instances, {} culled, {} lights",
+            metrics.instances, metrics.culled_instances, metrics.visible_lights
+        ),
+        metrics.draw_calls,
+        metrics.triangles,
+    ));
+    counters
+}
+
+#[test]
+fn a_reused_renderer_draws_every_scene_like_a_fresh_one() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    // The renderer keeps the draw lists of the frame path (instances, batches, cascades and
+    // their casters, lights) from frame to frame: nothing of a frame may leak into the next.
+    let full = demo::build(&mut renderer).expect("demo scene");
+    let full_settings = RenderSettings::default();
+    let small = RenderScene {
+        instances: full.instances[..2].to_vec(),
+        lights: Vec::new(),
+        ..full.clone()
+    };
+    let small_settings = RenderSettings {
+        shadows: ShadowSettings {
+            cascades: 2,
+            ..ShadowSettings::default()
+        },
+        ..RenderSettings::default()
+    };
+    let first = renderer
+        .capture(&full, &full_settings, WIDTH, HEIGHT)
+        .expect("capture");
+    let after_full = renderer
+        .capture(&small, &small_settings, WIDTH, HEIGHT)
+        .expect("capture");
+    let again = renderer
+        .capture(&full, &full_settings, WIDTH, HEIGHT)
+        .expect("capture");
+    let mut fresh = renderer_on(renderer.gpu());
+    demo::build(&mut fresh).expect("demo scene");
+    let alone = fresh
+        .capture(&small, &small_settings, WIDTH, HEIGHT)
+        .expect("capture");
+    assert!(
+        after_full.image == alone.image,
+        "a frame after a bigger one differs from the same frame on a fresh renderer"
+    );
+    assert_eq!(
+        counters(&after_full.info.metrics),
+        counters(&alone.info.metrics)
+    );
+    assert!(
+        first.image == again.image,
+        "a frame after a smaller one differs"
+    );
+    assert_eq!(counters(&first.info.metrics), counters(&again.info.metrics));
+    assert!(
+        first.info.metrics.instances > after_full.info.metrics.instances,
+        "the two scenes must differ for the check to mean anything"
+    );
 }
 
 #[test]

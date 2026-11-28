@@ -9,7 +9,7 @@ use ferro_core::Transform;
 use ferro_core::math::{Quat, Vec3};
 use ferro_render::{
     DebugView, Highlight, MaterialDesc, MaterialHandle, MaterialModel, RenderScene, RenderSettings,
-    Renderer, Sky, Sun, procedural,
+    Renderer, Sky, SsaoSettings, Sun, procedural,
 };
 use support::{
     HEIGHT, WIDTH, assert_rgb_near, instance, linear, linear_with_shadows, lit, luma, pixel_of,
@@ -126,6 +126,21 @@ fn foliage_alpha_test_cuts_and_draws_both_faces() {
         let (px, py) = pixel_of(&scene, Vec3::new(kept_x, 0.0, 0.0));
         let z = if eye > 0.0 { 255 } else { 0 };
         assert_rgb_near(normals.image.pixel(px, py), [128, 128, z], 1);
+        // The wireframe shows the faces the other passes draw, both of them here, as whole
+        // triangles: the gray fill of a vertical face (0.18 + 0.12 * 0.5) on both halves.
+        let wireframe = renderer
+            .capture(
+                &scene,
+                &RenderSettings::with_view(DebugView::Wireframe),
+                WIDTH,
+                HEIGHT,
+            )
+            .expect("capture");
+        let fill = (0.24_f32 * 255.0).round() as u8;
+        for x in [kept_x, cut_x] {
+            let (px, py) = pixel_of(&scene, Vec3::new(x, 0.0, 0.0));
+            assert_rgb_near(wireframe.image.pixel(px, py), [fill; 3], 1);
+        }
     }
 
     // The alpha test cuts the shadow too: a leaf sheet 1 m above the floor, the sun above it.
@@ -391,6 +406,59 @@ fn highlights_tint_and_outline_the_instance() {
 }
 
 #[test]
+fn transparent_instances_take_the_tint_but_no_outline() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let sphere = renderer
+        .add_mesh("test/sphere", &procedural::uv_sphere(0.5, 64, 32))
+        .expect("mesh");
+    // Black glass in a dark scene: only what the highlight adds can show through it.
+    let glass = lit(
+        &mut renderer,
+        MaterialDesc {
+            opacity: 0.2,
+            ..MaterialDesc::solid(MaterialModel::Transparent, [0.0; 3])
+        },
+    );
+    let make = |highlight: Highlight| {
+        let mut enemy = instance(sphere, glass, Transform::IDENTITY);
+        enemy.highlight = Some(highlight);
+        dark(scene(Vec3::new(0.0, 0.0, 4.0), Vec3::ZERO, vec![enemy]))
+    };
+    let green = |tint: f32, outline_px: f32| Highlight {
+        color: [0.0, 1.0, 0.0],
+        tint,
+        outline_px,
+    };
+    let capture = |scene: &RenderScene, renderer: &mut Renderer| {
+        renderer
+            .capture(scene, &linear(), WIDTH, HEIGHT)
+            .expect("capture")
+    };
+    // The outline's hull would be drawn in the opaque pass, before the glass, and fill the
+    // whole silhouette with the highlight color (ADR-0101): a transparent instance has none.
+    let plain = capture(&make(green(0.0, 0.0)), &mut renderer);
+    let outlined = capture(&make(green(0.0, 3.0)), &mut renderer);
+    assert_rgb_near(outlined.image.pixel(WIDTH / 2, HEIGHT / 2), [0, 0, 0], 0);
+    assert!(
+        outlined.image == plain.image,
+        "the outline changed the image"
+    );
+    assert_eq!(
+        outlined.info.metrics.pass("opaque").map(|p| p.draw_calls),
+        Some(0)
+    );
+    // The tint still applies: half way to green, then 20% opaque over black.
+    let tinted = capture(&make(green(0.5, 3.0)), &mut renderer);
+    assert_rgb_near(
+        tinted.image.pixel(WIDTH / 2, HEIGHT / 2),
+        [0, srgb_byte(0.5 * 0.2), 0],
+        1,
+    );
+}
+
+#[test]
 fn frustum_culling_drops_off_screen_instances() {
     let Some(mut renderer) = renderer() else {
         return;
@@ -414,8 +482,13 @@ fn frustum_culling_drops_off_screen_instances() {
         Vec3::ZERO,
         vec![at(0.0, 0.0), at(100.0, 0.0), at(0.0, 10.0)],
     );
+    // With SSAO, so the depth prepass draws too.
+    let settings = RenderSettings {
+        ssao: SsaoSettings::default(),
+        ..linear()
+    };
     let capture = renderer
-        .capture(&scene, &linear(), WIDTH, HEIGHT)
+        .capture(&scene, &settings, WIDTH, HEIGHT)
         .expect("capture");
     let metrics = &capture.info.metrics;
     assert_eq!((metrics.instances, metrics.culled_instances), (1, 2));

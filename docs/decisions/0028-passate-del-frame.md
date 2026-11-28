@@ -33,7 +33,10 @@ passata opaque, dove si risolve l'MSAA e cosa riportano le metriche.
   world space in `Rgba16Float` (`xyz` normale interpolata dei vertici, senza normal map; `w = 1`
   dove c'è geometria, 0 altrove), alla risoluzione piena del frame. Disegna i modelli opachi
   (`StandardPbr`, `Unlit`, `Emissive` e `Foliage` con alpha test, ADR-0101), non i trasparenti.
-  Lo leggono SSAO (a mezza risoluzione) e i decals di M8.
+  Lo leggono SSAO (a mezza risoluzione) e i decals di M8, e disegna solo quando qualcuno lo
+  legge: in M4 se l'SSAO del frame calcola l'occlusione (ADR-0103). Altrimenti la passata resta
+  vuota (azzera i target e tiene i timestamp, 0 draw call nelle metriche) e le sue pipeline non
+  si creano.
 - **La passata opaque non riusa il prepass**: ha la sua profondità `Depth32Float` MSAA 4x
   (azzerata, confronto `Greater`), come in ADR-0024. Motivo: WebGPU non risolve la profondità
   multicampionata e SSAO lavora a un campione; un prepass MSAA richiederebbe una passata in più
@@ -46,7 +49,9 @@ passata opaque, dove si risolve l'MSAA e cosa riportano le metriche.
 - **Slot dei decals proiettati (M8)**: nella passata opaque, nel fragment shader, tra la lettura
   del materiale (`sample_surface`) e lo shading. I decals modificano la `Surface` (albedo,
   normale, roughness); si assegnano ai cluster di `light_culling` con la stessa griglia
-  (ADR-0100). Il punto è marcato da un commento in `shaders/forward.wgsl`.
+  (ADR-0100). Il punto è marcato da un commento in `shaders/forward.wgsl`, all'inizio di
+  `lit_output`: una copia modificabile della `Surface` da cui poi si costruiscono l'ingresso
+  dello shading, il colore finale e le debug view.
 - **Pipeline create al primo uso** e conservate per chiave (passata, modello di materiale,
   istanza specchiata): su lavapipe ogni pipeline costa una compilazione LLVM, e un frame che usa
   solo materiali `Unlit` non deve compilare le varianti PBR.
@@ -76,3 +81,12 @@ passata opaque, dove si risolve l'MSAA e cosa riportano le metriche.
   di proprietà; il test dell'ordine la verifica da subito.
 - SSAO (M4, seconda parte) legge `PrepassDepth` e `PrepassNormals` e scrive la sua texture AO,
   letta dalla opaque.
+
+## Revisione di M4 (2026-11-28)
+
+Dopo la revisione del ramo `w2/lighting`: il prepass disegnava sempre, anche senza SSAO (circa
+0,06 ms a 1440p sulla RX 9070 XT per niente); ora disegna solo se l'SSAO lo legge. Il commento
+dello slot dei decals stava dopo la costruzione dell'ingresso dello shading, dove una modifica
+della `Surface` non arrivava più allo shading né alle debug view; ora sta prima. Le liste della
+CPU del frame (istanze, batch, cascade e loro caster, luci) si riempiono di nuovo a ogni frame
+invece di riallocarle.

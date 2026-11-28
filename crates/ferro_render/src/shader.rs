@@ -512,7 +512,7 @@ mod tests {
         parse_and_validate, source, source_names, validate,
     };
     use crate::frame::FrameUniform;
-    use crate::ibl::{BRDF_LUT_SIZE, BakeUniform, EnvironmentShUniform};
+    use crate::ibl::{BakeUniform, EnvironmentShUniform};
     use crate::lights::GpuLight;
     use crate::lut::LutUniform;
     use crate::material::{MaterialModel, MaterialUniform};
@@ -852,7 +852,6 @@ mod tests {
             ("CLUSTER_STRIDE".to_owned(), CLUSTER_STRIDE),
             ("MAX_LIGHTS_PER_CLUSTER".to_owned(), MAX_LIGHTS_PER_CLUSTER),
             ("VERTEX_FLOATS".to_owned(), VERTEX_FLOATS),
-            ("BRDF_LUT_SIZE".to_owned(), BRDF_LUT_SIZE),
         ]);
         for (name, value) in &expected {
             assert_eq!(wgsl_u32_constant(&module, name), *value, "{name}");

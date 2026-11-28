@@ -290,8 +290,8 @@ pub(crate) enum PipelineKey {
     Shadow { alpha_tested: bool, mirrored: bool },
     /// Highlight outline (ADR-0101).
     Outline { mirrored: bool },
-    /// Wireframe view (ADR-0101).
-    Wireframe { mirrored: bool },
+    /// Wireframe view (ADR-0101): double-sided (alpha-tested) models show both faces.
+    Wireframe { alpha_tested: bool, mirrored: bool },
 }
 
 /// A fullscreen effect pipeline of the SSAO (ADR-0103) and bloom (ADR-0104) passes.
@@ -675,7 +675,10 @@ fn mesh_pipeline(
             samples: MSAA_SAMPLES,
             target: hdr_target(None),
         },
-        PipelineKey::Wireframe { mirrored } => {
+        PipelineKey::Wireframe {
+            alpha_tested,
+            mirrored,
+        } => {
             return render_pipeline(
                 device,
                 RenderSpec {
@@ -683,7 +686,8 @@ fn mesh_pipeline(
                     module: &modules.wireframe,
                     groups: &[Some(&layouts.frame), Some(&layouts.wireframe)],
                     buffers: &[Some(InstanceRaw::layout())],
-                    primitive: triangles(Some(wgpu::Face::Back), mirrored),
+                    // The faces the other passes draw: both for double-sided materials.
+                    primitive: triangles(mesh_culling(alpha_tested), mirrored),
                     depth: depth_test(true, no_bias),
                     samples: MSAA_SAMPLES,
                     target: hdr_target(None),

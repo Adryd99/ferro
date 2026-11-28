@@ -5,7 +5,7 @@
 //! ```text
 //! cargo run --release -p ferro_render --example reference -- [OUTPUT_DIR] [--software]
 //!     [--size WxH] [--style FILE] [--prefix NAME] [--camera NAME]... [--views] [--sheet]
-//!     [--timings FRAMES]
+//!     [--probes] [--timings FRAMES]
 //! ```
 //!
 //! - `--prefix NAME` starts every file name with NAME (`--prefix m4-` gives `m4-overview.png`).
@@ -15,9 +15,13 @@
 //!   shadows, SSAO, bloom or indirect light, and the enemy highlight, for the user's look
 //!   validation (M4 DoD); with `--views` also `views-sheet.png`, the final image and the
 //!   diagnostic views of the first camera.
+//! - `--probes` lights the scene with a 25 x 5 x 25 light probe grid over the courtyard whose
+//!   probes all see the sky gradient (the reference scene has none, ADR-0102): the cost of
+//!   probe sampling until `ferro bake` (M10) writes real grids.
 //! - `--timings FRAMES` renders every camera 3 times to warm up (the first frame compiles the
 //!   shaders) and FRAMES more times, then prints the median GPU time of every pass and of the
-//!   whole frame, and writes them to `timings.json`. Build with `--release` for real numbers.
+//!   whole frame (the sum of the passes' timestamps), and writes them to `timings.json`. Build
+//!   with `--release` for real numbers; GPU clocks vary between runs, so repeat a measurement.
 //!
 //! The adapter follows `WGPU_BACKEND` / `WGPU_ADAPTER_NAME` (ADR-0023); `--software` forces the
 //! fallback adapter. `--style` applies a style file (ADR-0105). The default output folder is
@@ -31,17 +35,19 @@ use std::error::Error;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use ferro_core::math::Vec3;
 use ferro_render::reference::{self, ENEMY, ReferenceScene};
 use ferro_render::{
-    AdapterRequest, BloomSettings, Capture, DebugView, FrameMetrics, Gpu, Highlight,
-    RenderSettings, Renderer, ShadowSettings, SsaoSettings, Tonemapper,
+    AdapterRequest, BloomSettings, Capture, DebugView, FrameMetrics, Gpu, Highlight, ProbeGrid,
+    ProbeGridHandle, RenderSettings, Renderer, ShadowSettings, SsaoSettings, Tonemapper, sh,
 };
 use ferro_testkit::{RgbaImage, SheetCell, SheetOptions, contact_sheet};
 use look::{init_logging, parse_size};
 use serde::Serialize;
 
 const USAGE: &str = "usage: reference [OUTPUT_DIR] [--software] [--size WxH] [--style FILE] \
-                     [--prefix NAME] [--camera NAME]... [--views] [--sheet] [--timings FRAMES]";
+                     [--prefix NAME] [--camera NAME]... [--views] [--sheet] [--probes] \
+                     [--timings FRAMES]";
 
 /// Frames rendered before timing: the first one compiles the pipelines.
 const WARMUP_FRAMES: u32 = 3;
@@ -56,6 +62,7 @@ struct Options {
     cameras: Vec<String>,
     views: bool,
     sheet: bool,
+    probes: bool,
     timings: Option<u32>,
 }
 
@@ -70,6 +77,7 @@ fn options() -> Result<Option<Options>, Box<dyn Error>> {
         cameras: Vec::new(),
         views: false,
         sheet: false,
+        probes: false,
         timings: None,
     };
     let mut args = std::env::args().skip(1);
@@ -86,6 +94,7 @@ fn options() -> Result<Option<Options>, Box<dyn Error>> {
             "--camera" => options.cameras.push(args.next().unwrap_or_default()),
             "--views" => options.views = true,
             "--sheet" => options.sheet = true,
+            "--probes" => options.probes = true,
             "--timings" => {
                 let value = args.next().unwrap_or_default();
                 let frames: u32 = value
@@ -457,6 +466,28 @@ fn write_json(path: &Path, value: &impl Serialize) -> Result<(), Box<dyn Error>>
     Ok(())
 }
 
+/// The `--probes` grid: 25 x 5 x 25 probes over the courtyard, every one seeing the gradient of
+/// the scene's sky (blue above, the warm ground below).
+fn courtyard_probes(renderer: &mut Renderer) -> Result<ProbeGridHandle, Box<dyn Error>> {
+    let sky = reference::sky_colors();
+    let gradient = |d: Vec3| {
+        let scale = |c: [f32; 3]| c.map(|v| v * sky.intensity);
+        let (zenith, horizon, ground) = (scale(sky.zenith), scale(sky.horizon), scale(sky.ground));
+        if d.y >= 0.0 {
+            [0, 1, 2].map(|i| horizon[i] + (zenith[i] - horizon[i]) * d.y)
+        } else {
+            ground
+        }
+    };
+    let grid = ProbeGrid::filled(
+        [-12.0, 0.2, -12.0],
+        [12.0, 3.4, 12.0],
+        [25, 5, 25],
+        sh::project(gradient, 16),
+    );
+    Ok(renderer.add_probe_grid("reference/probes", &grid)?)
+}
+
 fn run() -> Result<(), Box<dyn Error>> {
     let Some(options) = options()? else {
         return Ok(());
@@ -468,7 +499,10 @@ fn run() -> Result<(), Box<dyn Error>> {
         info.name, info.backend, info.device_type, info.driver, info.driver_info
     );
     let mut renderer = Renderer::new(gpu)?;
-    let reference = reference::build(&mut renderer)?;
+    let mut reference = reference::build(&mut renderer)?;
+    if options.probes {
+        reference.scene.probes = Some(courtyard_probes(&mut renderer)?);
+    }
     let base = look::base_settings(options.style.as_deref(), &mut renderer)?;
     base.validate()?;
     let names: Vec<&'static str> = reference

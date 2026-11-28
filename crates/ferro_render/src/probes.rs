@@ -58,15 +58,24 @@ impl ProbeGridError {
     }
 }
 
+/// Number of probes `counts` describe, exact: three `u32` never overflow a `u128`.
+fn total_probes(counts: [u32; 3]) -> u128 {
+    counts.iter().map(|&c| u128::from(c)).product()
+}
+
 impl ProbeGrid {
-    /// A grid whose probes all see `coefficients`.
+    /// A grid whose probes all see `coefficients`. Counts of more than [`MAX_PROBES`] probes
+    /// give a grid without coefficients, which [`Self::validate`] rejects.
     pub fn filled(
         min: [f32; 3],
         max: [f32; 3],
         counts: [u32; 3],
         coefficients: ShCoefficients,
     ) -> Self {
-        let count = counts.iter().map(|&c| c as usize).product();
+        let count = usize::try_from(total_probes(counts))
+            .ok()
+            .filter(|&count| count <= MAX_PROBES)
+            .unwrap_or(0);
         Self {
             min,
             max,
@@ -75,9 +84,9 @@ impl ProbeGrid {
         }
     }
 
-    /// Number of probes the counts describe.
+    /// Number of probes the counts describe, `usize::MAX` if they describe more.
     pub fn probe_count(&self) -> usize {
-        self.counts.iter().map(|&c| c as usize).product()
+        usize::try_from(total_probes(self.counts)).unwrap_or(usize::MAX)
     }
 
     /// Index in `coefficients` of the probe at grid position `(x, y, z)`.
@@ -112,14 +121,17 @@ impl ProbeGrid {
                 ));
             }
         }
-        let expected = self.probe_count();
-        if expected > MAX_PROBES {
-            return Err(ProbeGridError::new(
-                "counts",
-                format!("at most {MAX_PROBES} probes"),
-                format!("{expected} probes ({:?})", self.counts),
-            ));
-        }
+        let total = total_probes(self.counts);
+        let expected = match usize::try_from(total) {
+            Ok(expected) if expected <= MAX_PROBES => expected,
+            _ => {
+                return Err(ProbeGridError::new(
+                    "counts",
+                    format!("at most {MAX_PROBES} probes"),
+                    format!("{total} probes ({:?})", self.counts),
+                ));
+            }
+        };
         if self.coefficients.len() != expected {
             return Err(ProbeGridError::new(
                 "coefficients",
@@ -316,6 +328,44 @@ mod tests {
         assert!(huge.validate().is_err() && 256 * 256 * 2 > MAX_PROBES);
         // A single probe along z: no bounds on that axis, any z extent is fine.
         assert_eq!(grid().max[2], 1.0);
+    }
+
+    #[test]
+    fn counts_whose_product_overflows_are_errors_not_panics() {
+        // 2^31 · 2^31 · 4 = 2^64: a usize product overflows (a panic in debug builds) or wraps
+        // to 0 probes and would accept the empty coefficient list (release builds).
+        for counts in [
+            [1 << 31, 1 << 31, 4],
+            [u32::MAX; 3],
+            [1 << 22, 1 << 22, 1 << 20],
+        ] {
+            let broken = ProbeGrid {
+                min: [0.0; 3],
+                max: [1.0; 3],
+                counts,
+                coefficients: Vec::new(),
+            };
+            let err = broken.validate().expect_err("too many probes");
+            assert_eq!(err.field, "counts", "{counts:?}");
+            let total: u128 = counts.iter().map(|&c| u128::from(c)).product();
+            assert!(err.found.starts_with(&total.to_string()), "{err}");
+            assert_eq!(broken.probe_count(), usize::MAX);
+            let filled = ProbeGrid::filled([0.0; 3], [1.0; 3], counts, sh::uniform([1.0; 3]));
+            assert!(filled.coefficients.is_empty(), "nothing allocated");
+            assert_eq!(filled.validate().map_err(|e| e.field), Err("counts".into()));
+        }
+        let err = ProbeGrid {
+            counts: [1 << 31, 1 << 31, 4],
+            coefficients: Vec::new(),
+            ..grid()
+        }
+        .validate()
+        .expect_err("too many probes");
+        assert_eq!(
+            err.to_string(),
+            "field `counts`: expected at most 65536 probes, found 18446744073709551616 probes \
+             ([2147483648, 2147483648, 4])"
+        );
     }
 
     #[test]

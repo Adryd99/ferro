@@ -160,7 +160,8 @@ mod tests {
         let text = r#"Style(
             exposure_ev: -0.5,
             tonemapper: aces_fitted,
-            shadows: (color: (0.05, 0.07, 0.12), intensity: 0.8),
+            indirect_intensity: 0.25,
+            shadows: (color: (0.05, 0.07, 0.12), intensity: 0.8, softness: 2.5),
             bloom: (intensity: 0.3),
             lut: "luts/warm.cube",
             lut_strength: 0.5,
@@ -172,7 +173,7 @@ mod tests {
             style.lut,
             Some(AssetPath::parse("luts/warm.cube").expect("path"))
         );
-        assert_eq!(style.shadows.softness, ShadowStyle::default().softness);
+        assert_ne!(style.shadows.softness, ShadowStyle::default().softness);
         let base = RenderSettings {
             debug_view: DebugView::Normals,
             shadows: ShadowSettings {
@@ -190,6 +191,8 @@ mod tests {
         );
         assert_eq!(settings.shadows.color, [0.05, 0.07, 0.12]);
         assert_eq!(settings.shadows.intensity, 0.8);
+        assert_eq!(settings.shadows.softness, 2.5);
+        assert_eq!(settings.indirect_intensity, 0.25);
         assert_eq!(settings.tonemapper, Tonemapper::AcesFitted);
         assert_eq!(settings.exposure_ev, -0.5);
         assert_eq!(settings.bloom.intensity, 0.3);

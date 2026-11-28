@@ -50,7 +50,7 @@ impl LightBasis {
 }
 
 /// One cascade: what the shadow pass renders and the forward pass samples.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Cascade {
     /// World to the cascade's clip space: x and y in [-1, 1], depth 1 towards the sun and 0
     /// at the back of the sphere (reverse-Z, ADR-0021).
@@ -85,25 +85,30 @@ impl Cascade {
     }
 }
 
-/// Camera distances where the cascades start and end (`count + 1` values from `near` to
-/// `far`): the "practical" blend of logarithmic and uniform splits (ADR-0029).
-pub(crate) fn split_distances(near: f32, far: f32, count: u32, lambda: f32) -> Vec<f32> {
+/// Camera distance where cascade `i` of `count` starts (cascade `i - 1` ends), from `near` at
+/// `i = 0` to `far` at `i = count`: the "practical" blend of logarithmic and uniform splits
+/// (ADR-0029).
+fn split_distance(near: f32, far: f32, count: u32, lambda: f32, i: u32) -> f32 {
     let count = count.max(1);
-    let n = count as f32;
-    (0..=count)
-        .map(|i| {
-            // The ends are exact: near and far themselves.
-            if i == 0 {
-                return near;
-            }
-            if i == count {
-                return far;
-            }
-            let t = i as f32 / n;
-            let logarithmic = near * (far / near).powf(t);
-            let uniform = near + (far - near) * t;
-            lambda * logarithmic + (1.0 - lambda) * uniform
-        })
+    // The ends are exact: near and far themselves.
+    if i == 0 {
+        return near;
+    }
+    if i >= count {
+        return far;
+    }
+    let t = i as f32 / count as f32;
+    let logarithmic = near * (far / near).powf(t);
+    let uniform = near + (far - near) * t;
+    lambda * logarithmic + (1.0 - lambda) * uniform
+}
+
+/// Camera distances where the cascades start and end (`count + 1` values from `near` to
+/// `far`): see [`split_distance`].
+#[cfg(test)]
+pub(crate) fn split_distances(near: f32, far: f32, count: u32, lambda: f32) -> Vec<f32> {
+    (0..=count.max(1))
+        .map(|i| split_distance(near, far, count, lambda, i))
         .collect()
 }
 
@@ -130,6 +135,7 @@ pub(crate) fn slice_sphere(near: f32, far: f32, k: f32) -> (f32, f32) {
 /// The cascades of `camera` (rendering at `aspect` = width / height) for a sun travelling along
 /// `sun_direction`, with `casters` the world bounding spheres of the shadow casters. Empty when
 /// shadows are off or the shadow distance does not reach past the near plane.
+#[cfg(test)]
 pub(crate) fn build(
     camera: &Camera,
     aspect: f32,
@@ -137,60 +143,94 @@ pub(crate) fn build(
     settings: &ShadowSettings,
     casters: &[Sphere],
 ) -> Vec<Cascade> {
+    let mut cascades = Vec::new();
+    let mut projected = Vec::new();
+    let view = CascadeView {
+        camera,
+        aspect,
+        sun_direction,
+        settings,
+    };
+    build_into(&mut cascades, &mut projected, &view, casters);
+    cascades
+}
+
+/// What the cascades of a frame are built for: the camera rendering at `aspect` (width /
+/// height), the direction the sun travels and the shadow settings.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CascadeView<'a> {
+    pub camera: &'a Camera,
+    pub aspect: f32,
+    pub sun_direction: Vec3,
+    pub settings: &'a ShadowSettings,
+}
+
+/// [`build`] into `cascades`, replacing what it held; `projected` is working space. The lists
+/// (the casters of every cascade included) keep their capacity from frame to frame.
+pub(crate) fn build_into(
+    cascades: &mut Vec<Cascade>,
+    projected: &mut Vec<Vec3>,
+    view: &CascadeView<'_>,
+    casters: &[Sphere],
+) {
+    let CascadeView {
+        camera,
+        aspect,
+        sun_direction,
+        settings,
+    } = *view;
     let count = settings.active_cascades();
     let far = settings.distance.min(camera.far);
     if count == 0 || far <= camera.near {
-        return Vec::new();
+        cascades.clear();
+        return;
     }
-    let splits = split_distances(camera.near, far, count, settings.split_lambda);
+    let split = |i| split_distance(camera.near, far, count, settings.split_lambda, i);
     let tan_half = (camera.fov_y_degrees.to_radians() * 0.5).tan();
     let k = tan_half * (1.0 + aspect * aspect).sqrt();
     let eye = camera.transform.translation;
     let view_axis = camera.transform.rotation.normalize() * Vec3::NEG_Z;
     let basis = LightBasis::new(sun_direction);
     let resolution = settings.resolution as f32;
-    let projected: Vec<Vec3> = casters.iter().map(|s| basis.project(s.center)).collect();
+    projected.clear();
+    projected.extend(casters.iter().map(|s| basis.project(s.center)));
 
-    splits
-        .windows(2)
-        .map(|slice| {
-            let (start, end) = (slice[0], slice[1]);
-            let (distance, radius) = slice_sphere(start, end, k);
-            let radius = (radius * RADIUS_STEP).ceil() / RADIUS_STEP;
-            let sphere = Sphere {
-                center: eye + view_axis * distance,
-                radius,
-            };
-            let texel = 2.0 * radius / (resolution - 2.0 * MARGIN_TEXELS);
-            let half = radius + MARGIN_TEXELS * texel;
-            let light = basis.project(sphere.center);
-            let snap = |v: f32| (v / texel).floor() * texel;
-            let center = Vec3::new(snap(light.x), snap(light.y), light.z);
-            let back = center.z + radius;
-            let mut front = center.z - radius;
-            let mut included = Vec::new();
-            for (index, (caster, p)) in casters.iter().zip(&projected).enumerate() {
-                let reach = half + caster.radius;
-                let overlaps = (p.x - center.x).abs() <= reach
-                    && (p.y - center.y).abs() <= reach
-                    && p.z - caster.radius <= back;
-                if overlaps {
-                    front = front.min(p.z - caster.radius);
-                    included.push(index);
-                }
+    cascades.truncate(count as usize);
+    cascades.resize_with(count as usize, Cascade::default);
+    for (i, cascade) in (0..count).zip(cascades.iter_mut()) {
+        let (start, end) = (split(i), split(i + 1));
+        let (distance, radius) = slice_sphere(start, end, k);
+        let radius = (radius * RADIUS_STEP).ceil() / RADIUS_STEP;
+        let sphere = Sphere {
+            center: eye + view_axis * distance,
+            radius,
+        };
+        let texel = 2.0 * radius / (resolution - 2.0 * MARGIN_TEXELS);
+        let half = radius + MARGIN_TEXELS * texel;
+        let light = basis.project(sphere.center);
+        let snap = |v: f32| (v / texel).floor() * texel;
+        let center = Vec3::new(snap(light.x), snap(light.y), light.z);
+        let back = center.z + radius;
+        let mut front = center.z - radius;
+        cascade.casters.clear();
+        for (index, (caster, p)) in casters.iter().zip(projected.iter()).enumerate() {
+            let reach = half + caster.radius;
+            let overlaps = (p.x - center.x).abs() <= reach
+                && (p.y - center.y).abs() <= reach
+                && p.z - caster.radius <= back;
+            if overlaps {
+                front = front.min(p.z - caster.radius);
+                cascade.casters.push(index);
             }
-            let depth_range = back - front;
-            Cascade {
-                view_proj: projection(&basis, center, half, back, depth_range),
-                texel,
-                depth_range,
-                sphere,
-                center,
-                split: (start, end),
-                casters: included,
-            }
-        })
-        .collect()
+        }
+        let depth_range = back - front;
+        cascade.view_proj = projection(&basis, center, half, back, depth_range);
+        cascade.texel = texel;
+        cascade.depth_range = depth_range;
+        cascade.sphere = sphere;
+        cascade.center = center;
+        cascade.split = (start, end);
+    }
 }
 
 /// The orthographic reverse-Z matrix of a cascade: `(x - cx) / half`, `(y - cy) / half` and

@@ -35,9 +35,6 @@ struct ProbeGridInfo {
 // Nine convolved coefficients per probe, x fastest, then y, then z.
 @group(3) @binding(6) var<storage, read> probe_coefficients: array<vec4<f32>>;
 
-// Side of the BRDF LUT (Rust: `BRDF_LUT_SIZE`).
-const BRDF_LUT_SIZE: u32 = 64u;
-
 // Diffuse light of the environment at the unit normal `n` (irradiance / pi), scaled by its
 // intensity.
 fn environment_irradiance(n: vec3<f32>) -> vec3<f32> {
@@ -53,10 +50,10 @@ fn environment_specular(r: vec3<f32>, roughness: f32) -> vec3<f32> {
     return value.rgb * frame.environment.x;
 }
 
-// Scale and bias of F0 in the split-sum approximation, from the LUT (texel centers).
+// Scale and bias of F0 in the split-sum approximation, from the LUT: its texel (i, j) holds
+// n.v = (i + 0.5) / size and roughness (j + 0.5) / size, so the coordinates are the inputs.
 fn environment_dfg(n_dot_v: f32, roughness: f32) -> vec2<f32> {
-    let size = f32(BRDF_LUT_SIZE);
-    let uv = vec2<f32>(n_dot_v, roughness) * ((size - 1.0) / size) + vec2<f32>(0.5 / size);
+    let uv = vec2<f32>(n_dot_v, roughness);
     return textureSampleLevel(brdf_lut, indirect_sampler, uv, 0.0).rg;
 }
 
@@ -80,18 +77,28 @@ fn probe_irradiance(position: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
     let local = clamp((position - probe_grid.min.xyz) * probe_grid.inv_spacing.xyz, vec3<f32>(0.0), last);
     let base = min(vec3<i32>(floor(local)), max(counts - vec3<i32>(2), vec3<i32>(0)));
     let f = local - vec3<f32>(base);
-    var blended: array<vec4<f32>, 9>;
+    // The SH evaluation is linear: blending the eight probes' values at `n` equals evaluating
+    // their blended coefficients, with the basis computed once and a single vec3 accumulator.
+    let basis = sh_basis(n);
+    var value = vec3<f32>(0.0);
     for (var corner = 0u; corner < 8u; corner++) {
         let offset = vec3<i32>(i32(corner & 1u), i32((corner >> 1u) & 1u), i32((corner >> 2u) & 1u));
         let cell = min(base + offset, counts - vec3<i32>(1));
         let axis_weights = select(vec3<f32>(1.0) - f, f, offset == vec3<i32>(1));
         let w = axis_weights.x * axis_weights.y * axis_weights.z;
-        let probe = u32((cell.z * counts.y + cell.y) * counts.x + cell.x);
-        for (var k = 0u; k < 9u; k++) {
-            blended[k] += w * probe_coefficients[probe * 9u + k];
-        }
+        let first = u32((cell.z * counts.y + cell.y) * counts.x + cell.x) * 9u;
+        let probe = probe_coefficients[first].rgb * basis[0]
+            + probe_coefficients[first + 1u].rgb * basis[1]
+            + probe_coefficients[first + 2u].rgb * basis[2]
+            + probe_coefficients[first + 3u].rgb * basis[3]
+            + probe_coefficients[first + 4u].rgb * basis[4]
+            + probe_coefficients[first + 5u].rgb * basis[5]
+            + probe_coefficients[first + 6u].rgb * basis[6]
+            + probe_coefficients[first + 7u].rgb * basis[7]
+            + probe_coefficients[first + 8u].rgb * basis[8];
+        value += w * probe;
     }
-    return vec4<f32>(max(sh_evaluate(blended, n), vec3<f32>(0.0)), weight);
+    return vec4<f32>(max(value, vec3<f32>(0.0)), weight);
 }
 
 // Diffuse indirect light at `position` for the unit normal `n` (irradiance / pi): the probes
@@ -104,17 +111,21 @@ fn indirect_irradiance(position: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
 
 // Screen-space occlusion of a fragment at framebuffer position `pixel` and view distance
 // `view_depth` (ADR-0103): the four nearest half-resolution texels, weighted bilinearly and by
-// how close their distance is to the fragment's; 1 when none matches.
+// how close their distance is to the fragment's. Without a match inside the bilinear footprint
+// the most similar of the four counts alone; 1 when none matches at all.
 fn screen_occlusion(pixel: vec2<f32>, view_depth: f32) -> f32 {
     if frame.features.z == 0u {
         return 1.0;
     }
     let size = vec2<i32>(textureDimensions(ao_texture));
-    let p = pixel * 0.5 - vec2<f32>(0.5);
+    // Texel i holds the occlusion of full-resolution pixel 2i (ADR-0103), whose center is at
+    // 2i + 0.5: pixel 2i reads texel i alone, pixel 2i + 1 the mean of texels i and i + 1.
+    let p = pixel * 0.5 - vec2<f32>(0.25);
     let base = vec2<i32>(floor(p));
     let f = p - floor(p);
     var sum = 0.0;
     var total = 0.0;
+    var best = vec2<f32>(1.0, 0.0);
     for (var corner = 0u; corner < 4u; corner++) {
         let offset = vec2<i32>(i32(corner & 1u), i32(corner >> 1u));
         let texel = clamp(base + offset, vec2<i32>(0), size - vec2<i32>(1));
@@ -124,9 +135,12 @@ fn screen_occlusion(pixel: vec2<f32>, view_depth: f32) -> f32 {
         let w = axis_weights.x * axis_weights.y * similarity;
         sum += w * sample.r;
         total += w;
+        if similarity > best.y {
+            best = vec2<f32>(sample.r, similarity);
+        }
     }
     if total < 1e-4 {
-        return 1.0;
+        return best.x;
     }
     return sum / total;
 }

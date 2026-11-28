@@ -5,10 +5,12 @@
 
 mod upload;
 
+use ferro_core::math::Vec3;
+
 use crate::capture::{Capture, CaptureInfo, FrameCounters, FrameMetrics, Image};
-use crate::cascades;
+use crate::cascades::{self, Cascade, CascadeView};
 use crate::culling::{Frustum, Sphere};
-use crate::draw::{self, FramePlan, PlannedInstance};
+use crate::draw::{self, FramePlan, PlanScratch, PlannedInstance};
 use crate::error::RenderError;
 use crate::frame::{FrameInputs, FrameUniform};
 use crate::gpu::{AdapterInfo, Gpu, catch_errors};
@@ -44,6 +46,23 @@ struct PreparedFrame {
     /// Environment and probes of group 3.
     indirect: IndirectKey,
     lut: Option<LutHandle>,
+}
+
+/// The CPU lists of the frame path, refilled every frame and kept for their capacity: a frame
+/// like the previous one allocates none of them again.
+#[derive(Debug, Default)]
+struct FrameScratch {
+    /// Model and world bounds of every instance.
+    info: Vec<PlannedInstance>,
+    /// World bounds of every instance as a shadow caster.
+    casters: Vec<Sphere>,
+    cascades: Vec<Cascade>,
+    /// Casters in light space, for the cascade culling.
+    projected: Vec<Vec3>,
+    /// The draw lists; lent to the frame while it is recorded.
+    plan: FramePlan,
+    draw: PlanScratch,
+    lights: FrameLights,
 }
 
 /// Owns the GPU resources of a game and renders [`RenderScene`]s with them.
@@ -85,6 +104,7 @@ pub struct Renderer {
     /// Scene targets of window frames, reused while the window keeps its size.
     window_targets: Option<SceneTargets>,
     timer: Option<GpuTimer>,
+    scratch: FrameScratch,
 }
 
 impl Renderer {
@@ -172,6 +192,7 @@ impl Renderer {
                 capture_target: None,
                 window_targets: None,
                 timer,
+                scratch: FrameScratch::default(),
             })
         })?
     }
@@ -280,6 +301,7 @@ impl Renderer {
         let counters = self.counters(&frame, target.bytes());
         self.capture_target = Some(target);
         self.instance_buffer = Some(instances);
+        self.scratch.plan = frame.plan;
 
         let image = Image::from_rgba8(width, height, pixels)
             .ok_or_else(|| RenderError::Readback("the image has an unexpected size".to_owned()))?;
@@ -372,6 +394,7 @@ impl Renderer {
         let counters = self.counters(&frame, targets.bytes());
         self.window_targets = Some(targets);
         self.instance_buffer = Some(instances);
+        self.scratch.plan = frame.plan;
         Ok(Some(FrameMetrics::from_passes(counters, passes)))
     }
 
@@ -467,7 +490,8 @@ impl Renderer {
 
     /// Validates the frame's input, plans its draw lists (culling, cascades, lights), creates
     /// the pipelines it needs, bakes the procedural sky if it changed and uploads the frame's
-    /// data. Returns the plan and the instance buffer.
+    /// data. Returns the plan (lent from the scratch lists: the caller gives it back once the
+    /// frame is recorded) and the instance buffer.
     fn prepare(
         &mut self,
         scene: &RenderScene,
@@ -484,36 +508,51 @@ impl Renderer {
         self.check_handles(scene, settings)?;
 
         let aspect = width as f32 / height as f32;
-        let info: Vec<PlannedInstance> = scene
-            .instances
-            .iter()
-            .map(|instance| PlannedInstance {
+        let scratch = &mut self.scratch;
+        scratch.info.clear();
+        scratch.info.extend(scene.instances.iter().map(|instance| {
+            PlannedInstance {
                 model: self.materials[instance.material.slot()].desc.model,
                 bounds: self.meshes[instance.mesh.slot()]
                     .bounds
                     .transformed(&instance.transform),
-            })
-            .collect();
-        let casters: Vec<Sphere> = info.iter().map(|instance| instance.bounds).collect();
+            }
+        }));
+        scratch.casters.clear();
+        scratch
+            .casters
+            .extend(scratch.info.iter().map(|instance| instance.bounds));
         let camera = &scene.camera;
-        let cascades = cascades::build(
+        let cascade_view = CascadeView {
             camera,
             aspect,
-            scene.sun.direction,
-            &settings.shadows,
-            &casters,
+            sun_direction: scene.sun.direction,
+            settings: &settings.shadows,
+        };
+        cascades::build_into(
+            &mut scratch.cascades,
+            &mut scratch.projected,
+            &cascade_view,
+            &scratch.casters,
         );
         let frustum = Frustum::from_view_projection(&camera.view_projection(aspect));
-        let plan = draw::plan(
+        let mut plan = std::mem::take(&mut scratch.plan);
+        draw::plan_into(
+            &mut plan,
+            &mut scratch.draw,
             &scene.instances,
-            &info,
+            &scratch.info,
             &frustum,
             camera.transform.translation,
-            &cascades,
+            &scratch.cascades,
         );
-        let lights = FrameLights::new(&scene.lights, &camera.view_matrix(), |bounds| {
-            frustum.intersects(bounds)
-        });
+        scratch
+            .lights
+            .refill(&scene.lights, &camera.view_matrix(), |bounds| {
+                frustum.intersects(bounds)
+            });
+        let visible_lights = scratch.lights.count();
+        let cascade_count = scratch.cascades.len();
 
         let view = settings.debug_view;
         let ssao = settings.ssao.is_enabled() && view.uses_ssao();
@@ -523,13 +562,13 @@ impl Renderer {
             0
         };
         let device = self.gpu.device().clone();
-        for key in passes::required_pipelines(&plan, view) {
+        for key in passes::required_pipelines(&plan, view, ssao) {
             self.pipelines.ensure(&device, &self.layouts, key)?;
         }
         for key in passes::required_effects(ssao, bloom_levels) {
             self.pipelines.ensure_effect(&device, &self.layouts, key)?;
         }
-        let (resolution, layers) = match u32::try_from(cascades.len()) {
+        let (resolution, layers) = match u32::try_from(cascade_count) {
             Ok(layers) if layers > 0 => (settings.shadows.resolution, layers),
             _ => (1, 1),
         };
@@ -542,12 +581,12 @@ impl Renderer {
         }
 
         let queue = self.gpu.queue();
-        self.resources.lights.write(queue, &lights);
+        self.resources.lights.write(queue, &self.scratch.lights);
         let inputs = FrameInputs {
             width,
             height,
-            cascades: &cascades,
-            light_count: lights.count(),
+            cascades: &self.scratch.cascades,
+            light_count: visible_lights,
             probes: scene.probes.is_some(),
             ssao,
             bloom_levels,
@@ -561,7 +600,7 @@ impl Renderer {
         Ok((
             PreparedFrame {
                 plan,
-                visible_lights: lights.count(),
+                visible_lights,
                 ssao,
                 bloom_levels,
                 indirect: IndirectKey {
@@ -690,15 +729,18 @@ impl Renderer {
 
 #[cfg(test)]
 mod tests {
-    use ferro_core::math::{Mat4, Vec3};
+    use std::f64::consts::{FRAC_PI_2, PI};
+
+    use ferro_core::math::{Mat4, Quat, Vec3};
 
     use super::Renderer;
     use crate::capture::Capture;
     use crate::gpu::Gpu;
-    use crate::material::{MaterialDesc, MaterialModel};
+    use crate::ibl::BRDF_LUT_SIZE;
+    use crate::material::{MaterialDesc, MaterialModel, StyleParams};
     use crate::readback::map_read;
-    use crate::scene::{Camera, RenderInstance, RenderScene};
-    use crate::settings::RenderSettings;
+    use crate::scene::{Camera, RenderInstance, RenderScene, Sky, Sun};
+    use crate::settings::{DebugView, RenderSettings, ShadowSettings, SsaoSettings, Tonemapper};
     use crate::surface::WindowSurface;
     use crate::{procedural, test_support};
 
@@ -710,11 +752,22 @@ mod tests {
         texel: u32,
         aspect: wgpu::TextureAspect,
     ) -> Vec<u8> {
+        read_texture_rect(renderer, texture, (size, size), texel, aspect)
+    }
+
+    /// The texels of a single-sample texture of `width` x `height`, `texel` bytes each.
+    fn read_texture_rect(
+        renderer: &Renderer,
+        texture: &wgpu::Texture,
+        (width, height): (u32, u32),
+        texel: u32,
+        aspect: wgpu::TextureAspect,
+    ) -> Vec<u8> {
         let (device, queue) = (renderer.gpu.device(), renderer.gpu.queue());
-        let row = (size * texel).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let row = (width * texel).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("test readback"),
-            size: u64::from(row * size),
+            size: u64::from(row * height),
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -731,12 +784,12 @@ mod tests {
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(row),
-                    rows_per_image: Some(size),
+                    rows_per_image: Some(height),
                 },
             },
             wgpu::Extent3d {
-                width: size,
-                height: size,
+                width,
+                height,
                 depth_or_array_layers: 1,
             },
         );
@@ -745,7 +798,7 @@ mod tests {
         let data = buffer.get_mapped_range(..).expect("mapped");
         let texels = data
             .chunks_exact(row as usize)
-            .flat_map(|chunk| &chunk[..(size * texel) as usize])
+            .flat_map(|chunk| &chunk[..(width * texel) as usize])
             .copied()
             .collect();
         drop(data);
@@ -753,7 +806,7 @@ mod tests {
         texels
     }
 
-    /// An IEEE half-precision float as f32 (normal numbers and zero are enough here).
+    /// An IEEE half-precision float as f32 (finite numbers).
     fn half(bits: u16) -> f32 {
         let sign = if bits & 0x8000 != 0 { -1.0 } else { 1.0 };
         let exponent = i32::from((bits >> 10) & 0x1f);
@@ -838,6 +891,312 @@ mod tests {
             wgpu::TextureAspect::All,
         );
         assert!(normals.iter().all(|&byte| byte == 0), "nothing drawn");
+    }
+
+    /// The two half floats of texel `index` of `Rg16Float` or `Rgba16Float` texels `stride`
+    /// bytes apart.
+    fn half_pair(bytes: &[u8], index: usize, stride: usize) -> (f32, f32) {
+        let at = index * stride;
+        let channel = |c: usize| {
+            half(u16::from_le_bytes([
+                bytes[at + 2 * c],
+                bytes[at + 2 * c + 1],
+            ]))
+        };
+        (channel(0), channel(1))
+    }
+
+    /// The split-sum DFG of ADR-0102 at (`n_dot_v`, `roughness`) by direct integration over
+    /// the half vector: `∫ D V (n·l) F 4 (v·h) dω_h` with the midpoint rule in spherical
+    /// coordinates around the normal, `θ = π s² / 2` so the steps are finest where the GGX
+    /// lobe peaks (the integrand is symmetric in φ). Independent of the importance sampling of
+    /// the bake; within 2e-3 of the converged value for roughness 0.03 and above.
+    fn split_sum_integral(n_dot_v: f64, roughness: f64) -> (f64, f64) {
+        let alpha = roughness * roughness;
+        let a2 = alpha * alpha;
+        // The view in the xz plane: (x, z).
+        let v = [(1.0 - n_dot_v * n_dot_v).sqrt(), n_dot_v];
+        let steps = 300;
+        let d_phi = PI / f64::from(steps);
+        let (mut a, mut b) = (0.0, 0.0);
+        for i in 0..steps {
+            let s = (f64::from(i) + 0.5) / f64::from(steps);
+            let d_theta = PI * s / f64::from(steps);
+            let (sin_theta, n_dot_h) = (FRAC_PI_2 * s * s).sin_cos();
+            for j in 0..steps {
+                let phi = (f64::from(j) + 0.5) * d_phi;
+                let v_dot_h = v[0] * sin_theta * phi.cos() + v[1] * n_dot_h;
+                let n_dot_l = 2.0 * v_dot_h * n_dot_h - n_dot_v;
+                if v_dot_h <= 0.0 || n_dot_l <= 0.0 {
+                    continue;
+                }
+                let d = a2 / (PI * (n_dot_h * n_dot_h * (a2 - 1.0) + 1.0).powi(2));
+                let visibility = 0.5
+                    / (n_dot_l * (n_dot_v * n_dot_v * (1.0 - a2) + a2).sqrt()
+                        + n_dot_v * (n_dot_l * n_dot_l * (1.0 - a2) + a2).sqrt());
+                let fresnel = (1.0 - v_dot_h).powi(5);
+                // dω_l = 4 (v·h) dω_h; both halves of the circle in φ.
+                let weight =
+                    2.0 * d * visibility * n_dot_l * 4.0 * v_dot_h * sin_theta * d_theta * d_phi;
+                a += weight * (1.0 - fresnel);
+                b += weight * fresnel;
+            }
+        }
+        (a, b)
+    }
+
+    /// The BRDF LUT of `renderer`: (A, B) of every texel, row by row.
+    fn brdf_lut(renderer: &Renderer) -> Vec<(f32, f32)> {
+        let size = BRDF_LUT_SIZE;
+        let texture = renderer.brdf_lut.view.texture();
+        let bytes = read_texture(renderer, texture, size, 8, wgpu::TextureAspect::All);
+        (0..(size * size) as usize)
+            .map(|index| half_pair(&bytes, index, 8))
+            .collect()
+    }
+
+    #[test]
+    fn the_brdf_lut_is_the_split_sum_integral() {
+        let Some(gpu) = test_support::gpu() else {
+            return;
+        };
+        let renderer = Renderer::new(gpu).expect("renderer");
+        let lut = brdf_lut(&renderer);
+        let size = BRDF_LUT_SIZE;
+        let texel = |x: u32, y: u32| lut[(y * size + x) as usize];
+        let center = |i: u32| (f64::from(i) + 0.5) / f64::from(size);
+        // No surface reflects more than it receives: A, B >= 0 and A + B <= 1.
+        for (index, &(a, b)) in lut.iter().enumerate() {
+            assert!(
+                a >= 0.0 && b >= 0.0 && a + b <= 1.002,
+                "texel {index}: A {a}, B {b}"
+            );
+        }
+        // Every roughness against the integral, grazing angles included: sampling the GGX
+        // normals alone with 128 samples missed A by up to 0.13 there.
+        for y in [2, 8, 16, 24, 32, 48, 63] {
+            for x in [0, 1, 2, 4, 8, 16, 32, 63] {
+                let (a, b) = texel(x, y);
+                let (ra, rb) = split_sum_integral(center(x), center(y));
+                assert!(
+                    (f64::from(a) - ra).abs() < 0.012 && (f64::from(b) - rb).abs() < 0.012,
+                    "n.v {:.4}, roughness {:.4}: LUT ({a:.4}, {b:.4}), integral ({ra:.4}, {rb:.4})",
+                    center(x),
+                    center(y)
+                );
+            }
+        }
+        // The smoothest row is a mirror: B is Schlick's (1 - n.v)^5 and A the rest.
+        for x in [0, 2, 8, 32, 63] {
+            let (a, b) = texel(x, 0);
+            let mirror = (1.0 - center(x)).powi(5);
+            assert!(
+                (f64::from(b) - mirror).abs() < 0.01
+                    && (f64::from(a) - (1.0 - mirror)).abs() < 0.01,
+                "n.v {:.4}: LUT ({a:.4}, {b:.4}), mirror B {mirror:.4}",
+                center(x)
+            );
+        }
+    }
+
+    /// Settings that store linear radiance as it is: no tonemapping curve, post, shadows or
+    /// SSAO.
+    fn linear() -> RenderSettings {
+        RenderSettings {
+            tonemapper: Tonemapper::None,
+            shadows: ShadowSettings::disabled(),
+            ssao: SsaoSettings::disabled(),
+            ..RenderSettings::default().without_post()
+        }
+    }
+
+    /// Linear value of an sRGB byte.
+    fn linear_of(byte: u8) -> f32 {
+        let v = f32::from(byte) / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    }
+
+    #[test]
+    fn the_brdf_lut_is_sampled_at_its_inputs() {
+        let Some(gpu) = test_support::gpu() else {
+            return;
+        };
+        let mut renderer = Renderer::new(gpu).expect("renderer");
+        let lut = brdf_lut(&renderer);
+        let plane = renderer
+            .add_mesh("test/ground", &procedural::plane(200.0, 200.0))
+            .expect("mesh");
+        // A black, smooth dielectric: all it shows is the reflection of the environment,
+        // (0.04 A + B) times the radiance (roughness 0 shades as the lowest, 0.045).
+        let black = renderer
+            .add_material(
+                "test/black glass",
+                &MaterialDesc {
+                    roughness_scale: 0.0,
+                    style: StyleParams {
+                        rim: 0.0,
+                        wrap: 0.0,
+                        ..StyleParams::default()
+                    },
+                    ..MaterialDesc::solid(MaterialModel::StandardPbr, [0.0; 3])
+                },
+            )
+            .expect("material");
+        // Seen at a grazing angle through a narrow lens, where the half-texel remap of the
+        // lookup moved the result by about four levels: n.v = 0.06 at the center.
+        let distance = 10.0;
+        let eye = Vec3::new(
+            0.0,
+            0.06 * distance,
+            -(1.0f32 - 0.06 * 0.06).sqrt() * distance,
+        );
+        let scene = RenderScene {
+            camera: Camera {
+                fov_y_degrees: 4.0,
+                near: 1.0,
+                far: 100.0,
+                ..Camera::look_at(eye, Vec3::ZERO)
+            },
+            sun: Sun {
+                intensity: 0.0,
+                ..Sun::default()
+            },
+            sky: Sky::uniform([1.0; 3]),
+            instances: vec![RenderInstance::new(plane, black, Mat4::IDENTITY)],
+            ..RenderScene::default()
+        };
+        let (width, height) = (64, 36);
+        let capture = renderer
+            .capture(&scene, &linear(), width, height)
+            .expect("capture");
+        let (x, y) = (width / 2, height / 2);
+        // n.v of the center pixel, from its ray and the plane y = 0.
+        let ndc_x = (x as f32 + 0.5) / width as f32 * 2.0 - 1.0;
+        let ndc_y = 1.0 - (y as f32 + 0.5) / height as f32 * 2.0;
+        let inverse = scene
+            .camera
+            .view_projection(width as f32 / height as f32)
+            .inverse();
+        let far = inverse.project_point3(Vec3::new(ndc_x, ndc_y, 0.5));
+        let ray = (far - eye).normalize();
+        let hit = eye + ray * (-eye.y / ray.y);
+        let n_dot_v = (eye - hit).normalize().y;
+        assert!((n_dot_v - 0.06).abs() < 0.002, "{n_dot_v}");
+        // The LUT, bilinear with clamped edges, at uv = (n.v, roughness).
+        let size = BRDF_LUT_SIZE as f32;
+        let at = |u: f32, v: f32| {
+            let tx = (u * size - 0.5).clamp(0.0, size - 1.0);
+            let ty = (v * size - 0.5).clamp(0.0, size - 1.0);
+            let (x0, y0) = (tx.floor() as u32, ty.floor() as u32);
+            let (x1, y1) = (
+                (x0 + 1).min(BRDF_LUT_SIZE - 1),
+                (y0 + 1).min(BRDF_LUT_SIZE - 1),
+            );
+            let (fx, fy) = (tx - tx.floor(), ty - ty.floor());
+            let weight = |(a, b): (f32, f32)| 0.04 * a + b;
+            let texel = |x: u32, y: u32| weight(lut[(y * BRDF_LUT_SIZE + x) as usize]);
+            let top = texel(x0, y0) * (1.0 - fx) + texel(x1, y0) * fx;
+            let bottom = texel(x0, y1) * (1.0 - fx) + texel(x1, y1) * fx;
+            top * (1.0 - fy) + bottom * fy
+        };
+        let expected = at(n_dot_v, 0.045);
+        let pixel = capture.image.pixel(x, y);
+        let found = linear_of(pixel[0]);
+        assert!(
+            (found - expected).abs() < 0.009,
+            "pixel {pixel:?} = {found:.4}, expected (0.04 A + B) = {expected:.4} at n.v {n_dot_v:.4}"
+        );
+        assert!(pixel[0] == pixel[1] && pixel[1] == pixel[2], "{pixel:?}");
+    }
+
+    #[test]
+    fn even_pixels_read_their_own_ssao_texel() {
+        let Some(gpu) = test_support::gpu() else {
+            return;
+        };
+        let mut renderer = Renderer::new(gpu).expect("renderer");
+        let floor = renderer
+            .add_mesh("test/floor", &procedural::plane(12.0, 12.0))
+            .expect("mesh");
+        let wall = renderer
+            .add_mesh("test/wall", &procedural::block(Vec3::new(12.0, 3.0, 0.4)))
+            .expect("mesh");
+        let side = renderer
+            .add_mesh("test/side", &procedural::block(Vec3::new(0.4, 3.0, 12.0)))
+            .expect("mesh");
+        let gray = renderer
+            .add_material(
+                "test/gray",
+                &MaterialDesc::solid(MaterialModel::StandardPbr, [0.5; 3]),
+            )
+            .expect("material");
+        // An inner corner of floor and two walls: occlusion changes quickly from texel to
+        // texel along the creases.
+        let at = |x: f32, y: f32, z: f32| Mat4::from_translation(Vec3::new(x, y, z));
+        let scene = RenderScene {
+            camera: Camera::look_at(Vec3::new(1.2, 1.4, 1.6), Vec3::new(-1.6, 0.3, -1.8)),
+            instances: vec![
+                RenderInstance::new(floor, gray, Mat4::IDENTITY),
+                RenderInstance::new(wall, gray, at(0.0, 1.5, -2.2)),
+                RenderInstance::new(
+                    side,
+                    gray,
+                    at(-2.2, 1.5, 0.0) * Mat4::from_quat(Quat::IDENTITY),
+                ),
+            ],
+            ..RenderScene::default()
+        };
+        let settings = RenderSettings {
+            debug_view: DebugView::Ao,
+            ..RenderSettings::default()
+        };
+        let (width, height) = (320, 180);
+        let capture = renderer
+            .capture(&scene, &settings, width, height)
+            .expect("capture");
+        let target = renderer.capture_target.as_ref().expect("kept");
+        let (half_width, half_height) = (width.div_ceil(2), height.div_ceil(2));
+        let bytes = read_texture_rect(
+            &renderer,
+            target.scene.ssao.result_view.texture(),
+            (half_width, half_height),
+            4,
+            wgpu::TextureAspect::All,
+        );
+        let texel = |i: u32, j: u32| half_pair(&bytes, (j * half_width + i) as usize, 4);
+        let (mut checked, mut steepest) = (0, 0.0_f32);
+        for j in 1..half_height - 1 {
+            for i in 1..half_width - 1 {
+                let (occlusion, distance) = texel(i, j);
+                // Inside surfaces only: every neighbor within 3% of the distance.
+                let smooth = (0..9).all(|k| {
+                    let (_, d) = texel(i + k % 3 - 1, j + k / 3 - 1);
+                    distance > 0.0 && (d - distance).abs() < 0.03 * distance
+                });
+                if !smooth {
+                    continue;
+                }
+                steepest = steepest.max((texel(i - 1, j).0 - occlusion).abs());
+                // The `ao` view stores the occlusion as it is (white ORM: material occlusion 1).
+                let shown = f32::from(capture.image.pixel(2 * i, 2 * j)[0]) / 255.0;
+                assert!(
+                    (shown - occlusion).abs() <= 1.5 / 255.0,
+                    "pixel ({}, {}) shows {shown:.4}, its texel ({i}, {j}) holds {occlusion:.4}",
+                    2 * i,
+                    2 * j
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked > 2000, "{checked} texels checked");
+        assert!(
+            steepest > 4.0 / 255.0,
+            "the occlusion must vary between texels for the check to mean anything: {steepest}"
+        );
     }
 
     fn assert_send<T: Send>() {}

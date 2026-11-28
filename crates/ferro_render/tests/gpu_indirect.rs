@@ -83,6 +83,54 @@ fn a_uniform_environment_lights_a_white_surface_to_its_own_radiance() {
     furnace(&scene, "procedural sky");
 }
 
+#[test]
+fn indirect_intensity_scales_the_indirect_light_and_not_the_background() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let sphere = renderer
+        .add_mesh("test/sphere", &procedural::uv_sphere(0.5, 64, 32))
+        .expect("mesh");
+    let white = lit(
+        &mut renderer,
+        MaterialDesc::solid(MaterialModel::StandardPbr, [1.0; 3]),
+    );
+    // The furnace of the test above: a white sphere in a uniform sky of radiance 0.5, no sun.
+    let mut scene = scene(
+        Vec3::new(0.0, 0.0, 2.5),
+        Vec3::ZERO,
+        vec![instance(sphere, white, Transform::IDENTITY)],
+    );
+    scene.sun.intensity = 0.0;
+    scene.sky = Sky::uniform([0.5; 3]);
+    let points = [
+        on_sphere(0.5, 0.0, 0.0),
+        on_sphere(0.5, 0.3, 0.3),
+        on_sphere(0.5, -0.45, 0.0),
+    ];
+    // The "no IBL" switch of the contact sheet is 0; the sky behind stays as it is.
+    for (intensity, radiance) in [(1.0, 0.5), (0.5, 0.25), (0.0, 0.0)] {
+        let settings = RenderSettings {
+            indirect_intensity: intensity,
+            ..linear()
+        };
+        let capture = renderer
+            .capture(&scene, &settings, WIDTH, HEIGHT)
+            .expect("capture");
+        assert_rgb_near(capture.image.pixel(2, 2), [srgb_byte(0.5); 3], 1);
+        let expected = srgb_byte(radiance);
+        for point in points {
+            let (x, y) = pixel_of(&scene, point);
+            let pixel = capture.image.pixel(x, y);
+            assert!(
+                pixel[..3].iter().all(|c| c.abs_diff(expected) <= 2),
+                "indirect intensity {intensity}: the sphere at {point} is {pixel:?}, expected \
+                 {expected}"
+            );
+        }
+    }
+}
+
 /// Linear RGB of the horizon directions of [`compass`].
 const TOWARDS_NEG_Z: [f32; 3] = [0.8, 0.1, 0.1];
 const TOWARDS_POS_X: [f32; 3] = [0.1, 0.8, 0.1];
