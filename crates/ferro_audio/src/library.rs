@@ -3,17 +3,32 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use ferro_core::{AssetPath, Diagnostic};
 
 use crate::definition::SoundDef;
 use crate::error::AudioError;
+use crate::locate;
 
 /// Sound events by id, in id order. The id of a sound is the content path of its definition
 /// file (`sounds/rifle_shot.ron`), the same string prefabs and gameplay code use to play it.
+///
+/// Definitions read by [`load_dir`](Self::load_dir) keep the text of their file, so that
+/// problems found later (e.g. a missing audio file in [`AudioEngine::load`]) still point at a
+/// line and column.
+///
+/// [`AudioEngine::load`]: crate::AudioEngine::load
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SoundLibrary {
-    sounds: BTreeMap<String, SoundDef>,
+    sounds: BTreeMap<String, Entry>,
+}
+
+/// A definition and, when it was read from a file, the text of that file.
+#[derive(Debug, Clone, PartialEq)]
+struct Entry {
+    def: SoundDef,
+    source: Option<Arc<str>>,
 }
 
 impl SoundLibrary {
@@ -49,7 +64,8 @@ impl SoundLibrary {
             };
             match SoundDef::from_ron(&text, &file) {
                 Ok(def) => {
-                    library.insert(id, def);
+                    let source = Some(Arc::from(text));
+                    library.sounds.insert(file, Entry { def, source });
                 }
                 Err(err) => diagnostics.extend(err.into_diagnostics()),
             }
@@ -61,19 +77,38 @@ impl SoundLibrary {
         }
     }
 
-    /// Adds or replaces the sound `id`, returning the previous definition.
+    /// Adds or replaces the sound `id`, returning the previous definition. A definition added
+    /// in code has no file text: its later problems name the file and the field, not a line.
     pub fn insert(&mut self, id: AssetPath, def: SoundDef) -> Option<SoundDef> {
-        self.sounds.insert(id.to_string(), def)
+        let entry = Entry { def, source: None };
+        self.sounds
+            .insert(id.to_string(), entry)
+            .map(|previous| previous.def)
     }
 
     /// The definition of the sound `id`.
     pub fn get(&self, id: &str) -> Option<&SoundDef> {
-        self.sounds.get(id)
+        self.sounds.get(id).map(|entry| &entry.def)
     }
 
     /// Every sound, in id order.
     pub fn iter(&self) -> impl Iterator<Item = (&str, &SoundDef)> {
-        self.sounds.iter().map(|(id, def)| (id.as_str(), def))
+        self.sounds
+            .iter()
+            .map(|(id, entry)| (id.as_str(), &entry.def))
+    }
+
+    /// `problem` about the sound `id`, in the file `id` and, when its text is known and the
+    /// field of `problem` is found in it, at the field's line and column.
+    pub(crate) fn place(&self, id: &str, problem: Diagnostic) -> Diagnostic {
+        match self
+            .sounds
+            .get(id)
+            .and_then(|entry| entry.source.as_deref())
+        {
+            Some(text) => locate::place(problem, text, id),
+            None => problem.in_file(id),
+        }
     }
 
     /// Number of sounds.
@@ -146,7 +181,7 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
-    use ferro_core::AssetPath;
+    use ferro_core::{AssetPath, Diagnostic};
 
     use super::SoundLibrary;
     use crate::definition::SoundDef;
@@ -215,8 +250,32 @@ mod tests {
         let mut library = SoundLibrary::new();
         let id = AssetPath::parse("sounds/hit.ron").expect("valid");
         let def = SoundDef::new(AssetPath::parse("sounds/hit.wav").expect("valid"));
-        assert!(library.insert(id, def.clone()).is_none());
+        assert!(library.insert(id.clone(), def.clone()).is_none());
         assert_eq!(library.get("sounds/hit.ron"), Some(&def));
         assert!(library.get("sounds/miss.ron").is_none());
+        assert_eq!(library.insert(id, def.clone()), Some(def), "replaced");
+    }
+
+    #[test]
+    fn loaded_definitions_place_later_problems_on_their_lines() {
+        let root = tempfile::tempdir().expect("temp dir");
+        write(
+            root.path(),
+            "sounds/shot.ron",
+            "SoundDef(\n    files: [\n        \"sounds/a.wav\",\n        \"sounds/b.wav\",\n    ],\n)",
+        );
+        let mut library = SoundLibrary::load_dir(root.path()).expect("valid");
+        let problem = || Diagnostic::error("cannot load").field("files[1]");
+        let placed = library.place("sounds/shot.ron", problem());
+        assert_eq!(placed.file.as_deref(), Some("sounds/shot.ron"));
+        assert_eq!((placed.line, placed.column), (Some(4), Some(9)));
+
+        // A definition replaced in code no longer matches the text: file and field only.
+        let def = SoundDef::new(AssetPath::parse("sounds/a.wav").expect("valid"));
+        let id = AssetPath::parse("sounds/shot.ron").expect("valid");
+        library.insert(id, def);
+        let unplaced = library.place("sounds/shot.ron", problem());
+        assert_eq!(unplaced.file.as_deref(), Some("sounds/shot.ron"));
+        assert_eq!(unplaced.line, None);
     }
 }

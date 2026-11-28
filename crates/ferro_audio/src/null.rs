@@ -12,9 +12,10 @@ use crate::event::{BusVolumeChanged, SoundEvent, SoundHandle, SoundPlayed, Sound
 /// Plays nothing but records every event it receives (`sound_played` with tick, sound, file,
 /// emitter, position, volume, pitch, pan and bus; stops; bus volume changes) and mirrors what a
 /// device would be playing right now, so that "the shot was played at tick 120" can be checked
-/// without hearing it.
-#[derive(Debug, Clone, Default, PartialEq)]
+/// without hearing it. [`without_log`](Self::without_log) keeps only the mirror.
+#[derive(Debug, Clone, PartialEq)]
 pub struct NullBackend {
+    keep_log: bool,
     events: Vec<SoundEvent>,
     voices: BTreeMap<SoundHandle, SoundPlayed>,
     bus_volumes: BusVolumes,
@@ -22,13 +23,38 @@ pub struct NullBackend {
     voice_updates: u64,
 }
 
+impl Default for NullBackend {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl NullBackend {
-    /// A backend with nothing recorded.
+    /// A backend with nothing recorded, which records every event it receives.
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            keep_log: true,
+            events: Vec::new(),
+            voices: BTreeMap::new(),
+            bus_volumes: BusVolumes::default(),
+            clips: BTreeSet::new(),
+            voice_updates: 0,
+        }
     }
 
-    /// Every event received so far, in order.
+    /// A backend that mirrors the active voices and bus volumes but keeps no list of events,
+    /// so that its memory does not grow with the length of a run. Used behind
+    /// [`AudioEngine::null`](crate::AudioEngine::null) and
+    /// [`device_or_null`](crate::device_or_null), where the engine's own log is the record and
+    /// the boxed backend cannot be drained.
+    pub fn without_log() -> Self {
+        Self {
+            keep_log: false,
+            ..Self::new()
+        }
+    }
+
+    /// Every event received so far, in order (always empty for [`without_log`](Self::without_log)).
     pub fn events(&self) -> &[SoundEvent] {
         &self.events
     }
@@ -63,6 +89,13 @@ impl NullBackend {
     pub fn voice_updates(&self) -> u64 {
         self.voice_updates
     }
+
+    /// Appends the event made by `event` when this backend keeps a log.
+    fn record(&mut self, event: impl FnOnce() -> SoundEvent) {
+        if self.keep_log {
+            self.events.push(event());
+        }
+    }
 }
 
 impl AudioBackend for NullBackend {
@@ -79,7 +112,7 @@ impl AudioBackend for NullBackend {
         if !self.clips.contains(&sound.file) {
             return Err(BackendError::UnknownClip(sound.file.to_string()));
         }
-        self.events.push(SoundEvent::SoundPlayed(sound.clone()));
+        self.record(|| SoundEvent::SoundPlayed(sound.clone()));
         self.voices.insert(sound.handle, sound.clone());
         Ok(())
     }
@@ -99,7 +132,7 @@ impl AudioBackend for NullBackend {
     }
 
     fn stop(&mut self, stop: &SoundStopped) -> Result<(), BackendError> {
-        self.events.push(SoundEvent::SoundStopped(stop.clone()));
+        self.record(|| SoundEvent::SoundStopped(stop.clone()));
         self.voices.remove(&stop.handle);
         Ok(())
     }
@@ -109,8 +142,7 @@ impl AudioBackend for NullBackend {
     }
 
     fn set_bus_volume(&mut self, change: &BusVolumeChanged) -> Result<(), BackendError> {
-        self.events
-            .push(SoundEvent::BusVolumeChanged(change.clone()));
+        self.record(|| SoundEvent::BusVolumeChanged(change.clone()));
         self.bus_volumes.set(change.bus, change.volume);
         Ok(())
     }
@@ -200,6 +232,39 @@ mod tests {
             ]
         );
         assert!(backend.events().is_empty());
+    }
+
+    #[test]
+    fn without_log_mirrors_voices_but_keeps_no_events() {
+        let mut backend = NullBackend::without_log();
+        let clips = BTreeMap::from([(file(), Clip::from_mono(100, &[0.0; 10]))]);
+        backend.set_clips(&clips).expect("clips");
+        backend.play(&played(1)).expect("play");
+        backend
+            .update_voice(SoundHandle(1), 0.25, 0.5)
+            .expect("update");
+        let change = BusVolumeChanged {
+            tick: Tick(6),
+            bus: Bus::Voice,
+            volume: 0.5,
+        };
+        backend.set_bus_volume(&change).expect("volume");
+        let voice = backend.voice(SoundHandle(1)).expect("active");
+        assert_eq!((voice.volume, voice.pan), (0.25, 0.5));
+        assert_eq!(backend.bus_volume(Bus::Voice), 0.5);
+        let stop = SoundStopped {
+            tick: Tick(7),
+            handle: SoundHandle(1),
+            sound: "sounds/a.ron".into(),
+        };
+        backend.stop(&stop).expect("stop");
+        assert_eq!(backend.voices().count(), 0);
+        assert!(backend.events().is_empty(), "nothing accumulates");
+        assert_eq!(
+            NullBackend::default(),
+            NullBackend::new(),
+            "the default records"
+        );
     }
 
     #[test]

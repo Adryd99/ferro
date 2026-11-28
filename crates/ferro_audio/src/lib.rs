@@ -16,7 +16,9 @@
 //! [`AudioEngine::null`] for a headless one, both with the seed derived from the world seed;
 //! load `SoundLibrary::load_dir(content)` with [`AudioEngine::load`]; call
 //! [`AudioEngine::update`] at the start of every tick, before the systems that play sounds;
-//! append [`AudioEngine::take_events`] to `out/events.jsonl`.
+//! name emitters with [`EmitterId::from_entity`]; append [`AudioEngine::take_events`] to
+//! `out/events.jsonl` ([`SoundEvent::name`] and [`SoundEvent::emitter`] give the `kind` and the
+//! entity of the shared ECS log, ADR-0061).
 //!
 //! ```
 //! use std::collections::BTreeMap;
@@ -55,6 +57,7 @@ mod definition;
 mod engine;
 mod error;
 mod event;
+mod files;
 #[cfg(feature = "audio-device")]
 mod kira_backend;
 mod library;
@@ -76,6 +79,6 @@ pub use engine::{AudioEngine, AudioSettings, PlayParams};
 pub use error::AudioError;
 pub use event::{BusVolumeChanged, EmitterId, SoundEvent, SoundHandle, SoundPlayed, SoundStopped};
 #[cfg(feature = "audio-device")]
-pub use kira_backend::KiraBackend;
+pub use kira_backend::{KiraBackend, StreamErrors};
 pub use library::SoundLibrary;
 pub use null::NullBackend;

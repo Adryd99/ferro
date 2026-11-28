@@ -444,9 +444,23 @@ fn invalid_calls_are_rejected_and_leave_no_trace() {
     assert!(engine.set_listener(&nowhere).is_err());
     assert!(engine.events().is_empty());
     assert_eq!(engine.active_voices(), 0);
-    // Rejected plays use no handle and no play index.
+    // Rejected plays use no handle and no play index: after four rejected STEP plays in tick 0,
+    // the valid one still draws with play index 0.
     let handle = engine.play(STEP, PlayParams::default()).expect("play");
     assert_eq!(handle, SoundHandle(1));
+    let library = library();
+    let step = library.get(STEP).expect("step");
+    let volume = |play_index| {
+        let key = VariationKey {
+            tick: Tick(0),
+            emitter: None,
+            sound: sound_key(STEP),
+            play_index,
+        };
+        Variation::draw(step, 0, &key).volume
+    };
+    assert_eq!(last_played(&engine).volume, volume(0));
+    assert_ne!(volume(0), volume(4), "the play index changes the draw");
 }
 
 #[test]
@@ -491,6 +505,77 @@ impl AudioBackend for Refusing {
     fn set_bus_volume(&mut self, _: &BusVolumeChanged) -> Result<(), BackendError> {
         Err(BackendError::Rejected("no".into()))
     }
+}
+
+/// A backend that accepts everything and whose output reports `pending` once, like a device
+/// unplugged during the run.
+struct Unplugged {
+    pending: Vec<BackendError>,
+}
+
+impl AudioBackend for Unplugged {
+    fn name(&self) -> &'static str {
+        "unplugged"
+    }
+
+    fn set_clips(&mut self, _: &BTreeMap<AssetPath, Clip>) -> Result<(), BackendError> {
+        Ok(())
+    }
+
+    fn play(&mut self, _: &SoundPlayed) -> Result<(), BackendError> {
+        Ok(())
+    }
+
+    fn update_voice(&mut self, _: SoundHandle, _: f32, _: f32) -> Result<(), BackendError> {
+        Ok(())
+    }
+
+    fn stop(&mut self, _: &SoundStopped) -> Result<(), BackendError> {
+        Ok(())
+    }
+
+    fn release(&mut self, _: SoundHandle) {}
+
+    fn set_bus_volume(&mut self, _: &BusVolumeChanged) -> Result<(), BackendError> {
+        Ok(())
+    }
+
+    fn take_errors(&mut self) -> Vec<BackendError> {
+        std::mem::take(&mut self.pending)
+    }
+}
+
+fn unplugged() -> Unplugged {
+    Unplugged {
+        pending: vec![
+            BackendError::Stream("device unplugged".into()),
+            BackendError::Stream("stream invalidated".into()),
+        ],
+    }
+}
+
+#[test]
+fn stream_errors_are_drained_and_counted_by_update() {
+    let mut unplugged_engine = AudioEngine::new(unplugged(), AudioSettings::default());
+    unplugged_engine
+        .load_clips(&library(), clips())
+        .expect("load");
+    assert_eq!(unplugged_engine.backend_errors(), 0, "read only by update");
+    let log = session(&mut unplugged_engine);
+    assert_eq!(unplugged_engine.backend_errors(), 2);
+    assert!(unplugged_engine.backend().pending.is_empty(), "drained");
+    assert_eq!(
+        log,
+        session(&mut engine(0)),
+        "the log does not depend on the output"
+    );
+
+    let mut boxed: Box<dyn AudioBackend> = Box::new(unplugged());
+    assert_eq!(boxed.take_errors().len(), 2, "boxed backends forward");
+    assert!(
+        NullBackend::new().take_errors().is_empty(),
+        "none by default"
+    );
 }
 
 #[test]
@@ -592,6 +677,38 @@ fn load_decodes_files_and_reports_missing_or_corrupt_ones() {
         Some(Tick(32)),
         "decoded duration"
     );
+}
+
+#[test]
+fn file_problems_point_at_the_line_of_the_file_name() {
+    let root = tempfile::tempdir().expect("temp dir");
+    write(root.path(), "sounds/hit.wav", &wav(8000, 800));
+    write(root.path(), "sounds/Shot.wav", &wav(8000, 800));
+    write(
+        root.path(),
+        "sounds/shot.ron",
+        b"SoundDef(\n    files: [\n        \"sounds/hit.wav\",\n        \"sounds/shot.wav\",\n    ],\n)",
+    );
+    let library = SoundLibrary::load_dir(root.path()).expect("valid definitions");
+    let mut engine = AudioEngine::new(NullBackend::new(), AudioSettings::default());
+    let err = engine
+        .load(&library, root.path())
+        .expect_err("the case differs");
+    let [problem] = err.diagnostics() else {
+        panic!("one problem expected: {err:?}");
+    };
+    assert_eq!(problem.file.as_deref(), Some("sounds/shot.ron"));
+    assert_eq!(problem.field.as_deref(), Some("files[1]"));
+    assert_eq!((problem.line, problem.column), (Some(4), Some(9)));
+    let found = problem.found.as_deref().unwrap_or_default();
+    assert!(found.starts_with("`sounds/Shot.wav` on disk"), "{found}");
+
+    // Decoded clips missing from `load_clips` are placed the same way.
+    let err = engine
+        .load_clips(&library, BTreeMap::new())
+        .expect_err("no clips");
+    let lines: Vec<Option<u32>> = err.diagnostics().iter().map(|d| d.line).collect();
+    assert_eq!(lines, [Some(3), Some(4)]);
 }
 
 #[test]

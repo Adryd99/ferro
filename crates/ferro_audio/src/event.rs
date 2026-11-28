@@ -9,6 +9,10 @@
 //!  "bus":"Sfx","volume":0.16034482,"pitch":1.01,"pan":0.6,"attenuation":0.1724138,
 //!  "end_tick":184}
 //! ```
+//!
+//! In the ECS event log (`{tick, seq, kind, entity, name, data}` lines, ADR-0061) the same
+//! event has `kind` = [`SoundEvent::name`] (`SoundPlayed`), the entity decoded from
+//! [`SoundEvent::emitter`] and the inner record ([`SoundPlayed`]) as `data`.
 
 use ferro_core::math::Vec3;
 use ferro_core::{AssetPath, Tick};
@@ -24,13 +28,35 @@ use crate::bus::Bus;
 #[serde(transparent)]
 pub struct SoundHandle(pub u64);
 
-/// Identifier of the entity a sound comes from (an ECS entity mapped to a number by the caller),
-/// used in logs and to derive the play's variation.
+/// Identifier of the entity a sound comes from, used in logs and to derive the play's
+/// variation.
+///
+/// An ECS entity `(index, generation)` is `generation << 32 | index`
+/// ([`from_entity`](Self::from_entity)): entities of generation 0 keep their index as id
+/// (entity `3v0` is emitter 3), and [`index`](Self::index) and
+/// [`generation`](Self::generation) give the entity back without a lookup table (ADR-0061).
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
 #[serde(transparent)]
 pub struct EmitterId(pub u64);
+
+impl EmitterId {
+    /// The emitter id of the ECS entity `(index, generation)`.
+    pub const fn from_entity(index: u32, generation: u32) -> Self {
+        Self(((generation as u64) << 32) | index as u64)
+    }
+
+    /// Index of the ECS entity (the low 32 bits).
+    pub const fn index(self) -> u32 {
+        (self.0 & 0xFFFF_FFFF) as u32
+    }
+
+    /// Generation of the ECS entity (the high 32 bits).
+    pub const fn generation(self) -> u32 {
+        (self.0 >> 32) as u32
+    }
+}
 
 /// One entry of the sound event log, tagged by `kind`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -51,6 +77,25 @@ impl SoundEvent {
             Self::SoundPlayed(event) => event.tick,
             Self::SoundStopped(event) => event.tick,
             Self::BusVolumeChanged(event) => event.tick,
+        }
+    }
+
+    /// Name of the event kind in the ECS event log: `SoundPlayed`, `SoundStopped` or
+    /// `BusVolumeChanged` (the `kind` tag of this record, in the ECS's naming).
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::SoundPlayed(_) => "SoundPlayed",
+            Self::SoundStopped(_) => "SoundStopped",
+            Self::BusVolumeChanged(_) => "BusVolumeChanged",
+        }
+    }
+
+    /// The entity the event is about: the emitter of a `sound_played`. A `sound_stopped` names
+    /// its voice by `handle`, whose `sound_played` names the emitter; bus changes have none.
+    pub fn emitter(&self) -> Option<EmitterId> {
+        match self {
+            Self::SoundPlayed(event) => event.emitter,
+            Self::SoundStopped(_) | Self::BusVolumeChanged(_) => None,
         }
     }
 }
@@ -214,6 +259,51 @@ mod tests {
         }))
         .expect("json");
         assert_eq!(stopped["kind"], "sound_stopped");
+    }
+
+    #[test]
+    fn emitter_ids_encode_ecs_entities() {
+        assert_eq!(
+            EmitterId::from_entity(3, 0),
+            EmitterId(3),
+            "generation 0 keeps the index"
+        );
+        let reused = EmitterId::from_entity(3, 2);
+        assert_eq!(reused, EmitterId(0x2_0000_0003));
+        assert_eq!((reused.index(), reused.generation()), (3, 2));
+        let extreme = EmitterId::from_entity(u32::MAX, u32::MAX);
+        assert_eq!(extreme, EmitterId(u64::MAX));
+        assert_eq!(
+            (extreme.index(), extreme.generation()),
+            (u32::MAX, u32::MAX)
+        );
+    }
+
+    #[test]
+    fn events_name_their_kind_and_entity_for_the_ecs_log() {
+        let played = SoundEvent::SoundPlayed(played());
+        assert_eq!(
+            (played.name(), played.emitter()),
+            ("SoundPlayed", Some(EmitterId(7)))
+        );
+        let stopped = SoundEvent::SoundStopped(SoundStopped {
+            tick: Tick(1),
+            handle: SoundHandle(3),
+            sound: "sounds/rifle_shot.ron".into(),
+        });
+        assert_eq!((stopped.name(), stopped.emitter()), ("SoundStopped", None));
+        let bus = SoundEvent::BusVolumeChanged(BusVolumeChanged {
+            tick: Tick(1),
+            bus: Bus::Music,
+            volume: 0.5,
+        });
+        assert_eq!((bus.name(), bus.emitter()), ("BusVolumeChanged", None));
+        // `data` of an ECS log line: the inner record, without the `kind` tag.
+        let SoundEvent::SoundPlayed(record) = &played else {
+            unreachable!()
+        };
+        let data = serde_json::to_value(record).expect("json");
+        assert!(data.get("kind").is_none() && data["emitter"] == 7, "{data}");
     }
 
     #[test]

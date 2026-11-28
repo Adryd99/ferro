@@ -17,6 +17,7 @@ use crate::error::AudioError;
 use crate::event::{
     BusVolumeChanged, EmitterId, SoundEvent, SoundHandle, SoundPlayed, SoundStopped,
 };
+use crate::files;
 use crate::library::SoundLibrary;
 use crate::null::NullBackend;
 use crate::spatial::spatialize;
@@ -141,9 +142,12 @@ pub struct AudioEngine<B: AudioBackend = Box<dyn AudioBackend>> {
 }
 
 impl AudioEngine {
-    /// An engine on the null backend, with the same boxed type as one on a device.
+    /// An engine on the null backend, with the same boxed type as one on a device. The backend
+    /// keeps no copy of the events ([`NullBackend::without_log`]): use
+    /// [`take_events`](Self::take_events), or `AudioEngine::new(NullBackend::new(), ..)` to
+    /// inspect what the backend received.
     pub fn null(settings: AudioSettings) -> Self {
-        Self::new(Box::new(NullBackend::new()), settings)
+        Self::new(Box::new(NullBackend::without_log()), settings)
     }
 }
 
@@ -180,7 +184,7 @@ impl<B: AudioBackend> AudioEngine<B> {
         for (id, def) in library.iter() {
             for (index, file) in def.files.iter().enumerate() {
                 if !clips.contains_key(file) && !failures.contains_key(file) {
-                    match decode(file, content_root) {
+                    match files::decode(content_root, file) {
                         Ok(clip) => {
                             clips.insert(file.clone(), clip);
                         }
@@ -190,7 +194,7 @@ impl<B: AudioBackend> AudioEngine<B> {
                     }
                 }
                 if let Some(reason) = failures.get(file) {
-                    diagnostics.push(file_problem(id, index, file, reason));
+                    diagnostics.push(file_problem(library, id, index, file, reason));
                 }
             }
         }
@@ -217,7 +221,7 @@ impl<B: AudioBackend> AudioEngine<B> {
                     Some(_) => None,
                 };
                 if let Some(reason) = reason {
-                    diagnostics.push(file_problem(id, index, file, reason));
+                    diagnostics.push(file_problem(library, id, index, file, reason));
                 }
             }
         }
@@ -253,13 +257,17 @@ impl<B: AudioBackend> AudioEngine<B> {
         Ok(())
     }
 
-    /// Starts tick `tick`: later plays are stamped with it, voices that ended by then are
-    /// released, and 3D voices are re-spatialized for the current listener and positions.
+    /// Starts tick `tick`: later plays are stamped with it, the errors the output reported by
+    /// itself are logged and counted, voices that ended by then are released, and 3D voices
+    /// are re-spatialized for the current listener and positions.
     pub fn update(&mut self, tick: Tick) {
         if tick != self.tick {
             self.play_counts.clear();
         }
         self.tick = tick;
+        for err in self.backend.take_errors() {
+            self.backend_failed("stream", &err);
+        }
         let ended: Vec<SoundHandle> = self
             .voices
             .iter()
@@ -284,6 +292,7 @@ impl<B: AudioBackend> AudioEngine<B> {
             voice.volume = volume;
             voice.pan = heard.pan;
             if let Err(err) = self.backend.update_voice(handle, volume, heard.pan) {
+                // `self` is borrowed by the voice loop: count here instead of `backend_failed`.
                 self.backend_errors += 1;
                 warn_backend(self.backend.name(), "update_voice", &err);
             }
@@ -495,7 +504,8 @@ impl<B: AudioBackend> AudioEngine<B> {
         std::mem::take(&mut self.events)
     }
 
-    /// Number of backend failures so far (logged as warnings, never in the event log).
+    /// Number of backend failures so far, refused requests and stream errors alike (logged as
+    /// warnings, never in the event log).
     pub fn backend_errors(&self) -> u64 {
         self.backend_errors
     }
@@ -547,34 +557,32 @@ fn warn_backend(backend: &str, action: &str, err: &BackendError) {
     );
 }
 
-/// The validation problems of every definition, with the definition's file.
+/// The validation problems of every definition, in the definition's file and, when its text is
+/// known, at the line of the field.
 fn validate(library: &SoundLibrary) -> Vec<Diagnostic> {
     library
         .iter()
         .flat_map(|(id, def)| {
             def.validate()
                 .into_iter()
-                .map(move |problem| problem.in_file(id))
+                .map(move |problem| library.place(id, problem))
         })
         .collect()
 }
 
-/// Decodes `file`, explaining a failure in a way that does not depend on the platform when the
-/// file is simply missing.
-fn decode(file: &AssetPath, content_root: &Path) -> Result<Clip, String> {
-    let path = file.to_fs_path(content_root);
-    if !path.is_file() {
-        return Err("file not found in the content folder".to_owned());
-    }
-    Clip::decode_file(&path)
-}
-
-fn file_problem(id: &str, index: usize, file: &AssetPath, reason: &str) -> Diagnostic {
-    Diagnostic::error(format!("cannot load audio file `{file}`"))
-        .in_file(id)
+/// A problem with the audio file `files[index]` of the sound `id`, at the line of that string.
+fn file_problem(
+    library: &SoundLibrary,
+    id: &str,
+    index: usize,
+    file: &AssetPath,
+    reason: &str,
+) -> Diagnostic {
+    let problem = Diagnostic::error(format!("cannot load audio file `{file}`"))
         .field(format!("files[{index}]"))
         .expected("a readable mono or stereo .wav, .ogg, .flac or .mp3 file in content/")
-        .found(reason.to_owned())
+        .found(reason.to_owned());
+    library.place(id, problem)
 }
 
 fn check_params(params: &PlayParams) -> Result<(), AudioError> {

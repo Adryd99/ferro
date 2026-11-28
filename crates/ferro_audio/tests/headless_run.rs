@@ -243,5 +243,7 @@ fn broken_content_is_reported_with_files_and_lines() {
     let problem = &err.diagnostics()[0];
     assert_eq!(problem.file.as_deref(), Some("sounds/bad.ron"));
     assert_eq!(problem.field.as_deref(), Some("files[0]"));
+    // The string `"sounds/missing.wav"` starts at line 1, column 18 of the definition.
+    assert_eq!((problem.line, problem.column), (Some(1), Some(18)));
     assert!(err.to_string().contains("sounds/missing.wav"), "{err}");
 }

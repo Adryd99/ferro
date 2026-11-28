@@ -1,8 +1,9 @@
 //! Real audio output through kira (feature `audio-device`, ADR-0062).
 //!
-//! The bus tracks `Sfx`, `Music` and `Voice` are sub-tracks of kira's main track, which is the
-//! `Master` bus. Each voice is a kira static sound whose volume, playback rate and panning are
-//! the values the engine computed and logged; kira only mixes.
+//! The `Master` bus is a sub-track of kira's main track and the `Sfx`, `Music` and `Voice` buses
+//! are sub-tracks of `Master`; the main track stays at 0 dB, so its effects see the final mix.
+//! Each voice is a kira static sound whose volume, playback rate and panning are the values the
+//! engine computed and logged; kira only mixes.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -10,10 +11,13 @@ use std::fmt;
 use ferro_core::AssetPath;
 use kira::backend::Backend;
 use kira::backend::cpal::CpalBackend;
+use kira::backend::mock::MockBackend;
 use kira::sound::PlaybackState;
 use kira::sound::static_sound::{StaticSoundHandle, StaticSoundSettings};
 use kira::track::{TrackBuilder, TrackHandle};
-use kira::{AudioManager, AudioManagerSettings, Decibels, PlaySoundError, Tween};
+use kira::{
+    AudioManager, AudioManagerSettings, Decibels, PlaySoundError, ResourceLimitReached, Tween,
+};
 
 use crate::backend::{AudioBackend, BackendError};
 use crate::bus::{Bus, gain_to_db};
@@ -21,7 +25,7 @@ use crate::clip::Clip;
 use crate::event::{BusVolumeChanged, SoundHandle, SoundPlayed, SoundStopped};
 
 /// Plays the engine's voices through a kira mixer. `B` is kira's output: [`CpalBackend`] for the
-/// real device ([`KiraBackend::open_default_device`]), kira's `MockBackend` in tests.
+/// real device ([`KiraBackend::open_default_device`]), kira's [`MockBackend`] in tests.
 pub struct KiraBackend<B: Backend = CpalBackend> {
     manager: AudioManager<B>,
     buses: BusTracks,
@@ -29,21 +33,40 @@ pub struct KiraBackend<B: Backend = CpalBackend> {
     voices: BTreeMap<SoundHandle, StaticSoundHandle>,
 }
 
-/// The kira sub-tracks of the three buses under the main track.
+/// A kira output that may fail after it started, such as a device that disappears. Implemented
+/// for [`CpalBackend`] and [`MockBackend`]; a custom output can rely on the default (no errors).
+pub trait StreamErrors {
+    /// Removes and returns the oldest error the output reported, if any.
+    fn pop_stream_error(&mut self) -> Option<String> {
+        None
+    }
+}
+
+impl StreamErrors for CpalBackend {
+    /// kira's queue of stream errors (it keeps 64 and counts the ones it had to drop).
+    fn pop_stream_error(&mut self) -> Option<String> {
+        self.pop_error().map(|err| err.to_string())
+    }
+}
+
+impl StreamErrors for MockBackend {}
+
+/// The kira tracks of the four buses: master under kira's main track, the others under master.
 struct BusTracks {
+    master: TrackHandle,
     sfx: TrackHandle,
     music: TrackHandle,
     voice: TrackHandle,
 }
 
 impl BusTracks {
-    /// The track of `bus`; `None` for the master bus, which is kira's main track.
-    fn get_mut(&mut self, bus: Bus) -> Option<&mut TrackHandle> {
+    /// The track of `bus`.
+    fn get_mut(&mut self, bus: Bus) -> &mut TrackHandle {
         match bus {
-            Bus::Master => None,
-            Bus::Sfx => Some(&mut self.sfx),
-            Bus::Music => Some(&mut self.music),
-            Bus::Voice => Some(&mut self.voice),
+            Bus::Master => &mut self.master,
+            Bus::Sfx => &mut self.sfx,
+            Bus::Music => &mut self.music,
+            Bus::Voice => &mut self.voice,
         }
     }
 }
@@ -54,13 +77,6 @@ impl KiraBackend<CpalBackend> {
         let manager = AudioManager::<CpalBackend>::new(AudioManagerSettings::default())
             .map_err(|err| BackendError::Device(err.to_string()))?;
         Self::with_manager(manager)
-    }
-
-    /// Removes and returns the errors the device stream reported (e.g. a device unplugged).
-    pub fn device_errors(&mut self) -> Vec<String> {
-        std::iter::from_fn(|| self.manager.backend_mut().pop_error())
-            .map(|err| err.to_string())
-            .collect()
     }
 }
 
@@ -78,17 +94,26 @@ where
 }
 
 impl<B: Backend> KiraBackend<B> {
-    /// Adds the bus tracks to an existing kira mixer.
+    /// Adds the bus tracks to an existing kira mixer: master under its main track, then sfx,
+    /// music and voice under master.
     pub fn with_manager(mut manager: AudioManager<B>) -> Result<Self, BackendError> {
-        let mut bus_track = || {
-            manager
-                .add_sub_track(TrackBuilder::new())
-                .map_err(|err| BackendError::Rejected(err.to_string()))
-        };
+        let mut master = manager
+            .add_sub_track(TrackBuilder::new())
+            .map_err(no_track)?;
+        let sfx = master
+            .add_sub_track(TrackBuilder::new())
+            .map_err(no_track)?;
+        let music = master
+            .add_sub_track(TrackBuilder::new())
+            .map_err(no_track)?;
+        let voice = master
+            .add_sub_track(TrackBuilder::new())
+            .map_err(no_track)?;
         let buses = BusTracks {
-            sfx: bus_track()?,
-            music: bus_track()?,
-            voice: bus_track()?,
+            master,
+            sfx,
+            music,
+            voice,
         };
         Ok(Self {
             manager,
@@ -137,9 +162,13 @@ fn decibels(gain: f32) -> Decibels {
     Decibels(gain_to_db(gain))
 }
 
+fn no_track(err: ResourceLimitReached) -> BackendError {
+    BackendError::Rejected(format!("cannot add a bus track: {err}"))
+}
+
 impl<B> AudioBackend for KiraBackend<B>
 where
-    B: Backend + Send + Sync,
+    B: Backend + StreamErrors + Send + Sync,
 {
     fn name(&self) -> &'static str {
         "kira"
@@ -163,10 +192,7 @@ where
             settings = settings.loop_region(..);
         }
         let data = clip.data().with_settings(settings);
-        let played = match self.buses.get_mut(sound.bus) {
-            Some(track) => track.play(data),
-            None => self.manager.play(data),
-        };
+        let played = self.buses.get_mut(sound.bus).play(data);
         let handle = played.map_err(|err| match err {
             PlaySoundError::SoundLimitReached => BackendError::SoundLimit(sound.bus),
             PlaySoundError::IntoSoundError(()) => {
@@ -203,12 +229,17 @@ where
     }
 
     fn set_bus_volume(&mut self, change: &BusVolumeChanged) -> Result<(), BackendError> {
-        let volume = decibels(change.volume);
-        match self.buses.get_mut(change.bus) {
-            Some(track) => track.set_volume(volume, smoothing()),
-            None => self.manager.main_track().set_volume(volume, smoothing()),
-        }
+        self.buses
+            .get_mut(change.bus)
+            .set_volume(decibels(change.volume), smoothing());
         Ok(())
+    }
+
+    fn take_errors(&mut self) -> Vec<BackendError> {
+        let output = self.manager.backend_mut();
+        std::iter::from_fn(|| output.pop_stream_error())
+            .map(BackendError::Stream)
+            .collect()
     }
 }
 
@@ -241,11 +272,13 @@ mod tests {
     const RATE: u32 = 1000;
     /// Frames kira renders per mock `process` call (its default internal buffer).
     const BLOCK: usize = 128;
+    /// Sounds a kira track can hold at once (`TrackBuilder` default).
+    const TRACK_SOUNDS: usize = 128;
 
     type Captured = Arc<Mutex<Vec<Frame>>>;
 
-    /// Records what reaches kira's main track: the sum of the bus tracks, before the master
-    /// volume.
+    /// Records what reaches kira's main track: the output of the master bus track, so every
+    /// bus volume (master included) is measured.
     struct Meter(Captured);
 
     impl Effect for Meter {
@@ -266,8 +299,9 @@ mod tests {
         AssetPath::parse(text).expect("valid path")
     }
 
-    /// An engine on kira's mock backend with two sounds over a constant 0.5 signal: `dc.ron`
-    /// (2 s, 2D) and `dc3d.ron` (2 s, 3D, full volume up to 10 m), plus a 0.3 s `short.ron`.
+    /// An engine on kira's mock backend with three sounds over a constant 0.5 signal: `dc.ron`
+    /// (2 s, 2D), `dc3d.ron` (2 s, 3D, full volume up to 10 m) and `music.ron` (2 s, music
+    /// bus), plus a 0.3 s `short.ron`.
     fn engine_with(looping: bool) -> (AudioEngine<KiraBackend<MockBackend>>, Captured) {
         let captured = Captured::default();
         let settings = AudioManagerSettings {
@@ -289,6 +323,13 @@ mod tests {
             id("sounds/dc3d.ron"),
             SoundDef {
                 spatial: Some(spatial),
+                ..SoundDef::new(id("sounds/dc.wav"))
+            },
+        );
+        library.insert(
+            id("sounds/music.ron"),
+            SoundDef {
+                bus: Bus::Music,
                 ..SoundDef::new(id("sounds/dc.wav"))
             },
         );
@@ -390,9 +431,59 @@ mod tests {
         engine.set_bus_volume(Bus::Sfx, 0.5).expect("volume");
         let (left, _) = level(&render(&mut engine, &captured, 2));
         assert!(close(left, 0.25), "sfx at 0.5: {left}");
+        engine.set_bus_volume(Bus::Master, 0.5).expect("volume");
+        let (left, right) = level(&render(&mut engine, &captured, 2));
+        assert!(
+            close(left, 0.125) && close(right, 0.125),
+            "master at 0.5 halves everything: {left} {right}"
+        );
+
         engine.set_bus_volume(Bus::Music, 0.0).expect("volume");
+        engine
+            .play("sounds/music.ron", PlayParams::default())
+            .expect("play music");
         let (left, _) = level(&render(&mut engine, &captured, 2));
-        assert!(close(left, 0.25), "music does not touch sfx: {left}");
+        assert!(
+            close(left, 0.125),
+            "music at 0 is silent and leaves sfx alone: {left}"
+        );
+        engine.set_bus_volume(Bus::Music, 1.0).expect("volume");
+        let (left, _) = level(&render(&mut engine, &captured, 2));
+        // sfx 0.5 · 0.5 plus music 1.0 · 0.5, both under master 0.5.
+        assert!(close(left, 0.375), "music back on: {left}");
+        assert!(engine.backend_mut().take_errors().is_empty());
+        assert_eq!(engine.backend_errors(), 0);
+    }
+
+    #[test]
+    fn a_full_bus_is_counted_but_still_logged() {
+        let (mut engine, _) = engine_with(false);
+        // kira frees a slot only when it renders, so without rendering the sfx track fills up.
+        for _ in 0..=TRACK_SOUNDS {
+            engine
+                .play("sounds/dc.ron", PlayParams::default())
+                .expect("play");
+        }
+        assert_eq!(engine.backend_errors(), 1, "the one play over the limit");
+        assert_eq!(engine.backend().tracked_voices(), TRACK_SOUNDS);
+        assert_eq!(
+            engine.events().len(),
+            TRACK_SOUNDS + 1,
+            "every play is logged"
+        );
+        assert_eq!(engine.active_voices(), TRACK_SOUNDS + 1);
+
+        let Some(SoundEvent::SoundPlayed(last)) = engine.events().last().cloned() else {
+            panic!("no sound_played event");
+        };
+        let over = SoundPlayed {
+            handle: SoundHandle(1000),
+            ..last
+        };
+        assert_eq!(
+            engine.backend_mut().play(&over),
+            Err(BackendError::SoundLimit(Bus::Sfx))
+        );
     }
 
     #[test]
@@ -476,7 +567,7 @@ mod tests {
     }
 
     #[test]
-    fn master_bus_records_play_on_the_main_track() {
+    fn master_bus_records_play_on_the_master_track() {
         // Definitions cannot use the master bus, but a backend still honors such a record.
         let (mut engine, captured) = engine_with(false);
         let record = SoundPlayed {
@@ -541,8 +632,7 @@ mod tests {
             position > 0.0,
             "the device opened but never played the tone"
         );
-        assert_eq!(engine.backend_errors(), 0);
-        let errors = engine.backend_mut().device_errors();
-        assert!(errors.is_empty(), "device stream errors: {errors:?}");
+        engine.update(Tick(1)); // drains the stream errors into the counter
+        assert_eq!(engine.backend_errors(), 0, "device or stream errors");
     }
 }

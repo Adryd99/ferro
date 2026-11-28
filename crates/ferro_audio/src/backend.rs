@@ -41,6 +41,13 @@ pub trait AudioBackend: Send + Sync {
 
     /// Sets the linear volume of a bus.
     fn set_bus_volume(&mut self, change: &BusVolumeChanged) -> Result<(), BackendError>;
+
+    /// Removes and returns the failures the output reported by itself since the last call,
+    /// such as a device unplugged or a broken stream (none by default). The engine drains them
+    /// in every [`update`](crate::AudioEngine::update).
+    fn take_errors(&mut self) -> Vec<BackendError> {
+        Vec::new()
+    }
 }
 
 impl<T: AudioBackend + ?Sized> AudioBackend for Box<T> {
@@ -76,6 +83,10 @@ impl<T: AudioBackend + ?Sized> AudioBackend for Box<T> {
     fn set_bus_volume(&mut self, change: &BusVolumeChanged) -> Result<(), BackendError> {
         (**self).set_bus_volume(change)
     }
+
+    fn take_errors(&mut self) -> Vec<BackendError> {
+        (**self).take_errors()
+    }
 }
 
 /// Why a backend could not do what the engine asked. These failures depend on the machine, so
@@ -85,6 +96,9 @@ pub enum BackendError {
     /// The audio output device cannot be opened.
     #[error("cannot open the audio output device: {0}")]
     Device(String),
+    /// The output stream failed after it started (e.g. the device was unplugged).
+    #[error("the audio output stream failed: {0}")]
+    Stream(String),
     /// A voice refers to a file that was not given to [`AudioBackend::set_clips`].
     #[error("audio file `{0}` is not loaded in the backend")]
     UnknownClip(String),
@@ -98,7 +112,9 @@ pub enum BackendError {
 
 /// The backend of a windowed run: the default output device when this build has the
 /// `audio-device` feature and the device opens; otherwise the null backend, with a warning,
-/// so that a machine without audio output can still run the game.
+/// so that a machine without audio output can still run the game. The null fallback keeps no
+/// copy of the events ([`NullBackend::without_log`](crate::NullBackend::without_log)): the
+/// engine's log is the record.
 pub fn device_or_null() -> Box<dyn AudioBackend> {
     #[cfg(feature = "audio-device")]
     match crate::KiraBackend::open_default_device() {
@@ -107,5 +123,5 @@ pub fn device_or_null() -> Box<dyn AudioBackend> {
     }
     #[cfg(not(feature = "audio-device"))]
     tracing::debug!("built without the audio-device feature; sounds are only logged");
-    Box::new(crate::NullBackend::new())
+    Box::new(crate::NullBackend::without_log())
 }
