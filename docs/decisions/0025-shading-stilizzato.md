@@ -5,6 +5,9 @@
 - Milestone: M3 (base per M4)
 - Precisata da: [ADR-0029](0029-ombre-del-sole.md) (ombre e stile delle ombre sul termine del
   sole), [ADR-0100](0100-luci-locali-cluster.md) (luci locali con lo stesso shading)
+- Precisata da: [ADR-0102](0102-illuminazione-indiretta.md) (IBL e light probe al posto
+  dell'ambiente uniforme), [ADR-0103](0103-ssao-gtao.md) (occlusione dello schermo sulla sola
+  luce indiretta)
 
 ## Contesto
 

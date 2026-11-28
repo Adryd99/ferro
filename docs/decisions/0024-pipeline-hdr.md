@@ -5,6 +5,9 @@
 - Milestone: M3 (base per M4)
 - Precisata da: [ADR-0028](0028-passate-del-frame.md) (elenco delle passate di M4, depth
   prepass, risoluzione MSAA nella passata `transparent`)
+- Precisata da: [ADR-0102](0102-illuminazione-indiretta.md) (cielo HDRI, cielo procedurale che
+  illumina la scena), [ADR-0104](0104-post-processing.md) (bloom, LUT 3D, vignetta e sharpening
+  nella catena del post)
 
 ## Contesto
 

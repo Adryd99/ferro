@@ -3,6 +3,8 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M4
+- Precisata da: [ADR-0103](0103-ssao-gtao.md) (passata `ssao`),
+  [ADR-0104](0104-post-processing.md) (passata `bloom` e resto del post in `tonemap`)
 
 ## Contesto
 
