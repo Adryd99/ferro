@@ -144,10 +144,95 @@ fn plain_zero(value: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use ferro_core::Transform;
     use ferro_core::math::{Vec2, Vec3};
+    use ferro_ecs::{Name, World};
     use ferro_input::{LookSettings, ViewAngles};
+    use ferro_physics::{Hitbox, Hitboxes, Pose, PrimitiveShape};
 
-    use super::{angles_towards, counts, shortest_turn};
+    use super::{angles_towards, counts, eye, shortest_turn, target_point};
+    use crate::scenario::EntityPath;
+
+    fn at(x: f32, y: f32, z: f32) -> Transform {
+        Transform::from_translation(Vec3::new(x, y, z))
+    }
+
+    #[test]
+    fn the_eye_is_the_child_eye_then_camera_then_the_entity() {
+        let mut world = World::new();
+        let player = world
+            .spawn((Name::new("player"), at(1.0, 0.0, 1.0)))
+            .expect("spawn");
+        assert_eq!(eye(&world, player, "player"), Ok(Vec3::new(1.0, 0.0, 1.0)));
+        world
+            .spawn((Name::new("player/camera"), at(1.0, 1.7, 1.0)))
+            .expect("spawn");
+        assert_eq!(eye(&world, player, "player"), Ok(Vec3::new(1.0, 1.7, 1.0)));
+        world
+            .spawn((Name::new("player/eye"), at(1.0, 1.6, 1.0)))
+            .expect("spawn");
+        assert_eq!(eye(&world, player, "player"), Ok(Vec3::new(1.0, 1.6, 1.0)));
+        let ghost = world.spawn((Name::new("ghost"),)).expect("spawn");
+        assert_eq!(
+            eye(&world, ghost, "ghost"),
+            Err("`ghost` has no `Transform`: there is no eye to look from".to_owned())
+        );
+    }
+
+    #[test]
+    fn targets_are_entities_first_then_hitboxes_of_the_entity_before_the_last_slash() {
+        let mut world = World::new();
+        let chest = Hitbox {
+            name: "chest".to_owned(),
+            shape: PrimitiveShape::Sphere { radius: 0.2 },
+            offset: Pose::from_translation(Vec3::new(0.0, 1.2, 0.5)),
+            damage_multiplier: 1.0,
+        };
+        world
+            .spawn((
+                Name::new("bot"),
+                Transform {
+                    translation: Vec3::new(-3.0, 0.0, -3.0),
+                    ..Transform::from_yaw_degrees(90.0)
+                },
+                Hitboxes { parts: vec![chest] },
+            ))
+            .expect("spawn");
+        world
+            .spawn((Name::new("bot/chest"), at(9.0, 9.0, 9.0)))
+            .expect("spawn");
+        let point = |world: &World, name: &str| {
+            target_point(world, &EntityPath::parse(name).expect("a path"))
+        };
+        assert_eq!(
+            point(&world, "bot/chest"),
+            Ok(Vec3::new(9.0, 9.0, 9.0)),
+            "an entity wins"
+        );
+        let child = world.find_by_name("bot/chest").expect("the child");
+        assert!(world.despawn(child));
+        let found = point(&world, "bot/chest").expect("the hitbox");
+        assert!(
+            found.abs_diff_eq(Vec3::new(-2.5, 1.2, -3.0), 1e-6),
+            "the offset at the pose: {found}"
+        );
+        assert_eq!(
+            point(&world, "bot/head"),
+            Err(
+                "there is no entity `bot/head`, and `bot` has no hitbox `head` (its hitboxes: \
+                 chest)"
+                    .to_owned()
+            )
+        );
+        assert_eq!(
+            point(&world, "bot_2/head"),
+            Err("there is no entity `bot_2/head`, and no entity `bot_2`".to_owned())
+        );
+        assert_eq!(
+            point(&world, "nobody"),
+            Err("there is no entity `nobody`".to_owned())
+        );
+    }
 
     /// The view after `counts`, as the tick applies them.
     fn turned(view: ViewAngles, target: Vec3, look: &LookSettings) -> ViewAngles {

@@ -99,8 +99,8 @@ test (unitario, scenario o golden).
 | `particles/` | effetti di particelle |
 | `sounds/` | eventi sonori |
 | `style/` | parametri di stile del look |
-| `input/` | binding delle azioni (`input/bindings.ron`) |
-| `scenarios/` | test di gameplay (ADR-0072, ADR-0160) |
+| `input/` | binding delle azioni (`input/bindings.ron`; senza, quelli di default dell'engine) |
+| `scenarios/` | test di gameplay, con input da script o da registrazione (ADR-0072, ADR-0160, ADR-0162) |
 | `golden/` | immagini di riferimento dei test visivi |
 
 I formati si leggono con `ferro schema` (per esempio `ferro schema scene`).
