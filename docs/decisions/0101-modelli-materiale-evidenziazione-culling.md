@@ -47,15 +47,14 @@ wireframe. I nomi dei modelli e dei campi sono un contratto: il `Material` dei c
 - **Frustum culling sulla CPU** per istanza: sfera di ingombro della mesh (centro del box delle
   posizioni, raggio fino al vertice più lontano), trasformata (centro per la matrice, raggio per
   l'allungamento massimo della parte 3×3 `M` della matrice, cioè il suo valore singolare massimo,
-  maggiorato dal minore tra la massima somma per riga dei valori assoluti di `MᵀM` (Gershgorin)
-  e la sua traccia) e confrontata con i sei piani di `view_proj` (reverse-Z). Con colonne
-  ortogonali (traslazione × rotazione × scala) il raggio è esatto, la scala dell'asse più lungo;
-  le matrici delle istanze possono contenere shear (una scala non uniforme del genitore per un
-  figlio ruotato), che allunga alcune direzioni più della colonna più lunga, fino a √3 volte, e
-  il raggio lo copre. Le istanze
-  scartate non entrano in prepass, opaque, transparent e contorni e si contano in
-  `culled_instances`. I caster delle ombre si scartano per cascade (ADR-0029), le luci contro il
-  frustum (ADR-0100).
+  maggiorato dalla radice del minore tra la massima somma per riga dei valori assoluti di `MᵀM`
+  (Gershgorin) e la sua traccia) e confrontata con i sei piani di `view_proj` (reverse-Z). Con
+  colonne ortogonali (traslazione × rotazione × scala) il raggio è esatto, la scala dell'asse più
+  lungo; le matrici delle istanze possono contenere shear (una scala non uniforme del genitore per
+  un figlio ruotato), che allunga alcune direzioni più della colonna più lunga, fino a √3 volte, e
+  il raggio lo copre. Le istanze scartate non entrano in prepass, opaque, transparent e contorni e
+  si contano in `culled_instances`. I caster delle ombre si scartano per cascade (ADR-0029), le
+  luci contro il frustum (ADR-0100).
 - **Debug view nuove** (nomi della CLI): `shadow_cascades` (ADR-0029), `light_clusters`
   (ADR-0100), `overdraw` (frammenti che superano il test di profondità nelle passate opaque e
   transparent, sommati e mostrati su una rampa: 1 blu, 2 verde, 3 giallo, 4 arancio, 5 o più
