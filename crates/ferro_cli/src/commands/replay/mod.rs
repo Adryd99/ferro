@@ -203,14 +203,14 @@ fn record_divergence(
     let mut text = output::pretty(&*report)?;
     text.push('\n');
     std::fs::write(&file, text)
-        .map_err(|error| Failure::io(format!("cannot write `{}`: {error}", file.display())))
+        .map_err(|error| Failure::io(format!("cannot write `{}`: {error}", slashes(&file))))
 }
 
 /// Appends `line` as one JSON line to the file `path`.
 fn append_line(path: &Path, line: &TickHash) -> Result<(), Failure> {
     use std::io::Write as _;
     let cannot = |error: &dyn std::fmt::Display| {
-        Failure::io(format!("cannot write `{}`: {error}", path.display()))
+        Failure::io(format!("cannot write `{}`: {error}", slashes(path)))
     };
     let text = serde_json::to_string(line).map_err(|error| cannot(&error))?;
     std::fs::OpenOptions::new()
@@ -308,7 +308,7 @@ fn completed_hash(report: &RunReport, out: &Path) -> Result<Hash64, Failure> {
         return Err(Failure::internal(format!(
             "the replay stopped{tick}{system}: {}; details in {}",
             failure.message,
-            out.join(ferro_app::output::RUN_JSON).display()
+            slashes(&out.join(ferro_app::output::RUN_JSON))
         )));
     }
     report

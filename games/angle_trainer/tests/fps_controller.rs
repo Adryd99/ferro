@@ -186,13 +186,12 @@ fn samples(app: &mut App, ticks: u64) -> Vec<Sample> {
 }
 
 /// Checks the jump pressed at `jump_tick` from the floor in `run` (the samples of ticks 0, 1,
-/// ...) against the arc of `feel`, and returns the ticks it spent in the air, the landing
-/// included. It leaves the floor in the tick it is pressed, rises as high as the integrated
-/// arc, stays in the air as long as it or a tick less (the controller lands once the floor is
-/// within the fall of the tick, a few centimetres above it) and as long as the continuous arc
-/// of ADR-0041 within 0.03 s, keeps its horizontal speed, and stands on the floor the tick
-/// after landing.
-fn assert_jump(run: &[Sample], jump_tick: u64, feel: &Feel) -> u64 {
+/// ...) against the arc of `feel`. It leaves the floor in the tick it is pressed, rises as high
+/// as the integrated arc, stays in the air (the landing tick included) as long as that arc or a
+/// tick less (the controller lands once the floor is within the fall of the tick, a few
+/// centimetres above it) and as long as the continuous arc of ADR-0041 within 0.03 s, keeps its
+/// horizontal speed, and stands on the floor the tick after landing.
+fn assert_jump(run: &[Sample], jump_tick: u64, feel: &Feel) {
     let start = jump_tick as usize;
     let take_off = run[start - 1];
     let airborne: Vec<Sample> = run[start..]
@@ -243,7 +242,6 @@ fn assert_jump(run: &[Sample], jump_tick: u64, feel: &Feel) -> u64 {
         standing.grounded && standing.feet.y.abs() < 1e-4,
         "{standing:?}"
     );
-    air_ticks
 }
 
 /// Runs `ticks` ticks and returns the state hash after each.
