@@ -1,0 +1,68 @@
+# ADR-0041: Modello di movimento del giocatore e valori di default
+
+- Stato: Accettata
+- Data: 2026-11-28
+- Milestone: M5
+
+## Contesto
+
+Il design (§8) vuole i parametri di movimento (accelerazione, attrito, velocità di corsa e di
+camminata, counter-strafe) in RON e un character controller cinematico con step, pendenze e snap
+al suolo. Il feel finale lo tara l'utente sul suo PC (M9, ADR-0006), ma serve un punto di
+partenza che ricordi Valorant e CS2 e che sia verificabile con test unitari.
+
+## Decisione
+
+- **Modello Quake/Source** (quello di CS2), come funzioni pure in `ferro_physics::movement`:
+  attrito a terra con `stop_speed`, accelerazione a terra (`accelerate`), accelerazione in aria
+  con tetto sulla velocità desiderata (`air_accelerate`), salto come velocità verticale
+  istantanea, gravità propria del giocatore (distinta da quella del mondo, che vale per i corpi
+  dinamici).
+- **Counter-strafe**: a terra, con l'input opposto alla velocità, la componente che nel tick si
+  invertirebbe viene azzerata: ci si ferma esattamente a zero per almeno un tick, poi si accelera
+  nell'altro verso. Disattivabile (`counter_strafe_stop: false` = Source puro).
+- **Un tick**: `plan_velocity` (input → velocità) → `PhysicsWorld::move_character` con
+  `velocità · dt` (collisioni, step, snap) → `resolve_move`: se il controller ha bloccato il
+  moto orizzontale la velocità orizzontale diventa spostamento reale / `dt` (come
+  `ClipVelocity`); la verticale si azzera a terra e contro il soffitto. Si è "a terra" solo se il
+  controller tocca il suolo e la velocità verticale non è positiva (come `CategorizePosition`):
+  il primo tick di un salto non viene riassorbito dal suolo.
+- **Valori di default** (metri, secondi). Le costanti adimensionali di CS2 si usano così come
+  sono; le velocità in unità di CS2 si convertono in proporzione alla velocità di corsa (250
+  unità/s con il coltello) o con 1 unità = 1,905 cm:
+
+| Parametro | Default | Origine |
+|-----------|---------|---------|
+| `run_speed` | 6,75 m/s | corsa con il coltello in Valorant (misura della community) |
+| `walk_speed` | 3,51 m/s | 52 % della corsa, il rapporto della camminata di CS2 |
+| `ground_acceleration` | 5,5 | `sv_accelerate` di CS2 (Δv per tick = a · v_max · dt) |
+| `friction` | 5,2 1/s | `sv_friction` di CS2 |
+| `stop_speed` | 2,16 m/s | `sv_stopspeed` 80 su 250 unità/s (0,32 della corsa) |
+| `air_acceleration` | 12 | `sv_airaccelerate` di CS2 |
+| `air_speed_cap` | 0,81 m/s | tetto di 30 su 250 unità/s in aria (0,12 della corsa) |
+| `jump_velocity` | 5,75 m/s | `sv_jump_impulse` 301,99 unità/s a 1,905 cm/unità |
+| `gravity` | 15,24 m/s² | `sv_gravity` 800 unità/s²; salto di circa 1,05 m |
+| `counter_strafe_stop` | `true` | arresto netto al counter-strafe |
+
+- **Character controller** (`CharacterController`): raggio 0,3 m (metà larghezza di 32 unità di
+  CS2), altezza 1,8 m (testa all'altezza reale, design §12), step 0,35 m (18 unità), pendenza
+  massima 45° (CS2 accetta normali con y ≥ 0,7), snap al suolo 0,35 m (come `StayOnGround`, che
+  scende di uno step), skin 0,01 m.
+- Con questi valori a 128 Hz: dalla corsa piena il counter-strafe ferma in circa 0,1 s, il
+  rilascio dei tasti in circa 0,4 s; da fermi si arriva al 95 % della corsa in circa 0,45 s.
+
+## Alternative considerate
+
+- Accelerazione e decelerazione lineari alla Unreal (il `CharacterMovement` di Valorant):
+  parametri non pubblici; il modello Source ha costanti note, documentate e riproducibili.
+- Gravità del mondo (9,81 m/s²) anche per il giocatore: salto lento e "fluttuante"; i tactical
+  shooter usano una gravità più alta.
+- Counter-strafe solo come effetto naturale dell'accelerazione (Source puro): la velocità salta
+  oltre lo zero e il tick "fermo" non è garantito, male per un trainer che misura il primo colpo.
+
+## Conseguenze
+
+- `MovementParams` e `CharacterController` sono RON con `deny_unknown_fields` e default per
+  campo; `validate()` restituisce diagnostiche con campo, atteso e trovato.
+- Ogni funzione del modello ha test unitari; lo scenario "cammina, salta, si ferma contro un
+  muro" usa controller e modello insieme. La taratura definitiva arriva dai feedback di M9.
