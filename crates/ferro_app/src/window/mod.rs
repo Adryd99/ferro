@@ -14,10 +14,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ferro_render::{
-    AdapterInfo, AdapterRequest, FrameOutput, Gpu, RenderError, RenderScene, Renderer,
-    WindowSurface,
+    AdapterInfo, AdapterRequest, Gpu, RenderError, RenderScene, Renderer, WindowSurface,
 };
-use ferro_ui::{DrawList, FontSource, ScreenSize, UiError, UiRenderer};
+use ferro_ui::{ScreenSize, UiError};
 use thiserror::Error;
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
@@ -25,6 +24,7 @@ use winit::event::{DeviceEvent, DeviceId, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
+use crate::render::UiOverlay;
 use crate::session::{FrameTimings, Session, SessionError, SessionInput, SessionReport};
 
 /// How the window opens.
@@ -148,8 +148,8 @@ struct Running {
     /// `None` only while a surface is being replaced.
     surface: Option<WindowSurface<'static>>,
     renderer: Renderer,
-    /// Created at the first frame, for the surface's format.
-    ui: Option<UiRenderer>,
+    /// The HUD, notices and menus over every frame.
+    ui: UiOverlay,
     vsync: bool,
     /// Whether the cursor is captured now.
     grabbed: bool,
@@ -198,7 +198,7 @@ impl Running {
             window,
             surface: Some(surface),
             renderer,
-            ui: None,
+            ui: UiOverlay::new(),
             vsync,
             grabbed: false,
         })
@@ -309,12 +309,10 @@ impl Runner {
         };
         let mut drawn: Result<(), UiError> = Ok(());
         let result = renderer.render_to_surface_with(surface, scene, &settings, |mut output| {
-            drawn = draw_ui(ui, &mut output, &draw);
+            drawn = ui.draw(&mut output, &draw).map(drop);
         });
         let render = started.elapsed();
-        if let Some(ui) = ui.as_mut() {
-            ui.end_frame();
-        }
+        ui.end_frame();
         if let Err(error) = drawn
             && !self.warned_ui
         {
@@ -345,34 +343,6 @@ impl Runner {
             Err(error) => self.fail(event_loop, WindowError::Render(error)),
         }
     }
-}
-
-/// Draws the session's draw list over the finished frame, creating the UI renderer for the
-/// frame's format the first time (and again if the format changes).
-fn draw_ui(
-    ui: &mut Option<UiRenderer>,
-    output: &mut FrameOutput<'_>,
-    draw: &DrawList,
-) -> Result<(), UiError> {
-    let renderer = match ui {
-        Some(renderer) if renderer.format() == output.format => renderer,
-        slot => slot.insert(UiRenderer::new(
-            output.device,
-            output.queue,
-            output.format,
-            &FontSource::System,
-        )?),
-    };
-    renderer
-        .render(
-            output.device,
-            output.queue,
-            output.encoder,
-            output.view,
-            draw,
-            None,
-        )
-        .map(drop)
 }
 
 impl ApplicationHandler for Runner {

@@ -108,3 +108,95 @@ fn the_trainer_hud_and_menus_work_in_a_session() {
     let report = session.finish().expect("finish");
     assert_eq!(report.run.completed_ticks, 2);
 }
+
+/// `FERRO_GPU_REQUIRE`: `1` or `true` turns skips into failures.
+fn gpu_required() -> bool {
+    match std::env::var("FERRO_GPU_REQUIRE") {
+        Err(std::env::VarError::NotPresent) => false,
+        Ok(value) => match value.trim() {
+            "1" | "true" => true,
+            "" | "0" | "false" => false,
+            other => {
+                panic!("FERRO_GPU_REQUIRE must be 1, true, 0, false or empty, found `{other}`")
+            }
+        },
+        Err(err) => panic!("FERRO_GPU_REQUIRE: {err}"),
+    }
+}
+
+/// The frame of `session` now with its UI, as the window draws it, written to
+/// `<target>/tmp/ferro_cli_trainer_session/<name>.png`.
+fn shoot(
+    session: &mut Session,
+    offscreen: &mut ferro_app::render::Offscreen,
+    name: &str,
+) -> ferro_render::Image {
+    let size = ScreenSize::new(960, 540);
+    let frame = session
+        .extract(offscreen.renderer_mut())
+        .expect("a frame to draw");
+    let draw = session.overlay(size);
+    let image = offscreen
+        .capture_with_ui(
+            &frame.scene,
+            &session.render_settings(),
+            (size.width, size.height),
+            &draw,
+        )
+        .expect("a capture")
+        .image;
+    let dir =
+        std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("ferro_cli_trainer_session");
+    std::fs::create_dir_all(&dir).expect("folder");
+    image
+        .write_png(dir.join(format!("{name}.png")))
+        .expect("write the image");
+    image
+}
+
+#[test]
+fn the_trainer_frame_shows_its_hud_and_menus() {
+    let offscreen = ferro_app::render::Offscreen::new(
+        &ferro_render::AdapterRequest::from_env(),
+        GAME.content_root(),
+    );
+    let mut offscreen = match offscreen {
+        Ok(offscreen) => offscreen,
+        Err(err) if err.is_no_adapter() => {
+            assert!(!gpu_required(), "FERRO_GPU_REQUIRE is set: {err}");
+            let _ = std::io::Write::write_all(
+                &mut std::io::stderr(),
+                format!("skipped the_trainer_frame_shows_its_hud_and_menus: {err}\n").as_bytes(),
+            );
+            return;
+        }
+        Err(err) => panic!("GPU setup failed: {err}"),
+    };
+    let scene = AssetPath::parse("scenes/range_a.ron").expect("path");
+    let mut session = Session::start(GAME, GAME.content_root(), SessionOptions::new(scene))
+        .unwrap_or_else(|error| panic!("{error}"));
+    // Half a second of play, eight ticks per frame at most.
+    for frame in 0..=8u64 {
+        session
+            .advance(Duration::from_nanos(frame * 8 * 7_812_500))
+            .expect("advance");
+    }
+    let hud = shoot(&mut session, &mut offscreen, "hud");
+    // The crosshair's dot: 1 pixel at a 0.5 scale, in the middle of the screen.
+    let [r, g, b, _] = hud.pixel(479, 269);
+    assert!(
+        r < 80 && g > 180 && b > 180,
+        "the cyan crosshair: {:?}",
+        [r, g, b]
+    );
+    press(&mut session, 1_000, Key::Escape);
+    shoot(&mut session, &mut offscreen, "pause");
+    press(&mut session, 1_001, Key::ArrowDown);
+    press(&mut session, 1_002, Key::Enter);
+    let settings = shoot(&mut session, &mut offscreen, "settings");
+    let [r, g, b, _] = settings.pixel(479, 269);
+    assert!(
+        !(r < 80 && g > 180 && b > 180),
+        "the settings panel covers the crosshair"
+    );
+}

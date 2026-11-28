@@ -585,20 +585,20 @@ impl Session {
                 world: self.app.world(),
                 runner: &runner,
             };
-            let screen = match self.screens.menu(&name) {
-                Ok(screen) => screen,
+            // A screen without menu rows, or one that does not load, can still be left.
+            let leave = (input == MenuInput::Back).then_some(MenuEvent::Back);
+            match self.screens.menu(&name) {
+                Ok(screen) => match (screen.menu.as_ref(), self.menus.state_mut()) {
+                    (Some(menu), Some(state)) => {
+                        state.handle(menu, input, &values, self.screen_size)
+                    }
+                    _ => leave,
+                },
                 Err(problem) => {
                     screen_notice(&mut self.notices, &problem);
-                    return;
+                    leave
                 }
-            };
-            let Some(menu) = screen.menu.as_ref() else {
-                return;
-            };
-            let Some(state) = self.menus.state_mut() else {
-                return;
-            };
-            state.handle(menu, input, &values, self.screen_size)
+            }
         };
         if let Some(event) = event {
             self.menu_event(now, event);

@@ -26,6 +26,7 @@ mod convert;
 mod error;
 mod extract;
 mod offscreen;
+mod overlay;
 mod poses;
 mod view;
 
@@ -39,4 +40,5 @@ pub use offscreen::{
     DEFAULT_SIZE, Offscreen, Shot, ShotError, ShotSidecar, ShotSpec, ShotTimings, sheet_stem,
     shot_stem,
 };
+pub use overlay::UiOverlay;
 pub use view::{UnknownView, View};

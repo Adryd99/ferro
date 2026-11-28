@@ -6,14 +6,17 @@ use std::time::Instant;
 use ferro_core::{ContentRoot, Hash64, Tick};
 use ferro_ecs::World;
 use ferro_render::{
-    AdapterInfo, AdapterRequest, Capture, CaptureInfo, Gpu, RenderError, RenderSettings, Renderer,
+    AdapterInfo, AdapterRequest, Capture, CaptureInfo, Gpu, RenderError, RenderScene,
+    RenderSettings, Renderer,
 };
+use ferro_ui::{DrawList, UiError};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::render::camera::CameraChoice;
 use crate::render::error::{ExtractError, ExtractIssue};
 use crate::render::extract::{FrameRequest, RenderExtract};
+use crate::render::overlay::UiOverlay;
 use crate::render::view::View;
 
 /// Default image size of `ferro render` and `ferro shot`: the size of the golden images.
@@ -73,6 +76,9 @@ pub enum ShotError {
     /// The renderer failed.
     #[error(transparent)]
     Render(#[from] RenderError),
+    /// The UI drawn over the frame failed.
+    #[error("the UI cannot be drawn over the frame: {0}")]
+    Ui(#[from] UiError),
 }
 
 fn first(issues: &[ExtractIssue]) -> String {
@@ -84,6 +90,7 @@ fn first(issues: &[ExtractIssue]) -> String {
 pub struct Offscreen {
     renderer: Renderer,
     extract: RenderExtract,
+    ui: UiOverlay,
 }
 
 impl Offscreen {
@@ -99,6 +106,7 @@ impl Offscreen {
         Self {
             renderer,
             extract: RenderExtract::new(content),
+            ui: UiOverlay::new(),
         }
     }
 
@@ -115,6 +123,34 @@ impl Offscreen {
     /// The extract (reload, cached resources).
     pub fn extract_mut(&mut self) -> &mut RenderExtract {
         &mut self.extract
+    }
+
+    /// The renderer, to upload what another extract needs (a window session's, ADR-0112).
+    pub fn renderer_mut(&mut self) -> &mut Renderer {
+        &mut self.renderer
+    }
+
+    /// Renders `scene`, extracted by the caller, at `width` x `height` with `list` drawn over it
+    /// the way the window draws its HUD and menus (ADR-0027, ADR-0112): the frame of a window
+    /// session, offscreen.
+    pub fn capture_with_ui(
+        &mut self,
+        scene: &RenderScene,
+        settings: &RenderSettings,
+        (width, height): (u32, u32),
+        list: &DrawList,
+    ) -> Result<Capture, ShotError> {
+        let mut drawn = Ok(());
+        let ui = &mut self.ui;
+        let capture = self
+            .renderer
+            .capture_with(scene, settings, width, height, |mut output| {
+                drawn = ui.draw(&mut output, list).map(drop);
+            });
+        self.ui.end_frame();
+        let capture = capture?;
+        drawn?;
+        Ok(capture)
     }
 
     /// Renders the current state of `world` (no interpolation) as `spec` asks. Any error of the

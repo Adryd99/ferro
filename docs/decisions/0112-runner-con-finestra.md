@@ -62,9 +62,10 @@ resta quella interpolata dell'occhio), `fov_y_degrees` dall'impostazione FOV. Do
 tick, cursore libero e un `FocusLost` nell'accumulatore, che rilascia tasti e pulsanti tenuti
 (nessun giocatore riparte camminando). Nei menu frecce o WASD muovono il fuoco e cambiano i valori,
 Invio o spazio confermano, Esc o Backspace tornano indietro, il mouse punta e clicca.
-`Resume`, `Back` sulla radice e `Play` riprendono; `Open(nome)` apre `ui/<nome>.ron`; `Quit` chiude;
-le azioni `Custom` finiscono nel log come non gestite. Senza un menu di avvio la partita parte
-subito.
+`Resume`, `Back` sulla radice e `Play` riprendono; `Open(nome)` apre `ui/<nome>.ron` (o la schermata
+dell'engine con quel nome); `Quit` chiude; le azioni `Custom` finiscono nel log come non gestite.
+Una schermata senza righe di menu, o che non si carica, si lascia comunque con Esc. Senza un menu
+di avvio la partita parte subito.
 
 **Impostazioni** (`PlayerSettings`, chiavi `settings.*` dei menu; valori iniziali dalla riga di
 comando, non salvate su disco in v1):
@@ -80,7 +81,9 @@ comando, non salvate su disco in v1):
 **HUD e valori.** Le schermate sono `ui/hud.ron`, `ui/pause.ron` e `ui/settings.ron` del gioco; per
 i menu mancanti si usano quelli dell'engine (`ferro_ui::builtin`), un gioco senza `ui/hud.ron` non
 ha HUD. Il runner aggiunge la sua schermata degli avvisi. HUD, avvisi e menu si impaginano in una
-`DrawList` sola, disegnata con un `UiRenderer::render` nell'overlay; `end_frame` dopo il present.
+`DrawList` sola, disegnata da `render::UiOverlay` (un `UiRenderer` per il formato del frame)
+nell'overlay; `end_frame` dopo il present. `Offscreen::capture_with_ui` disegna lo stesso frame
+in un'immagine (test e screenshot del report senza finestra).
 Chiavi lette dai binding (`ValueSource` del runner):
 
 - `Risorsa.campo` (`SimTime.tick`) ed `entità.Componente.campo` (`bot_1.Health.max`,

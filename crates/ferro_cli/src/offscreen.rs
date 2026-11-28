@@ -79,6 +79,7 @@ pub fn shot_failure(error: ShotError) -> Failure {
             Failure::usage(error.to_string())
         }
         ShotError::Render(error) => Failure::internal(format!("rendering failed: {error}")),
+        ShotError::Ui(error) => Failure::internal(error.to_string()),
     }
 }
 

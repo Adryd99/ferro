@@ -914,3 +914,21 @@ fn recordings_are_numbered_in_the_content_folder() {
         dir.path().join("recordings").join("range_a-002.input.ron")
     );
 }
+
+#[test]
+fn a_menu_screen_without_rows_can_still_be_left() {
+    let dir = content();
+    write(
+        dir.path(),
+        "ui/pause.ron",
+        "Screen(nodes: [Text(text: Literal(\"PAUSED\"))])",
+    );
+    let mut session = start(dir.path(), options());
+    session.advance(ms(0)).expect("advance");
+    session.input(ms(1), key(Key::Escape));
+    assert!(session.is_paused());
+    session.input(ms(2), key(Key::Enter));
+    assert!(session.is_paused(), "nothing to confirm");
+    session.input(ms(3), key(Key::Escape));
+    assert!(!session.is_paused(), "Esc leaves it");
+}
