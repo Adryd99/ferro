@@ -115,6 +115,12 @@ fn default_friction() -> f32 {
     0.5
 }
 
+/// The largest collider piece (a box, hull or mesh triangle), in meters across, on which the
+/// character controller's shape casts stay precise. Measured running across floors: 400 m
+/// across, under 0.1 mm of error; 800 m across, the feet sink by up to 30 cm (ADR-0040). Half of
+/// the size measured fine, so level geometry gets split early.
+pub const MAX_PRECISE_SIZE: f32 = 200.0;
+
 impl Collider {
     /// A solid collider with default material and no offset.
     pub fn new(shape: ColliderShape) -> Self {
@@ -140,9 +146,23 @@ impl Collider {
         }
     }
 
-    /// Content checks beyond parsing (sizes, meshes, material); empty when valid.
+    /// Content checks beyond parsing (sizes, meshes, material); empty when valid. Errors make
+    /// the collider unusable; a warning flags a piece larger than [`MAX_PRECISE_SIZE`].
     pub fn validate(&self) -> Vec<Diagnostic> {
-        diagnostics(self.problems())
+        let mut found = diagnostics(self.problems());
+        let (field, size) = self.shape.largest_piece();
+        if size > MAX_PRECISE_SIZE {
+            found.push(
+                Diagnostic::warning(format!(
+                    "collider piece {size} m across: split it into pieces of at most \
+                     {MAX_PRECISE_SIZE} m, or characters on it can sink"
+                ))
+                .field(format!("shape.{field}"))
+                .expected(format!("pieces at most {MAX_PRECISE_SIZE} m across"))
+                .found(format!("{size} m")),
+            );
+        }
+        found
     }
 
     fn problems(&self) -> Vec<InvalidValue> {
@@ -195,9 +215,11 @@ impl Collider {
 mod tests {
     use ferro_core::math::Vec3;
 
-    use super::{BodyKind, Collider, RigidBody};
+    use super::{BodyKind, Collider, MAX_PRECISE_SIZE, RigidBody};
+    use crate::layers::CollisionLayers;
     use crate::pose::Pose;
     use crate::shapes::ColliderShape;
+    use crate::world::PhysicsWorld;
 
     #[test]
     fn ron_with_defaults() {
@@ -249,5 +271,50 @@ mod tests {
             ..RigidBody::dynamic()
         };
         assert_eq!(floating.validate().len(), 1);
+    }
+
+    #[test]
+    fn oversized_pieces_get_a_warning() {
+        let floor = Collider::new(ColliderShape::Box {
+            half_extents: Vec3::new(150.0, 0.5, 20.0),
+        });
+        let found = floor.validate();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(!found[0].is_error());
+        assert_eq!(found[0].field.as_deref(), Some("shape.half_extents"));
+        assert_eq!(found[0].found.as_deref(), Some("300 m"));
+        // A mesh is measured triangle by triangle: only the long one is reported.
+        let mesh = Collider::new(ColliderShape::TriMesh {
+            vertices: vec![
+                Vec3::ZERO,
+                Vec3::X,
+                Vec3::Z,
+                Vec3::new(250.0, 0.0, 0.0),
+                Vec3::new(0.0, 0.0, 1.0),
+            ],
+            indices: vec![[0, 1, 2], [0, 3, 4]],
+        });
+        let fields: Vec<_> = mesh
+            .validate()
+            .into_iter()
+            .filter_map(|d| d.field)
+            .collect();
+        assert_eq!(fields, ["shape.indices[1]"]);
+        // A warning never blocks: the collider still builds.
+        let mut world = PhysicsWorld::default();
+        world
+            .add_body(
+                1,
+                Pose::IDENTITY,
+                &RigidBody::fixed(),
+                &[floor, mesh],
+                CollisionLayers::world(),
+            )
+            .expect("accepted");
+        // Up to the limit, nothing to say.
+        let largest = Collider::new(ColliderShape::Box {
+            half_extents: Vec3::splat(0.5 * MAX_PRECISE_SIZE),
+        });
+        assert!(largest.validate().is_empty());
     }
 }

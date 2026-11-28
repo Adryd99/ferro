@@ -768,7 +768,8 @@ mod tests {
 
     #[test]
     fn long_runs_on_large_floors_do_not_sink() {
-        // A 400 m floor box degrades shape-cast precision; errors must not accumulate.
+        // A 400 m floor, twice `MAX_PRECISE_SIZE` and the largest measured precise: shape-cast
+        // errors must not accumulate over 20 s of running (800 m boxes sink by up to 30 cm).
         let mut world = PhysicsWorld::default();
         add_box(
             &mut world,

@@ -95,6 +95,13 @@ giocatore, non in quelle di fine tick.
     il cast si ripete una skin più in là dal muro (due volte in un angolo). Prima i piedi
     oscillavano di 3-7 mm contro muri e angoli, e una scala percorsa stando addosso a un muro
     richiedeva 2,5 volte il tempo, con un centinaio di tick in aria.
+- **Forme grandi**: le shape cast del controller (GJK) perdono precisione sui pezzi grandi.
+  Misurato correndo per tutta la lunghezza di un pavimento: un box o un trimesh di 400 m di lato
+  sbaglia di meno di 0,1 mm; di 800 m i piedi affondano fino a 30 cm (19 cm sul trimesh); di
+  2000 m fino a 20 cm, con tick senza suolo. `Collider::validate` dà un warning (non un errore)
+  per ogni pezzo oltre `MAX_PRECISE_SIZE` = 200 m di lato (box, hull, singolo triangolo di un
+  trimesh, sfera, capsula): metà della misura risultata precisa, così la geometria del livello
+  si divide presto.
 - **Debug**: wireframe di collider e hitbox in `ferro_core::DebugLines`, in ordine di id, con un
   colore per tipo di corpo (statico, dinamico, cinematico, sensore, hitbox).
 

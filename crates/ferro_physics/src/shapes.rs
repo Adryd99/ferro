@@ -198,6 +198,44 @@ impl ColliderShape {
         }
     }
 
+    /// The largest single piece of the shape: the field to name (relative to the shape) and
+    /// its size in meters along the local axis where it is widest. A triangle mesh is measured
+    /// triangle by triangle, since shape casts meet one triangle at a time.
+    pub fn largest_piece(&self) -> (String, f32) {
+        let widest = |points: &mut dyn Iterator<Item = Vec3>| {
+            let (min, max) = points.fold(
+                (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
+                |(min, max), p| (min.min(p), max.max(p)),
+            );
+            (max - min).max_element().max(0.0)
+        };
+        match self {
+            Self::Box { half_extents } => {
+                ("half_extents".to_owned(), 2.0 * half_extents.max_element())
+            }
+            Self::Sphere { radius } => ("radius".to_owned(), 2.0 * radius),
+            Self::Capsule {
+                half_height,
+                radius,
+            } => ("half_height".to_owned(), 2.0 * (half_height + radius)),
+            Self::ConvexHull { points } => {
+                ("points".to_owned(), widest(&mut points.iter().copied()))
+            }
+            Self::TriMesh { vertices, indices } => indices
+                .iter()
+                .enumerate()
+                .map(|(index, triangle)| {
+                    let mut corners = triangle
+                        .iter()
+                        .filter_map(|&i| vertices.get(usize::try_from(i).ok()?).copied());
+                    (format!("indices[{index}]"), widest(&mut corners))
+                })
+                .fold(("indices".to_owned(), 0.0), |best, piece| {
+                    if piece.1 > best.1 { piece } else { best }
+                }),
+        }
+    }
+
     /// Builds the rapier shape after [`Self::check`]; the convex hull can still be degenerate.
     pub(crate) fn to_shared(&self) -> Result<SharedShape, InvalidValue> {
         self.check()?;
