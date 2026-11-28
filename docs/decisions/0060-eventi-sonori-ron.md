@@ -40,7 +40,11 @@ unità si scrivono i volumi (lineari o dB) né quali valori sono validi.
 - **Caricamento** (`AudioEngine::load`): ogni file citato si decodifica una volta con kira
   (symphonia, Rust puro, nessuna libreria di sistema, anche in headless). File mancanti,
   illeggibili o vuoti sono errori di validazione riferiti al `.ron` che li cita e al campo, non
-  crash; il caricamento è tutto o niente.
+  crash; il caricamento è tutto o niente. Le definizioni lette da `load_dir` conservano il testo
+  del file, così anche questi errori hanno la riga e la colonna della stringa in `files`.
+- **Maiuscole**: ogni segmento del percorso deve coincidere con il nome su disco, maiuscole
+  comprese, su ogni sistema. Un file che Windows o macOS troverebbero solo ignorando le maiuscole
+  è un errore che riporta il nome su disco: su Linux (la CI) non si troverebbe.
 
 ## Alternative considerate
 
@@ -49,6 +53,8 @@ unità si scrivono i volumi (lineari o dB) né quali valori sono validi.
 - Più eventi in un file (`sounds/weapons.ron#shot`): meno file, ma riferimenti diversi da prefab e
   materiali.
 - Suoni sul bus master: aggirerebbero i cursori sfx, musica e voce del menu.
+- Percorsi senza distinzione di maiuscole anche su Linux: un indice dei nomi per cartella in più,
+  e due file che differiscono solo per le maiuscole diventerebbero ambigui.
 
 ## Conseguenze
 

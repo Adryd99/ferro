@@ -34,11 +34,25 @@ audio, che non è deterministico e non esiste nel backend nullo.
   backend nullo. Eventi JSON con `kind`: `sound_played` (tick, handle, sound, file, emitter,
   position, distance, bus, volume, pitch, pan, attenuation, looping, end_tick), `sound_stopped`
   (solo gli stop espliciti), `bus_volume_changed`. `take_events()` li consegna per
-  `out/events.jsonl`. Il backend nullo registra a sua volta ogni evento ricevuto e lo stato
-  delle voci attive (stessi valori), per verificare il contratto tra motore e backend.
+  `out/events.jsonl`. Il backend nullo (`NullBackend::new`) registra a sua volta ogni evento
+  ricevuto e lo stato delle voci attive (stessi valori), per verificare il contratto tra motore e
+  backend; dietro `AudioEngine::null` e `device_or_null` c'è `NullBackend::without_log`, che
+  tiene solo le voci attive e non accumula una seconda copia del log in un'esecuzione lunga.
 - I ricalcoli 3D delle voci attive non sono eventi (sarebbero uno per voce per tick). Gli errori
-  del dispositivo (limite di suoni, stream) vanno nel log `tracing` e in un contatore, mai nel
-  gameplay né nel log eventi.
+  del dispositivo vanno nel log `tracing` e nel contatore `backend_errors`, mai nel gameplay né
+  nel log eventi: sia le richieste rifiutate (limite di suoni di un bus) sia gli errori che
+  l'uscita segnala da sola (stream interrotto, dispositivo scollegato), che
+  `AudioBackend::take_errors` consegna e `update` svuota a ogni tick.
+- **Emettitori ed entità**: un'entità ECS `(index, generation)` è l'emettitore
+  `generation << 32 | index` (`EmitterId::from_entity`, `index()`, `generation()`): le entità di
+  generazione 0 hanno per id il loro indice e l'integratore ritrova l'entità senza tabelle.
+- **Log condiviso**: nel `out/events.jsonl` dell'ECS (ADR-0014, righe
+  `{tick, seq, kind, entity, name, data}`) un `SoundEvent` diventa una riga con `kind` =
+  `SoundEvent::name()` (`SoundPlayed`, `SoundStopped`, `BusVolumeChanged`), `entity` e `name`
+  dall'emettitore (`SoundEvent::emitter()`, solo per `sound_played`; uno stop rimanda al suo play
+  con `handle`) e `data` = il record interno (`SoundPlayed`, ...) senza `kind`; `tick` resta
+  anche in `data`. Il formato autonomo con `kind` in snake_case resta per test e strumenti
+  senza ECS.
 
 ## Alternative considerate
 
@@ -46,9 +60,14 @@ audio, che non è deterministico e non esiste nel backend nullo.
   chiamate.
 - Fine delle voci letta da kira: non deterministica e diversa tra backend.
 - Evento `sound_finished`: raddoppia il log; `end_tick` in `sound_played` basta.
+- Tabella emettitore → entità in `ferro_app`: stato in più da tenere allineato; un id che
+  codifica l'entità basta.
+- Righe del log ECS scritte da `ferro_audio`: legherebbero la crate al formato di `ferro_ecs`,
+  da cui l'audio non dipende (solo `ferro_core`); l'involucro lo aggiunge l'integratore.
 
 ## Conseguenze
 
 - L'integratore (`ferro_app`) chiama `update(tick)` prima dei sistemi del tick e scrive
-  `take_events()` in `out/events.jsonl`; gli scenari verificano `sound_played` per tick.
+  `take_events()` in `out/events.jsonl` nella forma del log condiviso; gli scenari verificano
+  `SoundPlayed` per tick ed entità.
 - Due esecuzioni con lo stesso seed e gli stessi play producono log identici byte per byte.
