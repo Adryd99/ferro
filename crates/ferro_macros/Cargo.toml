@@ -1,0 +1,15 @@
+[package]
+name = "ferro_macros"
+description = "Derive macros for Ferro (Component and friends); the generated code refers to ferro_ecs."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+proc-macro = true
+
+[dependencies]
+
+[lints]
+workspace = true

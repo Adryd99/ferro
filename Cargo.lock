@@ -179,6 +179,10 @@ name = "ferro_input"
 version = "0.1.0"
 
 [[package]]
+name = "ferro_macros"
+version = "0.1.0"
+
+[[package]]
 name = "ferro_physics"
 version = "0.1.0"
 
