@@ -15,7 +15,7 @@ use thiserror::Error;
 
 use crate::app::App;
 use crate::fixed_step::FixedStep;
-use crate::phase::Phase;
+use crate::phase::{Phase, UnknownPhase};
 use crate::schedule::{APPLY_COMMANDS, BoxedSystem, Schedule, SystemInfo, is_valid_name};
 
 /// A function run once by [`AppBuilder::build`], before tick 0, to create the initial state.
@@ -56,6 +56,14 @@ pub enum SetupError {
     ReservedPhase {
         /// The system.
         name: String,
+    },
+    /// A subsystem's list names its system's phase with a name that is not a phase.
+    #[error("system `{name}`: {error}")]
+    UnknownPhase {
+        /// The system.
+        name: String,
+        /// The phase name it gave.
+        error: UnknownPhase,
     },
     /// The maximum number of catch-up ticks per frame is zero.
     #[error("max catch-up ticks must be at least 1, found 0")]
@@ -222,6 +230,27 @@ impl AppBuilder {
         self
     }
 
+    /// Adds a system whose phase is given by its name, as the system lists of the subsystem
+    /// crates give it (they do not know [`Phase`], ADR-0005); an unknown name is a setup error
+    /// reported by [`AppBuilder::build`].
+    pub(crate) fn add_system_in(
+        &mut self,
+        phase: &str,
+        name: &str,
+        system: fn(&mut World),
+    ) -> &mut Self {
+        match Phase::from_name(phase) {
+            Ok(phase) => self.add_system(phase, name, system),
+            Err(error) => {
+                self.errors.push(SetupError::UnknownPhase {
+                    name: name.to_owned(),
+                    error,
+                });
+                self
+            }
+        }
+    }
+
     /// Adds a function that creates part of the initial state; startup functions run once,
     /// in order, when the app is built (commands they record are applied right after each).
     pub fn add_startup(
@@ -262,6 +291,8 @@ impl AppBuilder {
         if !errors.is_empty() {
             return Err(BuildError { errors });
         }
+        // Derived state (the physics world) from the initial components, as after a restore.
+        crate::engine::rebuild_derived_state(&mut world);
         Ok(App::new(
             world,
             Schedule::new(systems),
