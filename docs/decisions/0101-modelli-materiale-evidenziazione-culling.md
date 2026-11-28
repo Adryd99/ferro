@@ -3,6 +3,8 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M4
+- Precisata da: [ADR-0102](0102-illuminazione-indiretta.md) e [ADR-0103](0103-ssao-gtao.md)
+  (debug view `probes` e `ao`)
 
 ## Contesto
 

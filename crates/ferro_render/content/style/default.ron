@@ -23,7 +23,7 @@ Style(
     // Bloom of the bright parts: amount (0 off, up to 4), exposed radiance where it starts
     // (0 to 64) and the softness of that threshold (0 to 1).
     bloom: (
-        intensity: 0.1,
+        intensity: 0.2,
         threshold: 1.0,
         knee: 0.5,
     ),

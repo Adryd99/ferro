@@ -25,7 +25,7 @@ LUT che lo stile nomina.
       indirect_intensity: 1.0,
       shadows: (color: (0.0, 0.0, 0.0), intensity: 1.0, softness: 1.0),
       ssao: (radius: 0.5, intensity: 1.0),
-      bloom: (intensity: 0.1, threshold: 1.0, knee: 0.5),
+      bloom: (intensity: 0.2, threshold: 1.0, knee: 0.5),
       lut: None, // oppure "luts/warm.cube", relativo a content/
       lut_strength: 1.0,
       vignette: 0.2,

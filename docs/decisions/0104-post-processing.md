@@ -17,7 +17,7 @@ l'ordine delle operazioni.
 ## Decisione
 
 - **Bloom** (`RenderSettings::bloom`, `BloomSettings { intensity, threshold, knee }`, default
-  0,1 / 1 / 0,5): la passata `bloom` costruisce una catena dual filter (Bjørge, 2015) in una
+  0,2 / 1 / 0,5): la passata `bloom` costruisce una catena dual filter (Bjørge, 2015) in una
   texture `Rgba16Float` a mezza risoluzione con fino a 6 mip:
   1. il primo downsample legge l'immagine HDR risolta, la moltiplica per l'esposizione, applica
      la soglia con ginocchio morbido (curva quadratica tra `threshold · (1 - knee)` e

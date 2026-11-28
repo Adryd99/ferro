@@ -230,12 +230,14 @@ pub struct Sky {
 }
 
 impl Default for Sky {
-    /// A clear day: deep blue above, light blue at the horizon, neutral gray-brown ground.
+    /// A clear day: blue above, pale blue at the horizon, neutral gray-brown ground. Baked as
+    /// the default environment it is also the fill light of the shadows (ADR-0102), so it stays
+    /// moderately saturated.
     fn default() -> Self {
         Self {
-            zenith: [0.05, 0.20, 0.80],
-            horizon: [0.42, 0.62, 1.00],
-            ground: [0.24, 0.23, 0.21],
+            zenith: [0.18, 0.34, 0.72],
+            horizon: [0.55, 0.68, 0.90],
+            ground: [0.28, 0.26, 0.23],
             intensity: 1.0,
         }
     }

@@ -75,7 +75,7 @@ pub struct BloomSettings {
 impl Default for BloomSettings {
     fn default() -> Self {
         Self {
-            intensity: 0.1,
+            intensity: 0.2,
             threshold: 1.0,
             knee: 0.5,
         }

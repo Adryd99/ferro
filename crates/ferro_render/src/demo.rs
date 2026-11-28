@@ -1,7 +1,8 @@
 //! A small built-in scene for examples, tests and smoke checks: a textured floor and wall,
 //! boxes, spheres (dielectric and metal), an emissive marker and a mirrored instance, lit by
-//! the default sun (with shadows), a warm point light by the marker, a spot on the wall, the
-//! ambient light and the sky, with the style parameters of design §5 on the wall.
+//! the default sun (with shadows), a warm point light by the marker, a spot on the wall and the
+//! procedural sky (background and indirect light, ADR-0102), with the style parameters of
+//! design §5 on the wall.
 
 use ferro_core::Transform;
 use ferro_core::math::{Mat4, Quat, Vec3};

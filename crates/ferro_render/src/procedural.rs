@@ -220,12 +220,49 @@ fn encode(linear: f32, srgb: bool) -> u8 {
     (v * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
+/// An equirectangular HDR image (`Rgba32Float`) of `width` x `width / 2` texels for
+/// [`crate::Renderer::add_environment`]: the texel looking along the unit `direction` holds
+/// `radiance(direction)`, with the mapping of ADR-0102 (the image center looks along -Z, u
+/// grows towards +X, the top row is the zenith). Procedural skies and test environments.
+pub fn equirect(width: u32, radiance: impl Fn(Vec3) -> [f32; 3]) -> TextureData {
+    let width = width.max(2);
+    let height = width / 2;
+    let mut bytes = Vec::with_capacity(width as usize * height as usize * 16);
+    for y in 0..height {
+        for x in 0..width {
+            let u = (x as f32 + 0.5) / width as f32;
+            let v = (y as f32 + 0.5) / height as f32;
+            let theta = v * PI;
+            let phi = (u - 0.5) * TAU;
+            let direction = Vec3::new(
+                theta.sin() * phi.sin(),
+                theta.cos(),
+                -theta.sin() * phi.cos(),
+            );
+            let [r, g, b] = radiance(direction);
+            for value in [r, g, b, 1.0] {
+                bytes.extend(value.to_le_bytes());
+            }
+        }
+    }
+    TextureData {
+        width,
+        height,
+        layers: 1,
+        cube: false,
+        format: TextureFormat::Rgba32Float,
+        mips: vec![bytes],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use ferro_assets::{MeshData, TextureFormat};
     use ferro_core::math::Vec3;
 
-    use super::{checker_texture, cube, decode, encode, plane, tile_normal_map, uv_sphere};
+    use super::{
+        checker_texture, cube, decode, encode, equirect, plane, tile_normal_map, uv_sphere,
+    };
     use crate::mesh::generate_tangents;
 
     /// Every triangle is counter-clockwise seen from the side its normals point to.
@@ -338,5 +375,27 @@ mod tests {
             assert_eq!(encode(decode(value, true), true), value);
             assert_eq!(encode(decode(value, false), false), value);
         }
+    }
+
+    #[test]
+    fn equirect_images_follow_the_mapping_of_adr_0102() {
+        let image = equirect(8, |d| [d.x, d.y, d.z]);
+        assert_eq!((image.width, image.height), (8, 4));
+        assert_eq!(image.format, TextureFormat::Rgba32Float);
+        assert_eq!(image.validate(), Ok(()));
+        let texel = |x: usize, y: usize| {
+            let start = (y * 8 + x) * 16;
+            let channel = |c: usize| {
+                let bytes = &image.mips[0][start + c * 4..start + c * 4 + 4];
+                f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+            };
+            Vec3::new(channel(0), channel(1), channel(2))
+        };
+        // Just right of the center looks almost along -Z, a quarter turn further along +X.
+        let center = texel(4, 2);
+        assert!(center.z < -0.8 && center.x > 0.0, "{center}");
+        let right = texel(6, 1);
+        assert!(right.x > 0.6 && right.y > 0.0, "{right}");
+        assert!(texel(0, 0).y > 0.9, "the top row is the zenith");
     }
 }

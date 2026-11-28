@@ -12,8 +12,8 @@ use ferro_render::{
     RenderScene, RenderSettings, Renderer, Sky, SsaoSettings, Sun, procedural, sh,
 };
 use support::{
-    HEIGHT, WIDTH, assert_rgb_near, equirect, instance, linear, linear_of, lit, luma, pixel_of,
-    renderer, scene, srgb_byte,
+    HEIGHT, WIDTH, assert_rgb_near, instance, linear, linear_of, lit, luma, pixel_of, renderer,
+    scene, srgb_byte,
 };
 
 /// A point of the sphere of radius `radius` around the origin, on the side facing +Z.
@@ -42,7 +42,7 @@ fn a_uniform_environment_lights_a_white_surface_to_its_own_radiance() {
         MaterialDesc::solid(MaterialModel::StandardPbr, [1.0; 3]),
     );
     let map = renderer
-        .add_environment("test/gray", &equirect(64, |_| [0.25; 3]))
+        .add_environment("test/gray", &procedural::equirect(64, |_| [0.25; 3]))
         .expect("environment");
     let mut scene = scene(
         Vec3::new(0.0, 0.0, 2.5),
@@ -111,7 +111,7 @@ fn environment_maps_follow_the_directions_and_rotate() {
         return;
     };
     let map = renderer
-        .add_environment("test/compass", &equirect(256, compass))
+        .add_environment("test/compass", &procedural::equirect(256, compass))
         .expect("environment");
     let look = |direction: Vec3, rotation_degrees: f32| RenderScene {
         camera: Camera {
@@ -206,7 +206,7 @@ fn sh_irradiance_of_a_bright_hemisphere_is_one_plus_cos_over_two() {
     let map = renderer
         .add_environment(
             "test/hemisphere",
-            &equirect(128, |d| if d.y > 0.0 { [1.0; 3] } else { [0.0; 3] }),
+            &procedural::equirect(128, |d| if d.y > 0.0 { [1.0; 3] } else { [0.0; 3] }),
         )
         .expect("environment");
     let cube = renderer

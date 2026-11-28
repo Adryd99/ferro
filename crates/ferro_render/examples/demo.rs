@@ -4,30 +4,35 @@
 //!
 //! ```text
 //! cargo run -p ferro_render --example demo -- [OUTPUT_DIR] [--software] [--size WxH]
-//!     [--exposure EV] [--tonemapper none|agx|aces_fitted]
+//!     [--style FILE] [--exposure EV] [--tonemapper none|agx|aces_fitted]
 //! ```
 //!
 //! The adapter follows `WGPU_BACKEND` / `WGPU_ADAPTER_NAME` (ADR-0023); `--software` forces
-//! the fallback adapter (lavapipe, WARP). `--exposure` and `--tonemapper` change the base
-//! settings of every image. The default output folder is `target/demo`. Logs (including
-//! wgpu's and the Vulkan validation layer's) go to stderr, filtered by `RUST_LOG` (default
-//! `warn`).
+//! the fallback adapter (lavapipe, WARP). `--style` applies a style file (ADR-0105) to every
+//! image; its `lut` path is read relative to the folder above the style file's folder (the
+//! `content/` of `content/style/look.ron`). `--exposure` and `--tonemapper` then override the
+//! base settings. The default output folder is `target/demo`. Logs (including wgpu's and the
+//! Vulkan validation layer's) go to stderr, filtered by `RUST_LOG` (default `warn`).
 
 use std::error::Error;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use ferro_render::{AdapterRequest, DebugView, Gpu, RenderSettings, Renderer, Tonemapper, demo};
+use ferro_render::{
+    AdapterRequest, DebugView, Gpu, Lut3d, RenderSettings, Renderer, Style, Tonemapper, demo,
+};
 
-const USAGE: &str = "usage: demo [OUTPUT_DIR] [--software] [--size WxH] [--exposure EV] \
-                     [--tonemapper none|agx|aces_fitted]";
+const USAGE: &str = "usage: demo [OUTPUT_DIR] [--software] [--size WxH] [--style FILE] \
+                     [--exposure EV] [--tonemapper none|agx|aces_fitted]";
 
 struct Options {
     out: PathBuf,
     request: AdapterRequest,
     width: u32,
     height: u32,
-    base: RenderSettings,
+    style: Option<PathBuf>,
+    exposure_ev: Option<f32>,
+    tonemapper: Option<Tonemapper>,
 }
 
 fn parse_size(text: &str) -> Option<(u32, u32)> {
@@ -41,7 +46,9 @@ fn options() -> Result<Option<Options>, Box<dyn Error>> {
         request: AdapterRequest::from_env(),
         width: 960,
         height: 540,
-        base: RenderSettings::default(),
+        style: None,
+        exposure_ev: None,
+        tonemapper: None,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -52,14 +59,17 @@ fn options() -> Result<Option<Options>, Box<dyn Error>> {
                 (options.width, options.height) = parse_size(&value)
                     .ok_or_else(|| format!("--size expects WIDTHxHEIGHT, found `{value}`"))?;
             }
+            "--style" => options.style = Some(PathBuf::from(args.next().unwrap_or_default())),
             "--exposure" => {
                 let value = args.next().unwrap_or_default();
-                options.base.exposure_ev = value
-                    .parse()
-                    .map_err(|_| format!("--exposure expects stops (EV), found `{value}`"))?;
+                options.exposure_ev = Some(
+                    value
+                        .parse()
+                        .map_err(|_| format!("--exposure expects stops (EV), found `{value}`"))?,
+                );
             }
             "--tonemapper" => {
-                options.base.tonemapper = args.next().unwrap_or_default().parse()?;
+                options.tonemapper = Some(args.next().unwrap_or_default().parse()?);
             }
             "--help" | "-h" => {
                 println!("{USAGE}");
@@ -68,8 +78,44 @@ fn options() -> Result<Option<Options>, Box<dyn Error>> {
             path => options.out = PathBuf::from(path),
         }
     }
-    options.base.validate()?;
     Ok(Some(options))
+}
+
+/// The base settings: the style file's look (with its LUT uploaded), then the overrides.
+fn base_settings(
+    options: &Options,
+    renderer: &mut Renderer,
+) -> Result<RenderSettings, Box<dyn Error>> {
+    let mut base = RenderSettings::default();
+    if let Some(path) = &options.style {
+        let file = path.display().to_string();
+        let text = std::fs::read_to_string(path).map_err(|err| format!("{file}: {err}"))?;
+        let style = Style::parse(&text, &file).map_err(|diagnostic| diagnostic.to_string())?;
+        let lut = match &style.lut {
+            Some(lut_path) => {
+                let content = path
+                    .parent()
+                    .and_then(Path::parent)
+                    .unwrap_or(Path::new("."));
+                let lut_file = content.join(lut_path.path());
+                let name = lut_file.display().to_string();
+                let text =
+                    std::fs::read_to_string(&lut_file).map_err(|err| format!("{name}: {err}"))?;
+                let lut = Lut3d::parse_cube(&text, &name).map_err(|d| d.to_string())?;
+                Some(renderer.add_lut(&name, &lut)?)
+            }
+            None => None,
+        };
+        base = style.apply(base, lut);
+    }
+    if let Some(exposure_ev) = options.exposure_ev {
+        base.exposure_ev = exposure_ev;
+    }
+    if let Some(tonemapper) = options.tonemapper {
+        base.tonemapper = tonemapper;
+    }
+    base.validate()?;
+    Ok(base)
 }
 
 fn main() -> ExitCode {
@@ -122,7 +168,8 @@ fn run() -> Result<(), Box<dyn Error>> {
     );
     let mut renderer = Renderer::new(gpu)?;
     let scene = demo::build(&mut renderer)?;
-    for (name, settings) in shots(&options.base) {
+    let base = base_settings(&options, &mut renderer)?;
+    for (name, settings) in shots(&base) {
         let capture = renderer.capture(&scene, &settings, options.width, options.height)?;
         let path = options.out.join(name);
         capture.write(&path)?;
