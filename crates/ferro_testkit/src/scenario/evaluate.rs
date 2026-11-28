@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::format::{Expectation, Scenario};
-use super::record::{EventRecord, RunRecord};
+use super::record::{EventRecord, RunError, RunRecord};
 use crate::expr::{EvalErrorKind, Expr, Names};
 
 /// How many related events or errors a failure lists.
@@ -96,15 +96,69 @@ pub struct OutcomeCounts {
     pub errors: usize,
 }
 
+/// Whether a screenshot of `shots` exists.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ShotStatus {
+    /// The runner took it.
+    Taken,
+    /// The runner could not take it (never counted as taken, ADR-0070).
+    Skipped,
+}
+
+/// One screenshot of `shots`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ShotReport {
+    /// Tick at the end of which it is taken.
+    pub tick: u64,
+    /// Taken or skipped.
+    pub status: ShotStatus,
+    /// The image, when taken.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<PathBuf>,
+    /// Why it was skipped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Outcome of a whole scenario (ADR-0160).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ScenarioOutcome {
+    /// Every expectation passed and the run did not stop early.
+    Passed,
+    /// An expectation failed, or the run stopped early.
+    Failed,
+    /// No failure, but an expectation could not be checked.
+    Error,
+}
+
+impl ScenarioOutcome {
+    /// Uppercase label for text reports.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Passed => "PASSED",
+            Self::Failed => "FAILED",
+            Self::Error => "ERROR",
+        }
+    }
+}
+
 /// The result of a whole scenario.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ScenarioReport {
-    /// True when every expectation passed.
+    /// True when every expectation passed and the run did not stop early.
     pub passed: bool,
     /// Outcome counts.
     pub counts: OutcomeCounts,
     /// One entry per expectation, in order.
     pub expectations: Vec<ExpectationReport>,
+    /// Why the run stopped before its last tick, if it did: the scenario then fails.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<RunError>,
+    /// The screenshots of `shots`, in tick order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shots: Vec<ShotReport>,
 }
 
 impl ScenarioReport {
@@ -113,6 +167,32 @@ impl ScenarioReport {
         self.expectations
             .iter()
             .filter(|e| e.outcome != Outcome::Passed)
+    }
+
+    /// `passed`, `failed` (an expectation failed or the run stopped) or `error`.
+    pub fn outcome(&self) -> ScenarioOutcome {
+        if self.passed {
+            ScenarioOutcome::Passed
+        } else if self.counts.failed > 0 || self.stopped.is_some() {
+            ScenarioOutcome::Failed
+        } else {
+            ScenarioOutcome::Error
+        }
+    }
+
+    /// Whether an expectation could not be checked because of `source`.
+    pub fn has_error_from(&self, source: ErrorSource) -> bool {
+        self.expectations
+            .iter()
+            .any(|e| e.error_source == Some(source))
+    }
+
+    /// Screenshots that were skipped.
+    pub fn skipped_shots(&self) -> usize {
+        self.shots
+            .iter()
+            .filter(|shot| shot.status == ShotStatus::Skipped)
+            .count()
     }
 
     /// Asserts inside a `#[test]` that every expectation passed.
@@ -126,7 +206,8 @@ impl ScenarioReport {
 }
 
 impl fmt::Display for ScenarioReport {
-    /// A summary line, then one line per expectation.
+    /// A summary line, then one line per expectation, the early stop and the skipped
+    /// screenshots.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let c = &self.counts;
         write!(
@@ -134,6 +215,14 @@ impl fmt::Display for ScenarioReport {
             "{} passed, {} failed, {} errors",
             c.passed, c.failed, c.errors
         )?;
+        let skipped = self.skipped_shots();
+        if skipped > 0 {
+            write!(
+                f,
+                "; {skipped} screenshot{} skipped",
+                if skipped == 1 { "" } else { "s" }
+            )?;
+        }
         for e in &self.expectations {
             write!(f, "\n[{}] {}", e.index, e.outcome.label())?;
             if let Some(source) = e.error_source {
@@ -149,7 +238,23 @@ impl fmt::Display for ScenarioReport {
                 }
             }
         }
+        if let Some(stop) = &self.stopped {
+            write!(f, "\n{}", describe_stop(stop))?;
+        }
+        for shot in &self.shots {
+            if let Some(reason) = &shot.reason {
+                write!(f, "\nscreenshot at tick {} skipped: {reason}", shot.tick)?;
+            }
+        }
         Ok(())
+    }
+}
+
+/// `the run stopped at tick 5: system `fire` panicked: boom`.
+pub(crate) fn describe_stop(stop: &RunError) -> String {
+    match stop.tick {
+        Some(tick) => format!("the run stopped at tick {tick}: {}", stop.message),
+        None => format!("the run stopped: {}", stop.message),
     }
 }
 
@@ -203,11 +308,43 @@ pub fn evaluate(scenario: &Scenario, record: &RunRecord) -> ScenarioReport {
             Outcome::Error => counts.errors += 1,
         }
     }
+    let stopped = record.stop();
     ScenarioReport {
-        passed: counts.failed == 0 && counts.errors == 0,
+        passed: counts.failed == 0 && counts.errors == 0 && stopped.is_none(),
         counts,
         expectations,
+        stopped,
+        shots: shots(scenario, record),
     }
+}
+
+/// A report for every tick of `scenario.shots`: taken when the record has its image, skipped
+/// otherwise (with the runner's reason).
+fn shots(scenario: &Scenario, record: &RunRecord) -> Vec<ShotReport> {
+    scenario
+        .shot_ticks()
+        .into_iter()
+        .map(|tick| match record.shots.get(&tick) {
+            Some(path) => ShotReport {
+                tick,
+                status: ShotStatus::Taken,
+                path: Some(path.clone()),
+                reason: None,
+            },
+            None => {
+                ShotReport {
+                    tick,
+                    status: ShotStatus::Skipped,
+                    path: None,
+                    reason: Some(
+                        record.skipped_shots.get(&tick).cloned().unwrap_or_else(|| {
+                            "the runner did not take this screenshot".to_owned()
+                        }),
+                    ),
+                }
+            }
+        })
+        .collect()
 }
 
 /// An outcome together with the source of an error.
@@ -254,6 +391,15 @@ fn at(tick: u64, entity: &str, check: &Expr, record: &RunRecord) -> Checked {
         screenshot: screenshot.clone(),
     };
     let Some(snapshot) = record.snapshot(tick) else {
+        // A run that stopped has no state from its stop on: the game failed, not the runner.
+        if record
+            .stopped_at
+            .is_some_and(|stopped_at| tick >= stopped_at)
+            && let Some(stop) = record.stop()
+        {
+            let message = format!("no state at tick {tick}: {}", describe_stop(&stop));
+            return checked(Verdict::Failed, message, None);
+        }
         let taken = Names(
             record
                 .snapshots
@@ -275,23 +421,27 @@ fn at(tick: u64, entity: &str, check: &Expr, record: &RunRecord) -> Checked {
     };
     let values = check.path_values(components);
     let actual = (!values.is_empty()).then(|| json!(values));
+    // `(Health.current = 0, Health.max = 150)`: the values found, for every outcome.
+    let shown = if values.is_empty() {
+        String::new()
+    } else {
+        let shown: Vec<String> = values
+            .iter()
+            .map(|(path, value)| format!("{path} = {value}"))
+            .collect();
+        format!(" ({})", shown.join(", "))
+    };
     match check.check(components) {
         Ok(true) => checked(
             Verdict::Passed,
-            format!("`{check}` holds for `{entity}` at tick {tick}"),
+            format!("`{check}` holds for `{entity}` at tick {tick}{shown}"),
             actual,
         ),
-        Ok(false) => {
-            let mut message = format!("`{check}` is false for `{entity}` at tick {tick}");
-            if !values.is_empty() {
-                let shown: Vec<String> = values
-                    .iter()
-                    .map(|(path, value)| format!("{path} = {value}"))
-                    .collect();
-                message.push_str(&format!(" ({})", shown.join(", ")));
-            }
-            checked(Verdict::Failed, message, actual)
-        }
+        Ok(false) => checked(
+            Verdict::Failed,
+            format!("`{check}` is false for `{entity}` at tick {tick}{shown}"),
+            actual,
+        ),
         Err(err) => {
             // Missing data is a gameplay outcome; entity data that is not an object of
             // components is the runner's fault; anything else is a mistake in the check.
@@ -347,7 +497,7 @@ fn event(
         };
     }
     let same_kind: Vec<&EventRecord> = record.events.iter().filter(|e| e.kind == kind).collect();
-    let message = if same_kind.is_empty() {
+    let mut message = if same_kind.is_empty() {
         format!("no {wanted}: no `{kind}` event at all")
     } else {
         let listed: Vec<String> = same_kind
@@ -365,6 +515,10 @@ fn event(
             }
         )
     };
+    // The window may reach ticks that never ran.
+    if let Some(stopped_at) = record.stopped_at.filter(|&stopped_at| stopped_at <= last) {
+        message.push_str(&format!(" (the run stopped at tick {stopped_at})"));
+    }
     let actual = (!same_kind.is_empty())
         .then(|| serde_json::to_value(&same_kind[..same_kind.len().min(MAX_LISTED)]).ok())
         .flatten();
@@ -452,7 +606,7 @@ mod tests {
 
     use serde_json::{Value, json};
 
-    use super::{ErrorSource, ExpectationReport, Outcome, evaluate};
+    use super::{ErrorSource, ExpectationReport, Outcome, ShotStatus, evaluate};
     use crate::scenario::{EventRecord, RunRecord, Scenario, Snapshot};
 
     /// A 100-tick scenario with the given expectations (RON).
@@ -665,5 +819,71 @@ mod tests {
         let json = serde_json::to_value(&report).expect("json");
         assert_eq!(json["expectations"][1]["error_source"], "runner");
         assert!(json["expectations"][3].get("error_source").is_none());
+    }
+
+    #[test]
+    fn a_stopped_run_fails_after_the_stop_and_the_runner_answers_before_it() {
+        let run = RunRecord {
+            errors: vec![crate::scenario::RunError {
+                tick: Some(6),
+                message: "system `fire` panicked: boom".to_owned(),
+            }],
+            stopped_at: Some(6),
+            ..RunRecord::default()
+        };
+        let report = evaluate(
+            &scenario(
+                "At(tick: 5, entity: \"bot_1\", check: \"Health.max == 1\"), \
+                 At(tick: 6, entity: \"bot_1\", check: \"Health.max == 1\")",
+            ),
+            &run,
+        );
+        let before = &report.expectations[0];
+        assert_eq!(before.outcome, Outcome::Error);
+        assert_eq!(before.error_source, Some(ErrorSource::Runner));
+        let after = &report.expectations[1];
+        assert_eq!(after.outcome, Outcome::Failed);
+        assert_eq!(
+            after.message,
+            "no state at tick 6: the run stopped at tick 6: system `fire` panicked: boom"
+        );
+        assert_eq!(report.outcome(), super::ScenarioOutcome::Failed);
+        assert!(report.has_error_from(ErrorSource::Runner));
+        assert!(!report.has_error_from(ErrorSource::Scenario));
+        let json = serde_json::to_value(&report).expect("json");
+        assert_eq!(json["stopped"]["tick"], 6);
+        assert!(json.get("shots").is_none(), "no screenshots, no field");
+    }
+
+    #[test]
+    fn screenshots_are_taken_or_skipped_with_a_reason() {
+        let mut run = record(Vec::new(), &[3]);
+        run.skipped_shots.insert(7, "no capture".to_owned());
+        let text = "(scene: \"scenes/a.ron\", seed: 1, run_ticks: 10, shots: [7, 3, 9])";
+        let report = evaluate(
+            &Scenario::parse(text, "scenarios/test.ron").expect("valid"),
+            &run,
+        );
+        let shots: Vec<(u64, ShotStatus, Option<&str>)> = report
+            .shots
+            .iter()
+            .map(|s| (s.tick, s.status, s.reason.as_deref()))
+            .collect();
+        assert_eq!(
+            shots,
+            [
+                (3, ShotStatus::Taken, None),
+                (7, ShotStatus::Skipped, Some("no capture")),
+                (
+                    9,
+                    ShotStatus::Skipped,
+                    Some("the runner did not take this screenshot")
+                ),
+            ]
+        );
+        assert_eq!(report.shots[0].path, shot(3));
+        assert_eq!(report.skipped_shots(), 2);
+        assert!(report.passed, "screenshots are not expectations");
+        assert_eq!(report.outcome(), super::ScenarioOutcome::Passed);
     }
 }

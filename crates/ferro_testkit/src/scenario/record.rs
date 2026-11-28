@@ -24,6 +24,13 @@ pub struct RunRecord {
     /// Screenshot taken at the end of each tick.
     #[serde(default)]
     pub shots: BTreeMap<u64, PathBuf>,
+    /// Ticks of `Scenario::shot_ticks` the runner could not take, with the reason.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub skipped_shots: BTreeMap<u64, String>,
+    /// Tick at which the run stopped early (a system panicked, the event log or the state hash
+    /// failed): that tick and the later ones have no state. The reason is the last error.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_at: Option<u64>,
 }
 
 /// The world at the end of a tick: entity name → object of components.
@@ -69,6 +76,19 @@ impl RunRecord {
     /// The snapshot of `tick`, if the runner took one.
     pub fn snapshot(&self, tick: u64) -> Option<&Snapshot> {
         self.snapshots.iter().find(|s| s.tick == tick)
+    }
+
+    /// Why the run stopped early, if it did: the last error, at [`RunRecord::stopped_at`].
+    pub fn stop(&self) -> Option<RunError> {
+        let tick = self.stopped_at?;
+        let message = self.errors.last().map_or_else(
+            || "the run stopped".to_owned(),
+            |error| error.message.clone(),
+        );
+        Some(RunError {
+            tick: Some(tick),
+            message,
+        })
     }
 }
 

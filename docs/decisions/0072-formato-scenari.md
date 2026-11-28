@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: test kit (onda 1; il runner arriva con `ferro_app`)
+- Precisata da: ADR-0160 (runner, esecuzioni fermate, screenshot saltati, `ferro scenario`)
 
 ## Contesto
 
