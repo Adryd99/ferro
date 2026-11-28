@@ -6,6 +6,12 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+default = ["window"]
+# Builds the `window` example (winit is only a dev-dependency). The library is headless
+# either way; headless builds use `--no-default-features` (ADR-0001, ADR-0026).
+window = []
+
 [dependencies]
 bytemuck.workspace = true
 ferro_assets.workspace = true
@@ -22,6 +28,11 @@ wgpu.workspace = true
 [dev-dependencies]
 tempfile.workspace = true
 tracing-subscriber.workspace = true
+winit.workspace = true
+
+[[example]]
+name = "window"
+required-features = ["window"]
 
 [lints]
 workspace = true
