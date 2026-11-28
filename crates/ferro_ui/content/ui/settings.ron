@@ -1,0 +1,30 @@
+// Settings menu. The values live in the game's settings: the menu reads the `settings.*` keys and
+// proposes changes as `MenuEvent::Changed`. Sensitivity uses the game's own unit (design §8).
+Screen(
+    nodes: [
+        Rect(id: "dim", color: "#000000B3"),
+        Rect(id: "panel", anchor: Center, offset: (0, 20), size: (880, 600), color: "#0E1218"),
+        Text(id: "title", anchor: Center, offset: (0, -232), text: Literal("SETTINGS"), font_size: 52, bold: true),
+    ],
+    menu: (
+        anchor: Center,
+        offset: (0, 50),
+        item_size: (800, 60),
+        spacing: 8,
+        font_size: 26,
+        items: [
+            Slider(id: "sensitivity", label: "Sensitivity", key: "settings.sensitivity",
+                   min: 0.01, max: 10, step: 0.01, format: "{:.2}"),
+            Slider(id: "fov", label: "Field of view", key: "settings.fov", min: 60, max: 130, step: 1, format: "{:.0}"),
+            Slider(id: "volume", label: "Volume", key: "settings.volume", min: 0, max: 100, step: 5, format: "{:.0}%"),
+            Choice(id: "resolution", label: "Resolution", key: "settings.resolution", options: [
+                (label: "1280x720"), (label: "1600x900"), (label: "1920x1080"), (label: "2560x1440"), (label: "3840x2160"),
+            ]),
+            Choice(id: "frame_cap", label: "Frame cap", key: "settings.frame_cap", options: [
+                (label: "Unlimited", value: Number(0)), (label: "60", value: Number(60)), (label: "144", value: Number(144)),
+                (label: "165", value: Number(165)), (label: "240", value: Number(240)), (label: "360", value: Number(360)),
+            ]),
+            Button(id: "back", label: "BACK", action: Back),
+        ],
+    ),
+)
