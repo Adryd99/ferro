@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M6
+- Precisata da: [ADR-0052](0052-input-nell-ecs.md) (frame, visuale e mira nell'ECS: `TickStartView`, azioni lette dagli helper)
 
 ## Contesto
 

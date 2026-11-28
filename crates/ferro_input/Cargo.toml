@@ -16,6 +16,7 @@ gamepad = ["dep:gilrs"]
 
 [dependencies]
 ferro_core.workspace = true
+ferro_ecs.workspace = true
 gilrs = { workspace = true, optional = true }
 ron.workspace = true
 schemars.workspace = true

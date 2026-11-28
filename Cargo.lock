@@ -857,6 +857,7 @@ name = "ferro_input"
 version = "0.1.0"
 dependencies = [
  "ferro_core",
+ "ferro_ecs",
  "gilrs",
  "ron",
  "schemars",

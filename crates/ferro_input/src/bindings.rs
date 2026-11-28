@@ -10,6 +10,7 @@ use std::fmt;
 use std::path::Path;
 
 use ferro_core::Diagnostic;
+use ferro_ecs::Resource;
 use schemars::JsonSchema;
 use serde::de::{self, Deserializer, Visitor};
 use serde::{Deserialize, Serialize};
@@ -159,7 +160,10 @@ pub struct Binding {
 
 /// Validated bindings in canonical order: actions sorted by name, bindings by (action, input).
 /// The order of the file changes neither the behavior nor [`Bindings::hash`].
-#[derive(Debug, Clone, PartialEq, Default)]
+///
+/// In a world it is a resource that is not simulated state (ADR-0052): frames hold actions, not
+/// keys, so a remap leaves the state hashes alone; the hash goes into recordings instead.
+#[derive(Debug, Clone, PartialEq, Default, Resource)]
 pub struct Bindings {
     actions: Vec<Action>,
     bindings: Vec<Binding>,

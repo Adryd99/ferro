@@ -85,6 +85,27 @@ pub(super) fn structure(
     report.diagnostics
 }
 
+/// Problems of `frame` on its own as frame `i` of a recording whose mouse drives
+/// `mouse_action`: the checks of [`structure`] that need neither the other frames nor the
+/// length of the session.
+pub(super) fn frame_alone(
+    frame: &InputFrame,
+    i: usize,
+    mouse_action: Option<&str>,
+) -> Vec<Diagnostic> {
+    let ticks = frame.tick.0.saturating_add(1);
+    let mut problems: Vec<Diagnostic> = frame_problems(frame, i, None, ticks, mouse_action)
+        .into_iter()
+        .map(|(diagnostic, _)| diagnostic)
+        .collect();
+    let mut last_at = 0.0_f32;
+    for (j, press) in frame.presses.iter().enumerate() {
+        let press_problems = press_problems(frame, i, j, press, &mut last_at);
+        problems.extend(press_problems.into_iter().map(|(diagnostic, _)| diagnostic));
+    }
+    problems
+}
+
 /// Problems of frame `i` itself (not of its presses), given the tick of the frame before it
 /// and the action that follows the mouse.
 fn frame_problems(
@@ -646,5 +667,37 @@ mod tests {
             .expect_err("tick 0 is past ticks = 0");
         assert_eq!(errors[0].line, None);
         assert_eq!(errors[0].file.as_deref(), Some("<code>"));
+    }
+
+    #[test]
+    fn a_frame_alone_gets_the_checks_of_a_recording() {
+        let mut recording =
+            InputRecording::new(TickRate::DEFAULT, &fixtures::bindings(), fixtures::look());
+        let mut frame = crate::frame::InputFrame::empty(ferro_core::Tick(2));
+        frame.axes.insert("MoveForward".into(), 2.0);
+        frame.mouse = [1.0, 0.0];
+        frame.presses.push(crate::frame::Press {
+            ticks_behind: 9,
+            ..crate::frame::Press::new("Fire")
+        });
+        let alone = super::frame_alone(&frame, 0, Some("Look"));
+        assert_eq!(alone, recording.next_frame_problems(&frame));
+        recording.frames.push(frame);
+        recording.ticks = 3;
+        let whole = recording.validate("a.ron").expect_err("invalid");
+        let alone: Vec<ferro_core::Diagnostic> = alone
+            .into_iter()
+            .map(|diagnostic| diagnostic.in_file("a.ron"))
+            .collect();
+        assert_eq!(alone, whole);
+        let fields: Vec<Option<&str>> = alone.iter().map(|d| d.field.as_deref()).collect();
+        assert_eq!(
+            fields,
+            [
+                Some("frames[0].axes.MoveForward"),
+                Some("frames[0].axes2.Look"),
+                Some("frames[0].presses[0].ticks_behind"),
+            ]
+        );
     }
 }
