@@ -60,7 +60,8 @@ pub fn record_poses(world: &mut World) {
 /// shooter's eye where the screen showed it ([`shown_pose`] of the shooter at the press, raised
 /// by `eye_height`) along the aim of the press, evaluated by [`evaluate_shot`] and sent as a
 /// [`Shot`] event. Nothing is fired when the `InputFrame` is not the frame of this tick (the
-/// input systems did not run), so no press fires twice.
+/// input systems did not run), so no press fires twice, or without the input's resources
+/// (`ferro_input::register`).
 ///
 /// # Panics
 ///
