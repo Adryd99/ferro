@@ -3,9 +3,11 @@
 //!
 //! Layer 4 of the engine (ADR-0005): it depends only on `ferro_core` and `ferro_assets`.
 //! Resources are uploaded once and referenced by handle; every frame the extract step hands
-//! over plain data ([`RenderScene`]) and gets an image back (ADR-0020). GPU conventions
-//! (reverse-Z, color spaces, tangents) are in ADR-0021, shaders in ADR-0022 and adapter
-//! selection in ADR-0023.
+//! over plain data ([`RenderScene`]) and gets an image back (ADR-0020) or presents it to a
+//! window surface created by the caller ([`WindowSurface`], ADR-0026). GPU conventions
+//! (reverse-Z, color spaces, tangents) are in ADR-0021, shaders in ADR-0022, adapter selection
+//! in ADR-0023, the HDR frame passes (opaque, sky, tonemap) in ADR-0024 and the stylized
+//! shading model in ADR-0025.
 //!
 //! ```no_run
 //! use ferro_render::{AdapterRequest, Gpu, RenderSettings, Renderer, demo};
@@ -34,6 +36,7 @@ mod readback;
 mod renderer;
 mod scene;
 mod settings;
+mod surface;
 mod target;
 mod texture;
 mod timing;
@@ -45,8 +48,9 @@ pub use handle::{MaterialHandle, MeshHandle, TextureHandle};
 pub use material::{MaterialDesc, MaterialError, MaterialModel, StyleParams};
 pub use mesh::{MeshUploadError, generate_tangents};
 pub use renderer::Renderer;
-pub use scene::{Ambient, Camera, RenderInstance, RenderScene, Sun};
-pub use settings::{DebugView, RenderSettings, UnknownDebugView};
+pub use scene::{Ambient, Camera, RenderInstance, RenderScene, Sky, Sun};
+pub use settings::{DebugView, RenderSettings, Tonemapper, UnknownName};
+pub use surface::WindowSurface;
 pub use texture::{TextureUploadError, wgpu_format};
 
 /// The wgpu version this crate is built on, re-exported for callers that create surfaces.

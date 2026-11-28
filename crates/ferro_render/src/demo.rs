@@ -1,11 +1,12 @@
 //! A small built-in scene for examples, tests and smoke checks: a textured floor and wall,
-//! boxes, spheres, an emissive marker and a mirrored instance.
+//! boxes, spheres (dielectric and metal), an emissive marker and a mirrored instance, lit by
+//! the default sun, ambient light and sky, with the style parameters of design §5 on the wall.
 
 use ferro_core::Transform;
 use ferro_core::math::{Mat4, Quat, Vec3};
 
 use crate::error::RenderError;
-use crate::material::{MaterialDesc, MaterialModel};
+use crate::material::{MaterialDesc, MaterialModel, StyleParams};
 use crate::procedural;
 use crate::renderer::Renderer;
 use crate::scene::{Camera, RenderInstance, RenderScene};
@@ -26,44 +27,65 @@ pub fn srgb(r: u8, g: u8, b: u8) -> [f32; 3] {
 pub fn build(renderer: &mut Renderer) -> Result<RenderScene, RenderError> {
     let cube = renderer.add_mesh("demo/cube", &procedural::cube(1.0))?;
     let sphere = renderer.add_mesh("demo/sphere", &procedural::uv_sphere(0.5, 48, 24))?;
-    let floor = renderer.add_mesh("demo/floor", &procedural::plane(12.0, 12.0))?;
+    let floor = renderer.add_mesh("demo/floor", &procedural::plane(30.0, 30.0))?;
     let checker = renderer.add_texture(
         "demo/checker",
         &procedural::checker_texture(256, 8, [178, 176, 168], [118, 116, 110]),
     )?;
     let tiles = renderer.add_texture("demo/tiles", &procedural::tile_normal_map(256, 4, 0.06))?;
 
-    let tiled = |uv_scale| MaterialDesc {
+    let tiled = |uv_scale, style| MaterialDesc {
         albedo: Some(checker),
         normal: Some(tiles),
         uv_scale,
         roughness_scale: 0.8,
+        style,
         ..MaterialDesc::default()
     };
-    let floor_material = renderer.add_material("demo/floor", &tiled([6.0, 6.0]))?;
-    let wall_material = renderer.add_material("demo/wall", &tiled([4.0, 1.5]))?;
-    let solid = |rgb| MaterialDesc::solid(MaterialModel::StandardPbr, rgb);
-    let red = renderer.add_material("demo/red", &solid(srgb(196, 64, 52)))?;
-    let blue = renderer.add_material("demo/blue", &solid(srgb(64, 112, 196)))?;
+    let floor_material =
+        renderer.add_material("demo/floor", &tiled([15.0, 15.0], StyleParams::default()))?;
+    // The style parameters of the design §5 example material (concrete wall).
+    let concrete = StyleParams {
+        rim: 0.15,
+        wrap: 0.2,
+        specular_clamp: 0.6,
+        saturation: 0.9,
+    };
+    let wall_material = renderer.add_material("demo/wall", &tiled([4.0, 1.5], concrete))?;
+    let solid = |rgb, roughness_scale, style| MaterialDesc {
+        roughness_scale,
+        style,
+        ..MaterialDesc::solid(MaterialModel::StandardPbr, rgb)
+    };
+    let soft = StyleParams {
+        rim: 0.25,
+        wrap: 0.3,
+        ..StyleParams::default()
+    };
+    let red = renderer.add_material("demo/red", &solid(srgb(196, 64, 52), 0.6, soft))?;
+    let blue = renderer.add_material("demo/blue", &solid(srgb(64, 112, 196), 0.5, soft))?;
     let white = renderer.add_material(
         "demo/white",
-        &MaterialDesc {
-            roughness_scale: 0.35,
-            ..solid(srgb(228, 226, 220))
-        },
+        &solid(
+            srgb(228, 226, 220),
+            0.35,
+            StyleParams {
+                rim: 0.3,
+                ..StyleParams::default()
+            },
+        ),
     )?;
     let gold = renderer.add_material(
         "demo/gold",
         &MaterialDesc {
             metallic_scale: 1.0,
-            roughness_scale: 0.3,
-            ..solid(srgb(220, 176, 80))
+            ..solid(srgb(220, 176, 80), 0.3, StyleParams::default())
         },
     )?;
     let glow = renderer.add_material(
         "demo/glow",
         &MaterialDesc {
-            emissive: [1.0, 0.55, 0.15],
+            emissive: [2.0, 1.1, 0.3],
             ..MaterialDesc::solid(MaterialModel::Unlit, [0.0; 3])
         },
     )?;

@@ -25,8 +25,8 @@ use crate::texture::TextureInfo;
     JsonSchema,
 )]
 pub enum MaterialModel {
-    /// Cook-Torrance GGX metallic/roughness with the style parameters. Until the lit pipeline
-    /// arrives (M3 stage 2) it is drawn like [`MaterialModel::Unlit`].
+    /// Cook-Torrance GGX metallic/roughness lit by the sun and the ambient light, with the
+    /// style parameters (ADR-0025).
     #[default]
     StandardPbr,
     /// Albedo plus emission, no lighting.
@@ -43,17 +43,19 @@ impl MaterialModel {
     }
 }
 
-/// Per-material stylization (design §2, §6). The defaults leave the PBR result unchanged.
+/// Per-material stylization (design §2, §6; formulas in ADR-0025). The defaults leave the PBR
+/// result unchanged, except that very glossy highlights are capped by `specular_clamp`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct StyleParams {
-    /// Strength of the rim light that outlines silhouettes (0 = none).
+    /// Strength of the rim light that outlines silhouettes, lit or shadowed (0 = none).
     pub rim: f32,
-    /// Wrap lighting: how far light wraps past the terminator, 0..1 (0 = plain Lambert).
+    /// Wrap lighting: how far sunlight wraps past the terminator, 0..1 (0 = plain Lambert).
     pub wrap: f32,
-    /// Upper bound of the specular term (1 = no reduction).
+    /// Upper bound of the sun's specular highlight, as a multiple of the sun's irradiance
+    /// (1 keeps rough and medium dielectrics unchanged and tames glossy metals).
     pub specular_clamp: f32,
-    /// Albedo saturation multiplier (1 = unchanged, 0 = gray).
+    /// Albedo saturation multiplier (1 = unchanged, 0 = gray, above 1 = more saturated).
     pub saturation: f32,
 }
 

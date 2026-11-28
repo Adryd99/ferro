@@ -116,6 +116,17 @@ pub enum RenderError {
         /// Largest number of resources.
         max: u32,
     },
+    /// The window surface cannot be used with this adapter (ADR-0026).
+    #[error("the window surface cannot be used with adapter `{adapter}`: {reason}")]
+    SurfaceUnsupported {
+        /// Adapter name.
+        adapter: String,
+        /// What is missing.
+        reason: String,
+    },
+    /// The window surface was lost: create a new surface and a new `WindowSurface` (ADR-0026).
+    #[error("the window surface was lost; create a new surface from the window")]
+    SurfaceLost,
     /// An embedded shader is broken (a bug: the shader tests catch it first).
     #[error(transparent)]
     Shader(#[from] ShaderError),

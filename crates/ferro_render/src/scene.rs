@@ -155,7 +155,8 @@ impl Sun {
     }
 }
 
-/// Uniform ambient light: a placeholder until image-based lighting (M4).
+/// Uniform ambient light, the same radiance from every direction (ADR-0025): a placeholder
+/// until image-based lighting (M4).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Ambient {
@@ -172,6 +173,51 @@ impl Default for Ambient {
             color: [0.6, 0.7, 0.85],
             intensity: 0.5,
         }
+    }
+}
+
+/// Procedural sky drawn behind the geometry (ADR-0024): a gradient from the horizon to the
+/// zenith above the horizon, and to the ground color just below it. Equal colors give a
+/// uniform background.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Sky {
+    /// Linear RGB radiance straight up.
+    pub zenith: [f32; 3],
+    /// Linear RGB radiance at the horizon.
+    pub horizon: [f32; 3],
+    /// Linear RGB radiance below the horizon.
+    pub ground: [f32; 3],
+    /// Multiplier of the three colors.
+    pub intensity: f32,
+}
+
+impl Default for Sky {
+    /// A clear day: deep blue above, light blue at the horizon, neutral gray-brown ground.
+    fn default() -> Self {
+        Self {
+            zenith: [0.05, 0.20, 0.80],
+            horizon: [0.42, 0.62, 1.00],
+            ground: [0.24, 0.23, 0.21],
+            intensity: 1.0,
+        }
+    }
+}
+
+impl Sky {
+    /// A sky of one color everywhere (a plain background).
+    pub fn uniform(color: [f32; 3]) -> Self {
+        Self {
+            zenith: color,
+            horizon: color,
+            ground: color,
+            intensity: 1.0,
+        }
+    }
+
+    /// The three colors multiplied by the intensity: zenith, horizon, ground.
+    pub(crate) fn radiances(&self) -> [[f32; 3]; 3] {
+        [self.zenith, self.horizon, self.ground].map(|c| c.map(|v| v * self.intensity))
     }
 }
 
@@ -196,15 +242,25 @@ pub struct RenderScene {
     pub sun: Sun,
     /// Ambient light.
     pub ambient: Ambient,
+    /// Background.
+    pub sky: Sky,
     /// Meshes to draw.
     pub instances: Vec<RenderInstance>,
 }
 
+/// True if every channel and the intensity are finite and not negative.
+fn valid_light(color: [f32; 3], intensity: f32) -> bool {
+    color
+        .iter()
+        .chain([&intensity])
+        .all(|v| v.is_finite() && *v >= 0.0)
+}
+
 impl RenderScene {
-    /// Checks camera, lights and instance transforms (handles are checked by the renderer).
+    /// Checks camera, lights, sky and instance transforms (handles are checked by the
+    /// renderer).
     pub fn validate(&self) -> Result<(), RenderError> {
         self.camera.validate()?;
-        let finite_color = |c: [f32; 3], i: f32| c.iter().all(|v| v.is_finite()) && i.is_finite();
         if !(self.sun.direction.is_finite() && self.sun.direction.length() > 1e-6) {
             return Err(invalid(
                 "sun.direction",
@@ -212,19 +268,21 @@ impl RenderScene {
                 format!("{:?}", self.sun.direction),
             ));
         }
-        if !finite_color(self.sun.color, self.sun.intensity) {
-            return Err(invalid(
-                "sun",
-                "finite color and intensity",
-                format!("{:?} x {}", self.sun.color, self.sun.intensity),
-            ));
-        }
-        if !finite_color(self.ambient.color, self.ambient.intensity) {
-            return Err(invalid(
-                "ambient",
-                "finite color and intensity",
-                format!("{:?} x {}", self.ambient.color, self.ambient.intensity),
-            ));
+        let lights = [
+            ("sun", self.sun.color, self.sun.intensity),
+            ("ambient", self.ambient.color, self.ambient.intensity),
+            ("sky.zenith", self.sky.zenith, self.sky.intensity),
+            ("sky.horizon", self.sky.horizon, self.sky.intensity),
+            ("sky.ground", self.sky.ground, self.sky.intensity),
+        ];
+        for (field, color, intensity) in lights {
+            if !valid_light(color, intensity) {
+                return Err(invalid(
+                    field,
+                    "a finite color and intensity, all >= 0",
+                    format!("{color:?} x {intensity}"),
+                ));
+            }
         }
         if let Some((index, instance)) = self
             .instances
@@ -247,7 +305,7 @@ mod tests {
     use ferro_core::Transform;
     use ferro_core::math::{Vec3, Vec4};
 
-    use super::{Camera, RenderScene, Sun};
+    use super::{Camera, RenderScene, Sky, Sun};
     use crate::error::RenderError;
 
     fn project(camera: &Camera, point: Vec3) -> Vec3 {
@@ -338,19 +396,52 @@ mod tests {
         assert_eq!(field(broken), "camera.transform");
     }
 
+    fn invalid_field(scene: &RenderScene) -> String {
+        match scene.validate() {
+            Err(RenderError::InvalidScene { field, .. }) => field,
+            other => panic!("expected an invalid scene, got {other:?}"),
+        }
+    }
+
     #[test]
     fn scene_validation_finds_bad_lights_and_instances() {
-        let mut scene = RenderScene::default();
-        assert!(scene.validate().is_ok());
+        let base = RenderScene::default();
+        assert!(base.validate().is_ok());
+        let mut scene = base.clone();
         scene.sun.direction = Vec3::ZERO;
-        assert!(matches!(
-            scene.validate(),
-            Err(RenderError::InvalidScene { field, .. }) if field == "sun.direction"
-        ));
+        assert_eq!(invalid_field(&scene), "sun.direction");
+        let mut scene = base.clone();
+        scene.sun.intensity = -1.0;
+        assert_eq!(invalid_field(&scene), "sun");
+        let mut scene = base.clone();
+        scene.ambient.color[1] = f32::INFINITY;
+        assert_eq!(invalid_field(&scene), "ambient");
+        let mut scene = base.clone();
+        scene.sky.ground = [0.1, -0.2, 0.1];
+        assert_eq!(invalid_field(&scene), "sky.ground");
+        let mut scene = base;
+        scene.sky.intensity = f32::NAN;
+        assert_eq!(invalid_field(&scene), "sky.zenith");
         assert!(
             Sun::default().to_sun().y > 0.0,
             "the default sun shines from above"
         );
+    }
+
+    #[test]
+    fn sky_radiances_include_the_intensity() {
+        let sky = Sky {
+            intensity: 2.0,
+            ..Sky::uniform([0.25, 0.5, 1.0])
+        };
+        assert_eq!(sky.radiances(), [[0.5, 1.0, 2.0]; 3]);
+        let default = Sky::default();
+        assert!(
+            default.zenith[2] > default.zenith[0],
+            "the zenith is blue: {:?}",
+            default.zenith
+        );
+        assert!(default.horizon.iter().sum::<f32>() > default.zenith.iter().sum::<f32>());
     }
 
     #[test]
@@ -359,5 +450,8 @@ mod tests {
         let json = serde_json::to_string(&scene).expect("json");
         let back: RenderScene = serde_json::from_str(&json).expect("parse");
         assert_eq!(back, scene);
+        // Scenes written before the sky existed still parse, with the default sky.
+        let old: RenderScene = serde_json::from_str(r#"{"instances":[]}"#).expect("parse");
+        assert_eq!(old.sky, Sky::default());
     }
 }

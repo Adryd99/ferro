@@ -11,7 +11,7 @@ use crate::material::MaterialModel;
 use crate::scene::{RenderInstance, RenderScene};
 use crate::settings::RenderSettings;
 
-/// GPU mirror of the WGSL `Frame` struct (224 bytes).
+/// GPU mirror of the WGSL `Frame` struct (288 bytes).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 pub(crate) struct FrameUniform {
@@ -21,8 +21,17 @@ pub(crate) struct FrameUniform {
     sun_direction: [f32; 4],
     sun_color: [f32; 4],
     ambient: [f32; 4],
+    sky_zenith: [f32; 4],
+    sky_horizon: [f32; 4],
+    sky_ground: [f32; 4],
     viewport: [f32; 4],
+    post: [f32; 4],
     options: [u32; 4],
+}
+
+/// `rgb` extended with a zero fourth component.
+fn rgb0([r, g, b]: [f32; 3]) -> [f32; 4] {
+    [r, g, b, 0.0]
 }
 
 impl FrameUniform {
@@ -36,18 +45,27 @@ impl FrameUniform {
         let (w, h) = (width as f32, height as f32);
         let view_proj = scene.camera.view_projection(w / h);
         let to_sun = scene.sun.to_sun();
-        let [sr, sg, sb] = scene.sun.color;
         let ambient = scene.ambient.color.map(|c| c * scene.ambient.intensity);
+        let [zenith, horizon, ground] = scene.sky.radiances();
         let eye = scene.camera.transform.translation;
         Self {
             view_proj: view_proj.to_cols_array_2d(),
             inv_view_proj: view_proj.inverse().to_cols_array_2d(),
             camera_position: [eye.x, eye.y, eye.z, 1.0],
             sun_direction: [to_sun.x, to_sun.y, to_sun.z, scene.sun.intensity],
-            sun_color: [sr, sg, sb, 0.0],
-            ambient: [ambient[0], ambient[1], ambient[2], 0.0],
+            sun_color: rgb0(scene.sun.color),
+            ambient: rgb0(ambient),
+            sky_zenith: rgb0(zenith),
+            sky_horizon: rgb0(horizon),
+            sky_ground: rgb0(ground),
             viewport: [w, h, 1.0 / w, 1.0 / h],
-            options: [settings.debug_view.shader_value(), 0, 0, 0],
+            post: [settings.exposure_scale(), 0.0, 0.0, 0.0],
+            options: [
+                settings.debug_view.shader_value(),
+                settings.tonemapper.shader_value(),
+                0,
+                0,
+            ],
         }
     }
 }
@@ -181,7 +199,7 @@ mod tests {
     use crate::handle::{MaterialHandle, MeshHandle};
     use crate::material::MaterialModel;
     use crate::scene::{RenderInstance, RenderScene};
-    use crate::settings::{DebugView, RenderSettings};
+    use crate::settings::{DebugView, RenderSettings, Tonemapper};
 
     fn instance(mesh: u32, material: u32, x: f32) -> RenderInstance {
         RenderInstance {
@@ -193,22 +211,27 @@ mod tests {
 
     #[test]
     fn struct_sizes_match_the_shader() {
-        assert_eq!(size_of::<FrameUniform>(), 224);
+        assert_eq!(size_of::<FrameUniform>(), 288);
         assert_eq!(size_of::<InstanceRaw>(), 112);
         assert_eq!(InstanceRaw::layout().array_stride, 112);
     }
 
     #[test]
-    fn frame_uniform_carries_camera_lights_and_view() {
-        let scene = RenderScene::default();
-        let uniform = FrameUniform::new(
-            &scene,
-            &RenderSettings::with_view(DebugView::Normals),
-            320,
-            180,
-        );
+    fn frame_uniform_carries_camera_lights_sky_and_options() {
+        let mut scene = RenderScene::default();
+        scene.sky.intensity = 2.0;
+        let settings = RenderSettings {
+            tonemapper: Tonemapper::AcesFitted,
+            exposure_ev: -1.0,
+            ..RenderSettings::with_view(DebugView::Normals)
+        };
+        let uniform = FrameUniform::new(&scene, &settings, 320, 180);
         assert_eq!(uniform.viewport, [320.0, 180.0, 1.0 / 320.0, 1.0 / 180.0]);
-        assert_eq!(uniform.options[0], 2);
+        assert_eq!(uniform.options, [2, 2, 0, 0]);
+        assert_eq!(uniform.post[0], 0.5);
+        let [r, g, b] = scene.sky.zenith.map(|c| c * 2.0);
+        assert_eq!(uniform.sky_zenith, [r, g, b, 0.0]);
+        assert_eq!(uniform.sky_ground[..3], scene.sky.ground.map(|c| c * 2.0));
         let to_sun = Vec3::from_slice(&uniform.sun_direction[..3]);
         assert!((to_sun.length() - 1.0).abs() < 1e-5 && to_sun.y > 0.0);
         assert_eq!(uniform.sun_direction[3], scene.sun.intensity);

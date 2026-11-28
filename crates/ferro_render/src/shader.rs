@@ -19,8 +19,24 @@ const SOURCES: &[SourceFile] = &[
         text: include_str!("../../../shaders/common.wgsl"),
     },
     SourceFile {
+        name: "fullscreen.wgsl",
+        text: include_str!("../../../shaders/fullscreen.wgsl"),
+    },
+    SourceFile {
+        name: "lighting.wgsl",
+        text: include_str!("../../../shaders/lighting.wgsl"),
+    },
+    SourceFile {
         name: "forward.wgsl",
         text: include_str!("../../../shaders/forward.wgsl"),
+    },
+    SourceFile {
+        name: "sky.wgsl",
+        text: include_str!("../../../shaders/sky.wgsl"),
+    },
+    SourceFile {
+        name: "tonemap.wgsl",
+        text: include_str!("../../../shaders/tonemap.wgsl"),
     },
 ];
 
@@ -48,7 +64,15 @@ pub struct ShaderProgram {
 }
 
 impl ShaderProgram {
-    /// Opaque meshes with unlit shading (M3 stage 1: every material model).
+    /// Opaque meshes with stylized PBR shading (`MaterialModel::StandardPbr`, ADR-0025).
+    pub const FORWARD_STANDARD: Self = Self {
+        name: "forward_standard",
+        file: "forward.wgsl",
+        vertex: "vs_main",
+        fragment: "fs_standard",
+    };
+
+    /// Opaque meshes without lighting (`MaterialModel::Unlit`).
     pub const FORWARD_UNLIT: Self = Self {
         name: "forward_unlit",
         file: "forward.wgsl",
@@ -56,8 +80,29 @@ impl ShaderProgram {
         fragment: "fs_unlit",
     };
 
+    /// The procedural sky behind the geometry (ADR-0024).
+    pub const SKY: Self = Self {
+        name: "sky",
+        file: "sky.wgsl",
+        vertex: "vs_fullscreen",
+        fragment: "fs_sky",
+    };
+
+    /// Exposure and tonemapping into the output image (ADR-0024).
+    pub const TONEMAP: Self = Self {
+        name: "tonemap",
+        file: "tonemap.wgsl",
+        vertex: "vs_fullscreen",
+        fragment: "fs_tonemap",
+    };
+
     /// Every program the renderer creates pipelines for; the shader tests validate them all.
-    pub const ALL: &'static [Self] = &[Self::FORWARD_UNLIT];
+    pub const ALL: &'static [Self] = &[
+        Self::FORWARD_STANDARD,
+        Self::FORWARD_UNLIT,
+        Self::SKY,
+        Self::TONEMAP,
+    ];
 }
 
 /// A broken shader source: unknown file, bad `#include`, or a WGSL error found by naga.
@@ -328,7 +373,7 @@ mod tests {
     };
     use crate::frame::FrameUniform;
     use crate::material::{MaterialModel, MaterialUniform};
-    use crate::settings::DebugView;
+    use crate::settings::{DebugView, Tonemapper};
 
     const FAKE: &[SourceFile] = &[
         SourceFile {
@@ -485,15 +530,19 @@ mod tests {
     #[test]
     fn uniform_structs_match_their_rust_mirrors() {
         let (_, module) = parse_and_validate("forward.wgsl").expect("valid");
-        let rust = [
-            ("Frame", size_of::<FrameUniform>()),
-            ("Material", size_of::<MaterialUniform>()),
-        ];
-        for (name, size) in rust {
+        assert_eq!(
+            wgsl_struct_size(&module, "Material") as usize,
+            size_of::<MaterialUniform>(),
+            "WGSL `Material` and its Rust mirror differ in size"
+        );
+        // Every pass binds the same frame uniform.
+        for program in ShaderProgram::ALL {
+            let (_, module) = parse_and_validate(program.file).expect("valid");
             assert_eq!(
-                wgsl_struct_size(&module, name) as usize,
-                size,
-                "WGSL `{name}` and its Rust mirror differ in size"
+                wgsl_struct_size(&module, "Frame") as usize,
+                size_of::<FrameUniform>(),
+                "WGSL `Frame` in `{}` and its Rust mirror differ in size",
+                program.file
             );
         }
     }
@@ -519,5 +568,33 @@ mod tests {
                 "{name}"
             );
         }
+        let (_, tonemap) = parse_and_validate("tonemap.wgsl").expect("valid");
+        for tonemapper in Tonemapper::ALL {
+            let name = format!("TONEMAPPER_{}", tonemapper.name().to_uppercase());
+            assert_eq!(
+                wgsl_u32_constant(&tonemap, &name),
+                tonemapper.shader_value(),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn programs_use_the_expected_entry_points() {
+        let fullscreen = [ShaderProgram::SKY, ShaderProgram::TONEMAP];
+        assert!(fullscreen.iter().all(|p| p.vertex == "vs_fullscreen"));
+        let forward = [
+            ShaderProgram::FORWARD_STANDARD,
+            ShaderProgram::FORWARD_UNLIT,
+        ];
+        assert!(forward.iter().all(|p| p.file == "forward.wgsl"));
+        let mut names: Vec<_> = ShaderProgram::ALL.iter().map(|p| p.name).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(
+            names.len(),
+            ShaderProgram::ALL.len(),
+            "program names are unique"
+        );
     }
 }

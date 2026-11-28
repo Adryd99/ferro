@@ -1,11 +1,15 @@
-// Forward pass for opaque meshes: one vertex stage and one fragment entry per shading path.
-// M3 stage 1 has only `fs_unlit`, used by every material model; M4 adds `fs_standard`
-// (Cook-Torrance GGX with the style parameters).
+// Forward pass for opaque meshes: one vertex stage and one fragment entry per material model.
+// It writes linear HDR radiance, or the raw value of a debug view, into the multisampled
+// target; the tonemap pass turns it into the output image (ADR-0024). Shading: ADR-0025.
 #include "common.wgsl"
+#include "lighting.wgsl"
 
 // Material models (Rust: `ferro_render::MaterialModel`, same values).
 const MATERIAL_MODEL_STANDARD_PBR: u32 = 0u;
 const MATERIAL_MODEL_UNLIT: u32 = 1u;
+
+// Rec. 709 luminance of linear RGB.
+const LUMINANCE: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
 
 // Per-material data, bound at group 1 (Rust: `MaterialUniform`).
 struct Material {
@@ -17,13 +21,11 @@ struct Material {
     uv_normal: vec4<f32>,
     // x: roughness scale; y: metallic scale; zw: unused.
     surface: vec4<f32>,
-    // Style parameters (design §6): x rim, y wrap, z specular clamp, w saturation.
+    // Style parameters (design §6, ADR-0025): x rim, y wrap, z specular clamp, w saturation.
     style: vec4<f32>,
     // x: material model (MATERIAL_MODEL_*); y: 1 if a normal map is bound; zw: unused.
     flags: vec4<u32>,
 }
-
-@group(0) @binding(0) var<uniform> frame: Frame;
 
 @group(1) @binding(0) var<uniform> material: Material;
 @group(1) @binding(1) var albedo_texture: texture_2d<f32>;
@@ -80,7 +82,7 @@ fn vs_main(vertex: VertexInput, instance: InstanceInput) -> VertexOutput {
 
 // Material inputs at one fragment, after texturing.
 struct Surface {
-    // Linear albedo (texture times tint).
+    // Linear albedo: texture times tint, style saturation applied.
     albedo: vec3<f32>,
     // Unit world-space shading normal (normal map applied).
     normal: vec3<f32>,
@@ -106,6 +108,12 @@ fn shading_normal(in: VertexOutput, encoded: vec2<f32>) -> vec3<f32> {
     return normalize(t * tangent_normal.x + b * tangent_normal.y + n * tangent_normal.z);
 }
 
+// Style saturation (ADR-0025): 1 keeps the color, 0 gives its luminance; never negative.
+fn adjust_saturation(color: vec3<f32>, saturation: f32) -> vec3<f32> {
+    let gray = vec3<f32>(dot(color, LUMINANCE));
+    return max(mix(gray, color, saturation), vec3<f32>(0.0));
+}
+
 fn sample_surface(in: VertexOutput) -> Surface {
     // All samples happen here, in uniform control flow.
     let albedo = textureSample(albedo_texture, material_sampler, in.uv);
@@ -113,7 +121,7 @@ fn sample_surface(in: VertexOutput) -> Surface {
     let orm = textureSample(orm_texture, material_sampler, in.uv).rgb;
 
     var surface: Surface;
-    surface.albedo = albedo.rgb * material.albedo_tint.rgb;
+    surface.albedo = adjust_saturation(albedo.rgb * material.albedo_tint.rgb, material.style.w);
     surface.normal = shading_normal(in, encoded_normal);
     surface.occlusion = orm.r;
     surface.roughness = clamp(orm.g * material.surface.x, 0.0, 1.0);
@@ -122,35 +130,64 @@ fn sample_surface(in: VertexOutput) -> Surface {
     return surface;
 }
 
-// Output of a debug view (design §6). Albedo is a color and goes through the sRGB encoding
-// like the final image; normals, roughness and metallic are stored as raw values.
-fn debug_view_output(view: u32, surface: Surface) -> vec4<f32> {
+// Value of a surface debug view (design §6). The tonemap pass stores albedo as a color and
+// normals, roughness and metallic as raw values (ADR-0021, ADR-0024).
+fn debug_value(view: u32, surface: Surface) -> vec3<f32> {
     switch view {
         case DEBUG_VIEW_ALBEDO: {
-            return vec4<f32>(surface.albedo, 1.0);
+            return surface.albedo;
         }
         case DEBUG_VIEW_NORMALS: {
-            return raw_output(surface.normal * 0.5 + vec3<f32>(0.5));
+            return surface.normal * 0.5 + vec3<f32>(0.5);
         }
         case DEBUG_VIEW_ROUGHNESS: {
-            return raw_output(vec3<f32>(surface.roughness));
+            return vec3<f32>(surface.roughness);
         }
         case DEBUG_VIEW_METALLIC: {
-            return raw_output(vec3<f32>(surface.metallic));
+            return vec3<f32>(surface.metallic);
         }
         default: {
             // Unknown view: magenta, impossible to miss.
-            return vec4<f32>(1.0, 0.0, 1.0, 1.0);
+            return vec3<f32>(1.0, 0.0, 1.0);
         }
     }
+}
+
+// Stylized PBR: the sun and the ambient light, plus emission.
+@fragment
+fn fs_standard(in: VertexOutput) -> @location(0) vec4<f32> {
+    let surface = sample_surface(in);
+    let view = frame.options.x;
+    var input: ShadingInput;
+    input.albedo = surface.albedo;
+    input.normal = surface.normal;
+    input.view = normalize(frame.camera_position.xyz - in.world_position);
+    input.occlusion = surface.occlusion;
+    input.roughness = surface.roughness;
+    input.metallic = surface.metallic;
+    input.style = material.style;
+    if view == DEBUG_VIEW_FINAL {
+        return vec4<f32>(shade_standard(input) + surface.emissive, 1.0);
+    }
+    if view == DEBUG_VIEW_LIGHTING {
+        // Light only: the same shading on a white albedo, without emission.
+        input.albedo = vec3<f32>(1.0);
+        return vec4<f32>(shade_standard(input), 1.0);
+    }
+    return vec4<f32>(debug_value(view, surface), 1.0);
 }
 
 // Unlit shading: albedo plus emission, no lights.
 @fragment
 fn fs_unlit(in: VertexOutput) -> @location(0) vec4<f32> {
     let surface = sample_surface(in);
-    if frame.options.x != DEBUG_VIEW_FINAL {
-        return debug_view_output(frame.options.x, surface);
+    let view = frame.options.x;
+    if view == DEBUG_VIEW_FINAL {
+        return vec4<f32>(surface.albedo + surface.emissive, 1.0);
     }
-    return vec4<f32>(surface.albedo + surface.emissive, 1.0);
+    if view == DEBUG_VIEW_LIGHTING {
+        // Unlit surfaces receive no light: white, like a white albedo shown as is.
+        return vec4<f32>(1.0, 1.0, 1.0, 1.0);
+    }
+    return vec4<f32>(debug_value(view, surface), 1.0);
 }

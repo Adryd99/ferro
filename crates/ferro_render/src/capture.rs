@@ -82,26 +82,48 @@ impl Image {
     }
 }
 
-/// GPU time of one pass.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// Counters and GPU time of one pass.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct PassMetrics {
-    /// Pass name (`opaque`).
+    /// Pass name (`opaque`, `sky`, `tonemap`).
     pub name: String,
-    /// GPU time in milliseconds, `null` without timestamp queries.
+    /// Draw calls issued by the pass.
+    pub draw_calls: u32,
+    /// Triangles submitted by the pass (a fullscreen pass submits one).
+    pub triangles: u64,
+    /// GPU time in milliseconds, `null` without timestamp queries (and for window frames).
     pub gpu_ms: Option<f64>,
 }
 
 /// Counters and timings of one frame (design §6, "Prestazioni e metriche").
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct FrameMetrics {
-    /// Draw calls issued (one per batch of equal mesh and material).
+    /// Draw calls issued by all passes (one per batch of equal mesh and material in the opaque
+    /// pass, one per fullscreen pass).
     pub draw_calls: u32,
-    /// Instances drawn.
+    /// Mesh instances drawn.
     pub instances: u32,
-    /// Triangles submitted.
+    /// Triangles submitted by all passes.
     pub triangles: u64,
     /// Passes in execution order.
     pub passes: Vec<PassMetrics>,
+}
+
+impl FrameMetrics {
+    /// Metrics of `passes` with the frame totals summed from them.
+    pub(crate) fn from_passes(instances: u32, passes: Vec<PassMetrics>) -> Self {
+        Self {
+            draw_calls: passes.iter().map(|pass| pass.draw_calls).sum(),
+            instances,
+            triangles: passes.iter().map(|pass| pass.triangles).sum(),
+            passes,
+        }
+    }
+
+    /// The metrics of pass `name`, if the frame ran it.
+    pub fn pass(&self, name: &str) -> Option<&PassMetrics> {
+        self.passes.iter().find(|pass| pass.name == name)
+    }
 }
 
 /// The JSON sidecar written next to every capture (design §6).
@@ -199,17 +221,36 @@ mod tests {
                     driver_info: "Mesa 25.2.8".to_owned(),
                 },
                 gpu_features: GpuFeatures::default(),
-                metrics: FrameMetrics {
-                    draw_calls: 1,
-                    instances: 2,
-                    triangles: 24,
-                    passes: vec![PassMetrics {
-                        name: "opaque".to_owned(),
-                        gpu_ms: None,
-                    }],
-                },
+                metrics: FrameMetrics::from_passes(
+                    2,
+                    vec![
+                        PassMetrics {
+                            name: "opaque".to_owned(),
+                            draw_calls: 1,
+                            triangles: 24,
+                            gpu_ms: None,
+                        },
+                        PassMetrics {
+                            name: "tonemap".to_owned(),
+                            draw_calls: 1,
+                            triangles: 1,
+                            gpu_ms: Some(0.25),
+                        },
+                    ],
+                ),
             },
         }
+    }
+
+    #[test]
+    fn frame_totals_sum_the_passes() {
+        let metrics = capture().info.metrics;
+        assert_eq!(
+            (metrics.draw_calls, metrics.instances, metrics.triangles),
+            (2, 2, 25)
+        );
+        assert_eq!(metrics.pass("tonemap").map(|p| p.gpu_ms), Some(Some(0.25)));
+        assert!(metrics.pass("sky").is_none());
     }
 
     #[test]
@@ -242,12 +283,14 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(&sidecar).expect("read")).expect("json");
         assert_eq!(json["tick"], 12);
         assert_eq!(json["adapter"]["name"], "llvmpipe");
-        assert_eq!(json["metrics"]["draw_calls"], 1);
+        assert_eq!(json["metrics"]["draw_calls"], 2);
+        assert_eq!(json["metrics"]["passes"][0]["triangles"], 24);
         assert_eq!(
             json["metrics"]["passes"][0]["gpu_ms"],
             serde_json::Value::Null
         );
         assert_eq!(json["settings"]["debug_view"], "final");
+        assert_eq!(json["settings"]["tonemapper"], "agx");
         let back: CaptureInfo = serde_json::from_value(json).expect("round trip");
         assert_eq!(back, capture.info);
     }
