@@ -30,6 +30,8 @@ ferro_ecs.workspace = true
 ferro_input.workspace = true
 # Collision files checked as the physics reads them (`ferro validate`, ADR-0130).
 ferro_physics.workspace = true
+# Offscreen captures of the import preview (`ferro import`, ADR-0133); headless, no features.
+ferro_render.workspace = true
 ferro_scene.workspace = true
 ferro_testkit.workspace = true
 ferro_ui.workspace = true

@@ -2,10 +2,12 @@
 //! line (ADR-0131). The extension picks the import (`glb`/`gltf` model, `png`/`jpg`/`jpeg`
 //! tileable material, `hdr`/`exr` HDRI); a file from outside the content folder is first copied
 //! into `raw/`; the options are those of the pipeline; the result is the import report, and an
-//! import over the budget of its profile fails like `ferro validate` would.
+//! import over the budget of its profile fails like `ferro validate` would. Every model gets a
+//! contact sheet in `processed/previews/` unless `--no-preview` is given (ADR-0133).
 
 mod errors;
 mod license;
+mod preview;
 mod report;
 mod source;
 
@@ -25,6 +27,7 @@ use crate::games::Project;
 use crate::output::{self, Exit, Failure};
 
 use self::errors::import_failure;
+use self::preview::GpuPreview;
 use self::source::Source;
 
 /// Arguments of `ferro import` (ADR-0131).
@@ -54,6 +57,11 @@ pub struct ImportArgs {
     /// and AO bake (models).
     #[arg(long)]
     pub no_blender: bool,
+
+    /// Skip the contact sheet of a model in `processed/previews/`, rendered offscreen on the GPU
+    /// (models; without a GPU adapter the sheet is only a warning).
+    #[arg(long)]
+    pub no_preview: bool,
 
     /// The output in the content folder: the processed `.glb` of a model, the `.ktx2` of an
     /// HDRI, the prefix of the textures of a material (default: the source's path under
@@ -171,6 +179,10 @@ pub fn run(args: &ImportArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
     if let Some(threads) = args.threads {
         options.threads = usize::from(threads);
     }
+    let renderer = GpuPreview;
+    if kind == ImportKind::Model && !args.no_preview {
+        options.preview = Some(&renderer);
+    }
     let report = plan
         .import(content, &raw, &options)
         .map_err(import_failure)?;
@@ -203,7 +215,7 @@ pub fn run(args: &ImportArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
 
 /// Rejects the options that do not apply to `kind`, so that none is ignored silently.
 fn check_options(kind: ImportKind, args: &ImportArgs) -> Result<(), Failure> {
-    let given: [(&str, bool, bool); 4] = [
+    let given: [(&str, bool, bool); 5] = [
         // (option, given, applies)
         (
             "--profile",
@@ -212,6 +224,7 @@ fn check_options(kind: ImportKind, args: &ImportArgs) -> Result<(), Failure> {
         ),
         ("--height", args.height.is_some(), kind == ImportKind::Model),
         ("--no-blender", args.no_blender, kind == ImportKind::Model),
+        ("--no-preview", args.no_preview, kind == ImportKind::Model),
         ("--stylize", args.stylize, kind != ImportKind::Hdri),
     ];
     let wrong: Vec<&str> = given

@@ -1,7 +1,10 @@
 //! Procedural raw assets for the import tests (ADR-0030: no binaries in the repository): a
-//! textured bumpy sphere as a GLB, the PNG maps of a tileable material and a small HDRI.
+//! textured bumpy sphere as a GLB, the raw barrel of the M7 definition of done, the PNG maps of
+//! a tileable material and a small HDRI.
 
 #![allow(dead_code)] // Each test crate uses a part of the generators.
+
+pub mod barrel;
 
 use std::path::Path;
 

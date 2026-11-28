@@ -89,7 +89,14 @@ fn asset(text: &str) -> AssetPath {
 #[test]
 fn a_procedural_prop_is_imported_with_the_builtin_tools() {
     let (dir, content, download) = folders("builtin");
-    let mut options = vec!["--profile", "prop", "--no-blender", "--threads", "2"];
+    let mut options = vec![
+        "--profile",
+        "prop",
+        "--no-blender",
+        "--no-preview",
+        "--threads",
+        "2",
+    ];
     options.extend(LICENSE);
     let data = imported(&import_line(arg(&download), &content, &dir, &options));
 
@@ -167,7 +174,7 @@ fn a_procedural_prop_is_imported_with_the_builtin_tools() {
         "raw/props/crate.glb",
         &content,
         &dir,
-        &["--profile", "prop", "--no-blender"],
+        &["--profile", "prop", "--no-blender", "--no-preview"],
     ));
     assert_eq!(code(&out), Some(0), "{}", stderr(&out));
     let text = stdout(&out);
@@ -250,7 +257,14 @@ fn physics_scene(content: &Path, scene: &str) -> World {
 #[test]
 fn an_imported_prop_collides_in_a_scene() {
     let (dir, content, download) = folders("scene");
-    let mut options = vec!["--profile", "prop", "--no-blender", "--threads", "2"];
+    let mut options = vec![
+        "--profile",
+        "prop",
+        "--no-blender",
+        "--no-preview",
+        "--threads",
+        "2",
+    ];
     options.extend(LICENSE);
     imported(&import_line(arg(&download), &content, &dir, &options));
     write(
@@ -405,7 +419,7 @@ fn a_failed_import_keeps_its_source_in_raw() {
     let download = dir.join("downloads").join("poster.glb");
     fs::create_dir_all(download.parent().expect("parent")).expect("downloads");
     fs::write(&download, procedural::poster_glb()).expect("write the model");
-    let mut options = vec!["--profile", "prop", "--no-blender"];
+    let mut options = vec!["--profile", "prop", "--no-blender", "--no-preview"];
     options.extend(LICENSE);
 
     // A flat poster has no volume for the convex hull of a prop: the import fails after the
@@ -464,7 +478,7 @@ fn an_import_over_budget_writes_its_files_and_fails() {
         "ImportConfig(profiles: (prop: (bake: false, triangles: (min: 10, max: 1000))))\n",
     );
     fs::write(&download, procedural::prop_glb(24, 24, 16)).expect("write");
-    let mut options = vec!["--profile", "prop", "--no-blender"];
+    let mut options = vec!["--profile", "prop", "--no-blender", "--no-preview"];
     options.extend(LICENSE);
     let mut line = import_line(arg(&download), &content, &dir, &options);
     line.push("--json".to_owned());

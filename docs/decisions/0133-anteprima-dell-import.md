@@ -39,12 +39,13 @@ completano la riga precedente):
    emissive), con ruolo e lato nell'etichetta (`orm 512 px`; con più materiali `m1 orm 512 px`,
    e `none` per le primitive senza materiale).
 
-**Camere e luce.** Il box del LOD0 decide l'inquadratura: campo visivo verticale di 30°, distanza
-minima perché gli 8 vertici del box stiano nel 90% dell'immagine. `front` guarda lungo -Z (il
-fronte glTF è +Z), `side` lungo -X dal lato destro, `back` lungo +Z, `three_quarter` dal davanti
-a destra, 30° più in alto. Il sole è bianco e segue la camera (dall'alto a sinistra, alle spalle
-di chi guarda), così ogni vista è illuminata allo stesso modo; il cielo è un grigio uniforme e
-neutro, tonemapper AgX ed esposizione di default. Con il renderer di M3 la luce ambiente è quella
+**Camere e luce.** Ogni camera guarda il centro del box del LOD0 con un campo visivo verticale di
+30°, alla distanza minima perché tutti i vertici del LOD0 stiano nel 90% dell'immagine (i LOD usano
+l'inquadratura del LOD0). `front` guarda lungo -Z (il fronte glTF è +Z), `side` lungo -X dal lato
+destro, `back` lungo +Z, `three_quarter` dal davanti a destra, 30° più in alto. Il sole è bianco
+e segue la camera (dall'alto a sinistra, alle spalle di chi guarda), così ogni vista è illuminata
+allo stesso modo; il cielo è un grigio uniforme e neutro, tonemapper AgX ed esposizione di
+default. Con il renderer di M3 la luce ambiente è quella
 di default di `RenderScene` (una tinta di cielo tenue); con M4 il cielo procedurale è la luce
 indiretta (ADR-0102), e il grigio uniforme diventa una luce ambiente neutra. La scena si
 costruisce con `..RenderScene::default()` e le impostazioni con `..RenderSettings::default()`,
@@ -52,16 +53,19 @@ così il codice compila con entrambe le API.
 
 **Wireframe.** M3 non ha una vista wireframe: gli spigoli del LOD0 si proiettano con la matrice
 della camera di tre quarti e si disegnano sulla CPU sopra quella immagine, solo quelli dei
-triangoli rivolti verso la camera (back-face culling: nelle parti concave qualche spigolo nascosto
-traspare). La vista `wireframe` di M4 lo può sostituire.
+triangoli rivolti verso la camera e solo dove si vedono: uno z-buffer dei triangoli del LOD0 alla
+risoluzione della cella (con `1/w`, lineare sullo schermo) nasconde gli spigoli che stanno più
+dell'1% della distanza dietro la superficie più vicina, come l'interno del bordo di una botte. La
+vista `wireframe` di M4 lo può sostituire.
 
 **Albedo.** La debug view `albedo` della camera di tre quarti (texture per tinta, senza luce): è
 la vista con cui il design chiede di controllare il delighting.
 
 **Mappe.** Le KTX2 si decodificano sulla CPU (`ferro_assets::pipeline::decompress_level`, con i
 decoder di `block_compression`): il livello di mip più grande che sta nella cella (le mip della
-pipeline sono filtrate in luce lineare, ADR-0030), BC5 con la Z ricostruita nel blu come nello
-shader, ORM come RGB (R occlusion, G roughness, B metallic). Su un adapter senza
+pipeline sono filtrate in luce lineare, ADR-0030), ingrandito di un fattore intero a texel
+quadrati se è più piccolo della cella, BC5 con la Z ricostruita nel blu come nello shader, ORM come
+RGB (R occlusion, G roughness, B metallic). Su un adapter senza
 `TEXTURE_COMPRESSION_BC` le texture del render si caricano decodificate in RGBA8, con tutte le mip.
 
 **Errori.** L'anteprima non è un output del manifest (ADR-0032): ogni fallimento (nessun adapter,
@@ -83,8 +87,11 @@ lo scriva; senza adapter controllano l'avviso.
   mappe; un secondo PNG per loro è un file in più da aprire.
 - **Un PNG per vista**: il design chiede un contact sheet, cioè una sola lettura.
 - **Sole fisso nel mondo**: la vista `back` sarebbe in ombra.
-- **Wireframe con uno z-buffer sulla CPU**: esatto, ma è un rasterizzatore da scrivere; per i
-  prop del trainer basta il back-face culling, e M4 porta la vista wireframe.
+- **Wireframe con il solo back-face culling**: nelle parti concave gli spigoli nascosti
+  trasparivano (l'interno del bordo di una botte attraverso il fianco); lo z-buffer costa poche
+  decine di righe e pochi millisecondi per 5.000 triangoli.
+- **Inquadratura sugli 8 vertici del box**: da tre quarti il box proiettato è molto più largo di
+  un modello tondo, che restava piccolo nella cella.
 - **Mappe disegnate dalla GPU su un quad**: lo slot albedo accetta solo texture sRGB e l'ORM non ha
   una debug view propria.
 - **Anteprima obbligatoria (errore senza GPU)**: gli output dell'import sono validi anche senza; su
