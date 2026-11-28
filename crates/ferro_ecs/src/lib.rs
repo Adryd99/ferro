@@ -36,11 +36,12 @@
 //!
 //! The app (`ferro_app`) drives every tick the same way (ADR-0010, ADR-0011, ADR-0013):
 //!
-//! 1. [`World::clear_events`]: events of the previous tick are dropped;
+//! 1. [`World::clear_events_before`] the end of the previous tick: its events are dropped,
+//!    those sent between the two ticks (startup functions, tools) are kept for this one;
 //! 2. the systems of each phase, in declared order (`fn(&mut World)`), using queries,
 //!    resources, events and [`World::commands`];
 //! 3. [`World::apply_commands`] in the `Commands` phase, in submission order;
-//! 4. the `Extract` systems, only when rendering;
+//! 4. the `Extract` systems, only when rendering (they must not record commands);
 //! 5. advance the `ferro_core::SimTime` resource.
 //!
 //! The world is then the "state at tick N": [`World::event_records`] gives the event log of
@@ -57,6 +58,7 @@ mod component;
 mod entity;
 mod error;
 mod event;
+mod fields;
 mod lifecycle;
 mod name;
 pub mod query;
@@ -72,14 +74,14 @@ mod test_util;
 
 pub use bundle::Bundle;
 pub use command::{CommandBuffer, CommandError, CommandReport};
-pub use component::{Component, Event, EventEntity, Resource};
+pub use component::{Component, Event, EventEntity, Immutable, Mutable, Resource};
 pub use entity::{Entity, EntityParseError};
 pub use error::EcsError;
 pub use event::EventRecord;
 pub use ferro_macros::{Component, Event, Resource};
 pub use lifecycle::{Despawned, Spawned};
-pub use name::Name;
+pub use name::{MAX_NAME_LEN, Name};
 pub use query::{Query, QueryData, QueryFilter, QueryIter, With, Without};
 pub use registry::Registry;
-pub use snapshot::{EntitySnapshot, Snapshot, canonical_json};
+pub use snapshot::{AllocatorSnapshot, EntitySnapshot, Snapshot, canonical_json};
 pub use world::World;

@@ -6,12 +6,20 @@ use std::fmt;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::component::Component;
+use crate::component::{Component, Immutable};
 use crate::entity::Entity;
 use crate::error::EcsError;
 
+/// Longest entity name, in characters.
+pub const MAX_NAME_LEN: usize = 64;
+
 /// The stable name of an entity, unique in its world, used to refer to it from scene files,
 /// scenarios and the CLI. Immutable: rename an entity by inserting a new `Name`.
+///
+/// A name is 1 to [`MAX_NAME_LEN`] ASCII letters, digits and `_`, not starting with a digit
+/// (`bot_1`, `player_spawn`): the same rule as component names, so names never need quoting
+/// and never look like an entity id (`3v0`) or a path (`bot_1/head`). The rule is checked when
+/// the name is inserted.
 ///
 /// ```compile_fail
 /// # use ferro_ecs::{Name, World};
@@ -23,7 +31,7 @@ use crate::error::EcsError;
 pub struct Name(String);
 
 impl Name {
-    /// A name; it must be non-empty and unused when inserted.
+    /// A name; it must follow the naming rule and be unused when inserted.
     pub fn new(name: impl Into<String>) -> Self {
         Self(name.into())
     }
@@ -36,7 +44,7 @@ impl Name {
 
 impl Component for Name {
     const NAME: &'static str = "Name";
-    const MUTABLE: bool = false;
+    type Mutability = Immutable;
 }
 
 impl fmt::Debug for Name {
@@ -69,6 +77,28 @@ impl From<String> for Name {
     }
 }
 
+/// Why `name` breaks the naming rule, if it does (positions count characters from 1).
+fn rule_violation(name: &str) -> Option<String> {
+    let Some(first) = name.chars().next() else {
+        return Some("it is empty".to_owned());
+    };
+    if let Some((index, c)) = name
+        .chars()
+        .enumerate()
+        .find(|(_, c)| !(c.is_ascii_alphanumeric() || *c == '_'))
+    {
+        return Some(format!(
+            "character {c:?} at position {} is not allowed",
+            index + 1
+        ));
+    }
+    if first.is_ascii_digit() {
+        return Some(format!("it starts with the digit {first:?}"));
+    }
+    let length = name.chars().count();
+    (length > MAX_NAME_LEN).then(|| format!("it has {length} characters"))
+}
+
 /// Name → entity and entity → name, kept in sync with the `Name` components.
 #[derive(Debug, Default)]
 pub(crate) struct NameIndex {
@@ -77,10 +107,14 @@ pub(crate) struct NameIndex {
 }
 
 impl NameIndex {
-    /// Whether `entity` (`None` for a new entity) may take `name`.
+    /// Whether `entity` (`None` for a new entity) may take `name`: it follows the naming rule
+    /// and no other entity has it.
     pub(crate) fn check(&self, name: &str, entity: Option<Entity>) -> Result<(), EcsError> {
-        if name.is_empty() {
-            return Err(EcsError::EmptyName);
+        if let Some(reason) = rule_violation(name) {
+            return Err(EcsError::InvalidName {
+                name: name.to_owned(),
+                reason,
+            });
         }
         match self.by_name.get(name) {
             Some(&owner) if Some(owner) != entity => Err(EcsError::DuplicateName {
@@ -118,16 +152,15 @@ impl NameIndex {
 
 #[cfg(test)]
 mod tests {
-    use super::{Name, NameIndex};
+    use super::{MAX_NAME_LEN, Name, NameIndex};
     use crate::entity::Entity;
     use crate::error::EcsError;
 
     #[test]
-    fn names_are_unique_and_non_empty() {
+    fn names_are_unique() {
         let a = Entity::from_raw(0, 0);
         let b = Entity::from_raw(1, 0);
         let mut index = NameIndex::default();
-        assert_eq!(index.check("", Some(a)), Err(EcsError::EmptyName));
         index.set(a, "bot_1");
         assert_eq!(index.check("bot_1", Some(a)), Ok(()), "same owner");
         assert_eq!(
@@ -144,6 +177,42 @@ mod tests {
         index.remove(a);
         assert_eq!(index.find("bot_2"), None);
         assert_eq!(index.name_of(a), None);
+    }
+
+    #[test]
+    fn names_follow_the_identifier_rule() {
+        let index = NameIndex::default();
+        let longest = "x".repeat(MAX_NAME_LEN);
+        for valid in ["bot_1", "_hidden", "PlayerSpawn", "a", longest.as_str()] {
+            assert_eq!(index.check(valid, None), Ok(()), "{valid:?}");
+        }
+        let too_long = "x".repeat(MAX_NAME_LEN + 1);
+        let cases = [
+            ("", "it is empty"),
+            ("bot 1", "character ' ' at position 4 is not allowed"),
+            ("bot_1/head", "character '/' at position 6 is not allowed"),
+            ("bot.1", "character '.' at position 4 is not allowed"),
+            ("crate-01", "character '-' at position 6 is not allowed"),
+            ("3v0", "it starts with the digit '3'"),
+            ("bötchen", "character 'ö' at position 2 is not allowed"),
+            (too_long.as_str(), "it has 65 characters"),
+        ];
+        for (name, reason) in cases {
+            assert_eq!(
+                index.check(name, None),
+                Err(EcsError::InvalidName {
+                    name: name.to_owned(),
+                    reason: reason.to_owned()
+                }),
+                "{name:?}"
+            );
+        }
+        let message = index.check("bot 1", None).expect_err("invalid").to_string();
+        assert_eq!(
+            message,
+            "invalid entity name `bot 1`: character ' ' at position 4 is not allowed; names \
+             have 1 to 64 ASCII letters, digits and `_`, not starting with a digit"
+        );
     }
 
     #[test]

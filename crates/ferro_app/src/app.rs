@@ -40,6 +40,9 @@ pub struct App {
     extract: bool,
     /// Schedule index of the system being run, kept if the system panics.
     running: Option<usize>,
+    /// [`World::event_seq`] at the end of the last tick: the events sent before it belong to
+    /// that tick, the later ones (sent between ticks) to the next.
+    events_mark: u64,
 }
 
 impl App {
@@ -48,7 +51,8 @@ impl App {
         AppBuilder::new()
     }
 
-    /// Assembles a built app (called by [`AppBuilder::build`]).
+    /// Assembles a built app (called by [`AppBuilder::build`]); the events of the startup
+    /// functions belong to tick 0.
     pub(crate) fn new(world: World, schedule: Schedule, seed: u64, fixed_step: FixedStep) -> Self {
         Self {
             world,
@@ -57,6 +61,7 @@ impl App {
             fixed_step,
             extract: false,
             running: None,
+            events_mark: 0,
         }
     }
 
@@ -120,12 +125,15 @@ impl App {
         self.schedule.entries().get(index).map(|entry| &entry.info)
     }
 
-    /// Runs one tick: clears the events, runs the phases in order (`apply_commands` in
-    /// `Commands`, `Extract` only if enabled) and advances `SimTime`.
+    /// Runs one tick: drops the events of the previous tick (those sent since, e.g. by tools,
+    /// belong to this one), runs the phases in order (`apply_commands` in `Commands`,
+    /// `Extract` only if enabled) and advances `SimTime`.
     ///
     /// # Panics
     ///
-    /// If a system panics (the app is then unusable) or `SimTime` was removed.
+    /// If a system panics, if an `Extract` system records commands or sends events (they
+    /// would change the simulated state only when rendering, ADR-0007; its commands are
+    /// discarded first), or if `SimTime` was removed. The app is then unusable.
     pub fn tick(&mut self) -> TickReport {
         self.run_tick(None)
     }
@@ -150,10 +158,11 @@ impl App {
         // (one span per system costs about a microsecond, so it is off by default).
         let tick_span = tracing::info_span!("tick", tick = tick.0);
         let _in_tick = tick_span.enter();
-        self.world.clear_events();
+        self.world.clear_events_before(self.events_mark);
         let mut commands = CommandReport::default();
         for (index, entry) in self.schedule.entries_mut().iter_mut().enumerate() {
-            if entry.info.phase == Phase::Extract && !self.extract {
+            let extract = entry.info.phase == Phase::Extract;
+            if extract && !self.extract {
                 continue;
             }
             self.running = Some(index);
@@ -161,6 +170,7 @@ impl App {
                 tracing::debug_span!("system", tick = tick.0, system = entry.info.name.as_str());
             let _in_system = span.enter();
             let start = profile.is_some().then(Instant::now);
+            let events_before = self.world.event_seq();
             match &mut entry.run {
                 Run::System(system) => system(&mut self.world),
                 Run::ApplyCommands => commands = self.world.apply_commands(),
@@ -168,14 +178,43 @@ impl App {
             if let (Some(profile), Some(start)) = (profile.as_deref_mut(), start) {
                 profile.systems[index] = Some(start.elapsed());
             }
+            if extract {
+                reject_state_changes(&mut self.world, &entry.info.name, events_before);
+            }
         }
         self.running = None;
         self.world.resource_mut::<SimTime>().advance();
+        self.events_mark = self.world.event_seq();
         if let (Some(profile), Some(started)) = (profile, started) {
             profile.total = started.elapsed();
         }
         TickReport { tick, commands }
     }
+}
+
+/// Panics if the `Extract` system `system` recorded commands or sent events (discarding the
+/// commands first): `Extract` only copies data for the renderer and must never change the
+/// simulated state, or a run with rendering would diverge from the same run headless
+/// (ADR-0007, ADR-0013).
+fn reject_state_changes(world: &mut World, system: &str, events_before: u64) {
+    let commands = world.commands().len();
+    let events = world.event_seq() - events_before;
+    if commands == 0 && events == 0 {
+        return;
+    }
+    world.commands().clear();
+    let mut changes = Vec::new();
+    if commands > 0 {
+        changes.push(format!("recorded {commands} command(s)"));
+    }
+    if events > 0 {
+        changes.push(format!("sent {events} event(s)"));
+    }
+    panic!(
+        "Extract system `{system}` {}: Extract must not change the simulated state \
+         (ADR-0007); do it in a simulation phase (Input to PostUpdate)",
+        changes.join(" and ")
+    );
 }
 
 impl std::fmt::Debug for App {
@@ -335,6 +374,86 @@ mod tests {
         assert_eq!(*spawned_seen_by_extract.lock().expect("counter"), 1);
         let made = app.world().find_by_name("made").expect("spawned");
         assert_eq!(app.world().get::<Counter>(made).map(|c| c.0), Some(0));
+    }
+
+    #[test]
+    fn events_sent_between_ticks_belong_to_the_next_tick() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let seen_by_reader = Arc::clone(&seen);
+        let mut builder = App::builder();
+        builder
+            .register_event::<Ping>()
+            .add_startup("hello", |world| {
+                world.send_event(Ping(100));
+                Ok(())
+            })
+            .add_system(Phase::Gameplay, "reader", move |world| {
+                let pings: Vec<u64> = world.events::<Ping>().iter().map(|p| p.0).collect();
+                seen_by_reader.lock().expect("seen").push(pings);
+            });
+        let mut app = builder.build().expect("build");
+        app.tick();
+        app.world().send_event(Ping(200)); // a tool, between two ticks
+        app.tick();
+        assert_eq!(app.world().event_records().expect("records").len(), 1);
+        app.tick();
+        assert_eq!(
+            *seen.lock().expect("seen"),
+            [vec![100], vec![200], vec![]],
+            "each event is seen in exactly one tick"
+        );
+    }
+
+    /// Runs one tick of `app` that must panic, and returns the panic message.
+    fn panicking_tick(app: &mut App) -> String {
+        let payload = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.tick()))
+            .expect_err("the tick panics");
+        payload
+            .downcast_ref::<String>()
+            .cloned()
+            .expect("a formatted panic message")
+    }
+
+    #[test]
+    fn extract_systems_cannot_record_commands() {
+        let mut builder = App::builder();
+        builder
+            .register::<Counter>()
+            .add_system(Phase::Extract, "leaky", |world| {
+                world.commands().spawn(Counter(7));
+            });
+        let mut app = builder.build().expect("build");
+        app.tick();
+        app.set_extract(true);
+        let message = panicking_tick(&mut app);
+        assert!(
+            message.starts_with("Extract system `leaky` recorded 1 command(s): Extract must not"),
+            "{message}"
+        );
+        assert_eq!(
+            app.interrupted_system().map(|s| s.name.as_str()),
+            Some("leaky")
+        );
+        assert!(
+            app.world().commands().is_empty(),
+            "the commands are discarded"
+        );
+        assert_eq!(app.world().component_count::<Counter>(), 0);
+    }
+
+    #[test]
+    fn extract_systems_cannot_send_events() {
+        let mut builder = App::builder();
+        builder
+            .register_event::<Ping>()
+            .add_system(Phase::Extract, "noisy", |world| world.send_event(Ping(1)));
+        let mut app = builder.build().expect("build");
+        app.set_extract(true);
+        let message = panicking_tick(&mut app);
+        assert!(
+            message.starts_with("Extract system `noisy` sent 1 event(s)"),
+            "{message}"
+        );
     }
 
     #[test]

@@ -3,6 +3,11 @@
 //!
 //! The sparse index lives outside the `RefCell` of the values: presence checks (filters,
 //! `Option`, driver choice) never take a borrow, and only `&mut World` can change it.
+//!
+//! A type that no entity ever had has no column; queries over it borrow it in
+//! [`AbsentBorrows`] instead, so that conflicting borrows panic in both cases. Columns are
+//! created only through `&mut World`, which no live borrow allows, so a type is never
+//! borrowed in both places at once.
 
 use std::any::{Any, TypeId};
 use std::cell::RefCell;
@@ -10,6 +15,66 @@ use std::collections::BTreeMap;
 
 use crate::component::Component;
 use crate::entity::Entity;
+
+/// Value of an [`AbsentBorrows`] entry for a type borrowed for writing.
+const WRITING: isize = -1;
+
+/// Borrows of component types that have no column yet: per type, the number of readers or
+/// [`WRITING`] (the same rule as a `RefCell`).
+#[derive(Debug, Default)]
+pub(crate) struct AbsentBorrows {
+    state: RefCell<BTreeMap<TypeId, isize>>,
+}
+
+impl AbsentBorrows {
+    /// A shared borrow of the type, or `None` if it is borrowed for writing.
+    pub(crate) fn read(&self, type_id: TypeId) -> Option<AbsentBorrow<'_>> {
+        let mut state = self.state.borrow_mut();
+        let count = state.entry(type_id).or_insert(0);
+        if *count == WRITING {
+            return None;
+        }
+        *count += 1;
+        Some(AbsentBorrow {
+            borrows: self,
+            type_id,
+        })
+    }
+
+    /// An exclusive borrow of the type, or `None` if it is borrowed at all.
+    pub(crate) fn write(&self, type_id: TypeId) -> Option<AbsentBorrow<'_>> {
+        let mut state = self.state.borrow_mut();
+        let count = state.entry(type_id).or_insert(0);
+        if *count != 0 {
+            return None;
+        }
+        *count = WRITING;
+        Some(AbsentBorrow {
+            borrows: self,
+            type_id,
+        })
+    }
+}
+
+/// A borrow of a component type without a column, held by a query and released when dropped.
+#[derive(Debug)]
+pub(crate) struct AbsentBorrow<'w> {
+    borrows: &'w AbsentBorrows,
+    type_id: TypeId,
+}
+
+impl Drop for AbsentBorrow<'_> {
+    fn drop(&mut self) {
+        let mut state = self.borrows.state.borrow_mut();
+        if let Some(count) = state.get_mut(&self.type_id) {
+            if *count == WRITING || *count == 1 {
+                state.remove(&self.type_id);
+            } else {
+                *count -= 1;
+            }
+        }
+    }
+}
 
 /// The set of entities that have one component type: entity index → dense row, and the rows'
 /// entities in increasing index order. Queries use it to check presence without borrowing
@@ -144,14 +209,20 @@ impl<T: Component> AnyColumn for Column<T> {
     }
 }
 
-/// All columns, in creation order, found by type.
+/// All columns, in creation order, found by type, and the borrows of types without one.
 #[derive(Default)]
 pub(crate) struct Columns {
     by_type: BTreeMap<TypeId, usize>,
     columns: Vec<Box<dyn AnyColumn>>,
+    absent: AbsentBorrows,
 }
 
 impl Columns {
+    /// Borrows of the component types that have no column.
+    pub(crate) fn absent(&self) -> &AbsentBorrows {
+        &self.absent
+    }
+
     /// The column of `T`, if one was created.
     pub(crate) fn get<T: Component>(&self) -> Option<&Column<T>> {
         let position = *self.by_type.get(&TypeId::of::<T>())?;
@@ -191,9 +262,31 @@ impl Columns {
 
 #[cfg(test)]
 mod tests {
-    use super::{Column, SparseIndex};
+    use std::any::TypeId;
+
+    use super::{AbsentBorrows, Column, SparseIndex};
     use crate::entity::Entity;
-    use crate::test_util::Health;
+    use crate::test_util::{Health, Position};
+
+    #[test]
+    fn absent_borrows_follow_the_refcell_rule() {
+        let borrows = AbsentBorrows::default();
+        let health = TypeId::of::<Health>();
+        let first = borrows.read(health).expect("read");
+        let second = borrows.read(health).expect("two readers");
+        assert!(borrows.write(health).is_none(), "no writer while reading");
+        let other = borrows.write(TypeId::of::<Position>()).expect("other type");
+        drop((first, second));
+        let writer = borrows.write(health).expect("free again");
+        assert!(borrows.read(health).is_none(), "no reader while writing");
+        assert!(borrows.write(health).is_none(), "one writer at a time");
+        drop((writer, other));
+        assert!(borrows.read(health).is_some());
+        assert!(
+            borrows.state.borrow().is_empty(),
+            "released borrows leave nothing"
+        );
+    }
 
     fn e(index: u32) -> Entity {
         Entity::from_raw(index, 0)

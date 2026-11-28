@@ -34,7 +34,7 @@ pub(crate) fn from_json<T: DeserializeOwned>(value: Value, name: &str) -> Result
 
 /// One step of a field path.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Segment {
+pub(crate) enum Segment {
     /// An object key.
     Key(String),
     /// An array index (or a numeric object key).
@@ -86,7 +86,7 @@ fn parse_path(path: &str) -> Result<(&str, Vec<Segment>), EcsError> {
 }
 
 /// `translation[1].x`: segments as text.
-fn display(segments: &[Segment]) -> String {
+pub(crate) fn display(segments: &[Segment]) -> String {
     let mut text = String::new();
     for segment in segments {
         match segment {
@@ -134,12 +134,6 @@ fn child<'v>(node: &'v Value, segment: &Segment) -> Option<&'v Value> {
     }
 }
 
-fn lookup<'v>(root: &'v Value, segments: &[Segment]) -> Option<&'v Value> {
-    segments
-        .iter()
-        .try_fold(root, |node, segment| child(node, segment))
-}
-
 fn lookup_mut<'v>(root: &'v mut Value, segments: &[Segment]) -> Option<&'v mut Value> {
     segments
         .iter()
@@ -154,39 +148,31 @@ fn no_such_field_in(owner: &str, segments: &[Segment], available: Vec<String>) -
     }
 }
 
-/// Sets the field at `segments` of `current` to `value` and validates the result with
-/// `normalize` (deserialize, serialize again).
+/// Sets the field at `segments` of `current` to `value` (no segment: the whole value).
 ///
-/// Every intermediate field must exist. The last one may be absent from the JSON (an
-/// optional field skipped when serialized): it is accepted if it survives the round trip,
-/// otherwise it is unknown (a typo) and reported with the fields that exist.
+/// Every intermediate field must exist in the JSON, and an array index must be in range. The
+/// last object key may be absent (an optional field skipped when serialized, or a new map
+/// key): the schema check that follows rejects names the type does not declare.
 fn edit(
-    current: Value,
+    mut current: Value,
     segments: &[Segment],
     value: Value,
     owner: &str,
-    normalize: fn(Value) -> Result<Value, EcsError>,
 ) -> Result<Value, EcsError> {
     let Some((last, parents)) = segments.split_last() else {
-        return normalize(value);
+        return Ok(value);
     };
     let mut parent = &current;
     for (depth, segment) in parents.iter().enumerate() {
         parent = child(parent, segment)
             .ok_or_else(|| no_such_field_in(owner, &segments[..=depth], available(parent)))?;
     }
-    let absent = match (parent, last) {
-        (Value::Object(map), Segment::Key(key)) => !map.contains_key(key),
-        (Value::Object(map), Segment::Index(index)) => !map.contains_key(&index.to_string()),
-        (Value::Array(items), Segment::Index(index)) if *index < items.len() => false,
+    match (parent, last) {
+        (Value::Object(_), _) => {}
+        (Value::Array(items), Segment::Index(index)) if *index < items.len() => {}
         _ => return Err(no_such_field_in(owner, segments, available(parent))),
-    };
-    let fields_here = available(parent);
-    // `null` on an absent optional field leaves it absent: not a typo by itself.
-    let clears = value.is_null();
-
-    let mut edited = current;
-    match (lookup_mut(&mut edited, parents), last) {
+    }
+    match (lookup_mut(&mut current, parents), last) {
         (Some(Value::Object(map)), Segment::Key(key)) => {
             map.insert(key.clone(), value);
         }
@@ -199,40 +185,15 @@ fn edit(
             }
         }
         // Unreachable: the parent was checked above.
-        _ => return Err(no_such_field_in(owner, segments, fields_here)),
+        _ => return Err(no_such_field_in(owner, segments, Vec::new())),
     }
-    let normalized = match normalize(edited) {
-        Ok(normalized) => normalized,
-        // With `deny_unknown_fields`, serde lists every field, including skipped ones.
-        Err(EcsError::InvalidValue { message, .. })
-            if absent && message.starts_with("unknown field") =>
-        {
-            let available = expected_fields(&message).unwrap_or(fields_here);
-            return Err(no_such_field_in(owner, segments, available));
-        }
-        Err(err) => return Err(err),
-    };
-    if absent && !clears && lookup(&normalized, segments).is_none() {
-        return Err(no_such_field_in(owner, segments, fields_here));
-    }
-    Ok(normalized)
-}
-
-/// The field names listed by serde's "unknown field `x`, expected `a` or `b`", sorted.
-fn expected_fields(message: &str) -> Option<Vec<String>> {
-    let (_, expected) = message.split_once(", expected ")?;
-    let mut names: Vec<String> = expected
-        .split('`')
-        .skip(1)
-        .step_by(2)
-        .map(str::to_owned)
-        .collect();
-    names.sort();
-    (!names.is_empty()).then_some(names)
+    Ok(current)
 }
 
 impl World {
-    /// Inserts (or replaces) the component called `component` from its JSON value.
+    /// Inserts (or replaces) the component called `component` from its JSON value. A field
+    /// the component does not declare is an error (`NoSuchField`), even for a type without
+    /// `#[serde(deny_unknown_fields)]`.
     pub fn insert_json(
         &mut self,
         entity: Entity,
@@ -241,6 +202,7 @@ impl World {
     ) -> Result<(), EcsError> {
         let entry = self.registry.component(component)?;
         self.ensure_alive(entity)?;
+        self.registry.check_component_fields(entry.name, &value)?;
         (entry.insert_json)(self, entity, value)
     }
 
@@ -272,13 +234,15 @@ impl World {
 
     /// Sets one field of a component from JSON: `path` is `Component.field.sub` with numeric
     /// segments or `[n]` for array elements (just `Component` replaces the whole value). The
-    /// edited JSON is deserialized again, so type errors name the field and the expected
-    /// type, and unknown fields are reported with the valid ones.
+    /// edited JSON is checked against the component's schema (unknown fields are reported
+    /// with the declared ones) and deserialized again, so type errors name the field and the
+    /// expected type.
     pub fn set_field(&mut self, entity: Entity, path: &str, value: Value) -> Result<(), EcsError> {
         let (component, segments) = parse_path(path)?;
         let entry = self.registry.component(component)?;
         let current = self.get_json(entity, component)?;
-        let edited = edit(current, &segments, value, entry.name, entry.normalize)?;
+        let edited = edit(current, &segments, value, entry.name)?;
+        self.registry.check_component_fields(entry.name, &edited)?;
         (entry.insert_json)(self, entity, edited)
     }
 
@@ -292,9 +256,11 @@ impl World {
         })
     }
 
-    /// Inserts (or replaces) the resource called `resource` from its JSON value.
+    /// Inserts (or replaces) the resource called `resource` from its JSON value (unknown
+    /// fields are errors, as for [`World::insert_json`]).
     pub fn insert_resource_json(&mut self, resource: &str, value: Value) -> Result<(), EcsError> {
         let entry = self.registry.resource(resource)?;
+        self.registry.check_resource_fields(entry.name, &value)?;
         (entry.insert_json)(self, value)
     }
 
@@ -304,20 +270,22 @@ impl World {
         let (resource, segments) = parse_path(path)?;
         let entry = self.registry.resource(resource)?;
         let current = self.resource_json(resource)?;
-        let edited = edit(current, &segments, value, entry.name, entry.normalize)?;
+        let edited = edit(current, &segments, value, entry.name)?;
+        self.registry.check_resource_fields(entry.name, &edited)?;
         (entry.insert_json)(self, edited)
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use ferro_core::Transform;
     use serde_json::json;
 
     use super::{Segment, parse_path};
     use crate::entity::Entity;
     use crate::error::EcsError;
     use crate::name::Name;
-    use crate::test_util::{Health, Loadout, Position};
+    use crate::test_util::{Health, Loadout, Loose, Position};
     use crate::world::World;
 
     fn world() -> (World, Entity) {
@@ -407,7 +375,59 @@ mod tests {
         let typo = world
             .insert_json(bot, "Health", json!({"current": 1, "max": 2, "regen": 1}))
             .expect_err("unknown field");
-        assert!(typo.to_string().contains("unknown field `regen`"), "{typo}");
+        assert_eq!(
+            typo.to_string(),
+            "`Health` has no field `regen`; available: `current`, `max`"
+        );
+    }
+
+    #[test]
+    fn typos_are_errors_even_without_deny_unknown_fields() {
+        let (mut world, bot) = world();
+        world.register::<Transform>().expect("register");
+        world.register::<Loose>().expect("register");
+        world
+            .insert_bundle(bot, (Transform::default(), Loose { value: 1 }))
+            .expect("insert");
+        let declared = || {
+            ["rotation", "scale", "translation"]
+                .map(str::to_owned)
+                .to_vec()
+        };
+        let typo = world.insert_json(bot, "Transform", json!({"tranlation": [1.0, 2.0, 3.0]}));
+        assert_eq!(
+            typo,
+            Err(EcsError::NoSuchField {
+                component: "Transform".to_owned(),
+                field: "tranlation".to_owned(),
+                available: declared(),
+            })
+        );
+        let cleared_typo = world.set_field(bot, "Transform.tranlation", json!(null));
+        assert_eq!(
+            cleared_typo,
+            Err(EcsError::NoSuchField {
+                component: "Transform".to_owned(),
+                field: "tranlation".to_owned(),
+                available: declared(),
+            })
+        );
+        // `Loose` has no `deny_unknown_fields`: serde alone would drop the key in silence.
+        let loose = world.insert_json(bot, "Loose", json!({"value": 2, "valeu": 3}));
+        assert_eq!(
+            loose.map_err(|err| err.to_string()),
+            Err("`Loose` has no field `valeu`; available: `value`".to_owned())
+        );
+        assert!(world.set_field(bot, "Loose.valeu", json!(null)).is_err());
+        assert_eq!(
+            world.get::<Loose>(bot).map(|l| l.value),
+            Some(1),
+            "unchanged"
+        );
+        assert_eq!(
+            world.get::<Transform>(bot).map(|t| *t),
+            Some(Transform::default())
+        );
     }
 
     #[test]

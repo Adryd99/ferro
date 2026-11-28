@@ -1,9 +1,11 @@
 //! Snapshots of the simulated state and the state hash (ADR-0011).
 //!
 //! A snapshot lists the live entities in `(index, generation)` order with their registered
-//! components (by name), plus the registered resources. Its canonical JSON (no spaces, keys
-//! sorted at every level) is hashed with XXH3-64: that is the state hash compared tick by
-//! tick by the determinism tests.
+//! components (by name), the registered resources, and the two counters that decide what the
+//! world hands out next: the entity allocator (free handles in reuse order, slot count) and
+//! the event sequence number. Equal snapshots therefore continue identically. Its canonical
+//! JSON (no spaces, keys sorted at every level) is hashed with XXH3-64: that is the state hash
+//! compared tick by tick by the determinism tests.
 
 use std::collections::BTreeMap;
 
@@ -18,15 +20,33 @@ use crate::error::EcsError;
 use crate::name::Name;
 use crate::world::World;
 
-/// The simulated state of a world: entities with their registered components and the
-/// registered resources. Events and the command buffer are transient and not included.
+/// The simulated state of a world: the entity allocator, the entities with their registered
+/// components, the event sequence counter and the registered resources. Event queues and the
+/// command buffer are transient and not included.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Snapshot {
+    /// Which handles the next spawns get.
+    pub allocator: AllocatorSnapshot,
     /// Live entities in increasing `(index, generation)` order.
     pub entities: Vec<EntitySnapshot>,
+    /// Sequence number of the next event ([`World::event_seq`]).
+    pub next_event_seq: u64,
     /// Registered resources present in the world, by name.
     pub resources: BTreeMap<String, Value>,
+}
+
+/// The entity allocator in a [`Snapshot`]: with the live entities, it determines every handle
+/// the world hands out from now on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AllocatorSnapshot {
+    /// Handles the next spawns reuse, in order (the oldest freed slot first, with its next
+    /// generation).
+    pub free: Vec<Entity>,
+    /// Slots ever used: once `free` is used up, spawns take new slots from this index on.
+    /// Dead slots missing from `free` are retired (their generation is exhausted).
+    pub slots: u64,
 }
 
 /// One entity of a [`Snapshot`].
@@ -65,9 +85,19 @@ impl Snapshot {
     }
 
     /// Writes the canonical form; the keys are written in sorted order by construction:
-    /// `components` < `id` < `name`, `entities` < `resources`.
+    /// `allocator` < `entities` < `next_event_seq` < `resources`, `free` < `slots`,
+    /// `components` < `id` < `name`.
     fn write_canonical(&self, out: &mut impl Sink) {
-        out.put("{\"entities\":[");
+        out.put("{\"allocator\":{\"free\":[");
+        for (i, handle) in self.allocator.free.iter().enumerate() {
+            if i > 0 {
+                out.put(",");
+            }
+            write_string(&handle.to_string(), out);
+        }
+        out.put("],\"slots\":");
+        out.put(&self.allocator.slots.to_string());
+        out.put("},\"entities\":[");
         for (i, entity) in self.entities.iter().enumerate() {
             if i > 0 {
                 out.put(",");
@@ -82,7 +112,9 @@ impl Snapshot {
             }
             out.put("}");
         }
-        out.put("],\"resources\":");
+        out.put("],\"next_event_seq\":");
+        out.put(&self.next_event_seq.to_string());
+        out.put(",\"resources\":");
         write_map(&self.resources, out);
         out.put("}");
     }
@@ -186,8 +218,8 @@ fn write_string(text: &str, out: &mut impl Sink) {
 }
 
 impl World {
-    /// The simulated state: live entities in order with their registered components, and the
-    /// registered resources (ADR-0011).
+    /// The simulated state: the allocator, live entities in order with their registered
+    /// components, the event sequence counter and the registered resources (ADR-0011).
     pub fn snapshot(&self) -> Result<Snapshot, EcsError> {
         let mut entities = Vec::with_capacity(self.entity_count());
         for id in self.entities() {
@@ -213,7 +245,12 @@ impl World {
             }
         }
         Ok(Snapshot {
+            allocator: AllocatorSnapshot {
+                free: self.entities.free_handles().collect(),
+                slots: self.entities.slot_count() as u64,
+            },
             entities,
+            next_event_seq: self.event_seq(),
             resources,
         })
     }
@@ -230,8 +267,9 @@ mod tests {
     use serde_json::json;
 
     use super::canonical_json;
+    use crate::entity::Entity;
     use crate::name::Name;
-    use crate::test_util::{Health, Position, Tag};
+    use crate::test_util::{Health, Ping, Position, Tag};
     use crate::world::World;
 
     fn sample(order: &[usize]) -> World {
@@ -240,8 +278,12 @@ mod tests {
         world.register::<Position>().expect("register");
         world.register_resource::<SimTime>().expect("register");
         world.insert_resource(SimTime::default());
+        world.add_event::<Ping>();
         let a = world.spawn(Name::new("a")).expect("spawn");
         let b = world.spawn(()).expect("spawn");
+        let gone = world.spawn(()).expect("spawn");
+        world.despawn(gone);
+        world.send_event(Ping(1));
         // Same final state, components inserted in a different order.
         for &step in order {
             match step {
@@ -258,15 +300,65 @@ mod tests {
     fn canonical_json_is_pinned() {
         let snapshot = sample(&[0, 1, 2, 3]).snapshot().expect("snapshot");
         let expected = concat!(
-            r#"{"entities":[{"components":{"Health":{"current":3,"max":3},"#,
+            r#"{"allocator":{"free":["2v1"],"slots":3},"#,
+            r#""entities":[{"components":{"Health":{"current":3,"max":3},"#,
             r#""Position":{"x":0.5,"y":1.0}},"id":"0v0","name":"a"},"#,
             r#"{"components":{"Position":{"x":-1.0,"y":0.1}},"id":"1v0"}],"#,
-            r#""resources":{"SimTime":{"rate":128,"tick":0}}}"#
+            r#""next_event_seq":1,"resources":{"SimTime":{"rate":128,"tick":0}}}"#
         );
         assert_eq!(snapshot.canonical_json(), expected);
         // The hash is XXH3-64 of exactly these bytes, on every platform.
         assert_eq!(snapshot.hash(), Hash64::of(expected.as_bytes()));
-        assert_eq!(snapshot.hash().to_string(), "da50d0d9c2a113f8");
+        assert_eq!(snapshot.hash().to_string(), "bb216ecf7a6643f8");
+    }
+
+    #[test]
+    fn the_allocator_is_part_of_the_state() {
+        // Same live entities (none), different free order: the next spawns differ, so the
+        // hashes must too.
+        let despawned_in = |order: [usize; 2]| {
+            let mut world = World::new();
+            let entities = [world.spawn_empty(), world.spawn_empty()];
+            for i in order {
+                world.despawn(entities[i]);
+            }
+            world
+        };
+        let mut first = despawned_in([0, 1]);
+        let mut second = despawned_in([1, 0]);
+        let (a, b) = (
+            first.snapshot().expect("snapshot"),
+            second.snapshot().expect("snapshot"),
+        );
+        assert_eq!(a.entities, b.entities);
+        assert_eq!(
+            a.allocator.free,
+            [Entity::from_raw(0, 1), Entity::from_raw(1, 1)]
+        );
+        assert_ne!(a.hash(), b.hash());
+        assert_ne!(first.spawn_empty(), second.spawn_empty());
+    }
+
+    #[test]
+    fn the_event_counter_is_part_of_the_state() {
+        let mut quiet = World::new();
+        quiet.add_event::<Ping>();
+        let mut busy = World::new();
+        busy.add_event::<Ping>();
+        busy.send_event(Ping(0));
+        busy.clear_events();
+        assert_eq!(busy.snapshot().expect("snapshot").next_event_seq, 1);
+        assert_ne!(
+            quiet.state_hash().expect("hash"),
+            busy.state_hash().expect("hash"),
+            "the next event gets another sequence number"
+        );
+        quiet.send_event(Ping(0));
+        quiet.clear_events();
+        assert_eq!(
+            quiet.state_hash().expect("hash"),
+            busy.state_hash().expect("hash")
+        );
     }
 
     #[test]

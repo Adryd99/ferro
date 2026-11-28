@@ -14,6 +14,7 @@ use crate::component::{Component, Event, Resource};
 use crate::entity::Entity;
 use crate::error::EcsError;
 use crate::event::{EventRecord, collect_records};
+use crate::fields;
 use crate::reflect;
 use crate::world::World;
 
@@ -22,12 +23,9 @@ use crate::world::World;
 pub(crate) struct ComponentEntry {
     pub(crate) name: &'static str,
     pub(crate) type_name: &'static str,
-    pub(crate) schema: fn() -> Schema,
     pub(crate) has: fn(&World, Entity) -> bool,
     pub(crate) get_json: fn(&World, Entity) -> Option<Result<Value, EcsError>>,
     pub(crate) insert_json: fn(&mut World, Entity, Value) -> Result<(), EcsError>,
-    /// Deserializes and serializes again (validation and normal form of a value).
-    pub(crate) normalize: fn(Value) -> Result<Value, EcsError>,
     pub(crate) remove: fn(&mut World, Entity) -> bool,
 }
 
@@ -36,17 +34,14 @@ pub(crate) struct ComponentEntry {
 pub(crate) struct ResourceEntry {
     pub(crate) name: &'static str,
     pub(crate) type_name: &'static str,
-    pub(crate) schema: fn() -> Schema,
     pub(crate) get_json: fn(&World) -> Option<Result<Value, EcsError>>,
     pub(crate) insert_json: fn(&mut World, Value) -> Result<(), EcsError>,
-    pub(crate) normalize: fn(Value) -> Result<Value, EcsError>,
 }
 
 /// Type-erased operations on one registered event type.
 #[derive(Clone, Copy)]
 pub(crate) struct EventEntry {
     pub(crate) type_name: &'static str,
-    pub(crate) schema: fn() -> Schema,
     pub(crate) collect: fn(&World, &mut Vec<EventRecord>) -> Result<(), EcsError>,
 }
 
@@ -73,11 +68,12 @@ impl Entry for EventEntry {
     }
 }
 
-/// Entries of one kind, by name and by type.
+/// Entries of one kind, by name and by type, with the JSON Schema of each (generated once).
 struct Table<E> {
     kind: &'static str,
     by_name: BTreeMap<&'static str, E>,
     by_type: BTreeMap<TypeId, &'static str>,
+    schemas: BTreeMap<&'static str, Schema>,
 }
 
 impl<E: Entry> Table<E> {
@@ -86,11 +82,18 @@ impl<E: Entry> Table<E> {
             kind,
             by_name: BTreeMap::new(),
             by_type: BTreeMap::new(),
+            schemas: BTreeMap::new(),
         }
     }
 
     /// Adds `entry` named `name` for type `type_id`; registering a type twice does nothing.
-    fn add(&mut self, type_id: TypeId, name: &'static str, entry: E) -> Result<(), EcsError> {
+    fn add(
+        &mut self,
+        type_id: TypeId,
+        name: &'static str,
+        entry: E,
+        schema: fn() -> Schema,
+    ) -> Result<(), EcsError> {
         if self.by_type.contains_key(&type_id) {
             return Ok(());
         }
@@ -110,6 +113,7 @@ impl<E: Entry> Table<E> {
         }
         self.by_name.insert(name, entry);
         self.by_type.insert(type_id, name);
+        self.schemas.insert(name, schema());
         Ok(())
     }
 
@@ -117,11 +121,19 @@ impl<E: Entry> Table<E> {
         self.by_name
             .get(name)
             .copied()
-            .ok_or_else(|| EcsError::Unknown {
-                kind: self.kind,
-                name: name.to_owned(),
-                known: self.names().iter().map(|n| (*n).to_owned()).collect(),
-            })
+            .ok_or_else(|| self.unknown(name))
+    }
+
+    fn schema(&self, name: &str) -> Result<&Schema, EcsError> {
+        self.schemas.get(name).ok_or_else(|| self.unknown(name))
+    }
+
+    fn unknown(&self, name: &str) -> EcsError {
+        EcsError::Unknown {
+            kind: self.kind,
+            name: name.to_owned(),
+            known: self.names().iter().map(|n| (*n).to_owned()).collect(),
+        }
     }
 
     fn names(&self) -> Vec<&'static str> {
@@ -168,7 +180,7 @@ impl Registry {
 
     /// JSON Schema of the component called `name`.
     pub fn schema(&self, name: &str) -> Result<Schema, EcsError> {
-        Ok((self.components.get(name)?.schema)())
+        self.components.schema(name).cloned()
     }
 
     /// Rust type behind the component called `name` (for tools and messages).
@@ -183,7 +195,7 @@ impl Registry {
 
     /// JSON Schema of the resource called `name`.
     pub fn resource_schema(&self, name: &str) -> Result<Schema, EcsError> {
-        Ok((self.resources.get(name)?.schema)())
+        self.resources.schema(name).cloned()
     }
 
     /// Names of the registered events, sorted.
@@ -193,7 +205,7 @@ impl Registry {
 
     /// JSON Schema of the event called `name`.
     pub fn event_schema(&self, name: &str) -> Result<Schema, EcsError> {
-        Ok((self.events.get(name)?.schema)())
+        self.events.schema(name).cloned()
     }
 
     pub(crate) fn component(&self, name: &str) -> Result<ComponentEntry, EcsError> {
@@ -215,6 +227,16 @@ impl Registry {
     pub(crate) fn events(&self) -> impl Iterator<Item = &EventEntry> {
         self.events.by_name.values()
     }
+
+    /// Rejects fields of `value` that the component `name` does not declare (at any depth).
+    pub(crate) fn check_component_fields(&self, name: &str, value: &Value) -> Result<(), EcsError> {
+        fields::check(name, self.components.schema(name)?.as_value(), value)
+    }
+
+    /// Rejects fields of `value` that the resource `name` does not declare (at any depth).
+    pub(crate) fn check_resource_fields(&self, name: &str, value: &Value) -> Result<(), EcsError> {
+        fields::check(name, self.resources.schema(name)?.as_value(), value)
+    }
 }
 
 impl World {
@@ -227,7 +249,6 @@ impl World {
         let entry = ComponentEntry {
             name: C::NAME,
             type_name: type_name::<C>(),
-            schema: || schemars::schema_for!(C),
             has: |world, entity| world.contains::<C>(entity),
             get_json: |world, entity| {
                 world
@@ -238,12 +259,13 @@ impl World {
                 let component: C = reflect::from_json(value, C::NAME)?;
                 world.insert(entity, component).map(|_| ())
             },
-            normalize: |value| reflect::to_json(&reflect::from_json::<C>(value, C::NAME)?, C::NAME),
             remove: |world, entity| world.remove::<C>(entity).is_some(),
         };
         self.registry
             .components
-            .add(TypeId::of::<C>(), C::NAME, entry)
+            .add(TypeId::of::<C>(), C::NAME, entry, || {
+                schemars::schema_for!(C)
+            })
     }
 
     /// Registers the resource `R` for reflection; registered resources are part of the
@@ -255,7 +277,6 @@ impl World {
         let entry = ResourceEntry {
             name: R::NAME,
             type_name: type_name::<R>(),
-            schema: || schemars::schema_for!(R),
             get_json: |world| {
                 world
                     .get_resource::<R>()
@@ -266,11 +287,12 @@ impl World {
                 world.insert_resource(resource);
                 Ok(())
             },
-            normalize: |value| reflect::to_json(&reflect::from_json::<R>(value, R::NAME)?, R::NAME),
         };
         self.registry
             .resources
-            .add(TypeId::of::<R>(), R::NAME, entry)
+            .add(TypeId::of::<R>(), R::NAME, entry, || {
+                schemars::schema_for!(R)
+            })
     }
 
     /// Adds the event `E` (as [`World::add_event`]) and registers it for the event log.
@@ -280,12 +302,13 @@ impl World {
     {
         let entry = EventEntry {
             type_name: type_name::<E>(),
-            schema: || schemars::schema_for!(E),
             collect: collect_records::<E>,
         };
         self.registry
             .events
-            .add(TypeId::of::<E>(), E::NAME, entry)?;
+            .add(TypeId::of::<E>(), E::NAME, entry, || {
+                schemars::schema_for!(E)
+            })?;
         self.add_event::<E>();
         Ok(())
     }

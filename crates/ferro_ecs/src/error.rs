@@ -13,9 +13,18 @@ pub enum EcsError {
     /// The entity was never spawned or has been despawned.
     #[error("entity {0} does not exist (never spawned or already despawned)")]
     NoSuchEntity(Entity),
-    /// An entity name is empty.
-    #[error("entity names must not be empty")]
-    EmptyName,
+    /// An entity name breaks the naming rule (see [`crate::Name`]).
+    #[error(
+        "invalid entity name `{name}`: {reason}; names have 1 to {} ASCII letters, digits and \
+         `_`, not starting with a digit",
+        crate::name::MAX_NAME_LEN
+    )]
+    InvalidName {
+        /// The rejected name.
+        name: String,
+        /// What is wrong with it (`character ' ' at position 4 is not allowed`).
+        reason: String,
+    },
     /// Another entity already has this name.
     #[error("name `{name}` is already used by entity {owner}; entity names must be unique")]
     DuplicateName {
@@ -144,10 +153,13 @@ impl EcsError {
                 .field("Name")
                 .expected("a name no other entity uses")
                 .found(format!("`{name}`, already used by {owner}")),
-            Self::EmptyName => diagnostic
+            Self::InvalidName { name, .. } => diagnostic
                 .field("Name")
-                .expected("a non-empty name")
-                .found("\"\""),
+                .expected(format!(
+                    "1 to {} ASCII letters, digits and `_`, not starting with a digit",
+                    crate::name::MAX_NAME_LEN
+                ))
+                .found(format!("`{name}`")),
             Self::MissingComponent { component, .. } => diagnostic.field(component.clone()),
             _ => diagnostic,
         }

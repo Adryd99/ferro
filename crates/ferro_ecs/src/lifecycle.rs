@@ -76,7 +76,7 @@ mod tests {
         let records = world.event_records().expect("records");
         let summary: Vec<(&str, Option<&str>)> = records
             .iter()
-            .map(|r| (r.kind, r.name.as_deref()))
+            .map(|r| (r.kind, r.entity_name.as_deref()))
             .collect();
         // The despawn record still has the name: it is sent before the removal.
         assert_eq!(
@@ -105,7 +105,7 @@ mod tests {
         let records = world.event_records().expect("records");
         let summary: Vec<(&str, Option<&str>)> = records
             .iter()
-            .map(|r| (r.kind, r.name.as_deref()))
+            .map(|r| (r.kind, r.entity_name.as_deref()))
             .collect();
         assert_eq!(
             summary,

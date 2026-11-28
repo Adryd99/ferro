@@ -21,11 +21,21 @@ pub trait Component: Send + Sync + 'static {
     /// unless overridden with `#[component(name = "...")]`).
     const NAME: &'static str;
 
-    /// False for components that must never change in place (only [`crate::Name`], whose
-    /// unique index would go stale): `&mut` access to them does not compile; replace them
-    /// with `World::insert` instead.
-    const MUTABLE: bool = true;
+    /// [`Mutable`] for ordinary components (what the derive generates); [`Immutable`] for
+    /// components that must never change in place, like [`crate::Name`] whose unique index
+    /// would go stale. `&mut T` in queries and `World::get_mut` need `Mutable`, so the check
+    /// happens at type-checking time (`cargo check` already rejects `&mut Name`).
+    type Mutability;
 }
+
+/// Marker for [`Component::Mutability`]: the component can be borrowed mutably.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mutable {}
+
+/// Marker for [`Component::Mutability`]: the component can only be replaced with
+/// `World::insert`, never borrowed mutably.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Immutable {}
 
 /// A typed singleton of the world (time, random numbers, configuration).
 pub trait Resource: Send + Sync + 'static {
@@ -35,7 +45,8 @@ pub trait Resource: Send + Sync + 'static {
 
 /// A typed message sent during a tick and read by later systems of the same tick (ADR-0010).
 ///
-/// At most one field is the entity of the event:
+/// At most one field is the entity of the event, and at most one (another) the entity that
+/// caused it:
 ///
 /// ```compile_fail
 /// #[derive(ferro_ecs::Event)]
@@ -53,6 +64,12 @@ pub trait Event: Send + Sync + 'static {
     /// The entity the event is about, if any (the field marked `#[event(entity)]`); the event
     /// log writes it with the entity's name.
     fn entity(&self) -> Option<Entity> {
+        None
+    }
+
+    /// The entity that caused the event, if any (the field marked `#[event(by)]`, e.g. the
+    /// shooter of a kill); the event log writes it with the entity's name.
+    fn by(&self) -> Option<Entity> {
         None
     }
 }
@@ -77,6 +94,7 @@ impl EventEntity for Option<Entity> {
 
 impl Component for Transform {
     const NAME: &'static str = "Transform";
+    type Mutability = Mutable;
 }
 
 impl Resource for SimTime {
@@ -89,14 +107,4 @@ impl Resource for WorldRng {
 
 impl Resource for DebugLines {
     const NAME: &'static str = "DebugLines";
-}
-
-/// Panics at compile time (post-monomorphization) when `&mut T` is requested for an immutable
-/// component such as [`crate::Name`].
-pub(crate) const fn assert_mutable<T: Component>() {
-    assert!(
-        T::MUTABLE,
-        "this component is immutable (e.g. Name): replace it with World::insert instead of \
-         borrowing it mutably"
-    );
 }

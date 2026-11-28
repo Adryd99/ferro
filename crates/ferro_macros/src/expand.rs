@@ -45,29 +45,44 @@ pub(crate) fn derive(kind: Kind, input: &DeriveInput) -> Result<TokenStream> {
         ));
     }
     let name = type_name(kind, input)?;
-    let entity = match kind {
-        Kind::Event => entity_field(input)?,
+    let fields = match kind {
+        Kind::Event => event_fields(input)?,
         Kind::Component | Kind::Resource => {
             reject_field_attributes(kind, input)?;
-            None
+            EventFields::default()
         }
     };
     let ident = &input.ident;
     let trait_path = kind.trait_path();
     let (impl_generics, type_generics, where_clause) = input.generics.split_for_impl();
-    let entity_fn = entity.map(|member| {
-        quote! {
-            fn entity(&self) -> ::core::option::Option<::ferro_ecs::Entity> {
-                ::ferro_ecs::EventEntity::event_entity(&self.#member)
-            }
-        }
+    // Every derived component can be borrowed mutably; only `Name` (a manual impl in
+    // `ferro_ecs`) is immutable.
+    let mutability = (kind == Kind::Component).then(|| {
+        quote! { type Mutability = ::ferro_ecs::Mutable; }
     });
+    let entity_fn = fields
+        .entity
+        .map(|member| entity_accessor(&quote!(entity), &member));
+    let by_fn = fields
+        .by
+        .map(|member| entity_accessor(&quote!(by), &member));
     Ok(quote! {
         impl #impl_generics #trait_path for #ident #type_generics #where_clause {
             const NAME: &'static str = #name;
+            #mutability
             #entity_fn
+            #by_fn
         }
     })
+}
+
+/// `fn <accessor>(&self) -> Option<Entity>` reading the marked field.
+fn entity_accessor(accessor: &TokenStream, member: &Member) -> TokenStream {
+    quote! {
+        fn #accessor(&self) -> ::core::option::Option<::ferro_ecs::Entity> {
+            ::ferro_ecs::EventEntity::event_entity(&self.#member)
+        }
+    }
 }
 
 /// The registered name: `#[<kind>(name = "...")]` or the type name.
@@ -84,6 +99,10 @@ fn type_name(kind: Kind, input: &DeriveInput) -> Result<String> {
                 Ok(())
             } else if kind == Kind::Event && meta.path.is_ident("entity") {
                 Err(meta.error("`event(entity)` goes on the field holding the entity"))
+            } else if kind == Kind::Event && meta.path.is_ident("by") {
+                Err(meta.error(
+                    "`event(by)` goes on the field holding the entity that caused the event",
+                ))
             } else {
                 Err(meta.error(format!(
                     "unknown `{attribute}` attribute; expected `name = \"...\"`"
@@ -123,25 +142,44 @@ fn check_name(kind: Kind, name: &str) -> std::result::Result<(), String> {
     }
 }
 
-/// The field marked `#[event(entity)]`, if any (structs only, at most one).
-fn entity_field(input: &DeriveInput) -> Result<Option<Member>> {
-    let mut found: Option<Member> = None;
+/// The fields of an event marked `#[event(entity)]` (the entity the event is about) and
+/// `#[event(by)]` (the entity that caused it).
+#[derive(Default)]
+struct EventFields {
+    entity: Option<Member>,
+    by: Option<Member>,
+}
+
+/// The marked fields of an event (structs only, at most one of each, on different fields).
+fn event_fields(input: &DeriveInput) -> Result<EventFields> {
+    let mut found = EventFields::default();
     match &input.data {
         Data::Struct(data) => {
             for (field, member) in data.fields.iter().zip(data.fields.members()) {
+                let mut marks: Vec<&'static str> = Vec::new();
                 for attr in field.attrs.iter().filter(|a| a.path().is_ident("event")) {
                     attr.parse_nested_meta(|meta| {
-                        if !meta.path.is_ident("entity") {
-                            return Err(
-                                meta.error("unknown `event` field attribute; expected `entity`")
-                            );
+                        let (mark, slot) = if meta.path.is_ident("entity") {
+                            ("entity", &mut found.entity)
+                        } else if meta.path.is_ident("by") {
+                            ("by", &mut found.by)
+                        } else {
+                            return Err(meta.error(
+                                "unknown `event` field attribute; expected `entity` or `by`",
+                            ));
+                        };
+                        if slot.is_some() {
+                            return Err(meta.error(format!(
+                                "only one field can be marked `#[event({mark})]`"
+                            )));
                         }
-                        if found.is_some() {
-                            return Err(
-                                meta.error("only one field can be marked `#[event(entity)]`")
-                            );
+                        if !marks.is_empty() {
+                            return Err(meta.error(
+                                "a field cannot be both `#[event(entity)]` and `#[event(by)]`",
+                            ));
                         }
-                        found = Some(member.clone());
+                        marks.push(mark);
+                        *slot = Some(member.clone());
                         Ok(())
                     })?;
                 }
@@ -157,7 +195,7 @@ fn entity_field(input: &DeriveInput) -> Result<Option<Member>> {
             if let Some(attr) = marked {
                 return Err(Error::new_spanned(
                     attr,
-                    "`#[event(entity)]` is supported on struct fields only",
+                    "`#[event(entity)]` and `#[event(by)]` are supported on struct fields only",
                 ));
             }
         }
@@ -213,6 +251,7 @@ mod tests {
         let expected = quote! {
             impl ::ferro_ecs::Component for Health {
                 const NAME: &'static str = "Health";
+                type Mutability = ::ferro_ecs::Mutable;
             }
         };
         assert_eq!(out, expected.to_string());
@@ -243,18 +282,21 @@ mod tests {
     }
 
     #[test]
-    fn event_entity_field_is_reported() {
+    fn event_entity_and_by_fields_are_reported() {
         let out = expand(
             Kind::Event,
             parse_quote! {
-                struct Damage { #[event(entity)] target: Entity, amount: i32 }
+                struct Kill { #[event(entity)] victim: Entity, #[event(by)] killer: Entity, amount: i32 }
             },
         );
         let expected = quote! {
-            impl ::ferro_ecs::Event for Damage {
-                const NAME: &'static str = "Damage";
+            impl ::ferro_ecs::Event for Kill {
+                const NAME: &'static str = "Kill";
                 fn entity(&self) -> ::core::option::Option<::ferro_ecs::Entity> {
-                    ::ferro_ecs::EventEntity::event_entity(&self.target)
+                    ::ferro_ecs::EventEntity::event_entity(&self.victim)
+                }
+                fn by(&self) -> ::core::option::Option<::ferro_ecs::Entity> {
+                    ::ferro_ecs::EventEntity::event_entity(&self.killer)
                 }
             }
         };
@@ -266,6 +308,14 @@ mod tests {
             ),
         );
         assert!(tuple.contains("self . 1"), "{tuple}");
+        assert!(!tuple.contains("fn by"), "{tuple}");
+        let resource = expand(
+            Kind::Resource,
+            parse_quote!(
+                struct Config;
+            ),
+        );
+        assert!(!resource.contains("Mutability"), "{resource}");
     }
 
     #[test]
@@ -333,6 +383,31 @@ mod tests {
             ),
         );
         assert!(two.contains("only one field"), "{two}");
+        let two_by = error(
+            Kind::Event,
+            parse_quote!(
+                struct E {
+                    #[event(by)]
+                    a: Entity,
+                    #[event(by)]
+                    b: Entity,
+                }
+            ),
+        );
+        assert!(
+            two_by.contains("only one field can be marked `#[event(by)]`"),
+            "{two_by}"
+        );
+        let both = error(
+            Kind::Event,
+            parse_quote!(
+                struct E {
+                    #[event(entity, by)]
+                    a: Entity,
+                }
+            ),
+        );
+        assert!(both.contains("cannot be both"), "{both}");
         let on_type = error(
             Kind::Event,
             parse_quote!(
@@ -341,6 +416,14 @@ mod tests {
             ),
         );
         assert!(on_type.contains("goes on the field"), "{on_type}");
+        let by_on_type = error(
+            Kind::Event,
+            parse_quote!(
+                #[event(by)]
+                struct E;
+            ),
+        );
+        assert!(by_on_type.contains("caused the event"), "{by_on_type}");
         let in_enum = error(
             Kind::Event,
             parse_quote!(
@@ -362,6 +445,6 @@ mod tests {
                 }
             ),
         );
-        assert!(unknown.contains("expected `entity`"), "{unknown}");
+        assert!(unknown.contains("expected `entity` or `by`"), "{unknown}");
     }
 }

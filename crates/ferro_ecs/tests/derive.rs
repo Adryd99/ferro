@@ -1,6 +1,6 @@
 //! The derive macros of `ferro_macros`, used the way game code uses them: through `ferro_ecs`.
 
-use ferro_ecs::{Component, EcsError, Entity, Event, Resource, World};
+use ferro_ecs::{Component, EcsError, Entity, Event, Mutable, Resource, World};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -37,6 +37,7 @@ struct TuningResource;
 
 #[derive(Event, Serialize, JsonSchema, Clone, Debug)]
 struct Kill {
+    #[event(by)]
     by: Option<Entity>,
     #[event(entity)]
     victim: Entity,
@@ -62,7 +63,9 @@ fn names_default_to_the_type_name_and_can_be_overridden() {
     assert_eq!(Kill::NAME, "Kill");
     assert_eq!(Fire::NAME, "Shot");
     assert_eq!(Phase::NAME, "Phase");
-    const { assert!(Health::MUTABLE) };
+    fn is_mutable<C: Component<Mutability = Mutable>>() {}
+    is_mutable::<Health>();
+    is_mutable::<Peek>();
 }
 
 #[test]
@@ -109,21 +112,26 @@ fn derived_types_work_in_the_world_by_their_names() {
         serde_json::json!({"level": 2})
     );
 
+    let shooter = world.spawn(()).expect("spawn");
     world.send_event(Kill {
-        by: None,
+        by: Some(shooter),
         victim: bot,
     });
     world.send_event(Fire(Some(bot)));
     world.send_event(Fire(None));
     world.send_event(Phase::Start);
     let records = world.event_records().expect("records");
-    let summary: Vec<(&str, Option<Entity>)> = records
+    let summary: Vec<(&str, Option<Entity>, Option<Entity>)> = records
         .iter()
-        .map(|record| (record.kind, record.entity))
+        .map(|record| (record.kind, record.entity, record.by))
         .collect();
     assert_eq!(
         summary,
-        [("Kill", Some(bot)), ("Shot", Some(bot)), ("Shot", None)]
+        [
+            ("Kill", Some(bot), Some(shooter)),
+            ("Shot", Some(bot), None),
+            ("Shot", None, None)
+        ]
     );
 }
 
@@ -133,6 +141,7 @@ struct Spaced;
 
 impl Component for Spaced {
     const NAME: &'static str = "has space";
+    type Mutability = Mutable;
 }
 
 #[test]

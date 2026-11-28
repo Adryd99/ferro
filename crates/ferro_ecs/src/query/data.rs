@@ -1,17 +1,25 @@
 //! What a query fetches: `&T`, `&mut T`, `Option<&T>`, `Option<&mut T>` and tuples, with the
 //! column borrows and the per-iteration cursors behind them.
 
+use std::any::TypeId;
 use std::cell::{Ref, RefMut};
 use std::slice;
 
 use super::sealed;
-use crate::component::{Component, assert_mutable};
+use crate::component::{Component, Mutable};
 use crate::entity::Entity;
-use crate::storage::SparseIndex;
+use crate::storage::{AbsentBorrow, SparseIndex};
 use crate::world::World;
 
 /// What a query fetches for each entity: `&T`, `&mut T`, `Option<&T>`, `Option<&mut T>`, or a
-/// tuple of those (up to 8). Implemented by `ferro_ecs` only.
+/// tuple of those (up to 8). Implemented by `ferro_ecs` only; `&mut T` needs a mutable
+/// component ([`Mutable`]), so `&mut Name` is rejected by the type checker.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be fetched by a query",
+    label = "not a query element",
+    note = "query elements are `&T`, `&mut T`, `Option<&T>` and `Option<&mut T>` of components, \
+            or tuples of them (up to 8)"
+)]
 pub trait QueryData: sealed::Sealed {
     /// Borrows held while the query lives.
     #[doc(hidden)]
@@ -43,16 +51,18 @@ pub trait QueryData: sealed::Sealed {
     fn describe(out: &mut Vec<String>);
 }
 
-/// Shared borrow of one component column, held by a query.
+/// Shared borrow of one component type, held by a query: the values of its column or, for a
+/// type no entity ever had, a placeholder borrow that only takes part in conflict detection.
 pub struct ReadColumn<'w, T> {
-    index: &'w SparseIndex,
-    values: Ref<'w, Vec<T>>,
+    column: Option<(&'w SparseIndex, Ref<'w, Vec<T>>)>,
+    _absent: Option<AbsentBorrow<'w>>,
 }
 
-/// Exclusive borrow of one component column, held by a query.
+/// Exclusive borrow of one component type, held by a query (a placeholder borrow for a type
+/// no entity ever had).
 pub struct WriteColumn<'w, T> {
-    index: &'w SparseIndex,
-    values: RefMut<'w, Vec<T>>,
+    column: Option<(&'w SparseIndex, RefMut<'w, Vec<T>>)>,
+    _absent: Option<AbsentBorrow<'w>>,
 }
 
 /// Read cursor of one iteration.
@@ -85,34 +95,6 @@ impl<'s, T> WriteFetch<'s, T> {
     }
 }
 
-impl<'w, T> ReadColumn<'w, T> {
-    fn fetch(&self) -> ReadFetch<'_, T> {
-        ReadFetch {
-            index: self.index,
-            values: &self.values,
-        }
-    }
-
-    fn get(&self, entity: Entity) -> Option<&T> {
-        self.values.get(self.index.row(entity)?)
-    }
-}
-
-impl<'w, T> WriteColumn<'w, T> {
-    fn fetch(&mut self) -> WriteFetch<'_, T> {
-        WriteFetch {
-            index: self.index,
-            values: self.values.iter_mut(),
-            next_row: 0,
-        }
-    }
-
-    fn get(&mut self, entity: Entity) -> Option<&mut T> {
-        let row = self.index.row(entity)?;
-        self.values.get_mut(row)
-    }
-}
-
 /// Panics for a borrow conflict, naming the query and the component.
 fn conflict(query: &str, component: &str, access: &str) -> ! {
     panic!(
@@ -122,31 +104,95 @@ fn conflict(query: &str, component: &str, access: &str) -> ! {
     )
 }
 
-fn read_column<'w, T: Component>(
-    world: &'w World,
-    query: &dyn Fn() -> String,
-) -> Option<ReadColumn<'w, T>> {
-    let column = world.column::<T>()?;
-    match column.values.try_borrow() {
-        Ok(values) => Some(ReadColumn {
-            index: &column.index,
-            values,
-        }),
-        Err(_) => conflict(&query(), T::NAME, "read"),
+impl<'w, T: Component> ReadColumn<'w, T> {
+    /// Borrows the values of `T` (or its placeholder); panics on a conflicting borrow.
+    fn acquire(world: &'w World, query: &dyn Fn() -> String) -> Self {
+        match world.column::<T>() {
+            Some(column) => match column.values.try_borrow() {
+                Ok(values) => Self {
+                    column: Some((&column.index, values)),
+                    _absent: None,
+                },
+                Err(_) => conflict(&query(), T::NAME, "read"),
+            },
+            None => match world.columns.absent().read(TypeId::of::<T>()) {
+                Some(borrow) => Self {
+                    column: None,
+                    _absent: Some(borrow),
+                },
+                None => conflict(&query(), T::NAME, "read"),
+            },
+        }
+    }
+
+    /// The sparse index of the column, if the type has one.
+    fn index(&self) -> Option<&'w SparseIndex> {
+        self.column.as_ref().map(|(index, _)| *index)
+    }
+
+    fn fetch(&self) -> Option<ReadFetch<'_, T>> {
+        self.column.as_ref().map(|(index, values)| ReadFetch {
+            index,
+            values: values.as_slice(),
+        })
+    }
+
+    fn get(&self, entity: Entity) -> Option<&T> {
+        let (index, values) = self.column.as_ref()?;
+        values.get(index.row(entity)?)
     }
 }
 
-fn write_column<'w, T: Component>(
-    world: &'w World,
-    query: &dyn Fn() -> String,
-) -> Option<WriteColumn<'w, T>> {
-    let column = world.column::<T>()?;
-    match column.values.try_borrow_mut() {
-        Ok(values) => Some(WriteColumn {
-            index: &column.index,
-            values,
-        }),
-        Err(_) => conflict(&query(), T::NAME, "write"),
+impl<'w, T: Component> WriteColumn<'w, T> {
+    /// Borrows the values of `T` (or its placeholder) exclusively; panics on a conflicting
+    /// borrow.
+    fn acquire(world: &'w World, query: &dyn Fn() -> String) -> Self {
+        match world.column::<T>() {
+            Some(column) => match column.values.try_borrow_mut() {
+                Ok(values) => Self {
+                    column: Some((&column.index, values)),
+                    _absent: None,
+                },
+                Err(_) => conflict(&query(), T::NAME, "write"),
+            },
+            None => match world.columns.absent().write(TypeId::of::<T>()) {
+                Some(borrow) => Self {
+                    column: None,
+                    _absent: Some(borrow),
+                },
+                None => conflict(&query(), T::NAME, "write"),
+            },
+        }
+    }
+
+    /// The sparse index of the column, if the type has one.
+    fn index(&self) -> Option<&'w SparseIndex> {
+        self.column.as_ref().map(|(index, _)| *index)
+    }
+
+    fn fetch(&mut self) -> Option<WriteFetch<'_, T>> {
+        self.column.as_mut().map(|(index, values)| WriteFetch {
+            index,
+            values: values.iter_mut(),
+            next_row: 0,
+        })
+    }
+
+    fn get(&mut self, entity: Entity) -> Option<&mut T> {
+        let (index, values) = self.column.as_mut()?;
+        let row = index.row(entity)?;
+        values.get_mut(row)
+    }
+}
+
+/// Pushes `index` as a required column; false (no match) if the type has no column.
+fn require<'w>(index: Option<&'w SparseIndex>, out: &mut Vec<&'w SparseIndex>) -> bool {
+    match index {
+        Some(index) => {
+            out.push(index);
+            true
+        }
+        None => false,
     }
 }
 
@@ -156,26 +202,20 @@ impl<T: Component> sealed::Sealed for Option<&T> {}
 impl<T: Component> sealed::Sealed for Option<&mut T> {}
 
 impl<T: Component> QueryData for &T {
-    type State<'w> = Option<ReadColumn<'w, T>>;
+    type State<'w> = ReadColumn<'w, T>;
     type Fetch<'s> = Option<ReadFetch<'s, T>>;
     type Item<'s> = &'s T;
 
     fn acquire<'w>(world: &'w World, query: &dyn Fn() -> String) -> Self::State<'w> {
-        read_column(world, query)
+        ReadColumn::acquire(world, query)
     }
 
     fn required<'w>(state: &Self::State<'w>, out: &mut Vec<&'w SparseIndex>) -> bool {
-        match state {
-            Some(column) => {
-                out.push(column.index);
-                true
-            }
-            None => false,
-        }
+        require(state.index(), out)
     }
 
     fn fetch<'s, 'w: 's>(state: &'s mut Self::State<'w>) -> Self::Fetch<'s> {
-        state.as_ref().map(ReadColumn::fetch)
+        state.fetch()
     }
 
     fn item<'s>(fetch: &mut Self::Fetch<'s>, entity: Entity) -> Option<&'s T> {
@@ -183,7 +223,7 @@ impl<T: Component> QueryData for &T {
     }
 
     fn get<'s, 'w: 's>(state: &'s mut Self::State<'w>, entity: Entity) -> Option<&'s T> {
-        state.as_ref()?.get(entity)
+        state.get(entity)
     }
 
     fn describe(out: &mut Vec<String>) {
@@ -191,28 +231,21 @@ impl<T: Component> QueryData for &T {
     }
 }
 
-impl<T: Component> QueryData for &mut T {
-    type State<'w> = Option<WriteColumn<'w, T>>;
+impl<T: Component<Mutability = Mutable>> QueryData for &mut T {
+    type State<'w> = WriteColumn<'w, T>;
     type Fetch<'s> = Option<WriteFetch<'s, T>>;
     type Item<'s> = &'s mut T;
 
     fn acquire<'w>(world: &'w World, query: &dyn Fn() -> String) -> Self::State<'w> {
-        const { assert_mutable::<T>() };
-        write_column(world, query)
+        WriteColumn::acquire(world, query)
     }
 
     fn required<'w>(state: &Self::State<'w>, out: &mut Vec<&'w SparseIndex>) -> bool {
-        match state {
-            Some(column) => {
-                out.push(column.index);
-                true
-            }
-            None => false,
-        }
+        require(state.index(), out)
     }
 
     fn fetch<'s, 'w: 's>(state: &'s mut Self::State<'w>) -> Self::Fetch<'s> {
-        state.as_mut().map(WriteColumn::fetch)
+        state.fetch()
     }
 
     fn item<'s>(fetch: &mut Self::Fetch<'s>, entity: Entity) -> Option<&'s mut T> {
@@ -220,7 +253,7 @@ impl<T: Component> QueryData for &mut T {
     }
 
     fn get<'s, 'w: 's>(state: &'s mut Self::State<'w>, entity: Entity) -> Option<&'s mut T> {
-        state.as_mut()?.get(entity)
+        state.get(entity)
     }
 
     fn describe(out: &mut Vec<String>) {
@@ -229,12 +262,12 @@ impl<T: Component> QueryData for &mut T {
 }
 
 impl<T: Component> QueryData for Option<&T> {
-    type State<'w> = Option<ReadColumn<'w, T>>;
+    type State<'w> = ReadColumn<'w, T>;
     type Fetch<'s> = Option<ReadFetch<'s, T>>;
     type Item<'s> = Option<&'s T>;
 
     fn acquire<'w>(world: &'w World, query: &dyn Fn() -> String) -> Self::State<'w> {
-        read_column(world, query)
+        ReadColumn::acquire(world, query)
     }
 
     fn required<'w>(_: &Self::State<'w>, _: &mut Vec<&'w SparseIndex>) -> bool {
@@ -242,7 +275,7 @@ impl<T: Component> QueryData for Option<&T> {
     }
 
     fn fetch<'s, 'w: 's>(state: &'s mut Self::State<'w>) -> Self::Fetch<'s> {
-        state.as_ref().map(ReadColumn::fetch)
+        state.fetch()
     }
 
     fn item<'s>(fetch: &mut Self::Fetch<'s>, entity: Entity) -> Option<Option<&'s T>> {
@@ -250,7 +283,7 @@ impl<T: Component> QueryData for Option<&T> {
     }
 
     fn get<'s, 'w: 's>(state: &'s mut Self::State<'w>, entity: Entity) -> Option<Option<&'s T>> {
-        Some(state.as_ref().and_then(|column| column.get(entity)))
+        Some(state.get(entity))
     }
 
     fn describe(out: &mut Vec<String>) {
@@ -258,14 +291,13 @@ impl<T: Component> QueryData for Option<&T> {
     }
 }
 
-impl<T: Component> QueryData for Option<&mut T> {
-    type State<'w> = Option<WriteColumn<'w, T>>;
+impl<T: Component<Mutability = Mutable>> QueryData for Option<&mut T> {
+    type State<'w> = WriteColumn<'w, T>;
     type Fetch<'s> = Option<WriteFetch<'s, T>>;
     type Item<'s> = Option<&'s mut T>;
 
     fn acquire<'w>(world: &'w World, query: &dyn Fn() -> String) -> Self::State<'w> {
-        const { assert_mutable::<T>() };
-        write_column(world, query)
+        WriteColumn::acquire(world, query)
     }
 
     fn required<'w>(_: &Self::State<'w>, _: &mut Vec<&'w SparseIndex>) -> bool {
@@ -273,7 +305,7 @@ impl<T: Component> QueryData for Option<&mut T> {
     }
 
     fn fetch<'s, 'w: 's>(state: &'s mut Self::State<'w>) -> Self::Fetch<'s> {
-        state.as_mut().map(WriteColumn::fetch)
+        state.fetch()
     }
 
     fn item<'s>(fetch: &mut Self::Fetch<'s>, entity: Entity) -> Option<Option<&'s mut T>> {
@@ -284,7 +316,7 @@ impl<T: Component> QueryData for Option<&mut T> {
         state: &'s mut Self::State<'w>,
         entity: Entity,
     ) -> Option<Option<&'s mut T>> {
-        Some(state.as_mut().and_then(|column| column.get(entity)))
+        Some(state.get(entity))
     }
 
     fn describe(out: &mut Vec<String>) {

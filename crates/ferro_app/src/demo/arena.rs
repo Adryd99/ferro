@@ -1,7 +1,8 @@
 //! `builtin:arena`: two teams of units wander in a square arena, shoot at the enemies in
 //! range and expire; new units arrive at random. It exercises every part of the loop:
 //! startup spawns, deferred spawns and despawns, one RNG stream per system, events read by
-//! later systems, several registered components and resources.
+//! later systems, several registered components and resources. Its types are private: they
+//! are test material, not engine types (ADR-0014).
 //!
 //! Only `+ - * /`, comparisons, `abs` and `clamp` on `f32` are used: no function of the
 //! platform's math library, so the state hash is the same on Windows and Linux.
@@ -29,64 +30,64 @@ pub const SEED: u64 = 42;
 /// Linear velocity in metres per second.
 #[derive(Component, Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct Velocity {
+struct Velocity {
     /// Velocity vector `[x, y, z]`.
     #[schemars(with = "[f32; 3]")]
-    pub linear: Vec3,
+    linear: Vec3,
 }
 
 /// Hit points of a unit.
 #[derive(Component, Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct Health {
+struct Health {
     /// Current hit points; the unit dies when they drop to zero.
-    pub current: i32,
+    current: i32,
     /// Hit points of a fresh unit.
-    pub max: i32,
+    max: i32,
 }
 
 /// Ticks left before the unit leaves the arena.
 #[derive(Component, Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct Lifetime {
+struct Lifetime {
     /// Remaining ticks.
-    pub ticks_left: u32,
+    ticks_left: u32,
 }
 
 /// Team of a unit (0 or 1): units shoot only at the other team.
 #[derive(Component, Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Team(pub u8);
+struct Team(u8);
 
 /// The gun of a unit.
 #[derive(Component, Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct Weapon {
+struct Weapon {
     /// Smallest damage of a hit.
-    pub damage_min: i32,
+    damage_min: i32,
     /// Largest damage of a hit.
-    pub damage_max: i32,
+    damage_max: i32,
     /// Reach in metres.
-    pub range: f32,
+    range: f32,
     /// Ticks between two shots.
-    pub cooldown_ticks: u32,
+    cooldown_ticks: u32,
     /// Ticks until the next shot is possible.
-    pub ready_in: u32,
+    ready_in: u32,
 }
 
 /// Rules of the arena (a registered resource: part of the state).
 #[derive(Resource, Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
-pub struct ArenaRules {
+struct ArenaRules {
     /// Half the side of the square arena, in metres.
-    pub half_extent: f32,
+    half_extent: f32,
     /// Units created at startup.
-    pub initial_units: u32,
+    initial_units: u32,
     /// Most units alive at once.
-    pub max_units: u32,
+    max_units: u32,
     /// Chance per tick that a new unit arrives.
-    pub spawn_chance: f32,
+    spawn_chance: f32,
     /// Chance that a shot hits.
-    pub hit_chance: f32,
+    hit_chance: f32,
 }
 
 impl Default for ArenaRules {
@@ -104,37 +105,39 @@ impl Default for ArenaRules {
 /// Counters of the match (a registered resource).
 #[derive(Resource, Serialize, Deserialize, JsonSchema, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-pub struct ArenaStats {
+struct ArenaStats {
     /// Units created so far (they are named `unit_1`, `unit_2`, ...).
-    pub spawned: u32,
+    spawned: u32,
     /// Shots fired.
-    pub shots: u32,
+    shots: u32,
     /// Units killed.
-    pub kills: u32,
+    kills: u32,
     /// Units that reached the end of their lifetime.
-    pub expired: u32,
+    expired: u32,
 }
 
 /// A unit fired at an enemy.
 #[derive(Event, Serialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Shot {
+struct Shot {
     /// The unit that fired.
-    #[event(entity)]
-    pub shooter: Entity,
+    #[event(by)]
+    shooter: Entity,
     /// The enemy aimed at.
-    pub target: Entity,
+    #[event(entity)]
+    target: Entity,
     /// Damage dealt, 0 for a miss.
-    pub damage: i32,
+    damage: i32,
 }
 
 /// A unit was killed.
 #[derive(Event, Serialize, JsonSchema, Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Kill {
+struct Kill {
     /// The unit that died.
     #[event(entity)]
-    pub victim: Entity,
+    victim: Entity,
     /// The unit that fired the last shot.
-    pub by: Entity,
+    #[event(by)]
+    by: Entity,
 }
 
 /// Configures the app of the scene.
@@ -373,9 +376,8 @@ mod tests {
         assert_eq!(stats.kills as usize, kills);
         assert_eq!(stats.shots as usize, shots);
         assert_eq!(
-            stats.spawned as usize,
-            12 + spawned,
-            "startup spawns are not logged"
+            stats.spawned as usize, spawned,
+            "every spawn is an event, those of the startup function in tick 0"
         );
         assert_eq!(stats.kills + stats.expired, despawned as u32);
         assert_eq!(

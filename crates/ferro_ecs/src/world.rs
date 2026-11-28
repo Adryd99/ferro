@@ -6,9 +6,9 @@ use std::cell::{Ref, RefCell};
 use std::fmt;
 
 use crate::allocator::Entities;
-use crate::bundle::Bundle;
+use crate::bundle::{Bundle, Sealed};
 use crate::command::CommandBuffer;
-use crate::component::{Component, assert_mutable};
+use crate::component::{Component, Mutable};
 use crate::entity::Entity;
 use crate::error::EcsError;
 use crate::event::EventQueues;
@@ -51,12 +51,12 @@ impl World {
     }
 
     /// Spawns an entity with the components of `bundle`. Fails (changing nothing) if the
-    /// bundle has a [`Name`] that is empty or already used. Sends
+    /// bundle has a [`Name`] that breaks the naming rule or is already used. Sends
     /// [`Spawned`](crate::Spawned) if that event is in the world.
     pub fn spawn<B: Bundle>(&mut self, bundle: B) -> Result<Entity, EcsError> {
         bundle.check(self, None)?;
         let entity = self.entities.alloc();
-        bundle.insert_into(self, entity);
+        bundle.insert_into(self, entity, Sealed::new());
         self.notify_spawned(entity);
         Ok(entity)
     }
@@ -99,7 +99,7 @@ impl World {
     }
 
     /// Inserts (or replaces) a component; returns the previous value. Fails if `entity` is
-    /// not alive, or for a [`Name`] that is empty or used by another entity.
+    /// not alive, or for a [`Name`] that breaks the naming rule or is used by another entity.
     pub fn insert<C: Component>(
         &mut self,
         entity: Entity,
@@ -114,7 +114,7 @@ impl World {
     pub fn insert_bundle<B: Bundle>(&mut self, entity: Entity, bundle: B) -> Result<(), EcsError> {
         self.ensure_alive(entity)?;
         bundle.check(self, Some(entity))?;
-        bundle.insert_into(self, entity);
+        bundle.insert_into(self, entity, Sealed::new());
         Ok(())
     }
 
@@ -145,9 +145,12 @@ impl World {
         Ref::filter_map(values, |values| values.get(row)).ok()
     }
 
-    /// The component of `entity`, mutably (statically checked: no runtime borrow).
-    pub fn get_mut<C: Component>(&mut self, entity: Entity) -> Option<&mut C> {
-        const { assert_mutable::<C>() };
+    /// The component of `entity`, mutably (statically checked: no runtime borrow). Not
+    /// available for immutable components such as [`Name`].
+    pub fn get_mut<C: Component<Mutability = Mutable>>(
+        &mut self,
+        entity: Entity,
+    ) -> Option<&mut C> {
         self.columns.get_mut::<C>()?.get_mut(entity)
     }
 
@@ -312,7 +315,11 @@ mod tests {
             })
         );
         assert_eq!(world.entity_count(), 1, "a failed spawn changes nothing");
-        assert_eq!(world.spawn(Name::new("")), Err(EcsError::EmptyName));
+        assert!(matches!(
+            world.spawn((Health::new(1), Name::new("bot 2"))),
+            Err(EcsError::InvalidName { .. })
+        ));
+        assert_eq!(world.entity_count(), 1, "nor does an invalid name");
 
         let other = world.spawn(Health::new(1)).expect("spawn");
         assert!(world.insert(other, Name::new("bot_1")).is_err());

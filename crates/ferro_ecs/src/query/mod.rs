@@ -3,7 +3,9 @@
 //!
 //! A query borrows its columns when it is created and releases them when dropped, so a system
 //! can hold several queries over different components at once. A conflicting borrow panics
-//! with the query and the component in the message. Items for `&mut T` come from a cursor
+//! with the query and the component in the message, also for a component that no entity has
+//! had yet (the query then borrows a placeholder), so a conflict never waits for the first
+//! entity to show up. Items for `&mut T` come from a cursor
 //! that only moves forward on the sorted dense rows: this is what makes distinct mutable
 //! references possible without `unsafe`.
 
@@ -347,6 +349,44 @@ mod tests {
         let (world, _) = world();
         let _writer = world.query::<&mut Position>();
         let _reader = world.query_filtered::<&Position, With<Tag>>();
+    }
+
+    #[test]
+    #[should_panic(expected = "query &Health cannot read component `Health`")]
+    fn conflicts_panic_before_any_entity_has_the_component() {
+        let (mut world, _) = world();
+        world.register::<Health>().expect("register");
+        let _writer = world.query::<&mut Health>();
+        let _reader = world.query::<&Health>();
+    }
+
+    #[test]
+    #[should_panic(expected = "query (&Health, &mut Health) cannot write component `Health`")]
+    fn a_query_cannot_borrow_an_unused_component_twice() {
+        let world = World::new();
+        let _ = world.query::<(&Health, &mut Health)>();
+    }
+
+    #[test]
+    fn borrows_of_unused_components_are_shared_or_released() {
+        let mut world = World::new();
+        {
+            let _reader = world.query::<&Health>();
+            let mut readers = world.query::<(&Health, Option<&Health>)>();
+            assert_eq!(readers.count(), 0, "reads of one type coexist");
+        }
+        assert_eq!(world.query::<&mut Health>().count(), 0);
+        assert_eq!(
+            world.query::<Option<&mut Health>>().count(),
+            0,
+            "the writer was released"
+        );
+        // Storage appears once no borrow is alive; queries use it from then on.
+        let entity = world.spawn(Health::new(4)).expect("spawn");
+        let mut writer = world.query::<&mut Health>();
+        writer.get(entity).expect("health").current = 5;
+        drop(writer);
+        assert_eq!(world.get::<Health>(entity).map(|h| h.current), Some(5));
     }
 
     #[test]

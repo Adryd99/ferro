@@ -4,7 +4,7 @@
 use std::cell::RefMut;
 use std::fmt;
 
-use crate::bundle::{Bundle, describe};
+use crate::bundle::{Bundle, Sealed, describe};
 use crate::component::Component;
 use crate::entity::Entity;
 use crate::error::EcsError;
@@ -23,7 +23,7 @@ impl<B: Bundle> DynBundle for B {
     }
 
     fn insert_into(self: Box<Self>, world: &mut World, entity: Entity) {
-        Bundle::insert_into(*self, world, entity);
+        Bundle::insert_into(*self, world, entity, Sealed::new());
     }
 
     fn describe(&self) -> String {
@@ -97,6 +97,12 @@ impl CommandBuffer {
     /// True if no command is recorded.
     pub fn is_empty(&self) -> bool {
         self.commands.is_empty()
+    }
+
+    /// Discards every recorded command without applying it (e.g. commands recorded where
+    /// they are not allowed, such as the `Extract` phase).
+    pub fn clear(&mut self) {
+        self.commands.clear();
     }
 }
 
@@ -263,6 +269,16 @@ mod tests {
              0v0; entity names must be unique"
         );
         assert_eq!(world.component_count::<Health>(), 1, "only the last spawn");
+    }
+
+    #[test]
+    fn cleared_commands_are_never_applied() {
+        let mut world = World::new();
+        world.commands().spawn(Health::new(1));
+        world.commands().clear();
+        assert!(world.commands().is_empty());
+        assert_eq!(world.apply_commands().applied, 0);
+        assert_eq!(world.entity_count(), 0);
     }
 
     #[test]

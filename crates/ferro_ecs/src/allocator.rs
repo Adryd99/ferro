@@ -84,6 +84,19 @@ impl Entities {
         }
     }
 
+    /// Number of slots ever used (live, free or retired): the index of the next new slot.
+    pub(crate) fn slot_count(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// The handles the next spawns reuse, in order (oldest freed slot first, with its next
+    /// generation). Dead slots that are not listed are retired.
+    pub(crate) fn free_handles(&self) -> impl Iterator<Item = Entity> + '_ {
+        self.free
+            .iter()
+            .map(|&index| Entity::from_raw(index, self.slots[index as usize].generation))
+    }
+
     /// Test hook: moves a slot to `generation` (to test exhaustion without 2³² spawns).
     #[cfg(test)]
     pub(crate) fn set_generation(&mut self, index: u32, generation: u32) {
@@ -129,6 +142,12 @@ mod tests {
         assert!(entities.free(e[0]));
         assert!(!entities.free(e[0]), "double free is refused");
         assert_eq!(entities.len(), 2);
+        assert_eq!(
+            entities.free_handles().collect::<Vec<_>>(),
+            [Entity::from_raw(2, 1), Entity::from_raw(0, 1)],
+            "the next spawns, in order"
+        );
+        assert_eq!(entities.slot_count(), 4);
         // Oldest freed slot first, with the next generation.
         assert_eq!(entities.alloc(), Entity::from_raw(2, 1));
         assert_eq!(entities.alloc(), Entity::from_raw(0, 1));
@@ -171,6 +190,7 @@ mod tests {
         assert!(entities.is_alive(last));
         assert!(entities.free(last));
         // The slot is never reused: a handle with the wrapped generation cannot exist.
+        assert_eq!(entities.free_handles().count(), 0, "retired, not free");
         let next = entities.alloc();
         assert_eq!(next, Entity::from_raw(1, 0));
         assert!(!entities.is_alive(Entity::from_raw(0, 0)));

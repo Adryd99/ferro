@@ -87,19 +87,30 @@ fn a_run_writes_the_four_files() {
         kinds.is_superset(&["Shot", "Spawned"].into_iter().collect()),
         "{kinds:?}"
     );
+    // The startup units are logged too, in tick 0, from the first sequence number on.
+    assert_eq!(events.first().map(|e| (e.tick.0, e.seq)), Some((0, 0)));
+    let startup = events
+        .iter()
+        .filter(|e| e.tick.0 == 0 && e.kind == "Spawned")
+        .count();
+    assert!(startup >= 12, "{startup} spawns in tick 0");
     let spawn = events
         .iter()
         .find(|e| e.kind == "Spawned")
         .expect("a spawn");
-    assert!(
-        spawn
-            .name
-            .as_deref()
-            .is_some_and(|n| n.starts_with("unit_"))
-    );
+    assert_eq!(spawn.entity.as_deref(), Some("unit_1"), "names in `entity`");
     assert_eq!(
         spawn.data["entity"],
-        spawn.entity.expect("entity").to_string()
+        spawn.entity_id.expect("the handle").to_string()
+    );
+    let shot = events.iter().find(|e| e.kind == "Shot").expect("a shot");
+    assert!(
+        shot.by.as_deref().is_some_and(|n| n.starts_with("unit_")),
+        "the shooter's name in `by`: {shot:?}"
+    );
+    assert_eq!(
+        shot.data["shooter"],
+        shot.by_id.expect("the shooter").to_string()
     );
 
     // metrics.jsonl: one line per tick with every system that ran, in execution order.

@@ -27,35 +27,48 @@ pub const METRICS_JSONL: &str = "metrics.jsonl";
 /// Name of the state hash file.
 pub const HASHES_JSONL: &str = "hashes.jsonl";
 
-/// One line of `events.jsonl`: a logged event with the tick it was sent in.
+/// One line of `events.jsonl` (ADR-0014): a logged event with its tick.
+///
+/// `entity` and `by` hold entity **names**, the stable references of scene files and
+/// scenarios (ADR-0072 matches `Event(kind, entity, by)` against them); `entity_id` and
+/// `by_id` hold the handles, also for entities without a name.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct EventLine {
-    /// Tick the event was sent in.
+    /// Tick the event belongs to: the one it was sent in, or for an event sent between two
+    /// ticks (startup functions, tools) the next one.
     pub tick: Tick,
     /// World-wide send order, increasing through the whole file.
     pub seq: u64,
-    /// Event name (`Spawned`, `Hit`, ...).
+    /// Event name (`Spawned`, `Kill`, ...).
     pub kind: String,
-    /// The entity the event is about, if any.
+    /// Name of the entity the event is about (`#[event(entity)]`) when it was sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub entity: Option<Entity>,
-    /// Name of that entity when the event was sent, if it had one.
+    pub entity: Option<String>,
+    /// Handle of the entity the event is about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
+    pub entity_id: Option<Entity>,
+    /// Name of the entity that caused the event (`#[event(by)]`) when it was sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// Handle of the entity that caused the event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_id: Option<Entity>,
     /// The event as JSON.
     pub data: Value,
 }
 
 impl EventLine {
-    /// The line of `record`, sent during `tick`.
+    /// The line of `record`, which belongs to `tick`.
     pub fn new(tick: Tick, record: EventRecord) -> Self {
         Self {
             tick,
             seq: record.seq,
             kind: record.kind.to_owned(),
-            entity: record.entity,
-            name: record.name,
+            entity: record.entity_name,
+            entity_id: record.entity,
+            by: record.by_name,
+            by_id: record.by,
             data: record.data,
         }
     }
@@ -240,43 +253,84 @@ impl RunFiles {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::time::Duration;
 
     use ferro_core::{Hash64, Tick};
     use ferro_ecs::{Entity, EventRecord};
-    use serde_json::json;
+    use serde::Deserialize;
+    use serde_json::{Value, json};
 
     use super::{EventLine, MetricsLine, TickHash};
     use crate::app::TickProfile;
     use crate::phase::Phase;
     use crate::schedule::SystemInfo;
 
+    fn kill() -> EventLine {
+        EventLine::new(
+            Tick(12),
+            EventRecord {
+                seq: 7,
+                kind: "Kill",
+                entity: Some(Entity::from_raw(3, 1)),
+                entity_name: Some("bot_1".to_owned()),
+                by: Some(Entity::from_raw(0, 0)),
+                by_name: Some("player".to_owned()),
+                data: json!({"by": "0v0", "victim": "3v1"}),
+            },
+        )
+    }
+
     #[test]
     fn event_lines_put_the_tick_first_and_skip_missing_entities() {
-        let record = EventRecord {
-            seq: 7,
-            kind: "Hit",
-            entity: Some(Entity::from_raw(3, 1)),
-            name: Some("bot_1".to_owned()),
-            data: json!({"amount": 5}),
-        };
-        let line = EventLine::new(Tick(12), record);
+        let line = kill();
         assert_eq!(
             serde_json::to_string(&line).expect("json"),
-            r#"{"tick":12,"seq":7,"kind":"Hit","entity":"3v1","name":"bot_1","data":{"amount":5}}"#
+            concat!(
+                r#"{"tick":12,"seq":7,"kind":"Kill","entity":"bot_1","entity_id":"3v1","#,
+                r#""by":"player","by_id":"0v0","data":{"by":"0v0","victim":"3v1"}}"#
+            )
         );
-        let bare = EventLine {
+        let unnamed = EventLine {
             entity: None,
-            name: None,
+            by: None,
+            by_id: None,
             ..line.clone()
         };
-        let text = serde_json::to_string(&bare).expect("json");
+        let text = serde_json::to_string(&unnamed).expect("json");
         assert_eq!(
             text,
-            r#"{"tick":12,"seq":7,"kind":"Hit","data":{"amount":5}}"#
+            r#"{"tick":12,"seq":7,"kind":"Kill","entity_id":"3v1","data":{"by":"0v0","victim":"3v1"}}"#
         );
         let back: EventLine = serde_json::from_str(&text).expect("parse");
-        assert_eq!(back, bare);
+        assert_eq!(back, unnamed);
+    }
+
+    /// The event record of the test kit (`ferro_testkit::scenario::EventRecord`, ADR-0072),
+    /// copied field by field: scenarios read `events.jsonl` lines with it.
+    #[derive(Debug, Deserialize)]
+    struct TestKitEvent {
+        tick: u64,
+        kind: String,
+        #[serde(default)]
+        entity: Option<String>,
+        #[serde(default)]
+        by: Option<String>,
+        #[serde(flatten)]
+        fields: BTreeMap<String, Value>,
+    }
+
+    #[test]
+    fn the_test_kit_reads_entity_and_by_as_names() {
+        let text = serde_json::to_string(&kill()).expect("json");
+        let event: TestKitEvent = serde_json::from_str(&text).expect("a test kit event");
+        // What `Event(kind: "Kill", by: "player", entity: "bot_1", within_ticks: (10, 14))`
+        // compares.
+        assert_eq!((event.tick, event.kind.as_str()), (12, "Kill"));
+        assert_eq!(event.entity.as_deref(), Some("bot_1"));
+        assert_eq!(event.by.as_deref(), Some("player"));
+        let extra: Vec<&str> = event.fields.keys().map(String::as_str).collect();
+        assert_eq!(extra, ["by_id", "data", "entity_id", "seq"]);
     }
 
     #[test]

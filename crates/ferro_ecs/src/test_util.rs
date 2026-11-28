@@ -70,11 +70,19 @@ pub(crate) struct Loadout {
     pub(crate) label: Option<String>,
 }
 
-/// Damage dealt to an entity.
+/// A component without `deny_unknown_fields`: serde alone would ignore unknown keys.
+#[derive(Component, Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+pub(crate) struct Loose {
+    pub(crate) value: i32,
+}
+
+/// Damage dealt to an entity, maybe by another one.
 #[derive(Event, Serialize, JsonSchema, Clone, Debug, PartialEq)]
 pub(crate) struct Damage {
     #[event(entity)]
     pub(crate) target: Entity,
+    #[event(by)]
+    pub(crate) source: Option<Entity>,
     pub(crate) amount: i32,
 }
 

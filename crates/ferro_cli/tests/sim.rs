@@ -252,7 +252,8 @@ fn ten_thousand_ticks_twice_give_the_same_final_hash() {
     let expected = report.final_hash.map(|hash| hash.to_string());
     assert_eq!(first["final_hash"].as_str(), expected.as_deref());
 
-    // Another seed gives another final state.
+    // Another seed gives another final state, and other events: the event log does not
+    // contain the seed, so this shows the simulation itself depends on it.
     let other_dir = out_dir("determinism_seed");
     let other = sim_json(
         "builtin:arena",
@@ -261,4 +262,10 @@ fn ten_thousand_ticks_twice_give_the_same_final_hash() {
     );
     assert_eq!(other["seed"], 43);
     assert_ne!(other["final_hash"], first["final_hash"]);
+    let events = fs::read(first_dir.join("events.jsonl")).expect("first run events");
+    let other_events = fs::read(other_dir.join("events.jsonl")).expect("other run events");
+    assert!(
+        events != other_events,
+        "seed 43 must change what happens, not only the hash"
+    );
 }

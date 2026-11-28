@@ -1,0 +1,325 @@
+//! Checks that a JSON value only uses the fields its type declares, using the type's JSON
+//! Schema (ADR-0011). Serde ignores unknown fields unless a type denies them, so without this
+//! check a typo (`tranlation`) given to `insert_json` or `set_field` would be dropped in
+//! silence instead of reported with the valid names (design principle 6).
+//!
+//! The walk follows what schemars generates: local `$ref`s, `properties`,
+//! `additionalProperties`, `items`, `prefixItems` and the `allOf`/`anyOf`/`oneOf`
+//! combinators. An object schema is closed when it lists `properties` (or forbids additional
+//! ones) and allows no additional properties; maps, flattened extra fields and untyped values
+//! are open. Where the schema does not say which subschema applies to a field (the same field
+//! in two variants of an untagged enum), the walk does not look below it rather than guess.
+
+use std::collections::BTreeSet;
+
+use serde_json::Value;
+
+use crate::error::EcsError;
+use crate::reflect::{Segment, display};
+
+/// How deep `$ref`s and combinators are followed from one node (a guard against cycles).
+const MAX_DEPTH: usize = 32;
+
+/// Which keys an object schema accepts.
+enum Keys<'s> {
+    /// Only the declared ones.
+    Closed(BTreeSet<&'s str>),
+    /// Any key.
+    Open,
+}
+
+/// Rejects a key of `value` (at any depth) that the schema of `owner` does not declare, with
+/// the declared keys of that object.
+pub(crate) fn check(owner: &str, schema: &Value, value: &Value) -> Result<(), EcsError> {
+    let mut path = Vec::new();
+    walk(schema, schema, value, &mut path).map_err(|available| EcsError::NoSuchField {
+        component: owner.to_owned(),
+        field: display(&path),
+        available,
+    })
+}
+
+/// Checks `value` against `node`; on failure `path` ends with the unknown key and the error
+/// holds the declared ones.
+fn walk(
+    root: &Value,
+    node: &Value,
+    value: &Value,
+    path: &mut Vec<Segment>,
+) -> Result<(), Vec<String>> {
+    match value {
+        Value::Object(map) => {
+            // Sorted, so the reported key does not depend on the map's order.
+            let mut entries: Vec<(&String, &Value)> = map.iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(b.0));
+            if let Some(Keys::Closed(declared)) = object_keys(root, node, 0)
+                && let Some((unknown, _)) = entries
+                    .iter()
+                    .find(|(key, _)| !declared.contains(key.as_str()))
+            {
+                path.push(Segment::Key((*unknown).clone()));
+                return Err(declared.iter().map(|key| (*key).to_owned()).collect());
+            }
+            for (key, item) in entries {
+                if let Some(child) = property(root, node, key) {
+                    path.push(Segment::Key(key.clone()));
+                    walk(root, child, item, path)?;
+                    path.pop();
+                }
+            }
+        }
+        Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                if let Some(child) = element(root, node, index) {
+                    path.push(Segment::Index(index));
+                    walk(root, child, item, path)?;
+                    path.pop();
+                }
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Follows local `$ref`s (`#`, `#/$defs/<name>`, `#/definitions/<name>`) from `node`.
+fn resolve<'s>(root: &'s Value, mut node: &'s Value) -> Option<&'s Value> {
+    for _ in 0..MAX_DEPTH {
+        let Some(reference) = node.get("$ref").and_then(Value::as_str) else {
+            return Some(node);
+        };
+        node = if reference == "#" {
+            root
+        } else if let Some(name) = reference.strip_prefix("#/$defs/") {
+            root.get("$defs")?.get(name)?
+        } else {
+            root.get("definitions")?
+                .get(reference.strip_prefix("#/definitions/")?)?
+        };
+    }
+    None
+}
+
+/// The subschemas of `allOf`, `anyOf` and `oneOf`.
+fn branches(node: &Value) -> impl Iterator<Item = &Value> {
+    ["allOf", "anyOf", "oneOf"]
+        .into_iter()
+        .filter_map(|keyword| node.get(keyword)?.as_array())
+        .flatten()
+}
+
+/// The keys an object described by `node` may have, if the schema says.
+fn object_keys<'s>(root: &'s Value, node: &'s Value, depth: usize) -> Option<Keys<'s>> {
+    if depth > MAX_DEPTH {
+        return None;
+    }
+    let node = resolve(root, node)?;
+    let declared = || -> BTreeSet<&'s str> {
+        node.get("properties")
+            .and_then(Value::as_object)
+            .map(|properties| properties.keys().map(String::as_str).collect())
+            .unwrap_or_default()
+    };
+    if node.get("patternProperties").is_some() {
+        return Some(Keys::Open);
+    }
+    let mut keys = match node.get("additionalProperties") {
+        Some(Value::Bool(false)) => Some(declared()),
+        Some(_) => return Some(Keys::Open),
+        None if node.get("properties").is_some() => Some(declared()),
+        None => None,
+    };
+    // A value matching any branch is accepted: the keys of all object branches.
+    for branch in branches(node) {
+        match object_keys(root, branch, depth + 1) {
+            Some(Keys::Open) => return Some(Keys::Open),
+            Some(Keys::Closed(more)) => keys.get_or_insert_with(BTreeSet::new).extend(more),
+            None => {}
+        }
+    }
+    keys.map(Keys::Closed)
+}
+
+/// The subschema of field `key` in `node`, if exactly one applies.
+fn property<'s>(root: &'s Value, node: &'s Value, key: &str) -> Option<&'s Value> {
+    let mut found = Vec::new();
+    collect(root, node, 0, &mut found, &|node| {
+        let declared = node.get("properties").and_then(|p| p.get(key));
+        declared.or_else(|| node.get("additionalProperties").filter(|s| s.is_object()))
+    });
+    single(found)
+}
+
+/// The subschema of element `index` in `node`, if exactly one applies.
+fn element<'s>(root: &'s Value, node: &'s Value, index: usize) -> Option<&'s Value> {
+    let mut found = Vec::new();
+    collect(root, node, 0, &mut found, &|node| {
+        let prefix = node.get("prefixItems").and_then(Value::as_array);
+        match prefix.and_then(|prefix| prefix.get(index)) {
+            Some(schema) => Some(schema),
+            None => node.get("items").filter(|s| s.is_object()),
+        }
+    });
+    single(found)
+}
+
+/// Pushes what `pick` finds in `node` and in its combinator branches.
+fn collect<'s>(
+    root: &'s Value,
+    node: &'s Value,
+    depth: usize,
+    found: &mut Vec<&'s Value>,
+    pick: &dyn Fn(&'s Value) -> Option<&'s Value>,
+) {
+    if depth > MAX_DEPTH {
+        return;
+    }
+    let Some(node) = resolve(root, node) else {
+        return;
+    };
+    if let Some(schema) = pick(node)
+        && !found.contains(&schema)
+    {
+        found.push(schema);
+    }
+    for branch in branches(node) {
+        collect(root, branch, depth + 1, found, pick);
+    }
+}
+
+/// The only candidate, or nothing when there is none or the candidates disagree.
+fn single(found: Vec<&Value>) -> Option<&Value> {
+    match found.as_slice() {
+        [only] => Some(only),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use schemars::{JsonSchema, schema_for};
+    use serde::{Deserialize, Serialize};
+    use serde_json::json;
+
+    use super::check;
+    use crate::error::EcsError;
+
+    #[derive(Serialize, Deserialize, JsonSchema)]
+    #[serde(deny_unknown_fields)]
+    struct Sight {
+        zoom: f32,
+    }
+
+    #[derive(Serialize, Deserialize, JsonSchema)]
+    struct Loose {
+        a: i32,
+    }
+
+    #[derive(Serialize, Deserialize, JsonSchema)]
+    enum Mode {
+        Auto,
+        Burst { shots: u32 },
+    }
+
+    #[derive(Serialize, Deserialize, JsonSchema)]
+    #[serde(untagged)]
+    enum Either {
+        Left { inner: Sight },
+        Right { inner: Loose },
+    }
+
+    #[derive(Serialize, Deserialize, JsonSchema)]
+    struct Gun {
+        sight: Sight,
+        spare: Option<Sight>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+        mags: Vec<Sight>,
+        pair: (u8, Sight),
+        notes: BTreeMap<String, Sight>,
+        loose: Loose,
+        mode: Mode,
+        either: Either,
+        extra: serde_json::Value,
+    }
+
+    fn gun(value: serde_json::Value) -> Result<(), EcsError> {
+        check("Gun", schema_for!(Gun).as_value(), &value)
+    }
+
+    fn unknown(field: &str, available: &[&str]) -> Result<(), EcsError> {
+        Err(EcsError::NoSuchField {
+            component: "Gun".to_owned(),
+            field: field.to_owned(),
+            available: available.iter().map(|s| (*s).to_owned()).collect(),
+        })
+    }
+
+    #[test]
+    fn declared_fields_pass_at_every_depth() {
+        let valid = json!({
+            "sight": {"zoom": 2.0}, "spare": null, "label": "x", "mags": [{"zoom": 1.0}],
+            "pair": [1, {"zoom": 3.0}], "notes": {"any key": {"zoom": 1.0}},
+            "loose": {"a": 1}, "mode": {"Burst": {"shots": 3}},
+            "either": {"inner": {"zoom": 1.0}}, "extra": {"anything": [1, {"goes": true}]}
+        });
+        assert_eq!(gun(valid), Ok(()));
+        assert_eq!(gun(json!({"spare": {"zoom": 1.0}, "mode": "Auto"})), Ok(()));
+    }
+
+    #[test]
+    fn unknown_fields_are_reported_with_the_declared_ones() {
+        let gun_fields = [
+            "either", "extra", "label", "loose", "mags", "mode", "notes", "pair", "sight", "spare",
+        ];
+        assert_eq!(gun(json!({"lable": "x"})), unknown("lable", &gun_fields));
+        assert_eq!(gun(json!({"lable": null})), unknown("lable", &gun_fields));
+        assert_eq!(
+            gun(json!({"sight": {"zooom": 1.0}})),
+            unknown("sight.zooom", &["zoom"])
+        );
+        assert_eq!(
+            gun(json!({"spare": {"zom": 1.0}})),
+            unknown("spare.zom", &["zoom"])
+        );
+        assert_eq!(
+            gun(json!({"mags": [{"zoom": 1.0}, {"x": 1}]})),
+            unknown("mags[1].x", &["zoom"])
+        );
+        assert_eq!(
+            gun(json!({"pair": [1, {"y": 1}]})),
+            unknown("pair[1].y", &["zoom"])
+        );
+        assert_eq!(
+            gun(json!({"notes": {"k": {"z": 1}}})),
+            unknown("notes.k.z", &["zoom"])
+        );
+        assert_eq!(gun(json!({"loose": {"b": 1}})), unknown("loose.b", &["a"]));
+        assert_eq!(
+            gun(json!({"mode": {"Burts": {}}})),
+            unknown("mode.Burts", &["Burst"])
+        );
+        assert_eq!(
+            gun(json!({"mode": {"Burst": {"shot": 3}}})),
+            unknown("mode.Burst.shot", &["shots"])
+        );
+    }
+
+    #[test]
+    fn ambiguous_subschemas_are_not_guessed() {
+        // `inner` is a `Sight` in one variant and a `Loose` in the other: not checked below.
+        assert_eq!(gun(json!({"either": {"inner": {"a": 1}}})), Ok(()));
+        assert_eq!(
+            gun(json!({"either": {"iner": {}}})),
+            unknown("either.iner", &["inner"])
+        );
+        // Scalars and untyped schemas have no fields to check.
+        assert_eq!(check("X", &json!(true), &json!({"a": 1})), Ok(()));
+        assert_eq!(
+            check("X", &json!({"type": "object"}), &json!({"a": 1})),
+            Ok(())
+        );
+    }
+}

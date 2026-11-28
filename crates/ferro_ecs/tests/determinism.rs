@@ -141,12 +141,34 @@ fn aging(world: &mut World) {
     }
 }
 
-/// Per-tick state hashes of `ticks` ticks, plus the number of logged events.
-fn run(seed: u64, ticks: u32) -> (Vec<Hash64>, usize) {
+/// Hash of the entities alone (no resources, no counters): what the systems made of the
+/// random numbers. The full state hash also contains `WorldRng.seed`, so it differs between
+/// two seeds even if the streams ignored the seed; this one does not.
+fn entity_hash(world: &World) -> Hash64 {
+    let snapshot = world.snapshot().expect("snapshot");
+    let entities = serde_json::to_value(&snapshot.entities).expect("entities as JSON");
+    Hash64::of(ferro_ecs::canonical_json(&entities).as_bytes())
+}
+
+/// What one run produced, tick by tick.
+struct Run {
+    /// State hash after every tick.
+    hashes: Vec<Hash64>,
+    /// Hash of the entities after every tick.
+    entity_hashes: Vec<Hash64>,
+    /// Logged events.
+    events: usize,
+}
+
+/// Runs `ticks` ticks of the simulation seeded with `seed`.
+fn run(seed: u64, ticks: u32) -> Run {
     let mut world = setup(seed);
     let systems: [fn(&mut World); 5] = [spawner, movement, combat, apply_hits, aging];
-    let mut hashes = Vec::with_capacity(ticks as usize);
-    let mut events = 0;
+    let mut run = Run {
+        hashes: Vec::with_capacity(ticks as usize),
+        entity_hashes: Vec::with_capacity(ticks as usize),
+        events: 0,
+    };
     for _ in 0..ticks {
         world.clear_events();
         for system in systems {
@@ -154,39 +176,53 @@ fn run(seed: u64, ticks: u32) -> (Vec<Hash64>, usize) {
         }
         let report = world.apply_commands();
         assert!(report.errors.is_empty(), "{:?}", report.errors);
-        events += world.event_records().expect("event log").len();
-        hashes.push(world.state_hash().expect("state hash"));
+        run.events += world.event_records().expect("event log").len();
+        run.hashes.push(world.state_hash().expect("state hash"));
+        run.entity_hashes.push(entity_hash(&world));
         world.resource_mut::<SimTime>().advance();
     }
-    (hashes, events)
+    run
 }
 
 #[test]
 fn same_seed_same_hash_at_every_tick() {
-    let (first, events) = run(42, 2_000);
-    let (second, _) = run(42, 2_000);
-    assert_eq!(first.len(), 2_000);
-    if let Some(tick) = first.iter().zip(&second).position(|(a, b)| a != b) {
+    let first = run(42, 2_000);
+    let second = run(42, 2_000);
+    assert_eq!(first.hashes.len(), 2_000);
+    if let Some(tick) = first
+        .hashes
+        .iter()
+        .zip(&second.hashes)
+        .position(|(a, b)| a != b)
+    {
         panic!(
             "hashes diverge at tick {tick}: {} vs {}",
-            first[tick], second[tick]
+            first.hashes[tick], second.hashes[tick]
         );
     }
     assert!(
-        events > 100,
-        "the simulation must exercise events: {events}"
+        first.events > 100,
+        "the simulation must exercise events: {}",
+        first.events
     );
     // Pinned final hash: equal on Windows and Linux (no transcendental f32 functions are
     // used, so the result does not depend on the platform's libm).
-    assert_eq!(first[1_999].to_string(), "f498a23375ca4071");
+    assert_eq!(first.hashes[1_999].to_string(), "b563a4aa3fd65dfe");
 }
 
 #[test]
 fn another_seed_diverges() {
-    let (first, _) = run(42, 200);
-    let (other, _) = run(43, 200);
-    let diverged = first.iter().zip(&other).filter(|(a, b)| a != b).count();
-    assert!(diverged > 190, "only {diverged} of 200 ticks differ");
+    let first = run(42, 200);
+    let other = run(43, 200);
+    let differing = |a: &[Hash64], b: &[Hash64]| a.iter().zip(b).filter(|(a, b)| a != b).count();
+    assert_eq!(differing(&first.hashes, &other.hashes), 200);
+    // The entities themselves diverge, not only the serialized seed.
+    let entities = differing(&first.entity_hashes, &other.entity_hashes);
+    assert!(
+        entities > 150,
+        "only {entities} of 200 ticks have other entities"
+    );
+    assert_ne!(first.entity_hashes.last(), other.entity_hashes.last());
 }
 
 #[test]

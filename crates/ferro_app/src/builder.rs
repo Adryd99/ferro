@@ -31,10 +31,19 @@ pub enum SetupError {
         /// The rejected name.
         name: String,
     },
-    /// Two systems share a name (or a system uses the reserved `apply_commands`).
+    /// Two systems share a name.
     #[error("system name `{name}` is used twice; system names must be unique")]
     DuplicateSystem {
         /// The repeated name.
+        name: String,
+    },
+    /// A system uses the name of the built-in step of the `Commands` phase.
+    #[error(
+        "system name `{name}` is reserved for the built-in step of the Commands phase; choose \
+         another name"
+    )]
+    ReservedSystemName {
+        /// The reserved name (`apply_commands`).
         name: String,
     },
     /// A system was added to the reserved `Commands` phase.
@@ -267,13 +276,17 @@ impl fmt::Debug for AppBuilder {
     }
 }
 
-/// Checks names (valid, unique, not reserved) and phases of the systems.
+/// Checks names (valid, not reserved, unique) and phases of the systems.
 fn check_systems(systems: &[(SystemInfo, BoxedSystem)], errors: &mut Vec<SetupError>) {
-    let mut seen = BTreeSet::from([APPLY_COMMANDS]);
+    let mut seen = BTreeSet::new();
     for (info, _) in systems {
         let name = info.name.as_str();
         if !is_valid_name(name) {
             errors.push(SetupError::InvalidSystemName {
+                name: name.to_owned(),
+            });
+        } else if name == APPLY_COMMANDS {
+            errors.push(SetupError::ReservedSystemName {
                 name: name.to_owned(),
             });
         } else if !seen.insert(name) {
@@ -378,8 +391,9 @@ mod tests {
                 SetupError::Registration(_) => "registration".to_owned(),
                 SetupError::InvalidCatchUp => "catch_up".to_owned(),
                 SetupError::DuplicateSystem { name } => format!("duplicate {name}"),
+                SetupError::ReservedSystemName { name } => format!("reserved name {name}"),
                 SetupError::InvalidSystemName { name } => format!("invalid {name}"),
-                SetupError::ReservedPhase { name } => format!("reserved {name}"),
+                SetupError::ReservedPhase { name } => format!("reserved phase {name}"),
                 other => panic!("unexpected {other:?}"),
             })
             .collect();
@@ -389,15 +403,22 @@ mod tests {
                 "registration",
                 "catch_up",
                 "duplicate move",
-                "duplicate apply_commands",
+                "reserved name apply_commands",
                 "invalid bad name",
-                "reserved late"
+                "reserved phase late"
             ]
         );
         let message = error.to_string();
         assert!(message.starts_with("app setup failed: registration failed: component name"));
         assert!(
             message.contains("; system name `move` is used twice"),
+            "{message}"
+        );
+        assert!(
+            message.contains(
+                "; system name `apply_commands` is reserved for the built-in step of the \
+                 Commands phase; choose another name"
+            ),
             "{message}"
         );
     }
@@ -427,7 +448,7 @@ mod tests {
         let mut builder = App::builder();
         builder
             .add_startup("fails", |world| {
-                world.spawn(Name::new(""))?;
+                world.spawn(Name::new("bad name"))?;
                 Ok(())
             })
             .add_startup("bad_command", |world| {
@@ -441,7 +462,10 @@ mod tests {
             error.errors[0],
             SetupError::Startup {
                 name: "fails".to_owned(),
-                error: EcsError::EmptyName
+                error: EcsError::InvalidName {
+                    name: "bad name".to_owned(),
+                    reason: "character ' ' at position 4 is not allowed".to_owned()
+                }
             }
         );
         assert!(

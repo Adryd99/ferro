@@ -13,11 +13,15 @@
 //! struct Brain { reaction_ms: u32 }
 //!
 //! #[derive(Event)]
-//! struct Damage { #[event(entity)] target: ferro_ecs::Entity, amount: i32 }
+//! struct Kill {
+//!     #[event(entity)] victim: ferro_ecs::Entity,
+//!     #[event(by)] killer: ferro_ecs::Entity,
+//! }
 //! ```
 //!
 //! The name defaults to the type name and must match `[A-Za-z_][A-Za-z0-9_]*`, because it is
-//! used in paths such as `Health.current` (ADR-0010).
+//! used in paths such as `Health.current` (ADR-0010). Derived components are mutable
+//! (`type Mutability = ferro_ecs::Mutable`).
 
 mod expand;
 
@@ -44,9 +48,10 @@ pub fn derive_resource(input: TokenStream) -> TokenStream {
         .into()
 }
 
-/// Derives `ferro_ecs::Event`; the name is the type name or `#[event(name = "...")]`, and a
-/// field marked `#[event(entity)]` (an `Entity` or `Option<Entity>`) is the entity the event
-/// is about, written in the event log.
+/// Derives `ferro_ecs::Event`; the name is the type name or `#[event(name = "...")]`. A field
+/// marked `#[event(entity)]` is the entity the event is about and one marked `#[event(by)]`
+/// the entity that caused it (each an `Entity` or `Option<Entity>`); the event log writes
+/// both with their names.
 #[proc_macro_derive(Event, attributes(event))]
 pub fn derive_event(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);

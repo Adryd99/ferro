@@ -1,8 +1,9 @@
-//! Events: typed queues filled during a tick and cleared by [`World::clear_events`] at the
-//! start of the next one (ADR-0010).
+//! Events: typed queues filled during a tick and emptied at the start of the next one
+//! (ADR-0010).
 //!
 //! Every event gets a world-wide sequence number when sent, so the event log lists events of
-//! all types in the order they were sent.
+//! all types in the order they were sent. The app keeps the events sent between two ticks
+//! (by startup functions or tools) for the next tick with [`World::clear_events_before`].
 
 use std::any::{Any, TypeId};
 use std::cell::{Cell, Ref, RefCell};
@@ -16,10 +17,19 @@ use crate::entity::Entity;
 use crate::error::EcsError;
 use crate::world::World;
 
-/// Events of one type sent during the current tick.
+/// What the world records about an event when it is sent.
+struct Meta {
+    /// World-wide send order.
+    seq: u64,
+    /// Name of the event's entity at send time.
+    entity_name: Option<String>,
+    /// Name of the entity that caused the event, at send time.
+    by_name: Option<String>,
+}
+
+/// Events of one type sent and not yet cleared, in send order.
 struct Queue<E> {
-    /// Sequence number and entity name (at send time) of each event.
-    meta: Vec<(u64, Option<String>)>,
+    meta: Vec<Meta>,
     events: Vec<E>,
 }
 
@@ -30,14 +40,17 @@ struct EventQueue<E> {
 
 /// Type-erased operations on a queue.
 trait AnyQueue: Any + Send {
-    fn clear(&mut self);
+    /// Drops the events with a sequence number below `seq`.
+    fn clear_before(&mut self, seq: u64);
 }
 
 impl<E: Event> AnyQueue for EventQueue<E> {
-    fn clear(&mut self) {
+    fn clear_before(&mut self, seq: u64) {
         let queue = self.queue.get_mut();
-        queue.meta.clear();
-        queue.events.clear();
+        // Sequence numbers increase along a queue, so the events to drop are a prefix.
+        let stale = queue.meta.partition_point(|meta| meta.seq < seq);
+        queue.meta.drain(..stale);
+        queue.events.drain(..stale);
     }
 }
 
@@ -55,21 +68,28 @@ impl EventQueues {
         let queue: &dyn Any = self.queues[position].as_ref();
         queue.downcast_ref()
     }
+
+    /// Sequence number of the next event.
+    pub(crate) fn next_seq(&self) -> u64 {
+        self.next_seq.get()
+    }
 }
 
-/// One logged event: what the event log (`events.jsonl`) writes for it, without the tick.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// One logged event: what the event log (`events.jsonl`) writes for it, besides the tick.
+#[derive(Debug, Clone, PartialEq)]
 pub struct EventRecord {
     /// World-wide send order.
     pub seq: u64,
     /// Event name ([`Event::NAME`]).
     pub kind: &'static str,
-    /// The entity the event is about, if any.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// The entity the event is about (`#[event(entity)]`), if any.
     pub entity: Option<Entity>,
     /// Name of that entity when the event was sent, if it had one.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub name: Option<String>,
+    pub entity_name: Option<String>,
+    /// The entity that caused the event (`#[event(by)]`), if any.
+    pub by: Option<Entity>,
+    /// Name of that entity when the event was sent, if it had one.
+    pub by_name: Option<String>,
     /// The event as JSON.
     pub data: Value,
 }
@@ -112,15 +132,21 @@ impl World {
         });
         let seq = self.events.next_seq.get();
         self.events.next_seq.set(seq + 1);
-        let name = event
-            .entity()
-            .and_then(|entity| self.names.name_of(entity))
-            .map(str::to_owned);
-        queue.meta.push((seq, name));
+        let name_of = |entity: Option<Entity>| {
+            entity
+                .and_then(|entity| self.names.name_of(entity))
+                .map(str::to_owned)
+        };
+        queue.meta.push(Meta {
+            seq,
+            entity_name: name_of(event.entity()),
+            by_name: name_of(event.by()),
+        });
         queue.events.push(event);
     }
 
-    /// The events of type `E` sent so far in this tick, in send order.
+    /// The events of type `E` sent and not yet cleared (in a tick: those of this tick), in
+    /// send order.
     ///
     /// # Panics
     ///
@@ -134,10 +160,23 @@ impl World {
         Ref::map(queue, |queue| queue.events.as_slice())
     }
 
-    /// Empties every event queue; the app calls it at the start of each tick.
+    /// Sequence number the next event will get: the number of events sent so far.
+    pub fn event_seq(&self) -> u64 {
+        self.events.next_seq()
+    }
+
+    /// Empties every event queue.
     pub fn clear_events(&mut self) {
+        self.clear_events_before(self.event_seq());
+    }
+
+    /// Drops the events sent before sequence number `seq` and keeps the later ones. At the
+    /// start of each tick the app drops the events of the previous tick (`seq` is
+    /// [`World::event_seq`] at its end), so events sent between two ticks, e.g. by startup
+    /// functions, belong to the next tick.
+    pub fn clear_events_before(&mut self, seq: u64) {
         for queue in &mut self.events.queues {
-            queue.clear();
+            queue.clear_before(seq);
         }
     }
 
@@ -165,12 +204,14 @@ pub(crate) fn collect_records<E: Event + Serialize>(
         .queue
         .try_borrow()
         .unwrap_or_else(|_| panic!("cannot log events `{}` while one is being sent", E::NAME));
-    for ((seq, name), event) in queue.meta.iter().zip(&queue.events) {
+    for (meta, event) in queue.meta.iter().zip(&queue.events) {
         out.push(EventRecord {
-            seq: *seq,
+            seq: meta.seq,
             kind: E::NAME,
             entity: event.entity(),
-            name: name.clone(),
+            entity_name: meta.entity_name.clone(),
+            by: event.by(),
+            by_name: meta.by_name.clone(),
             data: crate::reflect::to_json(event, E::NAME)?,
         });
     }
@@ -209,46 +250,70 @@ mod tests {
         assert!(world.events::<Damage>().is_empty());
         world.send_event(Damage {
             target: bot,
+            source: None,
             amount: 3,
         });
         world.send_event(Ping(1));
         world.send_event(Damage {
             target: bot,
+            source: None,
             amount: 4,
         });
         let amounts: Vec<i32> = world.events::<Damage>().iter().map(|d| d.amount).collect();
         assert_eq!(amounts, [3, 4]);
         assert_eq!(world.events::<Ping>().len(), 1);
+        assert_eq!(world.event_seq(), 3);
 
         world.clear_events();
         assert!(world.events::<Damage>().is_empty());
         assert!(world.events::<Ping>().is_empty());
+        assert_eq!(world.event_seq(), 3, "sequence numbers never restart");
     }
 
     #[test]
-    fn registered_events_are_logged_with_entity_and_name() {
+    fn clearing_before_a_sequence_number_keeps_the_later_events() {
+        let mut world = world();
+        world.send_event(Ping(0));
+        world.send_event(Ping(1));
+        let end_of_tick = world.event_seq();
+        // Sent between two ticks: it belongs to the next one.
+        world.send_event(Ping(2));
+        world.clear_events_before(end_of_tick);
+        let left: Vec<i32> = world.events::<Ping>().iter().map(|p| p.0).collect();
+        assert_eq!(left, [2]);
+        world.clear_events_before(end_of_tick);
+        assert_eq!(world.events::<Ping>().len(), 1, "nothing more to drop");
+    }
+
+    #[test]
+    fn registered_events_are_logged_with_entities_and_names() {
         let mut world = world();
         let bot = world
             .spawn((Name::new("bot"), Health::new(10)))
             .expect("spawn");
+        let shooter = world
+            .spawn((Name::new("player"), Health::new(10)))
+            .expect("spawn");
         world.send_event(Damage {
             target: bot,
+            source: Some(shooter),
             amount: 3,
         });
         world.send_event(Ping(9));
-        // The name is the one at send time, even if the entity is gone afterwards.
+        // The names are the ones at send time, even if the entity is gone afterwards.
         world.despawn(bot);
         let records = world.event_records().expect("records");
         assert_eq!(records.len(), 1, "Ping is not registered, so not logged");
         let record = &records[0];
+        assert_eq!(record.seq, 0);
         assert_eq!(record.kind, "Damage");
         assert_eq!(record.entity, Some(bot));
-        assert_eq!(record.name.as_deref(), Some("bot"));
-        assert_eq!(record.data, json!({"target": "0v0", "amount": 3}));
+        assert_eq!(record.entity_name.as_deref(), Some("bot"));
+        assert_eq!(record.by, Some(shooter));
+        assert_eq!(record.by_name.as_deref(), Some("player"));
         assert_eq!(
-            serde_json::to_value(record).expect("json"),
-            json!({"seq": 0, "kind": "Damage", "entity": "0v0", "name": "bot",
-                   "data": {"target": "0v0", "amount": 3}})
+            record.data,
+            json!({"target": "0v0", "source": "1v0", "amount": 3})
         );
     }
 
@@ -259,6 +324,7 @@ mod tests {
         for ping in world.events::<Ping>().iter() {
             world.send_event(Damage {
                 target: crate::entity::Entity::from_raw(0, 0),
+                source: None,
                 amount: ping.0,
             });
         }
