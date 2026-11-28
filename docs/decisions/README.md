@@ -62,11 +62,14 @@ Cosa cambia per il codice, i test, la CI e il lavoro dell'agente.
 | [0034](0034-collisioni-dell-import.md) | Forme di collisione generate dall'import | Accettata |
 | [0040](0040-fisica-api.md) | API di `ferro_physics`: corpi per id, query deterministiche, hitbox fuori da rapier | Accettata |
 | [0041](0041-modello-di-movimento.md) | Modello di movimento del giocatore e valori di default | Accettata |
+| [0042](0042-fisica-ecs.md) | Fisica nell'ECS: componenti, risorsa `PhysicsWorld`, sistemi e ripristino | Accettata |
 | [0050](0050-input-binding-e-frame.md) | Input: binding, eventi grezzi, frame di input e visuale | Accettata |
 | [0051](0051-registrazioni-input.md) | Registrazioni di input (`*.input.ron`), replay e input scriptato | Accettata |
+| [0052](0052-input-nell-ecs.md) | Input nell'ECS: frame del tick, sorgente, registratore, visuale e helper di gioco | Accettata |
 | [0060](0060-eventi-sonori-ron.md) | Eventi sonori in RON: formato, unità di volume e validazione | Accettata |
 | [0061](0061-audio-deterministico.md) | Audio deterministico: variazioni con xxh3 e log degli eventi per tick | Accettata |
 | [0062](0062-spazializzazione-e-backend-audio.md) | Spazializzazione calcolata da Ferro, backend kira e nullo | Accettata |
+| [0063](0063-audio-nell-ecs.md) | Audio nell'ECS: risorsa, richieste, ascoltatore, emettitori e righe del log | Accettata |
 | [0070](0070-confronto-golden.md) | Confronto delle golden, ambiente canonico e file di output | Accettata |
 | [0071](0071-espressioni-di-asserzione.md) | Espressioni di asserzione degli scenari | Accettata |
 | [0072](0072-formato-scenari.md) | Formato degli scenari, semantica dei tick e report | Accettata |

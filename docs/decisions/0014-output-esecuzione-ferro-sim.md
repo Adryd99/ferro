@@ -117,10 +117,11 @@ trainer (M9) avranno scene vere, la demo potrà spostarsi in una crate di `games
 
 - Due esecuzioni si confrontano con `cmp out1/hashes.jsonl out2/hashes.jsonl` (o
   `events.jsonl`); il test di determinismo della CLI fa proprio questo.
-- Altre fonti di eventi (audio, ADR-0061) scrivono nello stesso file con la stessa forma di
-  riga; l'integrazione ne decide `seq`. Per un suono l'emettitore diventa `entity_id` (handle)
-  ed `entity` (nome), non `entity` e `name` come dice la sezione "Log condiviso" di ADR-0061,
-  scritta sulla prima versione di questo ADR.
+- Altre fonti di eventi (audio, ADR-0061/0063) scrivono nello stesso file con la stessa forma
+  di riga; per un suono l'emettitore diventa `entity_id` (handle) ed `entity` (nome). Le righe
+  dei suoni non consumano numeri di sequenza del mondo (ADR-0063): prendono il `seq` degli
+  eventi del mondo inviati prima di loro, quindi `seq` non decresce lungo il file ed è unico
+  solo per gli eventi del mondo.
 - Gli scenari (ADR-0072) leggono `tick`, `kind`, `entity` e `by` (nomi) e trovano gli altri
   campi della riga tra quelli liberi; un test di `ferro_app` analizza una riga con la stessa
   struttura del record del test kit.
