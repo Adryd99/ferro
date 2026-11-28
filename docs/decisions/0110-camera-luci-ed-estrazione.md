@@ -67,6 +67,14 @@ invalidazione si provano senza GPU.
   `Transform::interpolate`, glam con `libm`). `alpha = 1` è lo stato corrente esatto (le catture
   offscreen usano 1), `alpha = 0` quello prima del tick; un'entità senza posa precedente usa
   quella corrente. Le pose stanno nell'estrazione: presentazione, mai stato simulato.
+- **Vista della finestra** (`FrameRequest::rotation`, `FrameRequest::fov_y_degrees`, entrambi
+  opzionali): sostituiscono la rotazione della posa interpolata della camera e il suo campo
+  visivo, senza scrivere il mondo. Il runner con finestra ci passa la visuale in prima persona
+  fra un tick e l'altro (`ferro_input::shown_view`, che segue il mouse senza aspettare il tick
+  dopo) e il FOV delle impostazioni del giocatore: la posizione resta quella interpolata
+  (l'occhio del giocatore), e `Camera` resta nello stato simulato senza cambiare l'hash quando il
+  giocatore cambia il FOV. I limiti sono quelli della camera (`Camera.fov_y_degrees` nell'errore).
+  Le catture offscreen non sostituiscono nulla.
 - **Cache GPU**: handle per chiave, caricati una volta: mesh per primitiva o per `AssetPath` (con
   l'etichetta), texture per (`AssetPath`, spazio colore), materiali per `AssetPath`. Anche i
   fallimenti restano in cache fino a una ricarica, così un file rotto non si rilegge a ogni frame.
@@ -102,6 +110,9 @@ invalidazione si provano senza GPU.
   spegnerebbe l'intera scena.
 - Interpolazione con estrapolazione oltre lo stato corrente: niente latenza aggiunta, ma salti
   visibili quando il tick dopo smentisce la previsione.
+- FOV delle impostazioni scritto nel componente `Camera` del giocatore: una preferenza di
+  presentazione cambierebbe l'hash dello stato, e un replay della sessione darebbe hash diversi
+  da quelli registrati dal vivo.
 - Un materiale per primitiva glTF (dai materiali del file): il contenuto dei giochi usa i
   materiali RON; si aggiunge quando un modello con più materiali lo chiederà.
 

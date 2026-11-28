@@ -535,6 +535,7 @@ fn frames_blend_the_last_two_ticks() {
     let request = |alpha| FrameRequest {
         camera: CameraChoice::Named("cam".to_owned()),
         alpha,
+        ..FrameRequest::default()
     };
     let half = extract
         .extract(&world, &mut gpu, &request(0.5))
@@ -567,6 +568,51 @@ fn frames_blend_the_last_two_ticks() {
         before.scene.instances[0].transform.w_axis.truncate(),
         Vec3::ZERO
     );
+
+    // The window's view: the interpolated position with the rotation and field of view of the
+    // request; the world is not touched.
+    let look = Quat::from_rotation_y(0.75) * Quat::from_rotation_x(-0.25);
+    let viewed = extract
+        .extract(
+            &world,
+            &mut gpu,
+            &FrameRequest {
+                rotation: Some(look),
+                fov_y_degrees: Some(103.0),
+                ..request(0.5)
+            },
+        )
+        .expect("frame");
+    let camera = viewed.scene.camera;
+    assert!(
+        camera
+            .transform
+            .translation
+            .abs_diff_eq(Vec3::new(0.0, 0.0, 8.0), 1e-6)
+    );
+    assert_eq!(camera.transform.rotation, look, "exactly the shown view");
+    assert_eq!(camera.fov_y_degrees, 103.0);
+    assert_eq!(
+        *world.get::<Camera>(cam).expect("camera"),
+        Camera::default(),
+        "presentation only"
+    );
+    match extract.extract(
+        &world,
+        &mut gpu,
+        &FrameRequest {
+            fov_y_degrees: Some(0.0),
+            ..request(1.0)
+        },
+    ) {
+        Err(ExtractError::InvalidCamera { field, found, .. }) => {
+            assert_eq!(
+                (field.as_str(), found.as_str()),
+                ("Camera.fov_y_degrees", "0")
+            );
+        }
+        other => panic!("expected an invalid field of view, got {other:?}"),
+    }
     extract.world_rebuilt(&world);
     let rebuilt = extract
         .extract(&world, &mut gpu, &request(0.0))
@@ -613,6 +659,17 @@ fn environment_lights_and_unsupported_features_are_reported() {
             Transform::from_translation(Vec3::new(1.0, 2.0, 3.0)),
         ))
         .expect("spawn");
+    // Broken lights: issues follow entity order, not the point-then-spot order of the queries.
+    world
+        .spawn((
+            Name::new("wide"),
+            SpotLight {
+                outer_angle_degrees: 95.0,
+                ..SpotLight::default()
+            },
+            Transform::IDENTITY,
+        ))
+        .expect("spawn");
     world
         .spawn((
             Name::new("dark"),
@@ -633,7 +690,7 @@ fn environment_lights_and_unsupported_features_are_reported() {
     assert_eq!(
         frame.lights.len(),
         2,
-        "spot and lamp; `dark` is out of range"
+        "spot and lamp; `wide` and `dark` are out of range"
     );
     let LightDesc::Spot {
         position,
@@ -662,6 +719,7 @@ fn environment_lights_and_unsupported_features_are_reported() {
     assert_eq!(
         issues,
         [
+            ("wide:SpotLight.outer_angle_degrees", Severity::Error),
             ("dark:PointLight.intensity", Severity::Error),
             ("Environment.sky_hdri", Severity::Warning),
             ("Style.file", Severity::Warning),
@@ -697,7 +755,7 @@ fn camera_problems_stop_the_frame() {
         .expect("spawn");
     let named = |name: &str| FrameRequest {
         camera: CameraChoice::Named(name.to_owned()),
-        alpha: 1.0,
+        ..FrameRequest::default()
     };
     match extract.extract(&world, &mut gpu, &named("wide")) {
         Err(ExtractError::InvalidCamera { camera, field, .. }) => {

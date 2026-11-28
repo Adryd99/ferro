@@ -42,9 +42,9 @@ argomenti, file, nomi, sidecar e codici di uscita.
   catturato, `adapter` (l'`AdapterInfo` del renderer: nome, backend, tipo, driver), `timings`
   (`extract_ms` e `capture_ms` in tempo reale della CPU, `gpu_ms` somma dei tempi GPU delle
   passate o `null`), `warnings` (gli avvisi dell'estrazione, se ce ne sono) e `frame`, il
-  `CaptureInfo` del renderer (camera, impostazioni, feature, metriche per passata). Il JSON della
-  sheet elenca le celle con gli stessi campi. `run.json` elenca anche i PNG e i JSON scritti
-  (`HeadlessRun::add_file`).
+  `CaptureInfo` del renderer (camera, impostazioni, feature, metriche per passata) con lo stesso
+  `tick`. Il JSON della sheet elenca le celle con gli stessi campi. `run.json` elenca anche i
+  PNG e i JSON scritti (`HeadlessRun::add_file`).
 - **Uscita** (ADR-0002): `--json` dà `scene`, `seed`, `tick_rate`, `ticks`, `final_hash`,
   `duration_ms` (i tick, catture escluse), `out_dir`, `files` (i file dell'esecuzione, immagini
   comprese), `adapter` (`name`, `backend`) e `shots`: per ogni immagine `tick`, `camera`, `view`,

@@ -5,9 +5,11 @@
 //!   first), one instance per `MeshRenderer` part (primitives of unit size, glTF meshes through
 //!   the asset database), content materials converted field by field with their textures, the
 //!   environment's sun and ambient light, the local lights ([`LightDesc`]) and poses blended
-//!   between the last two ticks. GPU resources are cached by asset path; [`RenderExtract::reload`]
-//!   and [`RenderExtract::world_rebuilt`] follow hot reload (ADR-0098). A problem of one entity
-//!   is an [`ExtractIssue`] naming it and its field; the rest is still drawn.
+//!   between the last two ticks; a [`FrameRequest`] may replace the camera's rotation and field
+//!   of view (the player's view between ticks and settings). GPU resources are cached by asset
+//!   path; [`RenderExtract::reload`] and [`RenderExtract::world_rebuilt`] follow hot reload
+//!   (ADR-0098). A problem of one entity is an [`ExtractIssue`] naming it and its field; the
+//!   rest is still drawn.
 //! - [`Offscreen`] captures images without a window ([`ShotSpec`], [`Shot`]), with the file names
 //!   ([`shot_stem`]) and the JSON sidecar ([`ShotSidecar`]) of `ferro render`, `ferro shot` and
 //!   `ferro sheet`.

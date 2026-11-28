@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use ferro_assets::AssetDb;
-use ferro_core::math::Mat4;
+use ferro_core::math::{Mat4, Quat};
 use ferro_core::{AssetPath, ContentRoot, Transform};
 use ferro_ecs::{Entity, World};
 use ferro_render::{MaterialHandle, MeshHandle, RenderError, RenderInstance, RenderScene};
@@ -18,21 +18,29 @@ use crate::render::convert::{self, LightDesc};
 use crate::render::error::{ExtractError, ExtractIssue};
 use crate::render::poses::Poses;
 
-/// What a frame is: the camera it is seen from and the interpolation factor.
+/// What a frame is: the camera it is seen from, the interpolation factor and what the window
+/// changes in the camera without touching the world.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FrameRequest {
     /// The camera.
     pub camera: CameraChoice,
     /// Blend between the state before the last tick (0) and the current state (1, exact).
     pub alpha: f32,
+    /// Replaces the rotation of the camera's interpolated pose: the first-person view between
+    /// ticks (`ferro_input::shown_view`), which follows the mouse without waiting for a tick.
+    pub rotation: Option<Quat>,
+    /// Replaces the camera's `fov_y_degrees`: the field of view of the player's settings.
+    pub fov_y_degrees: Option<f32>,
 }
 
 impl Default for FrameRequest {
-    /// The default camera, the current state.
+    /// The default camera, the current state, nothing replaced.
     fn default() -> Self {
         Self {
             camera: CameraChoice::Default,
             alpha: 1.0,
+            rotation: None,
+            fov_y_degrees: None,
         }
     }
 }
@@ -104,7 +112,7 @@ impl RenderExtract {
     ) -> Result<RenderFrame, ExtractError> {
         let camera = select_camera(world, &request.camera)?;
         let camera_name = display_name(world, camera);
-        let view = self.camera(world, camera, &camera_name, request.alpha)?;
+        let view = self.camera(world, camera, &camera_name, request)?;
         let mut issues = Vec::new();
         let instances = self.instances(world, gpu, request.alpha, &mut issues);
         let lights = self.lights(world, request.alpha, &mut issues);
@@ -144,13 +152,14 @@ impl RenderExtract {
         })
     }
 
-    /// The renderer's camera of the entity `camera` at its interpolated pose.
+    /// The renderer's camera of the entity `camera` at its interpolated pose, with the
+    /// rotation and field of view `request` replaces.
     fn camera(
         &self,
         world: &World,
         camera: Entity,
         name: &str,
-        alpha: f32,
+        request: &FrameRequest,
     ) -> Result<ferro_render::Camera, ExtractError> {
         let invalid = |field: &str, expected: &str, found: String| ExtractError::InvalidCamera {
             camera: name.to_owned(),
@@ -158,7 +167,7 @@ impl RenderExtract {
             expected: expected.to_owned(),
             found,
         };
-        let component = world
+        let mut component = world
             .get::<Camera>(camera)
             .map(|camera| *camera)
             .ok_or_else(|| invalid("Camera", "a `Camera` component", "nothing".to_owned()))?;
@@ -172,7 +181,13 @@ impl RenderExtract {
                     "nothing".to_owned(),
                 )
             })?;
-        let pose = self.poses.pose(camera, &transform, alpha);
+        let mut pose = self.poses.pose(camera, &transform, request.alpha);
+        if let Some(rotation) = request.rotation {
+            pose.rotation = rotation;
+        }
+        if let Some(fov_y_degrees) = request.fov_y_degrees {
+            component.fov_y_degrees = fov_y_degrees;
+        }
         let view = convert::camera(&component, pose);
         match view.validate() {
             Ok(()) => Ok(view),
@@ -260,15 +275,18 @@ impl RenderExtract {
         instances
     }
 
-    /// The point and spot lights in entity order, at their interpolated poses.
+    /// The point and spot lights in entity order, at their interpolated poses; the issues of
+    /// lights out of range are appended to `issues` in entity order too.
     fn lights(&self, world: &World, alpha: f32, issues: &mut Vec<ExtractIssue>) -> Vec<LightDesc> {
         let mut found: Vec<(Entity, LightDesc)> = Vec::new();
+        let mut problems: Vec<(Entity, ExtractIssue)> = Vec::new();
         {
             let mut points = world.query::<(&PointLight, &Transform)>();
             for (entity, (light, transform)) in points.iter() {
-                let issue = light.issues().into_iter().next();
-                match issue {
-                    Some(issue) => issues.push(light_issue(world, entity, "PointLight", &issue)),
+                match light.issues().into_iter().next() {
+                    Some(issue) => {
+                        problems.push((entity, light_issue(world, entity, "PointLight", &issue)));
+                    }
                     None => {
                         let pose = self.poses.pose(entity, transform, alpha);
                         found.push((entity, LightDesc::point(light, &pose)));
@@ -279,9 +297,10 @@ impl RenderExtract {
         {
             let mut spots = world.query::<(&SpotLight, &Transform)>();
             for (entity, (light, transform)) in spots.iter() {
-                let issue = light.issues().into_iter().next();
-                match issue {
-                    Some(issue) => issues.push(light_issue(world, entity, "SpotLight", &issue)),
+                match light.issues().into_iter().next() {
+                    Some(issue) => {
+                        problems.push((entity, light_issue(world, entity, "SpotLight", &issue)));
+                    }
                     None => {
                         let pose = self.poses.pose(entity, transform, alpha);
                         found.push((entity, LightDesc::spot(light, &pose)));
@@ -289,7 +308,9 @@ impl RenderExtract {
                 }
             }
         }
-        // Points before spots for the same entity; the sort is stable.
+        // Points before spots for the same entity: both sorts are stable.
+        problems.sort_by_key(|(entity, _)| *entity);
+        issues.extend(problems.into_iter().map(|(_, issue)| issue));
         found.sort_by_key(|(entity, _)| *entity);
         found.into_iter().map(|(_, light)| light).collect()
     }

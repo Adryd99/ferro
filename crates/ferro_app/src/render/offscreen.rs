@@ -124,7 +124,7 @@ impl Offscreen {
         let started = Instant::now();
         let request = FrameRequest {
             camera: spec.camera.clone(),
-            alpha: 1.0,
+            ..FrameRequest::default()
         };
         let frame = self.extract.extract(world, &mut self.renderer, &request)?;
         let (errors, warnings): (Vec<ExtractIssue>, Vec<ExtractIssue>) =
@@ -208,7 +208,8 @@ pub struct ShotSidecar {
     /// Warnings of the extract (`target: message`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
-    /// The renderer's description of the frame: camera, settings, features, metrics per pass.
+    /// The renderer's description of the frame: camera, settings, features, metrics per pass,
+    /// labeled with the same tick.
     pub frame: CaptureInfo,
 }
 
@@ -217,6 +218,10 @@ impl ShotSidecar {
     pub fn new(scene: &str, tick: Option<Tick>, state_hash: Hash64, shot: &Shot) -> Self {
         let info = &shot.capture.info;
         let gpu: Option<Vec<f64>> = info.metrics.passes.iter().map(|pass| pass.gpu_ms).collect();
+        let frame = CaptureInfo {
+            tick,
+            ..info.clone()
+        };
         Self {
             scene: scene.to_owned(),
             tick,
@@ -233,7 +238,7 @@ impl ShotSidecar {
                 gpu_ms: gpu.map(|times| (times.iter().sum::<f64>() * 1e6).round() / 1e6),
             },
             warnings: shot.warnings.iter().map(ToString::to_string).collect(),
-            frame: info.clone(),
+            frame,
         }
     }
 

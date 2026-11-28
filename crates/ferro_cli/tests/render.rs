@@ -170,6 +170,11 @@ fn a_shot_of_the_range_shows_sky_floor_and_bot() {
     let sidecar = read_json(&dir.join("shots/cam_player_start_loaded.json"));
     assert_eq!(sidecar["scene"], "scenes/range_a.ron");
     assert_eq!(
+        (&sidecar["tick"], &sidecar["frame"]["tick"]),
+        (&Value::Null, &Value::Null),
+        "no tick ran"
+    );
+    assert_eq!(
         (sidecar["width"].as_u64(), sidecar["height"].as_u64()),
         (Some(320), Some(180))
     );
@@ -251,7 +256,10 @@ fn render_captures_the_listed_ticks_and_writes_the_files_of_sim() {
     );
     let sidecar = read_json(&dir.join("shots/cam_overview_12.json"));
     assert_eq!(sidecar["tick"], 12);
-    assert_eq!(sidecar["frame"]["tick"], Value::Null);
+    assert_eq!(
+        sidecar["frame"]["tick"], 12,
+        "the renderer's frame has the same tick"
+    );
 
     // The same run files as `ferro sim`: equal events and hashes, run.json lists the shots.
     let sim = temp_dir("ferro_render", "ticks_sim");
