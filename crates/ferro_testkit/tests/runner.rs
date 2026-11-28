@@ -500,22 +500,37 @@ fn two_runs_give_the_same_result_and_files() {
 }
 
 #[test]
-fn scenarios_with_input_are_refused_until_input_is_wired() {
-    for input in [
-        r#"Script([(tick: 0, action: Fire)])"#,
-        r#"Recording("recordings/peek.input.ron")"#,
+fn an_app_built_without_the_input_of_its_scenario_is_refused() {
+    let dir = temp_dir("run_app_input");
+    let root = content(&dir);
+    for (input, named) in [
+        (
+            r#"Script([(tick: 0, action: Fire)])"#,
+            "a script of 1 step(s)",
+        ),
+        (
+            r#"Recording("recordings/peek.input.ron")"#,
+            "the recording `recordings/peek.input.ron`",
+        ),
     ] {
         let text = format!(
             r#"Scenario(scene: "scenes/count.ron", seed: 1, run_ticks: 5, input: {input})"#
         );
-        let error = run("input", &text, true).expect_err("refused");
-        let RunnerError::Input(message) = &error else {
-            panic!("expected an input error, found {error:?}");
+        let scripted = scenario(&text);
+        let mut app = GAME
+            .scene_app(&root, &scripted.scene, Some(1))
+            .expect("app")
+            .app;
+        let error = runner::run_app(&mut app, &scripted, &options(None)).expect_err("refused");
+        let RunnerError::App(message) = &error else {
+            panic!("expected an app error, found {error:?}");
         };
-        assert!(message.contains("nothing was run"), "{message}");
+        assert!(message.contains(named), "{message}");
+        assert!(
+            message.contains("`runner::run` builds the app with it"),
+            "{message}"
+        );
     }
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("runner/input/out");
-    assert!(!dir.exists(), "no files for a scenario that did not run");
 }
 
 #[test]

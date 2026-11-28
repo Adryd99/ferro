@@ -1,0 +1,25 @@
+// scenarios/duel_aim.ron: the scripted example of the `ferro scenario` tests (ADR-0162). The
+// player of scenes/duel.ron turns to the head of bot_1 at tick 0, turns again at tick 40, while
+// the bot peeks out (towards where the head is when the tick starts), and shoots in the same
+// tick, then walks towards the bot for half a second. With seed 7 the bot leaves cover at tick
+// 32, 1/32 m per tick (scenarios/bot_peeks_wide.ron of the trainer).
+Scenario(
+    scene: "scenes/duel.ron",
+    seed: 7,
+    input: Script([
+        (tick: 0, look_at: "bot_1/head"),
+        (tick: 40, look_at: "bot_1/head", action: Fire),
+        (tick: 60, action: MoveForward, hold_ticks: 64),
+    ]),
+    run_ticks: 160,
+    expect: [
+        // From the eye at (0, 1.62, 0) to the head at (8, 1.62, 4): atan2(-8, -4) is 243.435.
+        At(tick: 0, entity: "player", check: "ViewAngles.yaw > 243.43 && ViewAngles.yaw < 243.44 && ViewAngles.pitch == 0"),
+        At(tick: 39, entity: "bot_1/head", check: "Transform.translation.x > 7.7812 && Transform.translation.x < 7.7813 && Transform.translation.z > 3.999 && Transform.translation.z < 4.001"),
+        // Then to (7.78125, 1.62, 4): atan2(-7.78125, -4) is 242.793.
+        At(tick: 40, entity: "player", check: "ViewAngles.yaw > 242.78 && ViewAngles.yaw < 242.80"),
+        // Along that yaw, towards +X and +Z.
+        At(tick: 159, entity: "player", check: "Transform.translation.x > 1 && Transform.translation.z > 0.5"),
+        NoErrors,
+    ],
+)

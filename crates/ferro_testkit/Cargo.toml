@@ -7,11 +7,18 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-# The scenario runner drives a game's app headless (ADR-0005: the test kit sits above the app).
+# The scenario runner drives a game's app headless (ADR-0005: the test kit sits above the app),
+# with the input of its scenarios (ADR-0162): frames, views and recordings (`ferro_input`), the
+# hitboxes `look_at` aims at (`ferro_physics`) and the scene it checks (`ferro_scene`).
 ferro_app.workspace = true
 ferro_core.workspace = true
 ferro_ecs.workspace = true
+ferro_input.workspace = true
+ferro_physics.workspace = true
+ferro_scene.workspace = true
 image.workspace = true
+# The angles of `look_at` with the same bits on every platform (they become mouse counts).
+libm.workspace = true
 schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -19,6 +26,8 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+# Sound requests of the test game whose sound lines the runner tests read (ADR-0162).
+ferro_audio.workspace = true
 tempfile.workspace = true
 
 [lints]

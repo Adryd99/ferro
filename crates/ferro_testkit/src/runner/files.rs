@@ -1,11 +1,12 @@
-//! The files the runner adds to a run's output directory (ADR-0160): `snapshot_<tick>.json`
-//! for every tick of `Scenario::snapshot_ticks` and `report.json`; `ferro_app` writes the
-//! others (ADR-0014, ADR-0099).
+//! The files the runner adds to a run's output directory (ADR-0160, ADR-0162):
+//! `snapshot_<tick>.json` for every tick of `Scenario::snapshot_ticks`, `report.json` and, for a
+//! script, `session.input.ron`; `ferro_app` writes the others (ADR-0014, ADR-0099).
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use ferro_input::InputRecording;
 use serde::Serialize;
 
 use super::RunnerError;
@@ -13,14 +14,19 @@ use super::RunnerError;
 /// Name of the deterministic result of a scenario run.
 pub const REPORT_JSON: &str = "report.json";
 
+/// Name of the recording of a scripted run's input (ADR-0162): `ferro sim --input` replays it.
+pub const SESSION_INPUT: &str = "session.input.ron";
+
 /// Name of the snapshot file of the state at `tick`.
 pub fn snapshot_file(tick: u64) -> String {
     format!("snapshot_{tick}.json")
 }
 
-/// Whether `name` is a file this module writes (`report.json`, `snapshot_<digits>.json`).
+/// Whether `name` is a file this module writes (`report.json`, `session.input.ron`,
+/// `snapshot_<digits>.json`).
 fn is_runner_file(name: &str) -> bool {
     name == REPORT_JSON
+        || name == SESSION_INPUT
         || name
             .strip_prefix("snapshot_")
             .and_then(|rest| rest.strip_suffix(".json"))
@@ -60,6 +66,16 @@ pub(crate) fn write_snapshot(
     Ok(name)
 }
 
+/// Writes the recorded input of a scripted run as [`SESSION_INPUT`] and returns the file name.
+pub(crate) fn write_session(dir: &Path, session: &InputRecording) -> Result<String, RunnerError> {
+    let path = dir.join(SESSION_INPUT);
+    let text = session
+        .to_ron()
+        .map_err(|diagnostic| write_error(&path, io::Error::other(diagnostic.to_string())))?;
+    write(&path, text)?;
+    Ok(SESSION_INPUT.to_owned())
+}
+
 /// Writes `value` as indented JSON with a final newline to `dir/name` and returns the name.
 pub(crate) fn write_json<T: Serialize>(
     dir: &Path,
@@ -89,11 +105,12 @@ fn write_error(path: &Path, source: io::Error) -> RunnerError {
 mod tests {
     use std::fs;
 
-    use super::{is_runner_file, prepare, snapshot_file};
+    use super::{SESSION_INPUT, is_runner_file, prepare, snapshot_file};
 
     #[test]
     fn only_the_runners_own_files_are_removed() {
         assert!(is_runner_file("report.json"));
+        assert!(is_runner_file(SESSION_INPUT));
         assert!(is_runner_file(&snapshot_file(12)));
         for other in [
             "snapshot.json",
@@ -101,6 +118,7 @@ mod tests {
             "snapshot_1a.json",
             "run.json",
             "notes.txt",
+            "walk.input.ron",
         ] {
             assert!(!is_runner_file(other), "{other}");
         }
@@ -108,6 +126,7 @@ mod tests {
         for name in [
             "report.json",
             "snapshot_3.json",
+            SESSION_INPUT,
             "snapshot.json",
             "notes.txt",
         ] {

@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: test kit (onda 3; precisa ADR-0072)
+- Precisata da: [ADR-0162](0162-input-degli-scenari.md) (input degli scenari, sessione registrata)
 
 ## Contesto
 
@@ -19,19 +20,19 @@ in `main`, quali file scrive, come `ferro scenario` sceglie e riporta più scena
 
 **Runner** (`ferro_testkit::runner`, strato 6 sopra `ferro_app`, ADR-0005):
 
-- `run(game, root, scenario, options)` costruisce l'app con `Game::scene_app(root, scene,
-  Some(seed))`: il seed dello scenario (obbligatorio) vince su quello della scena. `run_app(app,
-  scenario, options)` esegue un'app già costruita dalla scena, che deve essere nuova (tick 0) e
-  avere il seed dello scenario, altrimenti errore (i tick dello scenario contano da 0).
+- `run(game, root, scenario, options)` costruisce l'app con `Game::scene_app_with(root, scene,
+  Some(seed), opzioni)`: il seed dello scenario (obbligatorio) vince su quello della scena, e le
+  opzioni portano l'input dello scenario (ADR-0162). `run_app(app, scenario, options)` esegue
+  un'app già costruita dalla scena, che deve essere nuova (tick 0), avere il seed dello scenario
+  e uno scenario senza input, altrimenti errore (i tick dello scenario contano da 0).
 - Prima di eseguire: `Scenario::validate`; con almeno un errore non gira nulla
   (`RunnerError::Invalid` con le diagnostiche). I controlli sui contenuti (la scena si carica, le
   entità nominate esistono) restano in `ferro validate`, che `ferro scenario` esegue prima.
 - **Tick**: `HeadlessRun` con `ticks = run_ticks` e `hash_every = 1`, così `hashes.jsonl` ha
   l'hash di ogni tick (il confronto tick per tick del design §10). Dopo ogni `step()` che
   completa il tick T il runner legge le righe degli eventi del tick (le stesse che `HeadlessRun`
-  scrive: `World::event_records` come `EventLine`; dopo il collegamento di ADR-0140 la funzione
-  condivisa `ferro_app::event_lines`, che aggiunge le righe sonore), lo snapshot se T è in
-  `snapshot_ticks()` e lo screenshot se T è in `shot_ticks()`.
+  scrive: `ferro_app::event_lines`, eventi del mondo e righe sonore, ADR-0140), lo snapshot se T
+  è in `snapshot_ticks()` e lo screenshot se T è in `shot_ticks()`.
 - **Snapshot**: dallo `Snapshot` dell'ECS, per ogni entità **con nome** il nome diventa la chiave
   e l'oggetto dei suoi componenti il valore (`Name` escluso, come nello snapshot dell'ECS); le
   entità senza nome e le risorse non ci sono, perché le aspettative nominano entità.
@@ -48,19 +49,20 @@ in `main`, quali file scrive, come `ferro scenario` sceglie e riporta più scena
   di `shots` compare nel report come `skipped` con il motivo, mai come preso o superato
   (ADR-0070: uno skip non è un successo); `RunRecord.shots` resta vuoto e `skipped_shots` porta
   i motivi. Il riepilogo conta gli screenshot saltati.
-- **Input**: in questo passo il runner esegue solo scenari senza input (`Script([])`, il
-  default). Uno script con passi o una registrazione è `RunnerError::Input`, un errore del
-  runner (codice 3) che non esegue nulla: un input ignorato in silenzio darebbe esiti falsi.
-  L'input arriva con il passo successivo, sopra il collegamento di ADR-0140, con un suo ADR.
+- **Input**: registrazioni e script, i loro controlli e la sessione registrata di uno script
+  sono in ADR-0162. (Nel primo passo, prima del collegamento di ADR-0140, uno scenario con
+  input era un errore del runner che non eseguiva nulla: un input ignorato in silenzio darebbe
+  esiti falsi.)
 - **File** (con `out_dir`): quelli di `HeadlessRun` (`events.jsonl`, `hashes.jsonl`,
   `metrics.jsonl`, `run.json`, `snapshot.json` con lo stato all'ultimo tick), poi
   `snapshot_<T>.json` per ogni tick di `snapshot_ticks()` (lo snapshot completo dell'ECS nel
-  formato di `ferro inspect --out`, che `ferro diff` e `ferro sim --from` accettano) e
-  `report.json` (`ScenarioResult`: file, scena, seed, `run_ticks`, tick completati, hash finale,
-  esito e report). All'inizio si cancellano i `snapshot_<n>.json` e il `report.json` di
-  un'esecuzione precedente, così la cartella mostra solo l'ultima. `files` di `run.json` elenca
-  i file di `HeadlessRun` (scritto prima degli altri); `ScenarioRun::files` e l'uscita di
-  `ferro scenario` li elencano tutti, in ordine di nome.
+  formato di `ferro inspect --out`, che `ferro diff` e `ferro sim --from` accettano), per uno
+  script `session.input.ron` (ADR-0162) e `report.json` (`ScenarioResult`: file, scena, seed,
+  `run_ticks`, tick completati, hash finale, esito e report). All'inizio si cancellano i
+  `snapshot_<n>.json`, `session.input.ron` e il `report.json` di un'esecuzione precedente, così
+  la cartella mostra solo l'ultima. `files` di `run.json` elenca i file di `HeadlessRun`
+  (scritto prima degli altri); `ScenarioRun::files` e l'uscita di `ferro scenario` li elencano
+  tutti, in ordine di nome.
 - **Determinismo**: due esecuzioni dello stesso scenario con la stessa build danno lo stesso
   `ScenarioResult` e gli stessi `events.jsonl`, `hashes.jsonl`, snapshot e `report.json` byte per
   byte; `run.json` e `metrics.jsonl` contengono tempi reali (ADR-0014). Il report non contiene
@@ -80,9 +82,10 @@ in `main`, quali file scrive, come `ferro scenario` sceglie e riporta più scena
 - **Nome** di uno scenario: il percorso sotto `scenarios/` senza `.ron` (`sub/peek`), altrimenti
   il nome del file senza `.ron`. I file vanno in `<out>/scenarios/<nome>/` (default `out`).
 - **Prima di eseguire** ogni scenario scelto riceve i controlli di `ferro validate` (parse,
-  `validate` con le posizioni, la registrazione esiste, la scena si carica, le entità nominate
-  esistono). Con almeno un errore il comando esce con `validation` (codice 1) e tutte le
-  diagnostiche, senza eseguire nulla; gli avvisi compaiono nel risultato.
+  `validate` con le posizioni, l'input con i binding e la scena del gioco come dice ADR-0162, la
+  scena si carica, le entità nominate esistono). Con almeno un errore il comando esce con
+  `validation` (codice 1) e tutte le diagnostiche, senza eseguire nulla; gli avvisi compaiono
+  nel risultato.
 - **Uscita umana** (stdout): per scenario una riga `PASSED|FAILED|ERROR <file> (scene <scena>,
   seed <s>, <n> ticks)`, poi per aspettativa `[i] passed|failed|error[ (fonte)] <aspettativa
   come scritta>` con il messaggio (tick e valori trovati), per quelle non superate anche
@@ -123,9 +126,9 @@ in `main`, quali file scrive, come `ferro scenario` sceglie e riporta più scena
 - `ferro_testkit` dipende da `ferro_app` e `ferro_ecs`; `RunRecord` riceve `stopped_at` e
   `skipped_shots`, `ScenarioReport` riceve `stopped` e `shots` (ADR-0072 riceve la riga
   "Precisata da: ADR-0160").
-- Il passo successivo collega l'input (registrazioni con la sorgente di replay di ADR-0140,
-  script per l'entità controllata, `look_at` risolto prima come nome di entità e poi come entità
-  più hitbox) e sostituisce la lettura degli eventi con `ferro_app::event_lines`.
+- Il secondo passo (ADR-0162) collega l'input: registrazioni con la sorgente di replay di
+  ADR-0140, script per l'entità controllata, `look_at` risolto prima come nome di entità e poi
+  come entità più hitbox; le righe degli eventi vengono da `ferro_app::event_lines`.
 - Gli screenshot degli scenari, `ferro golden` e `ferro bench` arrivano con la cattura offscreen
   in `main`: allora `shots` diventa `taken` con il percorso relativo alla cartella dello scenario.
 - Gli scenari d'esempio del trainer stanno in `games/angle_trainer/content/scenarios/`
@@ -133,5 +136,6 @@ in `main`, quali file scrive, come `ferro scenario` sceglie e riporta più scena
   `range_spawns.ron`: gli `Spawned` della scena, gli override e `NoErrors`) e sono test
   end-to-end della CLI (`crates/ferro_cli/tests/scenario.rs`, che fissa anche l'hash del loro
   stato finale); il loro report è lo stesso su Windows e Linux. Il test dei contenuti del
-  trainer salta `scenarios/`, che controlla `ferro validate`. Chi cambia `bot_peek` o la scena
-  aggiorna i tick e gli hash degli esempi.
+  trainer salta `scenarios/`, che controlla `ferro validate`. Chi cambia `bot_peek`, la scena o
+  lo stato simulato dell'engine (gli hash sono cambiati con ADR-0140) aggiorna i tick e gli hash
+  degli esempi.

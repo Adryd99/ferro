@@ -1,7 +1,8 @@
 //! `ferro scenario <file> | --all [--out DIR]`: runs gameplay scenarios headless and reports
-//! every expectation (design §9, ADR-0072, ADR-0160). Every selected file is checked as
-//! `ferro validate` checks scenarios before anything runs; then each runs with
-//! `ferro_testkit::runner`, writing its files to `<out>/scenarios/<name>/`.
+//! every expectation (design §9, ADR-0072, ADR-0160, ADR-0162). Every selected file is checked
+//! as `ferro validate` checks scenarios before anything runs (its input included); then each
+//! runs with `ferro_testkit::runner`, writing its files to `<out>/scenarios/<name>/` (with
+//! `session.input.ron`, the recorded input of a script).
 
 mod report;
 mod select;
@@ -10,6 +11,7 @@ mod text;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
+use ferro_app::EngineError;
 use ferro_core::Diagnostic;
 use ferro_testkit::runner::{self, RunnerError, RunnerOptions};
 use ferro_testkit::scenario::Scenario;
@@ -151,12 +153,20 @@ fn check(project: &Project, selection: &Selection) -> Result<Vec<Diagnostic>, Fa
 /// the command (a problem of the content or of the output folder).
 fn not_run(selected: &Selected, error: RunnerError) -> Result<Entry, Failure> {
     match error {
-        RunnerError::Invalid { .. } | RunnerError::Scene { .. } => Err(Failure::validation(
+        RunnerError::Invalid { .. }
+        | RunnerError::Scene { .. }
+        | RunnerError::Engine {
+            error: EngineError::Sounds(_) | EngineError::Bindings(_) | EngineError::Recording(_),
+            ..
+        } => Err(Failure::validation(
             format!("the scenario `{}` cannot run: {error}", selected.file),
             error.diagnostics(),
         )),
         RunnerError::Output(_) | RunnerError::Write { .. } => Err(Failure::io(error.to_string())),
-        RunnerError::Input(_)
+        RunnerError::Engine {
+            error: EngineError::Input(_),
+            ..
+        }
         | RunnerError::Build { .. }
         | RunnerError::App(_)
         | RunnerError::Capture { .. } => Ok(Entry::not_run(selected, error.to_string())),

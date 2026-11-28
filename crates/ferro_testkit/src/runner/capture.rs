@@ -1,7 +1,7 @@
 //! What the runner captures between two ticks, in the shapes the evaluation reads (ADR-0072,
 //! ADR-0160): the named entities of a snapshot, the event lines of a tick and the run errors.
 
-use ferro_app::{EventLine, IssueKind, RunIssue};
+use ferro_app::{IssueKind, RunIssue, event_lines};
 use ferro_core::Tick;
 use ferro_ecs::World;
 use serde_json::{Map, Value};
@@ -29,14 +29,14 @@ pub(crate) fn named_entities(tick: u64, snapshot: &ferro_ecs::Snapshot) -> Snaps
 }
 
 /// The event lines of the tick that just ran (`tick`), as `HeadlessRun` writes them to
-/// `events.jsonl`, read back as evaluation records: `tick`, `kind`, `entity` and `by` (names),
-/// the other fields of the line among the free ones.
+/// `events.jsonl` (`ferro_app::event_lines`: the world's events and the sound lines, ADR-0140),
+/// read back as evaluation records: `tick`, `kind`, `entity` and `by` (names), the other fields
+/// of the line among the free ones.
 pub(crate) fn tick_events(world: &World, tick: Tick) -> Result<Vec<EventRecord>, String> {
-    let records = world.event_records().map_err(|error| error.to_string())?;
-    records
+    let lines = event_lines(world, tick).map_err(|error| error.to_string())?;
+    lines
         .into_iter()
-        .map(|record| {
-            let line = EventLine::new(tick, record);
+        .map(|line| {
             serde_json::to_value(&line)
                 .and_then(serde_json::from_value)
                 .map_err(|error| format!("event `{}` #{}: {error}", line.kind, line.seq))

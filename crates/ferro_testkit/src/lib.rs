@@ -11,7 +11,8 @@
 //! - [`sheet`]: labeled contact sheets drawn with a built-in bitmap font;
 //! - [`image_io`]: PNG reading and writing with the path in every error.
 //!
-//! [`runner`] runs a scenario on a game's app (`ferro_app`) and evaluates it (ADR-0160).
+//! [`runner`] runs a scenario on a game's app (`ferro_app`) with its input (a recording or a
+//! script) and evaluates it (ADR-0160, ADR-0162).
 
 pub mod compare;
 pub mod determinism;

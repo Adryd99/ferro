@@ -1,6 +1,6 @@
-//! The scenario runner (design §9, ADR-0072, ADR-0160): builds a game's app from the scene of a
-//! scenario with its seed, runs ticks `0..run_ticks` headless, captures what the expectations
-//! need and evaluates them.
+//! The scenario runner (design §9, ADR-0072, ADR-0160, ADR-0162): builds a game's app from the
+//! scene of a scenario with its seed and its input, runs ticks `0..run_ticks` headless, captures
+//! what the expectations need and evaluates them.
 //!
 //! ```no_run
 //! # fn game() -> ferro_app::Game { unimplemented!() }
@@ -14,24 +14,36 @@
 //!   [`HeadlessRun`] one tick at a time and, after the step of a tick of
 //!   `Scenario::snapshot_ticks`, converts the ECS snapshot into the `{tick, entities: {name:
 //!   {Component: value}}}` shape of the evaluation.
-//! - The event lines of every tick are the ones `HeadlessRun` writes to `events.jsonl`; the run
-//!   errors are the issues of `run.json` (failed commands, a panic, a failed hash).
-//! - A run that stops early fails the scenario; screenshots are reported as skipped until the
-//!   runner has an offscreen capture; scenarios with input are refused until input is wired.
+//! - The event lines of every tick are the ones `HeadlessRun` writes to `events.jsonl`, sound
+//!   lines included; the run errors are the issues of `run.json` (failed commands, a panic, a
+//!   failed hash).
+//! - Input (ADR-0162): a recording is replayed through the engine's replay source; a script is
+//!   fed to the app one frame ahead, its `look_at` computed from the state at the end of the
+//!   tick before, and its session recorded ([`ScenarioRun::session`], [`SESSION_INPUT`]).
+//! - A run that stops early fails the scenario, a `look_at` that cannot be applied stops it;
+//!   screenshots are reported as skipped until the runner has an offscreen capture.
 //! - With an output directory the files of the run are written there (`events.jsonl`,
 //!   `hashes.jsonl` with the hash of every tick, `metrics.jsonl`, `run.json`, `snapshot.json`),
-//!   plus `snapshot_<tick>.json` for every tick of `Scenario::snapshot_ticks` and
-//!   [`REPORT_JSON`], the deterministic [`ScenarioResult`].
+//!   plus `snapshot_<tick>.json` for every tick of `Scenario::snapshot_ticks`, the session of a
+//!   script and [`REPORT_JSON`], the deterministic [`ScenarioResult`].
 
+mod aim;
 mod capture;
 mod files;
+mod input;
+mod script;
 
 use std::collections::BTreeSet;
 use std::num::NonZeroU64;
 use std::path::PathBuf;
 
-use ferro_app::{App, Game, HeadlessRun, OutputError, RunOptions, RunReport, SceneAppError};
+use ferro_app::{
+    App, EngineError, EngineOptions, Game, HeadlessRun, IssueKind, OutputError, RunOptions,
+    RunReport, SceneAppError,
+};
 use ferro_core::{AssetPath, ContentRoot, Diagnostic, Hash64, Tick};
+use ferro_ecs::World;
+use ferro_input::InputRecording;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -40,7 +52,11 @@ use crate::scenario::{
     RunRecord, Scenario, ScenarioInput, ScenarioOutcome, ScenarioReport, evaluate,
 };
 
-pub use files::{REPORT_JSON, snapshot_file};
+pub use aim::EYE_CHILDREN;
+pub use files::{REPORT_JSON, SESSION_INPUT, snapshot_file};
+pub use input::{check_input, check_scene_input};
+
+use input::Driver;
 
 /// Why every screenshot is skipped for now (ADR-0160).
 pub const SHOTS_UNAVAILABLE: &str =
@@ -89,6 +105,10 @@ pub struct ScenarioRun {
     pub record: RunRecord,
     /// The run summary of `ferro_app` (`run.json`), with the hash of every tick in `hashes`.
     pub run: RunReport,
+    /// For a script: the input of the ticks that ran, as a recording that replays them
+    /// identically ([`SESSION_INPUT`] in the output directory); `None` otherwise, or if the
+    /// game changed its bindings or look settings during the run (ADR-0052).
+    pub session: Option<InputRecording>,
     /// Files written in the output directory, relative to it, sorted.
     pub files: Vec<String>,
 }
@@ -96,7 +116,8 @@ pub struct ScenarioRun {
 /// Why a scenario could not run.
 #[derive(Debug, Error)]
 pub enum RunnerError {
-    /// The scenario breaks a rule of its format (parse or `Scenario::validate`).
+    /// The scenario breaks a rule of its format (parse or `Scenario::validate`), or its input
+    /// does not fit the game's content or its scene (ADR-0162).
     #[error("the scenario `{file}` is invalid: {}", first_message(.diagnostics))]
     Invalid {
         /// The scenario file.
@@ -112,6 +133,15 @@ pub enum RunnerError {
         /// Every problem of the scene and of what it references.
         diagnostics: Vec<Diagnostic>,
     },
+    /// The engine's subsystems cannot be set up for the scenario from the game's content: its
+    /// sounds, its bindings, the recording to replay, or the input source (ADR-0140).
+    #[error("the scenario `{file}` cannot be set up: {error}")]
+    Engine {
+        /// The scenario file.
+        file: String,
+        /// What the engine reported.
+        error: EngineError,
+    },
     /// The app of the scene cannot be built (the game's setup, spawning the scene).
     #[error("the app of the scene `{scene}` cannot be built: {message}")]
     Build {
@@ -123,9 +153,6 @@ pub enum RunnerError {
     /// The app given to [`run_app`] is not the fresh app of this scenario.
     #[error("{0}")]
     App(String),
-    /// The scenario has input the runner cannot apply yet (ADR-0160).
-    #[error("{0}")]
-    Input(String),
     /// A run file of `ferro_app` cannot be written.
     #[error(transparent)]
     Output(#[from] OutputError),
@@ -154,6 +181,7 @@ impl RunnerError {
             Self::Invalid { diagnostics, .. } | Self::Scene { diagnostics, .. } => {
                 diagnostics.clone()
             }
+            Self::Engine { error, .. } => error.diagnostics(),
             other => vec![Diagnostic::error(other.to_string())],
         }
     }
@@ -172,15 +200,21 @@ fn first_message(diagnostics: &[Diagnostic]) -> String {
     }
 }
 
+/// [`RunnerError::Invalid`] for `file` with `diagnostics`, errors first.
+fn invalid(file: &str, mut diagnostics: Vec<Diagnostic>) -> RunnerError {
+    diagnostics.sort_by_key(|d| !d.is_error());
+    RunnerError::Invalid {
+        file: file.to_owned(),
+        diagnostics,
+    }
+}
+
 /// Reads the scenario `file` (a content path such as `scenarios/bot_peeks_wide.ron`) from the
 /// game's content folder and runs it without writing files: what a game's own `cargo test`
 /// calls.
 pub fn run_file(game: &Game, file: &str) -> Result<ScenarioRun, RunnerError> {
     let root = game.content_root();
-    let invalid = |diagnostic: Diagnostic| RunnerError::Invalid {
-        file: file.to_owned(),
-        diagnostics: vec![diagnostic],
-    };
+    let invalid = |diagnostic: Diagnostic| invalid(file, vec![diagnostic]);
     let path = AssetPath::parse(file).map_err(|error| {
         invalid(Diagnostic::error(format!(
             "`{file}` is not a content path: {error}"
@@ -198,7 +232,7 @@ pub fn run_file(game: &Game, file: &str) -> Result<ScenarioRun, RunnerError> {
 }
 
 /// Runs `scenario` on `game` with the content folder `root`: the app is built from the scene
-/// with the scenario's seed (`Game::scene_app`), then [`run_app`] runs it.
+/// with the scenario's seed and input (`Game::scene_app_with`), then run as [`run_app`] does.
 pub fn run(
     game: &Game,
     root: &ContentRoot,
@@ -206,15 +240,26 @@ pub fn run(
     options: &RunnerOptions,
 ) -> Result<ScenarioRun, RunnerError> {
     check(scenario, options)?;
+    let file = &options.file;
+    let (prepared, _) =
+        input::prepare(scenario, root, file).map_err(|problems| invalid(file, problems))?;
     let scene = scenario.scene.to_string();
+    let engine = EngineOptions {
+        input: prepared.engine,
+        ..EngineOptions::default()
+    };
     let built = game
-        .scene_app(root, &scenario.scene, Some(scenario.seed))
+        .scene_app_with(root, &scenario.scene, Some(scenario.seed), engine)
         .map_err(|error| match error {
             SceneAppError::Load(load) => RunnerError::Scene {
                 scene: scene.clone(),
                 diagnostics: load.diagnostics,
             },
-            other => RunnerError::Build {
+            SceneAppError::Engine(error) => RunnerError::Engine {
+                file: file.clone(),
+                error,
+            },
+            other @ SceneAppError::Build(_) => RunnerError::Build {
                 scene: scene.clone(),
                 message: other
                     .diagnostics()
@@ -224,18 +269,30 @@ pub fn run(
                     .join("; "),
             },
         })?;
+    let problems = check_scene_input(scenario, &built.scene, file);
+    if problems.iter().any(Diagnostic::is_error) {
+        return Err(invalid(file, problems));
+    }
     let mut app = built.app;
-    execute(&mut app, scenario, options)
+    execute(&mut app, scenario, options, prepared.driver.as_ref())
 }
 
 /// Runs `scenario` on `app`, which must be the app of its scene right after loading (tick 0)
-/// built with the scenario's seed; for apps built in code (engine tests).
+/// built with the scenario's seed; for apps built in code (engine tests). The app has no input
+/// of the scenario, so a scenario with input is refused: [`run`] builds the app with it.
 pub fn run_app(
     app: &mut App,
     scenario: &Scenario,
     options: &RunnerOptions,
 ) -> Result<ScenarioRun, RunnerError> {
     check(scenario, options)?;
+    if let Some(input) = describe_input(&scenario.input) {
+        return Err(RunnerError::App(format!(
+            "the scenario `{}` has {input}, but an app given to `run_app` has no input of the \
+             scenario: `runner::run` builds the app with it (ADR-0162)",
+            options.file
+        )));
+    }
     if app.current_tick() != Tick(0) {
         return Err(RunnerError::App(format!(
             "the app has already run {} ticks: a scenario starts from the state right after \
@@ -251,43 +308,44 @@ pub fn run_app(
             scenario.seed
         )));
     }
-    execute(app, scenario, options)
+    execute(app, scenario, options, None)
 }
 
-/// What every run checks first: the rules of the format, and input the runner can apply.
+/// `a script of 3 step(s)`, `the recording `recordings/a.input.ron``; `None` without input.
+fn describe_input(input: &ScenarioInput) -> Option<String> {
+    match input {
+        ScenarioInput::Script(steps) if steps.is_empty() => None,
+        ScenarioInput::Script(steps) => Some(format!("a script of {} step(s)", steps.len())),
+        ScenarioInput::Recording(path) => Some(format!("the recording `{path}`")),
+    }
+}
+
+/// What every run checks first: the rules of the format.
 fn check(scenario: &Scenario, options: &RunnerOptions) -> Result<(), RunnerError> {
-    let mut diagnostics: Vec<Diagnostic> = scenario.validate(&options.file);
+    let diagnostics: Vec<Diagnostic> = scenario.validate(&options.file);
     if diagnostics.iter().any(Diagnostic::is_error) {
-        diagnostics.sort_by_key(|d| !d.is_error());
-        return Err(RunnerError::Invalid {
-            file: options.file.clone(),
-            diagnostics,
-        });
+        return Err(invalid(&options.file, diagnostics));
     }
-    match &scenario.input {
-        ScenarioInput::Script(steps) if steps.is_empty() => Ok(()),
-        ScenarioInput::Script(steps) => Err(RunnerError::Input(format!(
-            "the scenario `{}` has a script of {} step(s): the scenario runner cannot apply \
-             scripted input yet (ADR-0160), so nothing was run",
-            options.file,
-            steps.len()
-        ))),
-        ScenarioInput::Recording(recording) => Err(RunnerError::Input(format!(
-            "the scenario `{}` replays `{recording}`: the scenario runner cannot replay input \
-             recordings yet (ADR-0160), so nothing was run",
-            options.file
-        ))),
-    }
+    Ok(())
 }
 
-/// Steps the run, captures what the expectations need, evaluates and writes the files.
+/// Steps the run (feeding a script's frames between ticks), captures what the expectations
+/// need, evaluates and writes the files.
 fn execute(
     app: &mut App,
     scenario: &Scenario,
     options: &RunnerOptions,
+    driver: Option<&Driver>,
 ) -> Result<ScenarioRun, RunnerError> {
     if let Some(dir) = &options.out_dir {
         files::prepare(dir)?;
+    }
+    if driver.is_some() {
+        // Before tick 0: a recording covers the session from its start (ADR-0051).
+        ferro_input::start_recording(app.world_mut()).map_err(|error| RunnerError::Build {
+            scene: scenario.scene.to_string(),
+            message: format!("the input of the script cannot be recorded: {error}"),
+        })?;
     }
     let snapshot_ticks: BTreeSet<u64> = scenario.snapshot_ticks();
     let mut record = RunRecord {
@@ -308,7 +366,18 @@ fn execute(
     };
     tracing::debug!(scenario = %options.file, scene = %scenario.scene, "scenario started");
     let mut headless = HeadlessRun::new(app, &run_options)?;
-    while let Some(tick) = headless.step()? {
+    let mut input_stop = None;
+    while !headless.is_done() {
+        if let Some(driver) = driver {
+            let next = headless.app().current_tick().0;
+            if let Err(stop) = driver.feed(headless.app().world(), next) {
+                input_stop = Some(stop);
+                break;
+            }
+        }
+        let Some(tick) = headless.step()? else {
+            break;
+        };
         let world = headless.app().world();
         let capture_error = |message: String| RunnerError::Capture {
             tick: tick.0,
@@ -331,8 +400,23 @@ fn execute(
     }
     let run = headless.finish()?;
     record.errors = run.errors.iter().map(capture::run_error).collect();
-    if let Some(failure) = run.failure() {
+    if let Some(stop) = input_stop {
+        // The runner ended the run: `HeadlessRun` saw it finished early, the input is why.
+        if run
+            .errors
+            .last()
+            .is_some_and(|issue| issue.kind == IssueKind::Unfinished)
+        {
+            record.errors.pop();
+        }
+        record.stopped_at = stop.tick;
+        record.errors.push(stop);
+    } else if let Some(failure) = run.failure() {
         record.stopped_at = Some(failure.tick.map_or(run.completed_ticks, |tick| tick.0));
+    }
+    let session = driver.and_then(|_| finish_session(app.world_mut()));
+    if let (Some(dir), Some(session)) = (&options.out_dir, &session) {
+        written.push(files::write_session(dir, session)?);
     }
     let report = evaluate(scenario, &record);
     let result = ScenarioResult {
@@ -359,6 +443,20 @@ fn execute(
         result,
         record,
         run,
+        session,
         files,
     })
+}
+
+/// Ends the recording of a script's session: the recording, or `None` with a warning if the
+/// game changed its bindings or look settings during the run (the recorder stops there,
+/// ADR-0052).
+fn finish_session(world: &mut World) -> Option<InputRecording> {
+    match ferro_input::finish_recording(world) {
+        Ok(session) => Some(session),
+        Err(error) => {
+            tracing::warn!("the input session of the script is not saved: {error}");
+            None
+        }
+    }
 }

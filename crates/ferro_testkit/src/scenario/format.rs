@@ -1,6 +1,6 @@
 //! The scenario file format (design §9, ADR-0072), its parsing and its validation.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use ferro_core::{AssetPath, Diagnostic};
@@ -145,8 +145,8 @@ impl Scenario {
             .map_err(|diagnostic| super::check_error::locate(diagnostic, text, file))
     }
 
-    /// Checks what the format cannot express (tick ranges, step order, empty names); the
-    /// result is empty for a valid scenario.
+    /// Checks what the format cannot express (tick ranges, step order, empty names, an action
+    /// held by two steps at once); the result is empty for a valid scenario.
     pub fn validate(&self, file: &str) -> Vec<Diagnostic> {
         let mut check = Checker {
             file,
@@ -231,7 +231,25 @@ impl Checker<'_> {
 
     fn script(&mut self, steps: &[ScriptStep]) {
         let mut previous = None;
+        // The step that holds each action, with the first tick it is free again.
+        let mut holding: BTreeMap<&str, (usize, u64)> = BTreeMap::new();
         for (i, step) in steps.iter().enumerate() {
+            if let Some(action) = &step.action {
+                let until = step.tick.saturating_add(step.held_ticks());
+                if let Some((held_by, free)) = holding.insert(action.as_str(), (i, until))
+                    && step.tick < free
+                {
+                    self.error(
+                        &format!("input.Script[{i}].tick"),
+                        &format!(
+                            "a tick >= {free} (`{action}` is held by input.Script[{held_by}] \
+                             until then)"
+                        ),
+                        step.tick.to_string(),
+                        "the action is pressed again while another step holds it",
+                    );
+                }
+            }
             let field = format!("input.Script[{i}]");
             self.tick_in_run(&format!("{field}.tick"), step.tick);
             if let Some(previous) = previous.filter(|p| step.tick < *p) {
@@ -445,6 +463,28 @@ mod tests {
         assert_eq!(
             none,
             [("run_ticks".to_owned(), "at least 1 tick".to_owned())]
+        );
+    }
+
+    #[test]
+    fn an_action_is_held_by_one_step_at_a_time() {
+        let found = errors(
+            "(scene: \"scenes/a.ron\", seed: 1, run_ticks: 100, \
+             input: Script([ \
+                 (tick: 0, action: MoveForward, hold_ticks: 50), \
+                 (tick: 10, action: Fire), \
+                 (tick: 11, action: Fire), \
+                 (tick: 20, action: MoveForward, hold_ticks: 5), \
+                 (tick: 50, action: MoveForward), \
+             ]))",
+        );
+        assert_eq!(
+            found,
+            [(
+                "input.Script[3].tick".to_owned(),
+                "a tick >= 50 (`MoveForward` is held by input.Script[0] until then)".to_owned()
+            )],
+            "a press right after the release is fine"
         );
     }
 

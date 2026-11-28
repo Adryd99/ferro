@@ -1,0 +1,25 @@
+// scenes/duel.ron: a fixture of the `ferro scenario` tests (ADR-0162), copied over the trainer's
+// content: the range of scenes/range_a.ron with a player, so that a script has an entity to
+// control. The player stands at the origin on ground that collides, its eye 1.62 m above its
+// feet (the child `eye`, where `look_at` looks from); bot_1 waits behind cover at (8, 0, 4),
+// then peeks wide to its right, towards -X.
+Scene(
+    seed: 42,
+    style: "style/default.ron",
+    entities: [
+        (name: "floor", prefab: "prefabs/floor_tile.ron",
+         transform: (pos: (0, 0, 0), scale: (20, 1, 20))),
+        (name: "ground", transform: (pos: (0, -0.5, 0)),
+         components: { "Collider": (shape: Box(half_extents: (10, 0.5, 10))) }),
+        (name: "player",
+         components: {
+             "CharacterController": (),
+             "InputControlled": (),
+             "ViewAngles": (yaw: 0, pitch: 0),
+         },
+         children: [(name: "eye", transform: (pos: (0, 1.62, 0)))]),
+        (name: "bot_1", prefab: "prefabs/bot.ron",
+         transform: (pos: (8, 0, 4), yaw_deg: 180),
+         overrides: { "BotBrain": (reaction_ms: 220, peek: Wide) }),
+    ],
+)

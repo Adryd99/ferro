@@ -43,7 +43,7 @@ const SCENARIO: &str = r#"// A bot of the range stands its ground.
 Scenario(
     scene: "scenes/range_a.ron",
     seed: 7,
-    input: Script([(tick: 0, look_at: "bot_1/head")]),
+    input: Script([]),
     run_ticks: 60,
     expect: [
         At(tick: 12, entity: "bot_1", check: "Health.max == 150"),
@@ -236,7 +236,8 @@ fn problems_of_every_format_point_into_their_files() {
         "scenarios/bot_stands.ron",
         SCENARIO
             .replace("entity: \"bot_1\"", "entity: \"bot_2\"")
-            .replace("At(tick: 12", "At(tick: 99"),
+            .replace("At(tick: 12", "At(tick: 99")
+            .replace("Script([])", "Script([(tick: 0, look_at: \"bot_1/head\")])"),
     );
     let error = failure(1, &["validate", "--content", arg(&dir)]);
     let lines = diagnostic_lines(&error["diagnostics"]);
@@ -268,21 +269,30 @@ fn problems_of_every_format_point_into_their_files() {
     assert!(screen.starts_with("ui/hud.ron:6:"), "{screen}");
     assert!(screen.contains("TopLeftt"), "{screen}");
     let scenario = find("scenarios/bot_stands.ron:");
-    assert_eq!(scenario.len(), 2, "{lines:#?}");
+    assert_eq!(scenario.len(), 3, "{lines:#?}");
+    // A script needs an entity to control (ADR-0162); the range has no player.
     assert!(
-        scenario[0].starts_with("scenarios/bot_stands.ron:8:18: error: tick is outside the run"),
+        scenario[0].starts_with(
+            "scenarios/bot_stands.ron:5:12: error: the scene `scenes/range_a.ron` has no \
+             controlled entity"
+        ),
         "{}",
         scenario[0]
     );
     assert!(
-        scenario[1].starts_with(
+        scenario[1].starts_with("scenarios/bot_stands.ron:8:18: error: tick is outside the run"),
+        "{}",
+        scenario[1]
+    );
+    assert!(
+        scenario[2].starts_with(
             "scenarios/bot_stands.ron:8:30: error: no entity `bot_2` in the scene \
              `scenes/range_a.ron`; did you mean `bot_1`?"
         ),
         "{}",
-        scenario[1]
+        scenario[2]
     );
-    assert_eq!(lines.len(), 7, "{lines:#?}");
+    assert_eq!(lines.len(), 8, "{lines:#?}");
 }
 
 #[test]
