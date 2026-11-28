@@ -73,9 +73,12 @@ invalidazione si provano senza GPU.
 - **Invalidazione** (ADR-0098, `ReloadPlan::renderer`): `reload(cambiati)` rilegge un materiale e,
   se è valido, lo aggiorna sul posto (`update_material`, stesso handle); una texture si toglie
   dall'`AssetDb`, si ricarica (handle nuovo) e i materiali che la usano si aggiornano sul posto;
-  un modello glTF si toglie dall'`AssetDb` e le sue mesh si ricaricano al frame dopo (handle
-  nuovi). Un file che non si carica più lascia la voce buona precedente e restituisce le sue
-  diagnostiche. Dopo una ricostruzione del mondo (`ReloadPlan::world`) `world_rebuilt(mondo)`
+  un modello glTF (o un suo buffer o immagine esterni) si toglie dall'`AssetDb` e le sue mesh si
+  ricaricano subito (handle nuovi). Un file che non si carica più lascia la voce buona precedente
+  e restituisce le sue diagnostiche (`ReloadReport::failed`); i file che l'estrazione non usa o non
+  sa ancora ricaricare (stile, HDRI prima di M4) finiscono in `ReloadReport::skipped`, quindi il
+  chiamante può passarle anche i file `unused` del piano (i materiali delle entità create a
+  runtime non sono fra le dipendenze della scena). Dopo una ricostruzione del mondo (`ReloadPlan::world`) `world_rebuilt(mondo)`
   azzera le pose e toglie dalla cache le voci che il nuovo mondo non usa. Il renderer v1 non
   libera risorse GPU (ADR-0020): la memoria delle voci tolte resta occupata fino alla chiusura
   del renderer, accettabile per una sessione di ricarica a caldo.

@@ -52,10 +52,12 @@ argomenti, file, nomi, sidecar e codici di uscita.
   `views` al posto di `camera` e `view`. Senza `--json` un riassunto breve con i percorsi dei PNG.
 - **Codici di uscita**: nessun adapter utilizzabile → 3 con tipo `gpu_unavailable` e il messaggio
   di ADR-0023 (adapter trovati, driver da installare, variabili da impostare); camera assente o
-  sconosciuta → 1 `not_found` con l'elenco delle camere; un problema di contenuto trovato
-  dall'estrazione (ADR-0110) → 1 `validation` con le diagnostiche; vista sconosciuta o argomenti
+  sconosciuta → 1 `not_found` con l'elenco delle camere; una camera con valori non validi o un
+  problema di contenuto trovato dall'estrazione (ADR-0110) → 1 `validation` con le diagnostiche
+  (campo `entità:Componente.campo`); vista sconosciuta, dimensione fuori dai limiti o argomenti
   sbagliati → 1 `usage`; un errore del GPU durante la cattura → 3 `internal`. Se una cattura
-  fallisce a esecuzione iniziata, l'esecuzione si chiude (`run.json` con l'errore `unfinished`).
+  fallisce a esecuzione iniziata, l'esecuzione si chiude e i suoi file si scrivono comunque
+  (`run.json` riporta l'errore `unfinished` se restavano tick da eseguire).
 - **Test**: i test end-to-end che richiedono il GPU scrivono `skipped <test>: <motivo>` sullo
   stderr del processo e passano quando il comando risponde `gpu_unavailable`, salvo
   `FERRO_GPU_REQUIRE=1` (ADR-0023); controllano i PNG con sonde di pixel (cielo in alto,
