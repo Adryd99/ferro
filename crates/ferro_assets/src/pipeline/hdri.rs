@@ -11,7 +11,7 @@ use crate::ktx::write_ktx2;
 use crate::meta::{AssetMeta, ImportSettings, License};
 use crate::pipeline::error::ImportError;
 use crate::pipeline::options::ImportOptions;
-use crate::pipeline::outputs::{load_previous, remove_stale, save_manifest, write_output};
+use crate::pipeline::outputs::{Outputs, check_request, commit};
 use crate::pipeline::report::{ImportReport, TextureReport, TextureRole};
 use crate::pipeline::source::{check_output, check_raw};
 use crate::raster::{HdrFormat, Mips};
@@ -31,8 +31,9 @@ pub struct HdriImport {
     pub license: License,
 }
 
-/// Imports an HDRI: linear float pixels, at most [`MAX_HDRI_WIDTH`] wide, `Rgba16Float` with
-/// mips, KTX2, manifest.
+/// Imports an HDRI: linear float pixels (non-finite values made finite before filtering), at
+/// most [`MAX_HDRI_WIDTH`] wide, `Rgba16Float` with mips, KTX2, manifest. A failed import
+/// writes nothing.
 pub fn import_hdri(
     root: &ContentRoot,
     request: &HdriImport,
@@ -47,6 +48,14 @@ pub fn import_hdri(
         .and_then(ImageFileFormat::from_extension)
         .filter(|format| format.is_float())
         .ok_or_else(|| ImportError::source(&request.source, "HDRIs are `.hdr` or `.exr` files"))?;
+    let settings = ImportSettings::default();
+    let config_input = options.config_input(root)?;
+    check_request(
+        &request.source,
+        &settings,
+        &request.license,
+        config_input.as_slice(),
+    )?;
     let bytes = root.read(&request.source)?;
     let mut image = decode_linear(&bytes, format, ColorSpace::Linear)
         .map_err(|error| ImportError::source(&request.source, error.to_string()))?;
@@ -61,24 +70,22 @@ pub fn import_hdri(
         path: request.output.to_string(),
         error,
     })?;
-    let previous = load_previous(root, &request.output);
-    let mut outputs = Vec::new();
-    write_output(root, &request.output, &ktx2, &mut outputs)?;
-    let inputs = options.config_input(root)?.into_iter().collect();
+    let mut outputs = Outputs::default();
+    outputs.add(request.output.clone(), ktx2);
     let meta = AssetMeta {
         source: request.source.clone(),
         source_hash: ContentHash::of(&bytes),
-        settings: ImportSettings::default(),
-        inputs,
+        settings,
+        inputs: config_input.into_iter().collect(),
         license: request.license.clone(),
         tools: Vec::new(),
-        outputs: outputs.clone(),
+        outputs: Vec::new(),
+        textures: Vec::new(),
     };
-    let manifest = save_manifest(root, &request.output, &meta)?;
-    let removed = remove_stale(root, previous.as_ref(), &outputs);
+    let committed = commit(root, &request.output, meta, outputs)?;
     Ok(ImportReport {
         source: request.source.clone(),
-        manifest,
+        manifest: committed.manifest,
         profile: None,
         budget: None,
         tools: Vec::new(),
@@ -94,8 +101,8 @@ pub fn import_hdri(
             texel_density: None,
         }],
         collision: None,
-        outputs,
-        removed,
+        outputs: committed.outputs,
+        removed: committed.removed,
         checks: Vec::new(),
         warnings: Vec::new(),
         preview: None,

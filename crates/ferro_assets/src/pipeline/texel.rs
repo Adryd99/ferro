@@ -84,9 +84,9 @@ pub fn nearest_power_of_two(value: f64) -> u32 {
 }
 
 /// The square texture size for a material (ADR-0033): from `density` pixels per meter when the
-/// budget asks for it, else the budget maximum; clamped to `[min_size, budget]`, then never past
-/// the power of two nearest to the source texture's longer edge (no upscaling, even below
-/// `min_size`).
+/// budget asks for it, else the budget maximum; clamped to `[min_size, budget]` (the budget
+/// wins if it is the smaller), then never past the power of two nearest to the source
+/// texture's longer edge (no upscaling, even below `min_size`).
 pub fn texture_size(
     stats: SurfaceStats,
     budget: &Budget,
@@ -94,13 +94,13 @@ pub fn texture_size(
     min_size: u32,
     source_edge: Option<u32>,
 ) -> u32 {
-    let max = budget.texture_size.max(min_size);
+    let max = budget.texture_size;
     let wanted = if budget.texel_density && stats.area > 0.0 && stats.uv_area > 0.0 {
         nearest_power_of_two(f64::from(density) * (stats.area / stats.uv_area).sqrt())
     } else {
         max
     };
-    let size = wanted.clamp(min_size, max);
+    let size = wanted.clamp(min_size.min(max), max);
     match source_edge {
         Some(edge) => size.min(nearest_power_of_two(f64::from(edge))),
         None => size,
@@ -177,6 +177,15 @@ mod tests {
             texture_size(SurfaceStats::default(), &prop, 512.0, 64, None),
             1024,
             "no UVs: the maximum"
+        );
+        let small = Budget {
+            texture_size: 32,
+            ..Budget::of(ImportProfile::Prop)
+        };
+        assert_eq!(
+            texture_size(tiny, &small, 512.0, 64, None),
+            32,
+            "the budget wins over the minimum"
         );
     }
 }

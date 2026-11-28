@@ -26,6 +26,61 @@ pub struct Model {
     /// Root nodes of the default scene (the first scene if none is marked default, or every
     /// parentless node if the file has no scene).
     pub scene: Vec<usize>,
+    /// What the file has that the loader does not read (ADR-0030).
+    pub ignored: IgnoredFeatures,
+}
+
+/// The parts of a glTF file the loader skips (ADR-0030), counted so that callers can say what
+/// is lost (the import pipeline warns about them).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct IgnoredFeatures {
+    /// Skins (skeletons that deform meshes).
+    pub skins: usize,
+    /// Animations.
+    pub animations: usize,
+    /// Primitives with morph targets.
+    pub morph_targets: usize,
+    /// Primitives with vertex colors.
+    pub vertex_colors: usize,
+    /// The file uses `KHR_texture_transform` (texture offset, rotation and scale).
+    pub texture_transform: bool,
+}
+
+impl IgnoredFeatures {
+    /// True if nothing was skipped.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// One phrase per skipped feature, in a fixed order: `1 skin`, `2 animations`,
+    /// `morph targets on 1 primitive`, `vertex colors on 3 primitives`, `texture transforms`.
+    pub fn describe(&self) -> Vec<String> {
+        let count =
+            |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+        let mut parts = Vec::new();
+        if self.skins > 0 {
+            parts.push(count(self.skins, "skin", "skins"));
+        }
+        if self.animations > 0 {
+            parts.push(count(self.animations, "animation", "animations"));
+        }
+        if self.morph_targets > 0 {
+            parts.push(format!(
+                "morph targets on {}",
+                count(self.morph_targets, "primitive", "primitives")
+            ));
+        }
+        if self.vertex_colors > 0 {
+            parts.push(format!(
+                "vertex colors on {}",
+                count(self.vertex_colors, "primitive", "primitives")
+            ));
+        }
+        if self.texture_transform {
+            parts.push("texture transforms (`KHR_texture_transform`)".to_owned());
+        }
+        parts
+    }
 }
 
 /// A glTF mesh: one or more primitives drawn together.
@@ -378,8 +433,35 @@ mod tests {
     use ferro_core::Transform;
     use ferro_core::math::{Mat4, Vec3};
 
-    use super::{Material, Mesh, Model, Node, SelectError, TextureRef, TextureSlot, mesh_index};
+    use super::{
+        IgnoredFeatures, Material, Mesh, Model, Node, SelectError, TextureRef, TextureSlot,
+        mesh_index,
+    };
     use crate::color::ColorSpace;
+
+    #[test]
+    fn ignored_features_describe_themselves() {
+        assert!(IgnoredFeatures::default().is_empty());
+        assert!(IgnoredFeatures::default().describe().is_empty());
+        let ignored = IgnoredFeatures {
+            skins: 1,
+            animations: 3,
+            morph_targets: 1,
+            vertex_colors: 2,
+            texture_transform: true,
+        };
+        assert!(!ignored.is_empty());
+        assert_eq!(
+            ignored.describe(),
+            [
+                "1 skin",
+                "3 animations",
+                "morph targets on 1 primitive",
+                "vertex colors on 2 primitives",
+                "texture transforms (`KHR_texture_transform`)"
+            ]
+        );
+    }
 
     fn named(names: &[Option<&str>]) -> Model {
         Model {

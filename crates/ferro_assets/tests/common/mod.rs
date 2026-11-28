@@ -5,7 +5,8 @@
 use std::borrow::Cow;
 
 use ferro_assets::{
-    AlphaMode, Material, Mesh, MeshData, Model, ModelImage, Node, Primitive, Rgba8Image, TextureRef,
+    AlphaMode, IgnoredFeatures, Material, Mesh, MeshData, Model, ModelImage, Node, Primitive,
+    Rgba8Image, TextureRef,
 };
 use ferro_core::Transform;
 use ferro_core::math::{Quat, Vec3};
@@ -201,6 +202,7 @@ pub fn sample_model() -> Model {
             },
         ],
         scene: vec![0],
+        ignored: IgnoredFeatures::default(),
     }
 }
 
@@ -336,6 +338,124 @@ pub fn textured_model(data: MeshData, size: u32, scale: f32) -> Model {
             transform: Transform::IDENTITY.with_scale(Vec3::splat(scale)),
         }],
         scene: vec![0],
+        ignored: IgnoredFeatures::default(),
+    }
+}
+
+/// `glb` with a one-joint skin on node 0 and a two-key translation animation, both of which the
+/// loader skips (ADR-0030): a stand-in for a rigged character.
+pub fn with_rig(glb: &[u8]) -> Vec<u8> {
+    let (mut json, mut bin) = split_glb(glb);
+    bin.resize(bin.len().next_multiple_of(4), 0);
+    let times = bin.len();
+    for t in [0.0f32, 1.0] {
+        bin.extend(t.to_le_bytes());
+    }
+    let moves = bin.len();
+    for v in [0.0f32, 0.0, 0.0, 0.0, 1.0, 0.0] {
+        bin.extend(v.to_le_bytes());
+    }
+    let views = json["bufferViews"].as_array_mut().expect("buffer views");
+    views.push(serde_json::json!({"buffer": 0, "byteOffset": times, "byteLength": 8}));
+    views.push(serde_json::json!({"buffer": 0, "byteOffset": moves, "byteLength": 24}));
+    let view = views.len() - 2;
+    let accessors = json["accessors"].as_array_mut().expect("accessors");
+    accessors.push(serde_json::json!({
+        "bufferView": view, "componentType": 5126, "count": 2, "type": "SCALAR",
+        "min": [0.0], "max": [1.0]
+    }));
+    accessors.push(serde_json::json!({
+        "bufferView": view + 1, "componentType": 5126, "count": 2, "type": "VEC3"
+    }));
+    let accessor = accessors.len() - 2;
+    json["buffers"][0]["byteLength"] = serde_json::json!(bin.len());
+    json["skins"] = serde_json::json!([{"joints": [0]}]);
+    json["nodes"][0]["skin"] = serde_json::json!(0);
+    json["animations"] = serde_json::json!([{
+        "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}],
+        "samplers": [{"input": accessor, "output": accessor + 1}]
+    }]);
+    join_glb(&json, &bin)
+}
+
+/// A model of three spheres of radius 0.5 side by side: material 0, material 1 and no
+/// material. Material 0 has a base color and a normal map, material 1 a base color if
+/// `second_textured` (else no texture at all); `uvs` false clears material 1's UVs.
+pub fn three_spheres(second_textured: bool, uvs: bool) -> Model {
+    let place = |x: f32| {
+        let mut data = sphere(12, 24);
+        for p in &mut data.positions {
+            *p = [p[0] * 0.5 + x, p[1] * 0.5 + 0.5, p[2] * 0.5];
+        }
+        data
+    };
+    let mut right = place(1.2);
+    if !uvs {
+        right.uvs.fill([0.0, 0.0]);
+    }
+    let tangents = |mut data: MeshData| {
+        data.generate_tangents().expect("tangents");
+        data
+    };
+    let texture = |image| {
+        Some(TextureRef {
+            image,
+            tex_coord: 0,
+        })
+    };
+    Model {
+        meshes: vec![Mesh {
+            name: Some("spheres".to_owned()),
+            primitives: vec![
+                Primitive {
+                    data: tangents(place(0.0)),
+                    material: Some(0),
+                },
+                Primitive {
+                    data: tangents(right),
+                    material: Some(1),
+                },
+                Primitive {
+                    data: tangents(place(-1.2)),
+                    material: None,
+                },
+            ],
+        }],
+        materials: vec![
+            Material {
+                name: Some("Left".to_owned()),
+                base_color_texture: texture(0),
+                normal_texture: texture(1),
+                ..Material::default()
+            },
+            Material {
+                name: Some("Right".to_owned()),
+                base_color_texture: if second_textured { texture(2) } else { None },
+                ..Material::default()
+            },
+        ],
+        images: vec![
+            ModelImage {
+                name: None,
+                image: pattern(32, 32),
+            },
+            ModelImage {
+                name: None,
+                image: Rgba8Image::filled(32, 32, [128, 128, 255, 255]).expect("valid"),
+            },
+            ModelImage {
+                name: None,
+                image: pattern(16, 16),
+            },
+        ],
+        nodes: vec![Node {
+            name: Some("spheres".to_owned()),
+            mesh: Some(0),
+            children: Vec::new(),
+            transform: Transform::IDENTITY,
+        }],
+        scene: vec![0],
+        ignored: IgnoredFeatures::default(),
     }
 }
 

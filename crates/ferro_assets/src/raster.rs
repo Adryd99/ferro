@@ -275,9 +275,27 @@ impl LinearImage {
         Some(self.resized((self.width / 2).max(1), (self.height / 2).max(1)))
     }
 
+    /// True if every value is finite (no NaN, no infinity).
+    pub fn is_finite(&self) -> bool {
+        self.pixels.iter().flatten().all(|v| v.is_finite())
+    }
+
+    /// Makes every value finite: NaN becomes 0 and ±infinity ±[`MAX_FINITE`]. Filters average
+    /// neighbors, so a single non-finite texel would otherwise spread into every coarser mip.
+    pub fn sanitize(&mut self) {
+        for value in self.pixels.iter_mut().flatten() {
+            *value = finite(*value);
+        }
+    }
+
     /// A float texture in `format`, with level 0 from this image and smaller levels filtered
-    /// from it. NaN becomes 0.
+    /// from it. Non-finite values are made finite first (see [`LinearImage::sanitize`]).
     pub fn to_texture(&self, format: HdrFormat, mips: Mips) -> TextureData {
+        if !self.is_finite() {
+            let mut clean = self.clone();
+            clean.sanitize();
+            return clean.to_texture(format, mips);
+        }
         let mut levels = vec![encode_float(&self.pixels, format)];
         if mips == Mips::Full {
             let mut current = self.next_mip();
@@ -294,6 +312,20 @@ impl LinearImage {
             format: format.texture_format(),
             mips: levels,
         }
+    }
+}
+
+/// The largest value infinities become: the largest `f16`, so it survives both float formats.
+pub const MAX_FINITE: f32 = 65504.0;
+
+/// `value` if finite; NaN becomes 0, ±infinity ±[`MAX_FINITE`].
+fn finite(value: f32) -> f32 {
+    if value.is_nan() {
+        0.0
+    } else if value.is_infinite() {
+        MAX_FINITE.copysign(value)
+    } else {
+        value
     }
 }
 
@@ -515,5 +547,34 @@ mod tests {
         assert_eq!(value(0), 1.5);
         assert_eq!(value(1), 65504.0, "clamped to the f16 range");
         assert_eq!(value(2), -2.0);
+    }
+
+    #[test]
+    fn non_finite_texels_do_not_spread_into_the_mips() {
+        let mut pixels = vec![[2.0f32, 2.0, 2.0, 1.0]; 16 * 8];
+        pixels[0] = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 1.0];
+        let image = LinearImage::new(16, 8, pixels).expect("valid");
+        assert!(!image.is_finite());
+        let texture = image.to_texture(HdrFormat::Rgba16Float, Mips::Full);
+        let texel = |level: usize| {
+            let m = &texture.mips[level];
+            [0, 1, 2].map(|c| f16::from_le_bytes([m[2 * c], m[2 * c + 1]]).to_f32())
+        };
+        assert_eq!(texel(0), [0.0, 65504.0, -65504.0]);
+        // The 1x1 mip averages 128 texels: one of them is 0 in red, the others 2.
+        let last = texture.mips.len() - 1;
+        let red = texel(last)[0];
+        assert!((red - 2.0 * 127.0 / 128.0).abs() < 1e-2, "red {red}");
+        for level in 1..=last {
+            assert!(texel(level).iter().all(|v| v.is_finite()), "mip {level}");
+        }
+        let mut clean = image.clone();
+        clean.sanitize();
+        assert!(clean.is_finite());
+        assert_eq!(
+            clean.pixel(1, 0),
+            image.pixel(1, 0),
+            "finite texels are kept"
+        );
     }
 }

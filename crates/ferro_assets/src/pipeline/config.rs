@@ -39,6 +39,20 @@ pub enum CollisionKind {
     TriMesh,
 }
 
+impl CollisionKind {
+    /// The name in configuration files: `none`, `prefab_hitboxes`, `convex_hull`,
+    /// `convex_decomposition`, `tri_mesh`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::PrefabHitboxes => "prefab_hitboxes",
+            Self::ConvexHull => "convex_hull",
+            Self::ConvexDecomposition => "convex_decomposition",
+            Self::TriMesh => "tri_mesh",
+        }
+    }
+}
+
 /// Triangle budget of LOD0: decimation targets `max`; below `min` the report warns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -517,6 +531,15 @@ impl ImportConfig {
                 pow2,
                 budget.texture_size.to_string(),
             );
+            check(
+                !size_ok(budget.texture_size) || budget.texture_size >= self.min_texture_size,
+                &format!("profiles.{name}.texture_size"),
+                &format!(
+                    "at least `min_texture_size` ({}), or a lower `min_texture_size`",
+                    self.min_texture_size
+                ),
+                budget.texture_size.to_string(),
+            );
             let descending = budget.lods.windows(2).all(|w| w[0] > w[1]);
             check(
                 descending && budget.lods.iter().all(|&f| f > 0.0 && f < 1.0),
@@ -736,6 +759,39 @@ mod tests {
                 "delight.ao"
             ]
         );
+
+        // A budget below the minimum size would produce textures over the budget.
+        let error = ImportConfig::from_ron("(profiles: (prop: (texture_size: 32)))", "import.ron")
+            .expect_err("below the minimum");
+        assert_eq!(error.len(), 1, "{error:?}");
+        assert_eq!(
+            error[0].field.as_deref(),
+            Some("profiles.prop.texture_size")
+        );
+        assert!(
+            error[0]
+                .expected
+                .as_deref()
+                .is_some_and(|e| e.contains("min_texture_size")),
+            "{:?}",
+            error[0]
+        );
+        let text = "(min_texture_size: 16, profiles: (prop: (texture_size: 32)))";
+        assert!(ImportConfig::from_ron(text, "import.ron").is_ok());
+    }
+
+    #[test]
+    fn collision_names_match_the_file_format() {
+        for kind in [
+            CollisionKind::None,
+            CollisionKind::PrefabHitboxes,
+            CollisionKind::ConvexHull,
+            CollisionKind::ConvexDecomposition,
+            CollisionKind::TriMesh,
+        ] {
+            let json = serde_json::to_string(&kind).expect("json");
+            assert_eq!(json, format!("\"{}\"", kind.name()));
+        }
     }
 
     #[test]

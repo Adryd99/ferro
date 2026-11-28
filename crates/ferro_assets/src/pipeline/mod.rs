@@ -10,7 +10,8 @@
 //! - HDRIs ([`import_hdri`]): Radiance HDR or OpenEXR to `Rgba16Float` KTX2 with mips.
 //!
 //! Profiles and every tunable parameter live in [`ImportConfig`] (RON, with the design's
-//! defaults).
+//! defaults). Every import checks its request before any work and keeps its outputs in memory
+//! until the manifest validates: a failed import writes nothing.
 
 pub mod bake;
 pub mod blender;
@@ -37,7 +38,7 @@ pub mod texel;
 pub mod textures;
 
 pub use blender::{Blender, BlenderError};
-pub use collision::{CollisionAsset, CollisionShape};
+pub use collision::{CollisionAsset, CollisionError, CollisionShape};
 pub use compress::{BcFormat, compress_levels};
 pub use config::{
     BakeSettings, Budget, BudgetPatch, CleanupSettings, CollisionKind, DecompositionSettings,
@@ -50,4 +51,6 @@ pub use model::{ModelImport, import_model};
 pub use options::{BUILTIN_TOOLS, ImportOptions, MeshTools};
 pub use preview::{PreviewRenderer, PreviewRequest, PreviewView};
 pub use report::{BudgetCheck, ImportReport, LodReport, TextureReport, TextureRole};
-pub use source::{ImportKind, StagedSource, category_folder, default_output, stage_source};
+pub use source::{
+    ImportKind, StagedSource, category_folder, default_output, output_base, stage_source,
+};

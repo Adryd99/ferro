@@ -1,36 +1,41 @@
 //! Model import, `ferro import model.glb --profile prop` (design §7, ADR-0032): the eight steps
 //! from a raw glTF under `raw/` to a processed GLB with LODs, KTX2 textures, a collision file
-//! and the manifest.
+//! and the manifest. The request is checked before any work and nothing is written until the
+//! whole import has succeeded.
 
 use std::collections::BTreeMap;
 
-use ferro_core::AssetPath;
+use ferro_core::{AssetPath, Diagnostic};
 
 use crate::gltf_read::load_gltf;
 use crate::gltf_write::write_glb;
 use crate::hash::ContentHash;
 use crate::ktx::write_ktx2;
 use crate::mesh::MeshData;
-use crate::meta::{AssetMeta, ImportSettings, InputFile, License};
+use crate::meta::{AssetMeta, ImportProfile, ImportSettings, InputFile, License, MaterialTexture};
 use crate::model::{Material, Mesh, Model, Node};
 use crate::pipeline::bake::{Reduced, reduce_with_blender};
 use crate::pipeline::cleanup;
-use crate::pipeline::collision::{self, COLLISION_SUFFIX};
+use crate::pipeline::collision::{self, COLLISION_SUFFIX, CollisionError};
 use crate::pipeline::config::{Budget, CollisionKind};
 use crate::pipeline::error::ImportError;
 use crate::pipeline::filter::to_oklab;
 use crate::pipeline::lod::build_lods;
 use crate::pipeline::normalize::normalize;
 use crate::pipeline::options::{ImportOptions, MeshTools};
-use crate::pipeline::outputs::{load_previous, remove_stale, save_manifest, write_output};
+use crate::pipeline::outputs::{Outputs, check_request, commit};
 use crate::pipeline::preview::{PreviewRequest, PreviewView, preview_path};
 use crate::pipeline::report::{
     BudgetCheck, CleanupReport, CollisionReport, ImportReport, LodReport, TextureReport,
 };
-use crate::pipeline::source::{check_output, check_raw};
+use crate::pipeline::source::{check_output, check_raw, output_base};
 use crate::pipeline::textures::{material_textures, plan_materials};
 use crate::root::ContentRoot;
 use crate::uri::join_relative;
+
+/// How far above its target a LOD may stay before the report warns (seams and open borders
+/// stop the simplifier early).
+const LOD_SLACK: f64 = 1.2;
 
 /// A model import request.
 #[derive(Debug, Clone, PartialEq)]
@@ -47,7 +52,8 @@ pub struct ModelImport {
 }
 
 /// Imports a model (ADR-0032): normalization, cleanup and decimation, bake, delighting, LODs,
-/// collision, textures, manifest and preview. Same source and settings, same output bytes.
+/// collision, textures, manifest and preview. Same source and settings, same output bytes. A
+/// failed import writes nothing.
 pub fn import_model(
     root: &ContentRoot,
     request: &ModelImport,
@@ -74,12 +80,33 @@ pub fn import_model(
     if !problems.is_empty() {
         return Err(ImportError::Invalid(problems));
     }
+    // The request and the configuration file before any work (the bake takes minutes).
+    let config_input = options.config_input(root)?;
+    check_request(
+        &request.source,
+        &request.settings,
+        &request.license,
+        config_input.as_slice(),
+    )?;
     options.prepare_work()?;
     let budget = config.budget(profile);
     let mut warnings = Vec::new();
 
     // 1. Normalization.
     let (source_bytes, source_model, mut inputs) = load_source(root, &request.source)?;
+    let ignored = &source_model.ignored;
+    if !ignored.is_empty() {
+        let animated = ignored.skins > 0 || ignored.animations > 0 || ignored.morph_targets > 0;
+        warnings.push(format!(
+            "the import drops what Ferro does not load yet: {}{} (ADR-0032)",
+            ignored.describe().join(", "),
+            if animated {
+                "; the processed model is static"
+            } else {
+                ""
+            }
+        ));
+    }
     let height = request.settings.height.or(budget.height);
     let normalized = normalize(&source_model, height)
         .map_err(|error| ImportError::source(&request.source, error.to_string()))?;
@@ -159,23 +186,30 @@ pub fn import_model(
     let coarser = build_lods(&lod0, &budget.lods);
     let mut lods = vec![lod0];
     lods.extend(coarser);
-    let collision = collision::generate(budget.collision, &lods, &config.decomposition)
-        .map_err(|reason| ImportError::source(&request.source, format!("collision: {reason}")))?;
+    let collision =
+        collision::generate(budget.collision, &lods, &config.decomposition).map_err(|error| {
+            match error {
+                CollisionError::Flat => ImportError::Invalid(vec![flat_collision(
+                    &request.source,
+                    profile,
+                    budget.collision,
+                )]),
+                CollisionError::Empty => {
+                    ImportError::source(&request.source, format!("collision: {error}"))
+                }
+                CollisionError::Hull(message) => ImportError::internal("collision", message),
+            }
+        })?;
 
     // 4. Delighting and 7. textures.
-    let base = request
-        .output
-        .path()
-        .strip_suffix(".glb")
-        .unwrap_or(request.output.path())
-        .to_owned();
+    let base = output_base(&request.output);
     let palette: Vec<[f32; 3]> = config
         .palette
         .iter()
         .map(|c| to_oklab(c.linear()))
         .collect();
     let present: Vec<Option<usize>> = lods[0].primitives.iter().map(|p| p.material).collect();
-    let mut made = Vec::new();
+    let mut textures = Vec::new();
     for plan in plans.iter().filter(|plan| present.contains(&plan.material)) {
         let primitives: Vec<&MeshData> = lods[0]
             .primitives
@@ -192,21 +226,7 @@ pub fn import_model(
             request.settings.stylize,
             options.threads,
         );
-        if !maps.is_empty() {
-            made.push((plan, maps));
-        }
-    }
-    let single = made.len() == 1;
-    let mut textures = Vec::new();
-    for (plan, maps) in made {
-        let prefix = if single {
-            base.clone()
-        } else {
-            format!(
-                "{base}_m{}",
-                plan.material.map_or("none".to_owned(), |i| i.to_string())
-            )
-        };
+        let prefix = texture_prefix(&base, plan.material, source_model.materials.len());
         for (role, texture) in maps {
             let path = asset(&format!("{prefix}_{role}.ktx2"))?;
             textures.push((plan, role, path, texture));
@@ -222,17 +242,16 @@ pub fn import_model(
         }
     })?;
 
-    // Write everything, then the manifest.
-    let previous = load_previous(root, &request.output);
-    let mut outputs = Vec::new();
-    write_output(root, &request.output, &glb, &mut outputs)?;
+    // Every output in memory, then one commit: validated manifest, files, manifest last.
+    let mut outputs = Outputs::default();
+    outputs.add(request.output.clone(), glb);
     let mut texture_reports = Vec::new();
     for (plan, role, path, texture) in &textures {
         let bytes = write_ktx2(texture).map_err(|error| ImportError::Ktx2 {
             path: path.to_string(),
             error,
         })?;
-        write_output(root, path, &bytes, &mut outputs)?;
+        outputs.add(path.clone(), bytes);
         texture_reports.push(TextureReport {
             material: plan.material,
             role: *role,
@@ -250,7 +269,7 @@ pub fn import_model(
             let text = asset
                 .to_ron()
                 .map_err(|diagnostic| ImportError::internal("collision", diagnostic.message))?;
-            write_output(root, &path, text.as_bytes(), &mut outputs)?;
+            outputs.add(path.clone(), text.into_bytes());
             CollisionReport {
                 kind: budget.collision,
                 path: Some(path),
@@ -265,9 +284,7 @@ pub fn import_model(
             points: 0,
         },
     };
-    if let Some(config_input) = options.config_input(root)? {
-        inputs.push(config_input);
-    }
+    inputs.extend(config_input);
     let tools = vec![options.tools.description()];
     let meta = AssetMeta {
         source: request.source.clone(),
@@ -276,10 +293,17 @@ pub fn import_model(
         inputs,
         license: request.license.clone(),
         tools: tools.clone(),
-        outputs: outputs.clone(),
+        outputs: Vec::new(),
+        textures: texture_reports
+            .iter()
+            .map(|texture| MaterialTexture {
+                material: texture.material,
+                role: texture.role,
+                path: texture.path.clone(),
+            })
+            .collect(),
     };
-    let manifest = save_manifest(root, &request.output, &meta)?;
-    let removed = remove_stale(root, previous.as_ref(), &outputs);
+    let committed = commit(root, &request.output, meta, outputs)?;
 
     // 8. Preview.
     let preview = render_preview(
@@ -299,10 +323,12 @@ pub fn import_model(
             vertices: mesh.primitives.iter().map(|p| p.data.vertex_count()).sum(),
         })
         .collect();
+    let triangles: Vec<usize> = lod_reports.iter().map(|lod| lod.triangles).collect();
+    warnings.extend(lod_warnings(&budget.lods, &triangles));
     let checks = budget_checks(&budget, &lod_reports, &texture_reports, &mut warnings);
     Ok(ImportReport {
         source: request.source.clone(),
-        manifest,
+        manifest: committed.manifest,
         profile: Some(profile),
         budget: Some(budget),
         tools,
@@ -310,8 +336,8 @@ pub fn import_model(
         lods: lod_reports,
         textures: texture_reports,
         collision: Some(collision_report),
-        outputs,
-        removed,
+        outputs: committed.outputs,
+        removed: committed.removed,
         checks,
         warnings,
         preview,
@@ -348,8 +374,36 @@ fn material_label(material: Option<usize>) -> String {
     material.map_or("without material".to_owned(), |i| format!("{i}"))
 }
 
+/// The file prefix of a material's textures (ADR-0032): `<base>` when the processed GLB has a
+/// single material, `<base>_m<i>` when it has several, `<base>_mnone` for primitives without
+/// a material. It depends only on the material and on the GLB's material count, so giving
+/// another material textures later never renames these files.
+fn texture_prefix(base: &str, material: Option<usize>, materials: usize) -> String {
+    match material {
+        Some(_) if materials <= 1 => base.to_owned(),
+        Some(index) => format!("{base}_m{index}"),
+        None => format!("{base}_mnone"),
+    }
+}
+
+/// The diagnostic of a mesh too flat for its profile's convex collision (ADR-0034).
+fn flat_collision(source: &AssetPath, profile: ImportProfile, kind: CollisionKind) -> Diagnostic {
+    let name = profile.name();
+    Diagnostic::error(format!(
+        "the mesh is flat, and collision `{}` of profile `{name}` needs volume; set \
+         `profiles.{name}.collision` to `tri_mesh` or `none` in the import configuration \
+         (`content/import.ron`), or import with another profile",
+        kind.name()
+    ))
+    .in_file(source.path())
+    .field(format!("profiles.{name}.collision"))
+    .expected("`tri_mesh` or `none` for a flat mesh")
+    .found(format!("`{}`", kind.name()))
+}
+
 /// The processed model: mesh `k` is LOD k (named `lod<k>`), one node with LOD0, the source
-/// materials without textures (the textures are KTX2 files next to the GLB).
+/// materials without textures (the textures are KTX2 files next to the GLB). The normal scale
+/// and occlusion strength are in the maps already (ADR-0033), so they are 1 here.
 fn output_model(source: &Model, lods: &[Mesh], name: &str) -> Model {
     let materials = source
         .materials
@@ -358,7 +412,9 @@ fn output_model(source: &Model, lods: &[Mesh], name: &str) -> Model {
             base_color_texture: None,
             metallic_roughness_texture: None,
             normal_texture: None,
+            normal_scale: 1.0,
             occlusion_texture: None,
+            occlusion_strength: 1.0,
             emissive_texture: None,
             ..material.clone()
         })
@@ -380,6 +436,7 @@ fn output_model(source: &Model, lods: &[Mesh], name: &str) -> Model {
             ..Node::default()
         }],
         scene: vec![0],
+        ..Model::default()
     }
 }
 
@@ -420,6 +477,35 @@ fn render_preview(
     }
 }
 
+/// Warnings for LODs that did not simplify (no fewer triangles than the level before) or that
+/// stayed well above their fraction of LOD0; `triangles` starts with LOD0.
+fn lod_warnings(fractions: &[f32], triangles: &[usize]) -> Vec<String> {
+    let Some(&lod0) = triangles.first() else {
+        return Vec::new();
+    };
+    let mut warnings = Vec::new();
+    for (level, (window, &fraction)) in triangles.windows(2).zip(fractions).enumerate() {
+        let level = level + 1;
+        let [previous, count] = [window[0], window[1]];
+        let target = (lod0 as f64 * f64::from(fraction)).round() as usize;
+        // Rounded to a tenth of a percent: `0.1f32` reads as 10, not 10.000000149.
+        let percent = (f64::from(fraction) * 1000.0).round() / 10.0;
+        if count >= previous {
+            warnings.push(format!(
+                "LOD{level} has {count} triangles, no fewer than LOD{}: UV seams or open borders \
+                 stop the simplifier; drop the level from the profile's `lods` or rework the UVs",
+                level - 1
+            ));
+        } else if count as f64 > LOD_SLACK * target as f64 {
+            warnings.push(format!(
+                "LOD{level} has {count} triangles, above its target of {target} ({percent}% of \
+                 LOD0): UV seams or open borders stop the simplifier"
+            ));
+        }
+    }
+    warnings
+}
+
 fn budget_checks(
     budget: &Budget,
     lods: &[LodReport],
@@ -443,12 +529,6 @@ fn budget_checks(
             budget.triangles.min
         ));
     }
-    checks.push(BudgetCheck {
-        check: "lod count".to_owned(),
-        limit: format!("{} below lod0", budget.lods.len()),
-        value: (lods.len().saturating_sub(1)).to_string(),
-        ok: lods.len() == budget.lods.len() + 1,
-    });
     for texture in textures {
         checks.push(BudgetCheck {
             check: format!("texture size of `{}`", texture.path),
@@ -461,4 +541,56 @@ fn budget_checks(
         warnings.push("collision: write the hitboxes in the prefab (ADR-0007)".to_owned());
     }
     checks
+}
+
+#[cfg(test)]
+mod tests {
+    use ferro_core::AssetPath;
+
+    use super::{flat_collision, lod_warnings, texture_prefix};
+    use crate::meta::ImportProfile;
+    use crate::pipeline::config::CollisionKind;
+
+    #[test]
+    fn texture_names_depend_on_the_material_and_the_material_count() {
+        let base = "processed/props/crate";
+        assert_eq!(texture_prefix(base, Some(0), 1), base);
+        assert_eq!(texture_prefix(base, Some(0), 2), "processed/props/crate_m0");
+        assert_eq!(texture_prefix(base, Some(3), 4), "processed/props/crate_m3");
+        assert_eq!(texture_prefix(base, None, 1), "processed/props/crate_mnone");
+        assert_eq!(texture_prefix(base, None, 0), "processed/props/crate_mnone");
+    }
+
+    #[test]
+    fn lods_short_of_their_target_are_reported() {
+        let fractions = [0.5, 0.25, 0.1];
+        assert!(lod_warnings(&fractions, &[1000, 500, 250, 100]).is_empty());
+        assert!(
+            lod_warnings(&fractions, &[1000, 500, 250, 119]).is_empty(),
+            "within 20% of the target"
+        );
+        let warnings = lod_warnings(&fractions, &[1000, 500, 250, 150]);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(
+            warnings[0].starts_with("LOD3 has 150 triangles, above its target of 100 (10% of"),
+            "{warnings:?}"
+        );
+        let warnings = lod_warnings(&fractions, &[1000, 500, 250, 250]);
+        assert!(warnings[0].contains("no fewer than LOD2"), "{warnings:?}");
+        assert!(lod_warnings(&[], &[12]).is_empty());
+        assert!(lod_warnings(&fractions, &[]).is_empty());
+    }
+
+    #[test]
+    fn flat_meshes_name_the_setting_to_change() {
+        let source = AssetPath::parse("raw/props/poster.glb").expect("valid");
+        let diagnostic = flat_collision(&source, ImportProfile::Prop, CollisionKind::ConvexHull);
+        assert_eq!(diagnostic.file.as_deref(), Some("raw/props/poster.glb"));
+        assert_eq!(diagnostic.field.as_deref(), Some("profiles.prop.collision"));
+        assert_eq!(diagnostic.found.as_deref(), Some("`convex_hull`"));
+        assert!(
+            diagnostic.message.contains("`tri_mesh` or `none`"),
+            "{diagnostic}"
+        );
+    }
 }

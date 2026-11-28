@@ -226,7 +226,7 @@ mod tests {
         };
         for level in 0..TextureData::full_mip_count(width, height) {
             let (w, h) = texture.level_extent(level);
-            let size = format.level_size(w, h) * layers as usize;
+            let size = format.level_size(w, h).expect("small test level") * layers as usize;
             texture
                 .mips
                 .push((0..size).map(|i| (i * 31 + level * 7) as u8).collect());
@@ -367,6 +367,24 @@ mod tests {
         assert!(matches!(
             write_ktx2(&bad),
             Err(Ktx2Error::Invalid(TextureError::LevelSize { level: 1, .. }))
+        ));
+    }
+
+    #[test]
+    fn corrupt_dimensions_are_errors_not_panics() {
+        let bytes = write_ktx2(&texture(TextureFormat::Rgba32Float, 1, 1, 1, false)).expect("ok");
+        let mut huge = bytes.clone();
+        huge[20..24].copy_from_slice(&u32::MAX.to_le_bytes()); // pixelWidth
+        huge[24..28].copy_from_slice(&u32::MAX.to_le_bytes()); // pixelHeight
+        assert!(matches!(
+            read_ktx2(&huge),
+            Err(Ktx2Error::Invalid(TextureError::Dimensions { .. }))
+        ));
+        let mut layers = bytes;
+        layers[32..36].copy_from_slice(&u32::MAX.to_le_bytes()); // layerCount
+        assert!(matches!(
+            read_ktx2(&layers),
+            Err(Ktx2Error::Invalid(TextureError::Dimensions { .. }))
         ));
     }
 

@@ -7,6 +7,7 @@ use std::path::Path;
 
 use ferro_core::AssetPath;
 
+use crate::error::AssetError;
 use crate::meta::ImportProfile;
 use crate::pipeline::error::ImportError;
 use crate::root::ContentRoot;
@@ -80,18 +81,37 @@ pub fn default_output(source: &AssetPath, extension: &str) -> Result<AssetPath, 
         .map_err(|error| ImportError::source(source, error.to_string()))
 }
 
-/// Checks an output path: a whole file under `processed/` ending in `.extension`.
+/// Checks an output path: a whole file under `processed/` with a name and the extension
+/// `extension` (any case).
 pub fn check_output(output: &AssetPath, extension: &str) -> Result<(), ImportError> {
+    let named = output
+        .path()
+        .rsplit('/')
+        .next()
+        .and_then(|name| name.rsplit_once('.'))
+        .is_some_and(|(stem, _)| !stem.is_empty());
     let ok = output.label().is_none()
         && output.path().starts_with("processed/")
+        && named
         && output.extension().as_deref() == Some(extension);
     if ok {
         Ok(())
     } else {
         Err(ImportError::source(
             output,
-            format!("outputs are whole `.{extension}` files under `processed/`"),
+            format!("outputs are whole `name.{extension}` files under `processed/`"),
         ))
+    }
+}
+
+/// The output path without its extension, whatever its case (`processed/props/Crate.GLB` →
+/// `processed/props/Crate`): the prefix of the textures and collision file written next to it.
+pub fn output_base(output: &AssetPath) -> String {
+    let path = output.path();
+    let name_start = path.rfind('/').map_or(0, |slash| slash + 1);
+    match path[name_start..].rfind('.') {
+        Some(dot) if dot > 0 => path[..name_start + dot].to_owned(),
+        _ => path.to_owned(),
     }
 }
 
@@ -106,17 +126,16 @@ pub struct StagedSource {
 
 /// Copies `file` (from anywhere) into `raw/<folder>/` of `root`, with the external buffers and
 /// images a `.gltf` references (which must lie in its folder or below). A file already inside
-/// `raw/` is returned as it is.
+/// `raw/` is returned as it is, however its path is spelled (relative, with `..`, verbatim).
+/// A file already staged with the same bytes is reused; a different file with the same name is
+/// an error, and then nothing is copied: a raw source is never replaced.
 pub fn stage_source(
     root: &ContentRoot,
     file: &Path,
     folder: &str,
 ) -> Result<StagedSource, ImportError> {
     let shown = file.display().to_string();
-    if let Some(asset) = root
-        .asset_path_of(file)
-        .filter(|asset| check_raw(asset).is_ok())
-    {
+    if let Some(asset) = raw_asset_of(root, file) {
         return Ok(StagedSource {
             source: asset,
             resources: Vec::new(),
@@ -133,6 +152,7 @@ pub fn stage_source(
     })?;
     let target = AssetPath::parse(&format!("{RAW}/{folder}/{name}"))
         .map_err(|error| ImportError::source(&shown, error.to_string()))?;
+    let mut copies = Vec::new();
     let mut resources = Vec::new();
     if target.extension().as_deref() == Some("gltf") {
         let base = file.parent().unwrap_or_else(|| Path::new(""));
@@ -152,15 +172,46 @@ pub fn stage_source(
                 path: base.join(&relative),
                 error,
             })?;
-            root.write(&resource, &data)?;
-            resources.push(resource);
+            resources.push(resource.clone());
+            copies.push((resource, data));
         }
     }
-    root.write(&target, &bytes)?;
+    copies.push((target.clone(), bytes));
+    // Every target is checked before anything is written.
+    let mut pending = Vec::new();
+    for (asset, data) in copies {
+        match root.read(&asset) {
+            Ok(existing) if existing == data => {}
+            Ok(_) => {
+                return Err(ImportError::source(
+                    &shown,
+                    format!(
+                        "`{asset}` already exists in the content folder with different content; \
+                         rename the file, or delete the old source if nothing uses it"
+                    ),
+                ));
+            }
+            Err(AssetError::NotFound { .. }) => pending.push((asset, data)),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    for (asset, data) in &pending {
+        root.write(asset, data)?;
+    }
     Ok(StagedSource {
         source: target,
         resources,
     })
+}
+
+/// The asset path of `file` if it lies under `raw/` of `root`, comparing canonical paths so a
+/// relative path, `..` segments or a verbatim (`\\?\`) prefix still match.
+fn raw_asset_of(root: &ContentRoot, file: &Path) -> Option<AssetPath> {
+    let canonical_root = fs::canonicalize(root.path()).ok()?;
+    let canonical_file = fs::canonicalize(file).ok()?;
+    ContentRoot::new(canonical_root)
+        .asset_path_of(&canonical_file)
+        .filter(|asset| check_raw(asset).is_ok())
 }
 
 /// The relative URIs (percent-decoded) of the buffers and images of a glTF document.
@@ -195,7 +246,9 @@ fn external_uris(bytes: &[u8]) -> Result<Vec<String>, String> {
 mod tests {
     use ferro_core::AssetPath;
 
-    use super::{ImportKind, category_folder, check_output, default_output, stage_source};
+    use super::{
+        ImportKind, category_folder, check_output, default_output, output_base, stage_source,
+    };
     use crate::meta::ImportProfile;
     use crate::root::ContentRoot;
 
@@ -216,8 +269,22 @@ mod tests {
         assert!(default_output(&asset("models/crate.glb"), "glb").is_err());
         assert!(default_output(&asset("raw/crate.glb#mesh0"), "glb").is_err());
         assert!(check_output(&asset("processed/a.glb"), "glb").is_ok());
+        assert!(check_output(&asset("processed/A.GLB"), "glb").is_ok());
         assert!(check_output(&asset("raw/a.glb"), "glb").is_err());
         assert!(check_output(&asset("processed/a.ktx2"), "glb").is_err());
+        assert!(check_output(&asset("processed/.glb"), "glb").is_err());
+        assert_eq!(
+            output_base(&asset("processed/props/crate.glb")),
+            "processed/props/crate"
+        );
+        assert_eq!(
+            output_base(&asset("processed/props/Ball.GLB")),
+            "processed/props/Ball"
+        );
+        assert_eq!(
+            output_base(&asset("processed/v1.2/a.b.glb")),
+            "processed/v1.2/a.b"
+        );
         assert_eq!(category_folder(ImportProfile::PropLarge), "props");
         assert_eq!(
             ImportKind::of("raw/props/Crate.GLB"),
@@ -268,5 +335,55 @@ mod tests {
         let again = stage_source(&root, &root.resolve(&staged.source), "other").expect("stage");
         assert_eq!(again.source, staged.source);
         assert!(again.resources.is_empty());
+    }
+
+    #[test]
+    fn staged_sources_are_reused_never_replaced() {
+        let outside = tempfile::tempdir().expect("temp dir");
+        let content = tempfile::tempdir().expect("temp dir");
+        let root = ContentRoot::new(content.path());
+        let download = outside.path().join("model.glb");
+        std::fs::write(&download, b"first model").expect("write");
+        let first = stage_source(&root, &download, "props").expect("stage");
+        assert_eq!(first.source, asset("raw/props/model.glb"));
+        // The same file again: reused.
+        let again = stage_source(&root, &download, "props").expect("same bytes");
+        assert_eq!(again, first);
+
+        // Another download with the same name: an error, and the raw source is untouched.
+        std::fs::write(&download, b"another model").expect("write");
+        let error = stage_source(&root, &download, "props").expect_err("different bytes");
+        assert!(
+            error.to_string().contains("already exists") && error.is_user_error(),
+            "{error}"
+        );
+        assert_eq!(
+            root.read(&first.source).expect("read"),
+            b"first model".as_slice()
+        );
+    }
+
+    #[test]
+    fn raw_files_are_recognized_however_their_path_is_spelled() {
+        let content = tempfile::tempdir().expect("temp dir");
+        let root = ContentRoot::new(content.path());
+        let source = asset("raw/props/crate.glb");
+        root.write(&source, b"crate").expect("write");
+        let detour = content
+            .path()
+            .join("raw")
+            .join("props")
+            .join("..")
+            .join("props")
+            .join("crate.glb");
+        let canonical = std::fs::canonicalize(root.resolve(&source)).expect("canonical");
+        for file in [detour, canonical] {
+            let staged = stage_source(&root, &file, "characters").expect("stage");
+            assert_eq!(staged.source, source, "{}", file.display());
+        }
+        assert!(
+            !root.exists(&asset("raw/characters/crate.glb")),
+            "not copied again"
+        );
     }
 }

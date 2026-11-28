@@ -36,7 +36,10 @@ forma degli hash, i campi della licenza né cosa controlla la validazione.
   del manifest su ogni piattaforma.
 - **Validazione** in due livelli, con `Diagnostic` (file, campo, atteso, trovato):
   - `validate`: struttura (licenza con nome, autore e provenienza non vuoti; `height` finita e
-    positiva; almeno un output; output senza duplicati e diversi dal sorgente);
+    positiva; almeno un output; output senza duplicati e diversi dal sorgente). La parte che
+    una richiesta d'import decide da sola (sorgente, impostazioni, licenza, input) è anche una
+    funzione a sé, `validate_request`, con diagnostiche senza file: l'import la esegue prima
+    di qualsiasi lavoro (ADR-0032);
   - `verify`: confronto con i file su disco. Sorgente cambiato o mancante → warning ("rilancia
     `ferro import`"); output mancante o con hash diverso → errore.
 - **Licenze**: `collect_licenses` legge tutti i `*.meta.ron` sotto `content/` in ordine di

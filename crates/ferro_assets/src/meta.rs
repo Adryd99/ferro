@@ -1,5 +1,6 @@
 //! `.meta.ron` manifests of imported assets (design §5, ADR-0031): source and its hash, import
-//! settings, license, and the produced files with their hashes.
+//! settings, license, the produced files with their hashes and, for textures, the material and
+//! role each one belongs to (ADR-0032).
 //!
 //! ```ron
 //! AssetMeta(
@@ -7,7 +8,13 @@
 //!     source_hash: "xxh3:9f2c4e1a7b3d5f60",
 //!     settings: ImportSettings(profile: prop, height: 0.8),
 //!     license: License(name: "CC0-1.0", author: "Ferro", source: "Tripo"),
-//!     outputs: [OutputFile(path: "processed/props/crate.glb", hash: "xxh3:0123456789abcdef")],
+//!     outputs: [
+//!         OutputFile(path: "processed/props/crate.glb", hash: "xxh3:0123456789abcdef"),
+//!         OutputFile(path: "processed/props/crate_albedo.ktx2", hash: "xxh3:00000000000000aa"),
+//!     ],
+//!     textures: [
+//!         MaterialTexture(material: 0, role: albedo, path: "processed/props/crate_albedo.ktx2"),
+//!     ],
 //! )
 //! ```
 
@@ -48,6 +55,64 @@ pub struct AssetMeta {
     pub tools: Vec<String>,
     /// Every file the import produced, in the order it wrote them.
     pub outputs: Vec<OutputFile>,
+    /// The textures among the outputs, with the material and role of each (ADR-0032), so the
+    /// renderer and material files can find a material's maps without the import report.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub textures: Vec<MaterialTexture>,
+}
+
+/// The role of a texture of a material (ADR-0033).
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum TextureRole {
+    /// Base color, BC7 sRGB.
+    Albedo,
+    /// Tangent-space normal X and Y, BC5.
+    Normal,
+    /// Occlusion, roughness, metallic, BC7 linear.
+    Orm,
+    /// Emitted color, BC7 sRGB.
+    Emissive,
+    /// An HDRI panorama, `Rgba16Float`.
+    Environment,
+}
+
+impl TextureRole {
+    /// The roles of a material, in output order.
+    pub const MATERIAL: [Self; 4] = [Self::Albedo, Self::Normal, Self::Orm, Self::Emissive];
+
+    /// The file name part: `albedo`, `normal`, `orm`, `emissive`, `environment`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Albedo => "albedo",
+            Self::Normal => "normal",
+            Self::Orm => "orm",
+            Self::Emissive => "emissive",
+            Self::Environment => "environment",
+        }
+    }
+}
+
+impl fmt::Display for TextureRole {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// A texture an import wrote for a material: which material, which role, which file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MaterialTexture {
+    /// Index of the material in the processed GLB; absent for primitives without a material
+    /// and for tileable material sets (the set is one material).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub material: Option<usize>,
+    /// What the texture holds.
+    pub role: TextureRole,
+    /// The KTX2 file, one of the manifest's outputs.
+    pub path: AssetPath,
 }
 
 /// A raw file an import read besides its source, with its hash.
@@ -174,6 +239,103 @@ pub fn manifest_path(asset: &AssetPath) -> AssetPath {
         .unwrap_or_else(|_| asset.without_label())
 }
 
+/// The checks of what an import decides before it runs: the source is a whole file, the
+/// license is complete, the settings are in range, the inputs are distinct whole files. The
+/// diagnostics name the field but no file: an import runs these on its request, before any
+/// work, so a bad request fails without writing anything; [`AssetMeta::validate`] runs them on
+/// a manifest.
+pub fn validate_request(
+    source: &AssetPath,
+    settings: &ImportSettings,
+    license: &License,
+    inputs: &[InputFile],
+) -> Vec<Diagnostic> {
+    let mut problems = Vec::new();
+    if source.label().is_some() {
+        problems.push(problem(
+            "source",
+            "a file path without `#label`",
+            format!("`{source}`"),
+            "the source must be a whole file",
+        ));
+    }
+    for (field, value, expected) in [
+        (
+            "license.name",
+            &license.name,
+            "an SPDX identifier such as `CC0-1.0`, or the license name",
+        ),
+        (
+            "license.author",
+            &license.author,
+            "the author or rights holder",
+        ),
+        (
+            "license.source",
+            &license.source,
+            "where the asset comes from (`Tripo`, `ambientCG`, `Poly Haven`, ...)",
+        ),
+    ] {
+        if value.trim().is_empty() {
+            problems.push(problem(
+                field,
+                expected,
+                "an empty string".to_owned(),
+                "license field is empty",
+            ));
+        }
+    }
+    if let Some(url) = &license.url
+        && !(url.starts_with("https://") || url.starts_with("http://"))
+    {
+        problems.push(problem(
+            "license.url",
+            "an http(s) URL",
+            format!("`{url}`"),
+            "license URL is not a web address",
+        ));
+    }
+    if let Some(height) = settings.height
+        && !(height.is_finite() && height > 0.0)
+    {
+        problems.push(problem(
+            "settings.height",
+            "a positive height in meters",
+            height.to_string(),
+            "invalid import height",
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    for (i, input) in inputs.iter().enumerate() {
+        let field = format!("inputs[{i}].path");
+        if input.path.label().is_some() {
+            problems.push(problem(
+                &field,
+                "a file path without `#label`",
+                format!("`{}`", input.path),
+                "inputs are whole files",
+            ));
+        }
+        if input.path == *source || !seen.insert(input.path.path()) {
+            problems.push(problem(
+                &field,
+                "each input listed once and different from the source",
+                format!("`{}` again", input.path),
+                "duplicate input",
+            ));
+        }
+    }
+    problems
+}
+
+/// An error diagnostic with field, expectation and finding, without a file.
+fn problem(field: &str, expected: &str, found: String, message: &str) -> Diagnostic {
+    Diagnostic::error(message)
+        .field(field)
+        .expected(expected)
+        .found(found)
+}
+
 impl AssetMeta {
     /// Parses a manifest; `file` is used in the diagnostic.
     pub fn from_ron(text: &str, file: &str) -> Result<Self, Diagnostic> {
@@ -208,125 +370,78 @@ impl AssetMeta {
 
     /// Structural checks that need no files; `file` is the manifest's path for diagnostics.
     pub fn validate(&self, file: &str) -> Vec<Diagnostic> {
+        let mut problems =
+            validate_request(&self.source, &self.settings, &self.license, &self.inputs);
+        problems.extend(self.output_problems());
+        problems
+            .into_iter()
+            .map(|problem| problem.in_file(file))
+            .collect()
+    }
+
+    /// The checks of the outputs and of the textures among them.
+    fn output_problems(&self) -> Vec<Diagnostic> {
         let mut problems = Vec::new();
-        let mut error = |field: &str, expected: &str, found: String, message: &str| {
-            problems.push(
-                Diagnostic::error(message)
-                    .in_file(file)
-                    .field(field)
-                    .expected(expected)
-                    .found(found),
-            );
-        };
-        if self.source.label().is_some() {
-            error(
-                "source",
-                "a file path without `#label`",
-                format!("`{}`", self.source),
-                "the source must be a whole file",
-            );
-        }
-        let license = &self.license;
-        for (field, value, expected) in [
-            (
-                "license.name",
-                &license.name,
-                "an SPDX identifier such as `CC0-1.0`, or the license name",
-            ),
-            (
-                "license.author",
-                &license.author,
-                "the author or rights holder",
-            ),
-            (
-                "license.source",
-                &license.source,
-                "where the asset comes from (`Tripo`, `ambientCG`, `Poly Haven`, ...)",
-            ),
-        ] {
-            if value.trim().is_empty() {
-                error(
-                    field,
-                    expected,
-                    "an empty string".to_owned(),
-                    "license field is empty",
-                );
-            }
-        }
-        if let Some(url) = &license.url
-            && !(url.starts_with("https://") || url.starts_with("http://"))
-        {
-            error(
-                "license.url",
-                "an http(s) URL",
-                format!("`{url}`"),
-                "license URL is not a web address",
-            );
-        }
-        if let Some(height) = self.settings.height
-            && !(height.is_finite() && height > 0.0)
-        {
-            error(
-                "settings.height",
-                "a positive height in meters",
-                height.to_string(),
-                "invalid import height",
-            );
-        }
         if self.outputs.is_empty() {
-            error(
+            problems.push(problem(
                 "outputs",
                 "at least one output file",
                 "an empty list".to_owned(),
                 "the import produced no files",
-            );
-        }
-        let mut inputs = BTreeSet::new();
-        for (i, input) in self.inputs.iter().enumerate() {
-            let field = format!("inputs[{i}].path");
-            if input.path.label().is_some() {
-                error(
-                    &field,
-                    "a file path without `#label`",
-                    format!("`{}`", input.path),
-                    "inputs are whole files",
-                );
-            }
-            if input.path == self.source || !inputs.insert(input.path.path()) {
-                error(
-                    &field,
-                    "each input listed once and different from the source",
-                    format!("`{}` again", input.path),
-                    "duplicate input",
-                );
-            }
+            ));
         }
         let mut seen = BTreeSet::new();
         for (i, output) in self.outputs.iter().enumerate() {
             let field = format!("outputs[{i}].path");
             if output.path.label().is_some() {
-                error(
+                problems.push(problem(
                     &field,
                     "a file path without `#label`",
                     format!("`{}`", output.path),
                     "outputs are whole files",
-                );
+                ));
             }
             if output.path == self.source {
-                error(
+                problems.push(problem(
                     &field,
                     "a path different from the source",
                     format!("`{}`", output.path),
                     "an output would overwrite the source",
-                );
+                ));
             }
             if !seen.insert(output.path.path()) {
-                error(
+                problems.push(problem(
                     &field,
                     "each output listed once",
                     format!("`{}` twice", output.path),
                     "duplicate output",
-                );
+                ));
+            }
+        }
+        let mut roles = BTreeSet::new();
+        for (i, texture) in self.textures.iter().enumerate() {
+            if !self
+                .outputs
+                .iter()
+                .any(|output| output.path == texture.path)
+            {
+                problems.push(problem(
+                    &format!("textures[{i}].path"),
+                    "one of the outputs",
+                    format!("`{}`", texture.path),
+                    "a texture that the import did not write",
+                ));
+            }
+            if !roles.insert((texture.material, texture.role)) {
+                let material = texture
+                    .material
+                    .map_or("no material".to_owned(), |m| format!("material {m}"));
+                problems.push(problem(
+                    &format!("textures[{i}]"),
+                    "each material and role listed once",
+                    format!("{material}, role `{}` again", texture.role),
+                    "duplicate texture",
+                ));
             }
         }
         problems
@@ -420,7 +535,8 @@ pub(crate) mod tests {
     use ferro_core::AssetPath;
 
     use super::{
-        AssetMeta, ImportProfile, ImportSettings, InputFile, License, OutputFile, manifest_path,
+        AssetMeta, ImportProfile, ImportSettings, InputFile, License, MaterialTexture, OutputFile,
+        TextureRole, manifest_path, validate_request,
     };
     use crate::hash::ContentHash;
     use crate::root::ContentRoot;
@@ -456,6 +572,7 @@ pub(crate) mod tests {
                     hash: ContentHash::of(b"crate albedo"),
                 },
             ],
+            textures: Vec::new(),
         }
     }
 
@@ -552,6 +669,62 @@ pub(crate) mod tests {
         let mut empty = sample();
         empty.outputs.clear();
         assert_eq!(empty.validate("m")[0].field.as_deref(), Some("outputs"));
+    }
+
+    #[test]
+    fn requests_are_checked_without_a_file() {
+        let meta = sample();
+        let mut license = meta.license.clone();
+        license.author = String::new();
+        let settings = ImportSettings {
+            height: Some(f32::NAN),
+            ..ImportSettings::default()
+        };
+        let problems = validate_request(&meta.source, &settings, &license, &[]);
+        let fields: Vec<Option<&str>> = problems.iter().map(|d| d.field.as_deref()).collect();
+        assert_eq!(fields, [Some("license.author"), Some("settings.height")]);
+        assert!(problems.iter().all(|d| d.file.is_none() && d.is_error()));
+        assert_eq!(
+            validate_request(&meta.source, &meta.settings, &meta.license, &meta.inputs),
+            vec![]
+        );
+    }
+
+    #[test]
+    fn textures_name_their_material_and_role() {
+        let mut meta = sample();
+        let albedo = meta.outputs[1].path.clone();
+        meta.textures = vec![MaterialTexture {
+            material: Some(0),
+            role: TextureRole::Albedo,
+            path: albedo.clone(),
+        }];
+        let text = meta.to_ron().expect("serialize");
+        assert!(
+            text.contains("material: 0") && text.contains("role: albedo"),
+            "{text}"
+        );
+        assert_eq!(AssetMeta::from_ron(&text, "m").expect("parse"), meta);
+        assert_eq!(meta.validate("m"), vec![]);
+        assert!(
+            !sample().to_ron().expect("serialize").contains("textures"),
+            "an empty list is omitted"
+        );
+
+        meta.textures.push(meta.textures[0].clone());
+        meta.textures.push(MaterialTexture {
+            material: None,
+            role: TextureRole::Normal,
+            path: asset("processed/props/elsewhere.ktx2"),
+        });
+        let fields: Vec<Option<String>> = meta.validate("m").into_iter().map(|d| d.field).collect();
+        assert_eq!(
+            fields,
+            [
+                Some("textures[1]".to_owned()),
+                Some("textures[2].path".to_owned())
+            ]
+        );
     }
 
     #[test]

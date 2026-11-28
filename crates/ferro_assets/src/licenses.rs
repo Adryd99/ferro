@@ -103,6 +103,7 @@ mod tests {
                 path: AssetPath::parse(output).expect("valid"),
                 hash: ContentHash::new(8),
             }],
+            textures: Vec::new(),
         }
     }
 

@@ -313,6 +313,33 @@ fn errors_say_what_is_wrong() {
 }
 
 #[test]
+fn skipped_features_are_counted() {
+    let glb = single_quad_glb();
+    assert!(load(&glb).expect("load").ignored.is_empty());
+    let rigged = edit_glb(&common::with_rig(&glb), |json| {
+        let primitive = &mut json["meshes"][0]["primitives"][0];
+        let position = primitive["attributes"]["POSITION"].clone();
+        let normal = primitive["attributes"]["NORMAL"].clone();
+        primitive["targets"] = json!([{ "POSITION": position }]);
+        primitive["attributes"]["COLOR_0"] = normal;
+        json["extensionsUsed"] = json!(["KHR_texture_transform"]);
+    });
+    let model = load(&rigged).expect("load");
+    assert_eq!(
+        model.ignored.describe(),
+        [
+            "1 skin",
+            "1 animation",
+            "morph targets on 1 primitive",
+            "vertex colors on 1 primitive",
+            "texture transforms (`KHR_texture_transform`)"
+        ]
+    );
+    // Everything else loads as usual.
+    assert_eq!(model.meshes[0].primitives[0].data.triangle_count(), 2);
+}
+
+#[test]
 fn writer_rejects_dangling_references() {
     let mut model = sample_model();
     model.nodes[1].mesh = Some(9);

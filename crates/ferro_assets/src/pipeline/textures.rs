@@ -12,7 +12,8 @@ use crate::pipeline::config::{Budget, ImportConfig};
 use crate::pipeline::delight::delight;
 use crate::pipeline::filter::{Edge, Plane, uv_coverage};
 use crate::pipeline::maps::{
-    FLAT_NORMAL, OrmSources, color_levels, encode, normal_levels, pack_orm,
+    FLAT_NORMAL, OrmSources, apply_occlusion_strength, color_levels, encode, normal_levels,
+    pack_orm, scale_normals,
 };
 use crate::pipeline::report::TextureRole;
 use crate::pipeline::stylize::{stylize_albedo, stylize_normals};
@@ -35,6 +36,10 @@ pub(crate) struct MaterialPlan<'a> {
     pub occlusion: Option<&'a Rgba8Image>,
     /// Source emissive texture.
     pub emissive: Option<&'a Rgba8Image>,
+    /// glTF `normalTexture.scale` of the source normal map.
+    pub normal_scale: f32,
+    /// glTF `occlusionTexture.strength` of the source occlusion.
+    pub occlusion_strength: f32,
     /// The material ignores alpha.
     pub opaque: bool,
     /// Surface and UV area of its triangles.
@@ -88,6 +93,8 @@ pub(crate) fn plan_materials<'a>(
                 normal,
                 occlusion,
                 emissive,
+                normal_scale: source.map_or(1.0, |m| m.normal_scale),
+                occlusion_strength: source.map_or(1.0, |m| m.occlusion_strength),
                 opaque: source.is_none_or(|m| m.alpha_mode == AlphaMode::Opaque),
                 stats,
                 size: texture_size(
@@ -104,7 +111,9 @@ pub(crate) fn plan_materials<'a>(
         .collect()
 }
 
-/// The textures of one material, by role (ADR-0033).
+/// The textures of one material, by role (ADR-0033). Reused source maps get the material's
+/// normal scale and occlusion strength applied to their texels (a bake already includes them),
+/// because the processed GLB has no texture references to carry them.
 pub(crate) fn material_textures(
     plan: &MaterialPlan<'_>,
     primitives: &[&MeshData],
@@ -121,9 +130,11 @@ pub(crate) fn material_textures(
     let baked = baked.map(|maps| filled(maps, &coverage));
     let occlusion = match &baked {
         Some((_, ao)) => Some(ao.clone()),
-        None => plan
-            .occlusion
-            .map(|image| source(image, ColorSpace::Linear)),
+        None => plan.occlusion.map(|image| {
+            let mut occlusion = source(image, ColorSpace::Linear);
+            apply_occlusion_strength(&mut occlusion, plan.occlusion_strength);
+            occlusion
+        }),
     };
     let mut out = Vec::new();
 
@@ -159,7 +170,11 @@ pub(crate) fn material_textures(
 
     let normal = match &baked {
         Some((normal, _)) => Some(normal.clone()),
-        None => plan.normal.map(|image| source(image, ColorSpace::Linear)),
+        None => plan.normal.map(|image| {
+            let mut normal = source(image, ColorSpace::Linear);
+            scale_normals(&mut normal, plan.normal_scale);
+            normal
+        }),
     };
     if let Some(mut normal) = normal {
         if stylize {

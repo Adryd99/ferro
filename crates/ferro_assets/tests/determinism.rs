@@ -99,6 +99,7 @@ fn artifacts() -> Vec<(&'static str, ContentHash)> {
             path: AssetPath::parse("processed/sphere.ktx2").expect("valid"),
             hash: ContentHash::of(&ktx2),
         }],
+        textures: Vec::new(),
     };
     let manifest = meta.to_ron().expect("ron");
     vec![
@@ -337,8 +338,8 @@ const EXPECTED_PIPELINE: [(&str, &str); 14] = [
     ("builtin cleanup and decimation", "xxh3:285ec5ffbed90ddc"),
     ("lod 1", "xxh3:91350f966901267b"),
     ("lod 3", "xxh3:2f07731ef18d99e7"),
-    ("convex hull", "xxh3:2fedb94a891180d7"),
-    ("convex decomposition", "xxh3:f621bb852ce59ea2"),
+    ("convex hull", "xxh3:c92984fc0c1cfdab"),
+    ("convex decomposition", "xxh3:508222af37da1ebf"),
     ("trimesh", "xxh3:69c7162192b250f5"),
     ("delighted albedo", "xxh3:3e6f3fe636c7852d"),
     ("stylized albedo", "xxh3:4f7c10e93b9d2bbc"),
@@ -346,7 +347,7 @@ const EXPECTED_PIPELINE: [(&str, &str); 14] = [
     ("BC7 opaque", "xxh3:74d91a32d2cafc53"),
     ("BC7 alpha", "xxh3:3221d00afee5f705"),
     ("BC5", "xxh3:6f11f665a0e1f2a1"),
-    ("builtin import manifest", "xxh3:f9eaf4429cd2ecfc"),
+    ("builtin import manifest", "xxh3:9afb564d80325f16"),
 ];
 
 #[test]

@@ -32,10 +32,12 @@ reload guidato da `ferro_app`).
 **glTF.**
 - Tutte le mesh e tutte le primitive. Triangoli; strip e fan convertiti in liste; punti e
   linee sono un errore. Indici u8/u16/u32 → u32; senza indici, sequenziali.
-- Attributi letti: `POSITION`, `NORMAL`, `TEXCOORD_0`, `TANGENT`. Colori dei vertici, skin e
-  morph target sono ignorati in v1. Un tipo di accessor diverso da quello della specifica
-  (per esempio `KHR_mesh_quantization`) è un errore esplicito, come ogni estensione in
-  `extensionsRequired` che non supportiamo (Draco, meshopt, BasisU).
+- Attributi letti: `POSITION`, `NORMAL`, `TEXCOORD_0`, `TANGENT`. Colori dei vertici, skin,
+  animazioni e morph target sono ignorati in v1, come `KHR_texture_transform`, ma non in
+  silenzio: `Model::ignored` (`IgnoredFeatures`) li conta, così chi carica può dire cosa si
+  perde (la pipeline lo scrive nel report). Un tipo di accessor diverso da quello della
+  specifica (per esempio `KHR_mesh_quantization`) è un errore esplicito, come ogni estensione
+  in `extensionsRequired` che non supportiamo (Draco, meshopt, BasisU).
 - **Normali mancanti → normali lisce**: somma delle normali delle facce pesate per area, con i
   vertici nella stessa posizione saldati. Scostamento voluto dalla specifica glTF, che chiede
   normali piatte.
@@ -78,7 +80,12 @@ reload guidato da `ferro_app`).
   alla sorgente. Le tabelle sRGB sono calcolate in `f64` con `libm`: stessi byte su ogni
   piattaforma.
 - Radiance HDR e OpenEXR → `Rgba16Float` nella `AssetDb` (filtrabile su ogni GPU, metà
-  memoria); `Rgba32Float` è disponibile dall'API per bake e pipeline.
+  memoria); `Rgba32Float` è disponibile dall'API per bake e pipeline. I valori non finiti si
+  correggono alla decodifica, prima di qualsiasi filtro (NaN → 0, ±infinito → ±65504, il
+  massimo di `f16`): un solo texel NaN altrimenti finirebbe in tutte le mip, fino alla 1×1.
+- Una `TextureData` valida ha lati da 1 a 16384 pixel e da 1 a 2048 strati (i limiti delle
+  GPU desktop) e le dimensioni dei livelli si calcolano con aritmetica controllata: un KTX2
+  con un header corrotto è un errore di validazione, mai un overflow o un panic.
 - KTX2 in lettura con la crate `ktx2`: BC7 (sRGB e lineare), BC5, RGBA8 (sRGB e lineare),
   RGBA16F, RGBA32F; 2D, array e cube map. Niente supercompressione, texture 3D o cube array.
 - KTX2 in scrittura con un writer nostro: header, indice dei livelli, DFD generato da

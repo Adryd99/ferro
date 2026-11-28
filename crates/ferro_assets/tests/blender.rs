@@ -14,8 +14,8 @@ use block_compression::{BC7Settings, CompressionVariant};
 use common::{bumpy_sphere, test_license, textured_model};
 use ferro_assets::pipeline::maps::read_raw_map;
 use ferro_assets::pipeline::{
-    Blender, ImportConfig, ImportOptions, ImportReport, MeshTools, ModelImport, TriangleBudget,
-    default_output, import_model,
+    Blender, ImportConfig, ImportOptions, ImportReport, MeshTools, ModelImport, TextureRole,
+    TriangleBudget, default_output, import_model,
 };
 use ferro_assets::{
     AssetMeta, ContentRoot, ImportProfile, ImportSettings, Mesh, MeshData, Rgba8Image,
@@ -247,6 +247,78 @@ fn locked_seams_stay_on_the_seam() {
     );
     let free = seam_drift(&small_config(1500), "free");
     println!("seam drift: locked {drift}, free {free}");
+}
+
+#[test]
+fn materials_without_uvs_are_not_baked() {
+    let Some(blender) = blender() else { return };
+    let dir = tempfile::tempdir().expect("temp dir");
+    let root = ContentRoot::new(dir.path().join("content"));
+    let source = asset("raw/props/spheres.glb");
+    // Material 0 and the primitives without material have UVs, material 1 has none.
+    root.write(
+        &source,
+        &write_glb(&common::three_spheres(true, false)).expect("glb"),
+    )
+    .expect("write source");
+    let mut config = small_config(1500);
+    config.bake.ao_samples = 4;
+    config.bake.normal_samples = 2;
+    // Small maps for the untextured primitives too (their size comes from the density alone).
+    config.texel_density = 64.0;
+    let request = ModelImport {
+        output: default_output(&source, "glb").expect("output"),
+        source,
+        settings: ImportSettings {
+            profile: Some(ImportProfile::Prop),
+            height: None,
+            stylize: false,
+        },
+        license: test_license(),
+    };
+    let work = dir.path().join("work");
+    let report = import(
+        &root,
+        &request,
+        &config,
+        &MeshTools::Blender(blender),
+        &work,
+    );
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w == "material 1 has no UV map: no normal or AO bake"),
+        "{:?}",
+        report.warnings
+    );
+    let textures: Vec<(Option<usize>, TextureRole, &str)> = report
+        .textures
+        .iter()
+        .map(|t| (t.material, t.role, t.path.path()))
+        .collect();
+    let has = |material: Option<usize>, role: TextureRole| {
+        textures.iter().any(|&(m, r, _)| m == material && r == role)
+    };
+    assert!(
+        has(Some(0), TextureRole::Normal) && has(None, TextureRole::Normal),
+        "baked: {textures:?}"
+    );
+    assert!(
+        has(Some(1), TextureRole::Albedo) && !has(Some(1), TextureRole::Normal),
+        "not baked: {textures:?}"
+    );
+    assert!(
+        textures
+            .iter()
+            .any(|&(_, _, path)| path == "processed/props/spheres_mnone_normal.ktx2"),
+        "{textures:?}"
+    );
+    assert!(work.join("ferro_mat_0_normal.f32").is_file());
+    assert!(!work.join("ferro_mat_1_normal.f32").exists());
+    let meta = AssetMeta::load(&root, &report.manifest).expect("manifest");
+    assert_eq!(meta.textures.len(), report.textures.len());
+    assert_eq!(meta.verify(&root, "m"), vec![]);
 }
 
 #[test]

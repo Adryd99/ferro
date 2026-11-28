@@ -293,6 +293,7 @@ fn work_model(normalized: &Normalized, source: &Model) -> Model {
             ..Node::default()
         }],
         scene: vec![0],
+        ..Model::default()
     }
 }
 

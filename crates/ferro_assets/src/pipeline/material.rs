@@ -8,7 +8,7 @@ use crate::color::ColorSpace;
 use crate::decode::{ImageFileFormat, decode_rgba8};
 use crate::hash::ContentHash;
 use crate::ktx::write_ktx2;
-use crate::meta::{AssetMeta, ImportSettings, InputFile, License};
+use crate::meta::{AssetMeta, ImportSettings, InputFile, License, MaterialTexture};
 use crate::pipeline::compress::BcFormat;
 use crate::pipeline::error::ImportError;
 use crate::pipeline::filter::{Edge, to_oklab};
@@ -16,7 +16,7 @@ use crate::pipeline::maps::{
     OrmSources, color_levels, encode, flip_green, normal_levels, pack_orm,
 };
 use crate::pipeline::options::ImportOptions;
-use crate::pipeline::outputs::{load_previous, remove_stale, save_manifest, write_output};
+use crate::pipeline::outputs::{Outputs, check_request, commit};
 use crate::pipeline::report::{ImportReport, TextureReport, TextureRole};
 use crate::pipeline::source::check_raw;
 use crate::pipeline::stylize::{stylize_albedo, stylize_normals};
@@ -217,7 +217,8 @@ pub struct MaterialImport {
 }
 
 /// Imports a tileable material set (ADR-0033): albedo (BC7 sRGB), normal (BC5) and ORM (BC7
-/// linear) KTX2 files with full mips, at most `material_texture_size`, stylized on request.
+/// linear) KTX2 files with full mips, at most `material_texture_size`, stylized on request. A
+/// failed import writes nothing.
 pub fn import_material(
     root: &ContentRoot,
     request: &MaterialImport,
@@ -239,6 +240,13 @@ pub fn import_material(
             "the output prefix is a path under `processed/` without `#label`",
         ));
     }
+    let config_input = options.config_input(root)?;
+    check_request(
+        &maps.albedo,
+        &request.settings,
+        &request.license,
+        config_input.as_slice(),
+    )?;
     let mut inputs = Vec::new();
     let mut load = |path: &AssetPath, input: bool| -> Result<(Vec<u8>, Rgba8Image), ImportError> {
         let bytes = root.read(path)?;
@@ -273,9 +281,7 @@ pub fn import_material(
     let metallic = load_linear(&maps.metallic)?;
     let occlusion = load_linear(&maps.occlusion)?;
     let orm = load_linear(&maps.orm)?;
-    if let Some(config_input) = options.config_input(root)? {
-        inputs.push(config_input);
-    }
+    inputs.extend(config_input);
 
     let palette: Vec<[f32; 3]> = config
         .palette
@@ -340,8 +346,7 @@ pub fn import_material(
             .map_err(|error| ImportError::source(&request.prefix, error.to_string()))
     };
     let primary = path_of(TextureRole::Albedo)?;
-    let previous = load_previous(root, &primary);
-    let mut outputs = Vec::new();
+    let mut outputs = Outputs::default();
     let mut reports = Vec::new();
     for (role, texture) in &textures {
         let path = path_of(*role)?;
@@ -349,7 +354,7 @@ pub fn import_material(
             path: path.to_string(),
             error,
         })?;
-        write_output(root, &path, &bytes, &mut outputs)?;
+        outputs.add(path.clone(), bytes);
         reports.push(TextureReport {
             material: None,
             role: *role,
@@ -367,17 +372,24 @@ pub fn import_material(
         inputs,
         license: request.license.clone(),
         tools: Vec::new(),
-        outputs: outputs.clone(),
+        outputs: Vec::new(),
+        textures: reports
+            .iter()
+            .map(|report| MaterialTexture {
+                material: None,
+                role: report.role,
+                path: report.path.clone(),
+            })
+            .collect(),
     };
-    let manifest = save_manifest(root, &primary, &meta)?;
-    let removed = remove_stale(root, previous.as_ref(), &outputs);
+    let committed = commit(root, &primary, meta, outputs)?;
     let mut warnings = Vec::new();
     if maps.normal.is_none() {
         warnings.push("no normal map found next to the albedo".to_owned());
     }
     Ok(ImportReport {
         source: maps.albedo.clone(),
-        manifest,
+        manifest: committed.manifest,
         profile: None,
         budget: None,
         tools: Vec::new(),
@@ -385,8 +397,8 @@ pub fn import_material(
         lods: Vec::new(),
         textures: reports,
         collision: None,
-        outputs,
-        removed,
+        outputs: committed.outputs,
+        removed: committed.removed,
         checks: Vec::new(),
         warnings,
         preview: None,

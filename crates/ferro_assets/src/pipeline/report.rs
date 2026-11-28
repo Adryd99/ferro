@@ -1,51 +1,12 @@
 //! What an import produced, for `ferro import` (text or `--json`): LOD triangle counts, texture
 //! sizes, collision, output hashes and the checks against the profile budget.
 
-use std::fmt;
-
 use ferro_core::AssetPath;
 use serde::Serialize;
 
+pub use crate::meta::TextureRole;
 use crate::meta::{ImportProfile, OutputFile};
 use crate::pipeline::config::{Budget, CollisionKind};
-
-/// The role of a texture of a material (ADR-0033).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum TextureRole {
-    /// Base color, BC7 sRGB.
-    Albedo,
-    /// Tangent-space normal X and Y, BC5.
-    Normal,
-    /// Occlusion, roughness, metallic, BC7 linear.
-    Orm,
-    /// Emitted color, BC7 sRGB.
-    Emissive,
-    /// An HDRI panorama, `Rgba16Float`.
-    Environment,
-}
-
-impl TextureRole {
-    /// The roles of a material, in output order.
-    pub const MATERIAL: [Self; 4] = [Self::Albedo, Self::Normal, Self::Orm, Self::Emissive];
-
-    /// The file name part: `albedo`, `normal`, `orm`, `emissive`, `environment`.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Albedo => "albedo",
-            Self::Normal => "normal",
-            Self::Orm => "orm",
-            Self::Emissive => "emissive",
-            Self::Environment => "environment",
-        }
-    }
-}
-
-impl fmt::Display for TextureRole {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.name())
-    }
-}
 
 /// One level of detail of the output.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -145,7 +106,8 @@ pub struct ImportReport {
     pub removed: Vec<AssetPath>,
     /// Comparisons with the budget.
     pub checks: Vec<BudgetCheck>,
-    /// Things to look at (below the triangle minimum, dropped features, skipped steps).
+    /// Things to look at (below the triangle minimum, LODs short of their target, dropped
+    /// features, skipped steps).
     pub warnings: Vec<String>,
     /// The contact sheet, if a renderer produced one.
     pub preview: Option<AssetPath>,

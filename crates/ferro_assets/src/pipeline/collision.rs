@@ -1,6 +1,7 @@
 //! Step 6 of a model import (ADR-0034): collision shapes per profile, written as
 //! `<name>.collision.ron` for `ferro_physics`. Hulls and the decomposition come from parry3d
-//! (the instance Rapier uses, with `enhanced-determinism`).
+//! (the instance Rapier uses, with `enhanced-determinism`); hull points are sorted, so the file
+//! does not depend on the order the hull algorithm found them in.
 //!
 //! ```ron
 //! CollisionAsset(shapes: [ConvexHull(points: [(0.0, 0.0, 0.0), (0.5, 0.0, 0.0), ...])])
@@ -10,16 +11,31 @@ use std::collections::BTreeMap;
 
 use ferro_core::{Diagnostic, from_ron, to_ron};
 use parry3d::math::Vector;
-use parry3d::transformation::try_convex_hull;
 use parry3d::transformation::vhacd::{VHACD, VHACDParameters};
+use parry3d::transformation::{ConvexHullError, try_convex_hull};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use thiserror::Error;
 
 use crate::model::Mesh;
 use crate::pipeline::config::{CollisionKind, DecompositionSettings};
 
 /// Suffix of collision files, after the model's name.
 pub const COLLISION_SUFFIX: &str = ".collision.ron";
+
+/// Why no collision can be built from a mesh.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum CollisionError {
+    /// The mesh has no triangles.
+    #[error("the mesh has no triangles")]
+    Empty,
+    /// The mesh is flat (or a line or a point): a convex hull has no volume.
+    #[error("the mesh is flat: a convex hull needs volume")]
+    Flat,
+    /// The hull algorithm failed on a valid point set (a parry3d bug).
+    #[error("the convex hull algorithm failed: {0}")]
+    Hull(String),
+}
 
 /// The collision of a model in object space; the shapes add up (a compound).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -81,15 +97,19 @@ pub fn generate(
     kind: CollisionKind,
     lods: &[Mesh],
     settings: &DecompositionSettings,
-) -> Result<Option<CollisionAsset>, String> {
+) -> Result<Option<CollisionAsset>, CollisionError> {
     let Some(lod0) = lods.first() else {
-        return Err("there is no mesh to build a collision from".to_owned());
+        return Err(CollisionError::Empty);
     };
     let shapes = match kind {
         CollisionKind::None | CollisionKind::PrefabHitboxes => return Ok(None),
         CollisionKind::ConvexHull => {
             // The coarsest LOD has the same silhouette with far fewer points.
-            let coarsest = lods.last().unwrap_or(lod0);
+            let coarsest = lods
+                .iter()
+                .rev()
+                .find(|lod| lod.triangle_count() > 0)
+                .ok_or(CollisionError::Empty)?;
             let (vertices, _) = welded(coarsest);
             vec![hull(&vertices)?]
         }
@@ -97,7 +117,7 @@ pub fn generate(
         CollisionKind::TriMesh => {
             let (vertices, indices) = welded(lod0);
             if indices.is_empty() {
-                return Err("the mesh has no triangles".to_owned());
+                return Err(CollisionError::Empty);
             }
             vec![CollisionShape::TriMesh {
                 vertices: vertices.iter().map(|v| v.to_array()).collect(),
@@ -139,9 +159,13 @@ fn welded(mesh: &Mesh) -> (Vec<Vector>, Vec<[u32; 3]>) {
 
 /// The convex hull of `points`; fails for flat or degenerate point sets, which have no volume
 /// to collide with.
-fn hull(points: &[Vector]) -> Result<CollisionShape, String> {
-    let (vertices, triangles) = try_convex_hull(points)
-        .map_err(|error| format!("no convex hull ({error:?}); is the mesh flat?"))?;
+fn hull(points: &[Vector]) -> Result<CollisionShape, CollisionError> {
+    let (vertices, triangles) = try_convex_hull(points).map_err(|error| match error {
+        ConvexHullError::IncompleteInput | ConvexHullError::MissingSupportPoint => {
+            CollisionError::Flat
+        }
+        other => CollisionError::Hull(other.to_string()),
+    })?;
     let (min, max) = vertices.iter().fold(
         (Vector::splat(f32::MAX), Vector::splat(f32::MIN)),
         |(lo, hi), v| (lo.min(*v), hi.max(*v)),
@@ -156,20 +180,32 @@ fn hull(points: &[Vector]) -> Result<CollisionShape, String> {
         })
         .sum();
     if vertices.len() < 4 || volume6.is_nan() || volume6.abs() <= 6e-6 * size * size * size {
-        return Err("the mesh is flat: a convex hull needs volume".to_owned());
+        return Err(CollisionError::Flat);
     }
     Ok(CollisionShape::ConvexHull {
-        points: vertices.iter().map(|v| v.to_array()).collect(),
+        points: sorted_points(&vertices),
     })
+}
+
+/// Points in a canonical order (x, then y, then z, by IEEE total order): the same point set
+/// gives the same bytes whatever order the hull algorithm produced it in (ADR-0034).
+fn sorted_points(points: &[Vector]) -> Vec<[f32; 3]> {
+    let mut sorted: Vec<[f32; 3]> = points.iter().map(|v| v.to_array()).collect();
+    sorted.sort_by(|a, b| {
+        a[0].total_cmp(&b[0])
+            .then(a[1].total_cmp(&b[1]))
+            .then(a[2].total_cmp(&b[2]))
+    });
+    sorted
 }
 
 fn decomposition(
     mesh: &Mesh,
     settings: &DecompositionSettings,
-) -> Result<Vec<CollisionShape>, String> {
+) -> Result<Vec<CollisionShape>, CollisionError> {
     let (vertices, triangles) = welded(mesh);
     if triangles.is_empty() {
-        return Err("the mesh has no triangles".to_owned());
+        return Err(CollisionError::Empty);
     }
     let parameters = VHACDParameters {
         resolution: settings.resolution,
@@ -186,7 +222,7 @@ fn decomposition(
     for (points, _) in decomposition.compute_exact_convex_hulls(&vertices, &triangles) {
         if points.len() >= 4 {
             shapes.push(CollisionShape::ConvexHull {
-                points: points.iter().map(|v| v.to_array()).collect(),
+                points: sorted_points(&points),
             });
         }
     }
@@ -199,7 +235,9 @@ fn decomposition(
 
 #[cfg(test)]
 mod tests {
-    use super::{CollisionAsset, CollisionShape, generate};
+    use parry3d::math::Vector;
+
+    use super::{CollisionAsset, CollisionError, CollisionShape, generate, sorted_points};
     use crate::geometry::tests::{quad, sphere};
     use crate::model::{Mesh, Primitive};
     use crate::pipeline::config::{CollisionKind, DecompositionSettings};
@@ -258,13 +296,47 @@ mod tests {
         assert!((max_x - 2.5).abs() < 1e-5, "{max_x}");
         assert!(points.len() < lods[0].primitives[0].data.positions.len());
         assert!(
+            points.windows(2).all(|w| w[0] < w[1]),
+            "points are sorted and distinct"
+        );
+        assert_eq!(
             generate(
                 CollisionKind::ConvexHull,
                 &[mesh(quad())],
                 &DecompositionSettings::default()
-            )
-            .is_err(),
+            ),
+            Err(CollisionError::Flat),
             "a flat quad has no volume"
+        );
+        assert_eq!(
+            generate(
+                CollisionKind::TriMesh,
+                &[Mesh::default()],
+                &DecompositionSettings::default()
+            ),
+            Err(CollisionError::Empty)
+        );
+    }
+
+    #[test]
+    fn hull_points_do_not_depend_on_their_order() {
+        let points = [
+            Vector::new(1.0, 0.0, 0.0),
+            Vector::new(-1.0, 2.0, 0.0),
+            Vector::new(-1.0, -2.0, 3.0),
+            Vector::new(-0.0, 0.0, -1.0),
+        ];
+        let mut reversed = points;
+        reversed.reverse();
+        assert_eq!(sorted_points(&points), sorted_points(&reversed));
+        assert_eq!(
+            sorted_points(&points),
+            [
+                [-1.0, -2.0, 3.0],
+                [-1.0, 2.0, 0.0],
+                [-0.0, 0.0, -1.0],
+                [1.0, 0.0, 0.0]
+            ]
         );
     }
 

@@ -37,9 +37,17 @@ stesso strato di `ferro_assets` e non può dipenderne (ADR-0005): serve un forma
   su ogni piattaforma. Il VHACD gira con `beta = 0`: la preferenza per gli assi di rivoluzione
   usa autovalori che glamx calcola con `acos`/`cos` della libreria standard, i cui ultimi bit
   cambiano tra MSVC e glibc (verificato: con `beta` di default le parti differivano tra
-  Windows e Linux). Anche il convex hull di parry parte da autovettori calcolati così: per ora
-  i punti coincidono sulle due piattaforme (test di determinismo), ma è un rischio residuo da
-  segnalare a monte.
+  Windows e Linux). Anche il convex hull di parry parte da autovettori calcolati così, che
+  però scelgono solo il simplesso iniziale e quindi l'ordine in cui i punti si trovano, non
+  l'insieme dei punti: per questo i punti di ogni `ConvexHull` (anche le parti del VHACD) si
+  scrivono in ordine canonico (x, poi y, poi z, ordine totale IEEE), e i byte del file non
+  dipendono più da come l'inviluppo è stato costruito. Resta il rischio, molto minore, che un
+  punto quasi complanare entri nell'inviluppo su una piattaforma e non sull'altra: il test di
+  determinismo confronta gli hash su Windows e Linux; da segnalare a monte.
+- Una mesh piatta (un poster, un'insegna) non ha volume per una collisione convessa: con
+  `convex_hull` o `convex_decomposition` l'import fallisce con una diagnostica sul campo
+  `profiles.<profilo>.collision` che propone `tri_mesh` o `none` in `content/import.ron`, o un
+  altro profilo.
 
 ## Alternative considerate
 

@@ -19,9 +19,11 @@ Non fissa le formule, l'encoder BC, i canali né come si importano i materiali t
   (area della superficie in m², area UV in unità di texture), arrotondata alla potenza di due
   più vicina in scala logaritmica;
 - `hero_weapon` e `character`: il massimo del budget;
-- poi limitata tra 64 e il massimo del budget e, per ultimo, mai oltre la potenza di due più
-  vicina al lato maggiore della texture sorgente (niente ingrandimenti, nemmeno sotto i 64).
-  Il report riporta la densità ottenuta in px/m.
+- poi limitata tra 64 (`min_texture_size`) e il massimo del budget, che vince se è il minore
+  (la configurazione rifiuta comunque un `texture_size` di profilo sotto `min_texture_size`,
+  che darebbe texture fuori budget), e, per ultimo, mai oltre la potenza di due più vicina al
+  lato maggiore della texture sorgente (niente ingrandimenti, nemmeno sotto i 64). Il report
+  riporta la densità ottenuta in px/m.
 - materiali tileable: la dimensione del sorgente (potenza di due più vicina), al massimo 2048.
 
 **Ruoli e formati** (tutti con catena di mip completa fino a 1×1):
@@ -35,7 +37,16 @@ Non fissa le formule, l'encoder BC, i canali né come si importano i materiali t
 
 Senza texture di roughness/metallic nel sorgente i canali G e B valgono 1 (i fattori del
 materiale restano moltiplicatori, come in glTF); senza AO, R vale 1. Un ruolo senza dati
-(nessuna texture e niente bake) non produce file.
+(nessuna texture e niente bake) non produce file. Il manifest registra materiale e ruolo di
+ogni texture (`textures`, ADR-0032).
+
+**Scale della normal map e strength dell'occlusion.** Sono i due fattori che non restano
+moltiplicatori: il GLB processato non ha riferimenti a texture che li portino, quindi
+finiscono nei texel e nel GLB valgono 1. Il bake li include già (l'importer glTF di Blender
+applica lo scale come forza del nodo Normal Map della mesh alta); quando si riusano le mappe
+del sorgente (strumenti integrati, materiale senza bake) si applicano con le formule glTF,
+`normalize((2c − 1) · (s, s, 1))` per le normali e `1 + strength · (ao − 1)` per
+l'occlusion, prima del delighting (che divide per l'occlusion effettiva) e dell'ORM.
 
 **Mip.** Colore e dati filtrati in luce lineare come in ADR-0030; le normal map si
 decodificano in vettori, si mediano e si **rinormalizzano** a ogni livello. I livelli sotto i

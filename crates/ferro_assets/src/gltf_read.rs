@@ -1,6 +1,8 @@
 //! Loading glTF 2.0 files (`.gltf` with external or embedded resources, `.glb`) into a
 //! [`Model`] (ADR-0030). Missing normals become smooth normals and missing tangents MikkTSpace
-//! tangents, so every primitive has normals, UVs and tangents.
+//! tangents, so every primitive has normals, UVs and tangents. Skins, animations, morph
+//! targets, vertex colors and texture transforms are skipped and counted in
+//! [`Model::ignored`].
 
 use std::borrow::Cow;
 use std::path::Path;
@@ -14,7 +16,9 @@ use thiserror::Error;
 
 use crate::decode::{ImageFileFormat, decode_rgba8};
 use crate::mesh::MeshData;
-use crate::model::{AlphaMode, Material, Mesh, Model, ModelImage, Node, Primitive, TextureRef};
+use crate::model::{
+    AlphaMode, IgnoredFeatures, Material, Mesh, Model, ModelImage, Node, Primitive, TextureRef,
+};
 use crate::uri::{Uri, parse_uri};
 
 /// Extensions a file may list in `extensionsRequired`: Ferro reads them or they do not affect
@@ -100,7 +104,30 @@ pub fn load_gltf(
         images,
         nodes: document.nodes().map(|n| node(&n)).collect(),
         scene: scene_roots(&document),
+        ignored: ignored_features(&document),
     })
+}
+
+/// What the document has that [`load_gltf`] does not read (ADR-0030).
+fn ignored_features(document: &Document) -> IgnoredFeatures {
+    let primitives = || document.meshes().flat_map(|mesh| mesh.primitives());
+    IgnoredFeatures {
+        skins: document.skins().count(),
+        animations: document.animations().count(),
+        morph_targets: primitives()
+            .filter(|primitive| primitive.morph_targets().next().is_some())
+            .count(),
+        vertex_colors: primitives()
+            .filter(|primitive| {
+                primitive
+                    .attributes()
+                    .any(|(semantic, _)| matches!(semantic, Semantic::Colors(_)))
+            })
+            .count(),
+        texture_transform: document
+            .extensions_used()
+            .any(|name| name == "KHR_texture_transform"),
+    }
 }
 
 /// Loads a glTF or GLB file from disk, reading external resources relative to its folder.

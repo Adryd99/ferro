@@ -126,7 +126,8 @@ pub fn decode_rgba8(bytes: &[u8], format: ImageFileFormat) -> Result<Rgba8Image,
 }
 
 /// Decodes any supported format to linear light: 8-bit color channels are decoded from
-/// `space`, HDR and EXR data is already linear (`space` is ignored).
+/// `space`, HDR and EXR data is already linear (`space` is ignored) and made finite (NaN 0,
+/// infinities ±[`MAX_FINITE`](crate::raster::MAX_FINITE)) before anything filters it.
 pub fn decode_linear(
     bytes: &[u8],
     format: ImageFileFormat,
@@ -138,7 +139,9 @@ pub fn decode_linear(
     let rgba = decode(bytes, format)?.into_rgba32f();
     let (width, height) = rgba.dimensions();
     let pixels = rgba.into_raw().as_chunks::<4>().0.to_vec();
-    LinearImage::new(width, height, pixels).map_err(|_| DecodeError::Empty)
+    let mut image = LinearImage::new(width, height, pixels).map_err(|_| DecodeError::Empty)?;
+    image.sanitize();
+    Ok(image)
 }
 
 /// Decodes an image file into a texture: PNG and JPEG become RGBA8 in `space`, HDR and EXR

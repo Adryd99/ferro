@@ -52,7 +52,10 @@ minimo si ha solo un avviso. Il file di configurazione usato entra negli `inputs
    i **suoi** tangenti: sono quelli usati dal bake, così normal map e shader coincidono.
 4. *Delighting*, 7. *texture* e la scelta delle dimensioni: ADR-0033.
 5. *LOD* (Rust, meshoptimizer): ogni LOD semplifica il LOD0 con le cuciture UV preservate;
-   i vertici restano quelli del LOD0 (stessi tangenti, stessa normal map).
+   i vertici restano quelli del LOD0 (stessi tangenti, stessa normal map). Cuciture UV e bordi
+   aperti possono fermare il semplificatore: il report avvisa quando un LOD resta oltre 1,2
+   volte il suo obiettivo o non ha meno triangoli del precedente (un avviso, non un controllo
+   di budget: il budget del design riguarda il LOD0).
 6. *Collisione* (Rust, parry3d): ADR-0034.
 8. *Anteprima*: un hook (`PreviewRenderer`) che il chiamante implementa con il renderer
    (strato superiore); scrive `processed/previews/<nome>.png`. Non entra negli output del
@@ -80,20 +83,49 @@ sorgente. Il risultato è dichiarato nel manifest (`tools`) e nel report.
   `#lod0` sono il LOD0); un solo nodo `crate` con il LOD0 nella scena; i materiali del
   sorgente con i loro fattori, senza texture.
 - `crate_albedo.ktx2`, `crate_normal.ktx2`, `crate_orm.ktx2`, `crate_emissive.ktx2` (solo i
-  ruoli presenti); con più materiali testurizzati `crate_m<i>_<ruolo>.ktx2`.
+  ruoli presenti) se il GLB ha un solo materiale; con più materiali `crate_m<i>_<ruolo>.ktx2`
+  per ogni materiale, e `crate_mnone_<ruolo>.ktx2` per le primitive senza materiale (che hanno
+  texture solo dal bake). Il nome dipende solo dall'indice del materiale e dal numero di
+  materiali del GLB: dare texture a un altro materiale non rinomina mai i file esistenti, a
+  cui i prefab possono già puntare.
 - `crate.collision.ron` (ADR-0034), `crate.glb.meta.ron` (ADR-0031).
+- Il prefisso dei file accanto al GLB è l'output senza la sua estensione, maiuscola o no
+  (`Crate.GLB` → `Crate_albedo.ktx2`, `Crate.collision.ron`).
 - Il sorgente deve stare sotto `raw/`; un file da fuori `content/` viene prima copiato in
-  `raw/<weapons|characters|props|architecture>/` (con i file esterni di un `.gltf`). L'output
-  di default rispecchia il percorso: `raw/props/crate.glb` → `processed/props/crate.glb`.
+  `raw/<weapons|characters|props|architecture>/` (con i file esterni di un `.gltf`). Un
+  sorgente grezzo non si sovrascrive mai: un file con lo stesso nome e gli stessi byte si
+  riusa, uno con byte diversi è un errore che chiede di rinominarlo, e allora non si copia
+  nulla. Un file già sotto `raw/` si riconosce dal percorso canonico (relativo, con `..` o
+  `\\?\`) e non si copia di nuovo. L'output di default rispecchia il percorso:
+  `raw/props/crate.glb` → `processed/props/crate.glb`.
 - I file intermedi (GLB normalizzato, `.blend`, mappe grezze, JSON) restano nella cartella di
   lavoro scelta dal chiamante (`out/import/<nome>/` per la CLI), per poterli ispezionare.
 - Import di HDRI (`.hdr`, `.exr` → KTX2 `Rgba16Float` con mip) e di materiali tileable
   (ADR-0033) seguono le stesse regole di manifest e cartelle.
 
 **Manifest** (estensione compatibile di ADR-0031): `inputs` (altri file grezzi letti, con
-hash: buffer e immagini esterni, mappe di un materiale, configurazione) e `tools` (strumenti
-esterni e versione, es. `Blender 5.2.1 LTS`); entrambi con default vuoto. `verify` tratta un
-input cambiato come il sorgente cambiato (avviso, rifare l'import).
+hash: buffer e immagini esterni, mappe di un materiale, configurazione), `tools` (strumenti
+esterni e versione, es. `Blender 5.2.1 LTS`) e `textures` (`MaterialTexture`: materiale,
+ruolo e percorso di ogni texture tra gli output; materiale assente per le primitive senza
+materiale e per i materiali tileable), tutti con default vuoto. Con `textures` il renderer e
+un generatore di materiali RON trovano le mappe di un materiale senza il report, che non si
+salva. `validate` controlla che ogni texture sia un output e che materiale e ruolo non si
+ripetano. `verify` tratta un input cambiato come il sorgente cambiato (avviso, rifare
+l'import).
+
+**Un import fallito non scrive nulla.** La richiesta (sorgente, impostazioni, licenza,
+file di configurazione) si controlla con `validate_request` prima di qualsiasi lavoro, quindi
+prima di un bake di minuti; poi tutti gli output restano in memoria finché il manifest
+completo non è valido; solo allora si scrivono gli output, per ultimo il manifest, e si
+cancellano gli output superati dell'import precedente. Un import che fallisce lascia intatti
+gli output e il manifest di un import precedente, che resta verificabile (fa eccezione solo un
+errore di I/O durante la scrittura).
+
+**Rig e animazioni non ancora.** Skin, animazioni e morph target del sorgente (e colori dei
+vertici, `KHR_texture_transform`) non si importano in v1: il modello processato è statico e
+il report lo avvisa elencando cosa ha perso (`Model::ignored`, ADR-0030). I bot del trainer
+hanno testa e busto rigidi (ADR-0007); lo scheletro da glTF che il design prevede per
+personaggi e armi animati arriverà con il sistema di animazione, con un ADR nuovo.
 
 **Determinismo.**
 - I passi in Rust danno gli stessi byte su ogni piattaforma: `libm` per le funzioni
@@ -130,6 +162,6 @@ input cambiato come il sorgente cambiato (avviso, rifare l'import).
   configurazione caricata e gli strumenti trovati; senza Blender fallisce con un messaggio che
   spiega come installarlo o impostare `FERRO_BLENDER`, salvo `--no-blender`.
 - Il renderer carica `#mesh0` (o `#lod<k>`) e le texture KTX2 accanto al GLB; il materiale RON
-  si scrive a mano o con un comando successivo, con i nomi del report.
+  si scrive a mano o con un comando successivo, con i `textures` del manifest.
 - I test che usano Blender girano solo se Blender c'è; altrimenti stampano `skipped` e
   passano.
