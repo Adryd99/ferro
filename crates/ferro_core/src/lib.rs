@@ -5,13 +5,23 @@
 //! between crates that do not know each other (e.g. physics produces debug lines, the renderer
 //! draws them). [`WorldRng`] and [`SimTime`] are the simulation's random numbers and clock;
 //! [`Hash64`] is the stable hash of states and contents.
+//!
+//! Content files (design §5, ADR-0093) are read through [`ContentRoot`] (case-exact paths on
+//! every platform) and parsed with [`from_ron`] or, value by value, with [`RonSlice`];
+//! [`SourceMap`] finds where a field path is written, so that every [`Diagnostic`] has a file,
+//! a line and a column, and [`suggest`] gives the "did you mean" of mistyped names.
 
 pub mod asset_path;
 pub mod content;
+pub mod content_root;
 pub mod debug_draw;
 pub mod diagnostic;
+pub mod field_path;
 pub mod hash;
 pub mod rng;
+pub mod ron_slice;
+pub mod source_map;
+pub mod suggest;
 pub mod tick;
 pub mod time;
 pub mod transform;
@@ -22,11 +32,17 @@ pub mod math {
 }
 
 pub use asset_path::{AssetPath, AssetPathError};
-pub use content::{from_ron, to_ron};
+pub use content::{from_ron, ron_options, to_ron};
+pub use content_root::{ContentError, ContentRoot, FileListing};
 pub use debug_draw::{DebugLine, DebugLines};
 pub use diagnostic::{Diagnostic, Severity};
 pub use hash::{Hash64, Hash64ParseError, StableHasher};
 pub use rng::{Rng, SampleRange, WorldRng};
+pub use ron_slice::RonSlice;
+pub use source_map::{
+    LineIndex, Location, RonEntry, RonField, RonNode, RonShape, SourceMap, TextPos,
+};
+pub use suggest::suggest;
 pub use tick::{Tick, TickRate, TickRateError};
 pub use time::SimTime;
 pub use transform::Transform;

@@ -9,12 +9,17 @@ publish.workspace = true
 [dependencies]
 ferro_core.workspace = true
 ferro_macros.workspace = true
+# Field-wise overrides read each listed field with a `ron::Deserializer` (ADR-0091).
+ron.workspace = true
 schemars.workspace = true
 serde.workspace = true
 # The root entry enables `float_roundtrip`: JSON numbers parse back to the same float (ADR-0011).
 serde_json.workspace = true
 serde_path_to_error.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

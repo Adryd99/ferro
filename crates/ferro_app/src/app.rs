@@ -2,8 +2,9 @@
 
 use std::time::{Duration, Instant};
 
-use ferro_core::{SimTime, Tick, TickRate};
-use ferro_ecs::{CommandReport, World};
+use ferro_core::{Diagnostic, SimTime, Tick, TickRate, WorldRng};
+use ferro_ecs::{CommandReport, Resource, Snapshot, SnapshotError, World};
+use thiserror::Error;
 
 use crate::builder::AppBuilder;
 use crate::fixed_step::FixedStep;
@@ -27,6 +28,53 @@ pub struct TickProfile {
     pub systems: Vec<Option<Duration>>,
     /// Time of the whole tick.
     pub total: Duration,
+}
+
+/// Why a snapshot cannot become the state of an app ([`App::restore`]).
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum RestoreError {
+    /// The snapshot itself cannot be restored (unknown component, invalid value, ...).
+    #[error(transparent)]
+    Snapshot(#[from] SnapshotError),
+    /// The snapshot lacks a resource every app has.
+    #[error(
+        "the snapshot has no `{resource}` resource: it was not taken from a Ferro app (`ferro \
+         inspect` writes one)"
+    )]
+    MissingResource {
+        /// `SimTime` or `WorldRng`.
+        resource: &'static str,
+    },
+    /// The snapshot was taken at another tick rate.
+    #[error(
+        "the snapshot runs at {snapshot} Hz but the app at {app} Hz; restore it into an app with \
+         the same tick rate"
+    )]
+    TickRate {
+        /// Tick rate of the snapshot.
+        snapshot: u64,
+        /// Tick rate of the app.
+        app: u64,
+    },
+}
+
+impl RestoreError {
+    /// The error as a diagnostic about the snapshot file `file`.
+    pub fn to_diagnostic(&self, file: &str) -> Diagnostic {
+        match self {
+            Self::Snapshot(error) => error.to_diagnostic(file),
+            Self::MissingResource { resource } => Diagnostic::error(self.to_string())
+                .in_file(file)
+                .field(format!("resources.{resource}"))
+                .expected(format!("a `{resource}` resource"))
+                .found("nothing"),
+            Self::TickRate { snapshot, app } => Diagnostic::error(self.to_string())
+                .in_file(file)
+                .field("resources.SimTime.rate")
+                .expected(format!("{app}"))
+                .found(format!("{snapshot}")),
+        }
+    }
 }
 
 /// A world and the systems that advance it, one fixed tick at a time.
@@ -117,6 +165,39 @@ impl App {
     /// Turns the `Extract` phase on or off.
     pub fn set_extract(&mut self, enabled: bool) {
         self.extract = enabled;
+    }
+
+    /// Replaces the simulated state with `snapshot` (ADR-0092, ADR-0097): the world is
+    /// restored, the next tick is the snapshot's `SimTime.tick` (the state at tick N continues
+    /// with tick N + 1) and the seed is the snapshot's. The snapshot must come from an app with
+    /// the same registrations and tick rate; on error nothing changes.
+    pub fn restore(&mut self, snapshot: &Snapshot) -> Result<(), RestoreError> {
+        let time = snapshot
+            .resources
+            .get(SimTime::NAME)
+            .ok_or(RestoreError::MissingResource {
+                resource: SimTime::NAME,
+            })?;
+        if !snapshot.resources.contains_key(WorldRng::NAME) {
+            return Err(RestoreError::MissingResource {
+                resource: WorldRng::NAME,
+            });
+        }
+        // An unreadable `SimTime` is reported by `World::restore` below.
+        let rate = time.get("rate").and_then(serde_json::Value::as_u64);
+        let app = u64::from(self.tick_rate().hz());
+        if let Some(rate) = rate
+            && rate != app
+        {
+            return Err(RestoreError::TickRate {
+                snapshot: rate,
+                app,
+            });
+        }
+        self.world.restore(snapshot)?;
+        self.events_mark = snapshot.next_event_seq;
+        self.seed = self.world.resource::<WorldRng>().seed();
+        Ok(())
     }
 
     /// The system that was running when a tick panicked, if any.

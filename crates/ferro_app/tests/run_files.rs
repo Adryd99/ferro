@@ -1,15 +1,16 @@
-//! The run files of ADR-0014, written by `run_headless` into an output directory.
+//! The run files of ADR-0014 and ADR-0099, written by `run_headless` into an output directory.
 
 use std::fs;
 use std::num::NonZeroU64;
 use std::path::PathBuf;
 
 use ferro_app::demo::arena;
-use ferro_app::output::{EVENTS_JSONL, HASHES_JSONL, METRICS_JSONL, RUN_JSON};
+use ferro_app::output::{EVENTS_JSONL, HASHES_JSONL, METRICS_JSONL, RUN_JSON, SNAPSHOT_JSON};
 use ferro_app::{
     App, EventLine, IssueKind, MetricsLine, Phase, RunOptions, RunReport, TickHash, run_headless,
 };
 use ferro_core::SimTime;
+use ferro_ecs::Snapshot;
 
 /// A fresh directory under cargo's temporary directory for integration tests.
 fn out_dir(name: &str) -> PathBuf {
@@ -43,14 +44,30 @@ fn options(ticks: u64, hash_every: Option<u64>, dir: &std::path::Path) -> RunOpt
 }
 
 #[test]
-fn a_run_writes_the_four_files() {
-    let dir = out_dir("four_files");
+fn a_run_writes_the_five_files() {
+    let dir = out_dir("five_files");
     let mut app = arena::SCENE.build(None).expect("build");
     let report = run_headless(&mut app, &options(500, Some(100), &dir)).expect("run");
     assert!(report.completed);
     assert_eq!(
         report.files,
-        ["events.jsonl", "hashes.jsonl", "metrics.jsonl", "run.json"]
+        [
+            "events.jsonl",
+            "hashes.jsonl",
+            "metrics.jsonl",
+            "run.json",
+            "snapshot.json"
+        ]
+    );
+
+    // snapshot.json is the final state, in the indented form of `ferro inspect`.
+    let text = fs::read_to_string(dir.join(SNAPSHOT_JSON)).expect("snapshot.json");
+    let snapshot = app.world().snapshot().expect("snapshot");
+    assert_eq!(text, snapshot.to_pretty_json());
+    assert_eq!(
+        Snapshot::from_json(&text).expect("reads back").hash(),
+        report.final_hash.expect("completed"),
+        "the state of the final hash"
     );
 
     // run.json is the report itself (hashes excepted).
@@ -149,6 +166,7 @@ fn a_second_run_replaces_the_files_and_reproduces_events_and_hashes() {
     assert_eq!(fs::read(dir.join(HASHES_JSONL)).expect("hashes"), hashes);
 
     // A shorter run without --hash-every leaves no line of the previous run behind.
+    let snapshot = fs::read(dir.join(SNAPSHOT_JSON)).expect("snapshot");
     let mut short = arena::SCENE.build(None).expect("build");
     run_headless(&mut short, &options(10, None, &dir)).expect("run");
     let hashes: Vec<TickHash> = lines(&dir.join(HASHES_JSONL));
@@ -156,6 +174,33 @@ fn a_second_run_replaces_the_files_and_reproduces_events_and_hashes() {
     assert_eq!(hashes[0].tick.0, 9);
     let metrics: Vec<MetricsLine> = lines(&dir.join(METRICS_JSONL));
     assert_eq!(metrics.len(), 10);
+    assert_ne!(
+        fs::read(dir.join(SNAPSHOT_JSON)).expect("snapshot"),
+        snapshot,
+        "the snapshot of the short run"
+    );
+}
+
+#[test]
+fn the_final_snapshot_is_reproducible_and_never_stale() {
+    let dir = out_dir("snapshot");
+    let mut app = arena::SCENE.build(None).expect("build");
+    run_headless(&mut app, &options(200, None, &dir)).expect("run");
+    let first = fs::read(dir.join(SNAPSHOT_JSON)).expect("snapshot");
+    let mut again = arena::SCENE.build(None).expect("build");
+    run_headless(&mut again, &options(200, None, &dir)).expect("run");
+    assert_eq!(fs::read(dir.join(SNAPSHOT_JSON)).expect("snapshot"), first);
+
+    // A new run removes the old snapshot when it starts, so a run that never finishes leaves
+    // no state of another run behind.
+    let mut other = arena::SCENE.build(None).expect("build");
+    let run = ferro_app::HeadlessRun::new(&mut other, &options(5, None, &dir)).expect("start");
+    assert!(
+        !dir.join(SNAPSHOT_JSON).exists(),
+        "removed at the start of a run"
+    );
+    let report = run.finish().expect("finish");
+    assert!(report.files.iter().any(|f| f == SNAPSHOT_JSON));
 }
 
 #[test]
@@ -183,6 +228,10 @@ fn a_panicking_system_still_writes_run_json() {
     assert_eq!(failure.message, "exploded on purpose");
     let metrics: Vec<MetricsLine> = lines(&dir.join(METRICS_JSONL));
     assert_eq!(metrics.len(), 5, "the ticks that completed");
+    assert!(
+        dir.join(SNAPSHOT_JSON).is_file(),
+        "the state where the run stopped"
+    );
 }
 
 #[test]

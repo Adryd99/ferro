@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M1
+- Precisata da: [ADR-0095](0095-figli-e-propagazione-delle-trasformazioni.md) (`propagate_transforms` in testa a `PostUpdate`), [ADR-0097](0097-giochi-e-app-da-file-di-scena.md) (tipi dell'app registrati alla creazione del builder, app da file di scena, ripristino da snapshot)
 
 ## Contesto
 

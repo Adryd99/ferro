@@ -1,0 +1,10 @@
+// A broken scene for the tests and `ferro validate`: every entity below has a mistake.
+Scene(
+    entities: [
+        (name: "bot_1", prefab: "prefabs/bot.ron",
+         components: { "BotBrian": () },
+         overrides: { "BotBrain": (reaction_ms: 200, peak: Wide) }),
+        (name: "bot_2", prefab: "prefabs/bto.ron"),
+        (name: "bot_1", prefab: "prefabs/loop_a.ron"),
+    ],
+)

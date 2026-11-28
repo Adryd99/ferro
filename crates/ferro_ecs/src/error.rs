@@ -15,8 +15,9 @@ pub enum EcsError {
     NoSuchEntity(Entity),
     /// An entity name breaks the naming rule (see [`crate::Name`]).
     #[error(
-        "invalid entity name `{name}`: {reason}; names have 1 to {} ASCII letters, digits and \
-         `_`, not starting with a digit",
+        "invalid entity name `{name}`: {reason}; names are segments of 1 to {} ASCII letters, \
+         digits and `_`, not starting with a digit, joined by `/` (at most {} characters)",
+        crate::name::MAX_NAME_SEGMENT_LEN,
         crate::name::MAX_NAME_LEN
     )]
     InvalidName {
@@ -156,7 +157,9 @@ impl EcsError {
             Self::InvalidName { name, .. } => diagnostic
                 .field("Name")
                 .expected(format!(
-                    "1 to {} ASCII letters, digits and `_`, not starting with a digit",
+                    "segments of 1 to {} ASCII letters, digits and `_`, not starting with a \
+                     digit, joined by `/` (at most {} characters)",
+                    crate::name::MAX_NAME_SEGMENT_LEN,
                     crate::name::MAX_NAME_LEN
                 ))
                 .found(format!("`{name}`")),

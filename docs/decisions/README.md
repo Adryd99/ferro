@@ -74,3 +74,13 @@ Cosa cambia per il codice, i test, la CI e il lavoro dell'agente.
 | [0071](0071-espressioni-di-asserzione.md) | Espressioni di asserzione degli scenari | Accettata |
 | [0072](0072-formato-scenari.md) | Formato degli scenari, semantica dei tick e report | Accettata |
 | [0080](0080-hud-e-menu.md) | HUD e menu (`ferro_ui`): formato RON, layout, binding, mirino, rendering | Accettata |
+| [0090](0090-nomi-gerarchici-entita.md) | Nomi gerarchici delle entità | Accettata |
+| [0091](0091-override-tipizzati-dei-prefab.md) | Override tipizzati dei prefab e lettura dei componenti da RON | Accettata |
+| [0092](0092-ripristino-e-differenze-snapshot.md) | Ripristino di un mondo da snapshot e differenze tra snapshot | Accettata |
+| [0093](0093-cartella-contenuti-e-posizioni-ron.md) | Cartella dei contenuti, percorsi dei campi e posizioni nei file RON | Accettata |
+| [0094](0094-formato-e-caricamento-di-scene-e-prefab.md) | Formato e caricamento di scene e prefab | Accettata |
+| [0095](0095-figli-e-propagazione-delle-trasformazioni.md) | Figli, aggancio e propagazione delle trasformazioni | Accettata |
+| [0096](0096-contenuti-dell-engine-mesh-materiali-ambiente.md) | Contenuti dell'engine — MeshRenderer, primitive, materiali, ambiente e stile | Accettata |
+| [0097](0097-giochi-e-app-da-file-di-scena.md) | Giochi e app costruite da file di scena | Accettata |
+| [0098](0098-ricarica-a-caldo-dei-contenuti.md) | Ricarica a caldo dei contenuti | Accettata |
+| [0099](0099-comandi-della-cli-per-i-contenuti.md) | Comandi della CLI per scene e contenuti (M2) | Accettata |

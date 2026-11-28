@@ -4,7 +4,9 @@
 - Data: 2026-11-28
 - Milestone: M1
 - Precisata da: [ADR-0063](0063-audio-nell-ecs.md) (righe sonore con la stessa forma; il loro
-  `seq` è il numero di eventi del mondo inviati prima, senza consumarne)
+  `seq` è il numero di eventi del mondo inviati prima, senza consumarne) e da
+  [ADR-0099](0099-comandi-della-cli-per-i-contenuti.md) (scene da file, `--from`, `--set`,
+  `snapshot.json`)
 
 ## Contesto
 

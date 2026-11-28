@@ -74,7 +74,13 @@ fn json_output_has_the_summary_and_the_run_files_exist() {
         .collect();
     assert_eq!(
         files,
-        ["events.jsonl", "hashes.jsonl", "metrics.jsonl", "run.json"]
+        [
+            "events.jsonl",
+            "hashes.jsonl",
+            "metrics.jsonl",
+            "run.json",
+            "snapshot.json"
+        ]
     );
     for file in files {
         assert!(dir.join(file).is_file(), "{file} should exist");
@@ -165,8 +171,14 @@ fn unknown_scenes_are_user_errors_listing_the_builtins() {
     assert_eq!(doc["error"]["kind"], "not_found");
     assert_eq!(doc["error"]["exit_code"], 1);
     let message = doc["error"]["message"].as_str().expect("message");
+    assert!(
+        message.starts_with(
+            "`scenes/range.ron` does not exist in the content folder; did you mean \
+             `scenes/range_a.ron`?"
+        ),
+        "{message}"
+    );
     assert!(message.contains("builtin:arena"), "{message}");
-    assert!(message.contains("scene files arrive in M2"), "{message}");
 }
 
 #[test]
@@ -218,7 +230,16 @@ fn help_lists_the_sim_command() {
     assert!(stdout(&out).contains("sim "), "{}", stdout(&out));
     let out = ferro(&["sim", "--help"]);
     assert_eq!(out.status.code(), Some(0));
-    for option in ["--ticks", "--seed", "--out", "--hash-every"] {
+    for option in [
+        "--ticks",
+        "--seed",
+        "--out",
+        "--hash-every",
+        "--from",
+        "--set",
+        "--game",
+        "--content",
+    ] {
         assert!(stdout(&out).contains(option), "{option} missing");
     }
 }

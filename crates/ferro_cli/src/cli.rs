@@ -1,10 +1,17 @@
 //! Command-line definition (clap derive). Each command's arguments live in its module under
 //! `commands/`.
 
+use std::path::PathBuf;
+
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use tracing_subscriber::filter::LevelFilter;
 
+use crate::commands::diff::DiffArgs;
+use crate::commands::inspect::InspectArgs;
+use crate::commands::query::QueryArgs;
+use crate::commands::schema::SchemaArgs;
 use crate::commands::sim::SimArgs;
+use crate::commands::validate::ValidateArgs;
 
 /// Command line of the `ferro` binary.
 #[derive(Debug, Parser)]
@@ -35,15 +42,30 @@ pub struct Cli {
 /// The commands of `ferro` (design §9); later milestones add more.
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    /// Check every content file (scenes, prefabs, materials, input, sounds, UI, scenarios).
+    Validate(ValidateArgs),
+    /// List the content formats and registered types, or print the JSON Schema of one.
+    Schema(SchemaArgs),
     /// Run a scene headless for N ticks at full speed, without rendering.
     Sim(SimArgs),
+    /// Dump the state of a scene (every entity or one) as JSON, at a tick.
+    Inspect(InspectArgs),
+    /// List the entities whose components satisfy an expression, at a tick.
+    Query(QueryArgs),
+    /// Show the differences between two state snapshots.
+    Diff(DiffArgs),
 }
 
 impl Command {
     /// The name of the command, as written in the JSON envelope.
     pub fn name(&self) -> &'static str {
         match self {
+            Self::Validate(_) => "validate",
+            Self::Schema(_) => "schema",
             Self::Sim(_) => "sim",
+            Self::Inspect(_) => "inspect",
+            Self::Query(_) => "query",
+            Self::Diff(_) => "diff",
         }
     }
 }
@@ -58,6 +80,14 @@ pub struct GlobalArgs {
     /// Log verbosity on stderr.
     #[arg(long, global = true, value_enum, default_value_t = LogLevel::Info)]
     pub log_level: LogLevel,
+
+    /// Game whose types and content to use (default: the only linked game).
+    #[arg(long, global = true, value_name = "NAME")]
+    pub game: Option<String>,
+
+    /// Content folder to use instead of the game's own.
+    #[arg(long, global = true, value_name = "DIR")]
+    pub content: Option<PathBuf>,
 }
 
 /// Log verbosity accepted by `--log-level`.
@@ -89,6 +119,8 @@ impl From<LogLevel> for LevelFilter {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use clap::{CommandFactory as _, Parser as _};
 
     use super::{Cli, Command};
@@ -131,5 +163,89 @@ mod tests {
             Cli::try_parse_from(["ferro", "sim", "x"]).is_err(),
             "--ticks is required"
         );
+    }
+
+    #[test]
+    fn game_and_content_are_global_and_seed_conflicts_with_from() {
+        let cli = Cli::try_parse_from([
+            "ferro",
+            "sim",
+            "scenes/range_a.ron",
+            "--ticks",
+            "5",
+            "--from",
+            "state.json",
+            "--set",
+            "bot_1:Health.max=200",
+            "--set",
+            "Environment.sun.intensity=3",
+            "--game",
+            "angle_trainer",
+            "--content",
+            "content",
+        ])
+        .expect("valid command line");
+        assert_eq!(cli.global.game.as_deref(), Some("angle_trainer"));
+        assert_eq!(cli.global.content, Some(PathBuf::from("content")));
+        let Some(Command::Sim(args)) = cli.command else {
+            panic!("expected sim");
+        };
+        assert_eq!(args.from, Some(PathBuf::from("state.json")));
+        assert_eq!(args.set.len(), 2);
+        assert_eq!(args.set[0].entity.as_deref(), Some("bot_1"));
+        assert!(
+            Cli::try_parse_from([
+                "ferro", "sim", "x", "--ticks", "1", "--from", "s.json", "--seed", "3"
+            ])
+            .is_err(),
+            "the seed of a snapshot is its own"
+        );
+        assert!(
+            Cli::try_parse_from(["ferro", "sim", "x", "--ticks", "1", "--set", "nothing"]).is_err(),
+            "an assignment needs `=`"
+        );
+    }
+
+    #[test]
+    fn the_m2_commands_parse() {
+        let parse = |args: &[&str]| {
+            let mut line = vec!["ferro"];
+            line.extend_from_slice(args);
+            Cli::try_parse_from(line).map(|cli| cli.command.map(|c| c.name()))
+        };
+        assert_eq!(parse(&["validate"]).ok().flatten(), Some("validate"));
+        assert_eq!(
+            parse(&["validate", "scenes", "prefabs/bot.ron"])
+                .ok()
+                .flatten(),
+            Some("validate")
+        );
+        assert_eq!(parse(&["schema"]).ok().flatten(), Some("schema"));
+        assert_eq!(parse(&["schema", "Health"]).ok().flatten(), Some("schema"));
+        assert_eq!(
+            parse(&[
+                "inspect", "s.ron", "--tick", "3", "--entity", "bot_1", "--out", "a.json"
+            ])
+            .ok()
+            .flatten(),
+            Some("inspect")
+        );
+        assert_eq!(
+            parse(&["query", "s.ron", "--tick", "3", "Health.max > 1"])
+                .ok()
+                .flatten(),
+            Some("query")
+        );
+        assert!(
+            parse(&["query", "s.ron"]).is_err(),
+            "the expression is required"
+        );
+        assert_eq!(
+            parse(&["diff", "a.json", "b.json", "--check"])
+                .ok()
+                .flatten(),
+            Some("diff")
+        );
+        assert!(parse(&["diff", "a.json"]).is_err(), "two snapshots");
     }
 }

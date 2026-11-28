@@ -7,6 +7,10 @@ use std::slice;
 
 use crate::entity::Entity;
 
+/// Most slots a world restored from a snapshot may have (2²⁴): far more than a game uses, and a
+/// guard against a mistyped `slots` making the allocator take gigabytes.
+pub(crate) const MAX_RESTORED_SLOTS: usize = 1 << 24;
+
 /// State of one slot.
 #[derive(Debug, Clone, Copy)]
 struct Slot {
@@ -95,6 +99,78 @@ impl Entities {
         self.free
             .iter()
             .map(|&index| Entity::from_raw(index, self.slots[index as usize].generation))
+    }
+
+    /// The allocator of a snapshot (ADR-0092): `slots` slots, the `live` entities alive in
+    /// theirs, the `free` handles reused next in that order, and every other slot retired.
+    /// Fails, saying why, when the parts contradict each other.
+    pub(crate) fn from_parts(live: &[Entity], free: &[Entity], slots: u64) -> Result<Self, String> {
+        let count = usize::try_from(slots)
+            .ok()
+            .filter(|&count| count <= MAX_RESTORED_SLOTS)
+            .ok_or_else(|| {
+                format!(
+                    "{slots} slots is more than the {MAX_RESTORED_SLOTS} a restored world may \
+                     have"
+                )
+            })?;
+        let mut state: Vec<Option<Slot>> = vec![None; count];
+        for &entity in live {
+            let slot = state.get_mut(entity.index() as usize).ok_or_else(|| {
+                format!("live entity {entity} is beyond the {count} slots ever used")
+            })?;
+            if slot.is_some() {
+                return Err(format!(
+                    "slot {} holds two live entities (another one besides {entity})",
+                    entity.index()
+                ));
+            }
+            *slot = Some(Slot {
+                generation: entity.generation(),
+                alive: true,
+            });
+        }
+        let mut queue = VecDeque::with_capacity(free.len());
+        for &handle in free {
+            let slot = state.get_mut(handle.index() as usize).ok_or_else(|| {
+                format!("free handle {handle} is beyond the {count} slots ever used")
+            })?;
+            match slot {
+                Some(Slot { alive: true, .. }) => {
+                    return Err(format!(
+                        "free handle {handle} names the slot of a live entity"
+                    ));
+                }
+                Some(_) => {
+                    return Err(format!(
+                        "slot {} is listed twice in the free list",
+                        handle.index()
+                    ));
+                }
+                None => {
+                    *slot = Some(Slot {
+                        generation: handle.generation(),
+                        alive: false,
+                    });
+                }
+            }
+            queue.push_back(handle.index());
+        }
+        // Slots neither live nor free were retired: their generation is exhausted.
+        let slots = state
+            .into_iter()
+            .map(|slot| {
+                slot.unwrap_or(Slot {
+                    generation: u32::MAX,
+                    alive: false,
+                })
+            })
+            .collect();
+        Ok(Self {
+            slots,
+            free: queue,
+            alive: live.len(),
+        })
     }
 
     /// Test hook: moves a slot to `generation` (to test exhaustion without 2³² spawns).

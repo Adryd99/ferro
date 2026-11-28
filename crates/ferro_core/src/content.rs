@@ -13,8 +13,14 @@ use crate::diagnostic::Diagnostic;
 
 /// RON options shared by every content format: `IMPLICIT_SOME` lets optional fields be
 /// written as plain values (`prefab: "prefabs/bot.ron"` instead of `Some("...")`).
-fn options() -> ron::Options {
+pub(crate) fn options() -> ron::Options {
     ron::Options::default().with_default_extension(Extensions::IMPLICIT_SOME)
+}
+
+/// The RON dialect of content files ([`from_ron`], [`RonSlice`](crate::RonSlice)), for code
+/// that drives a `ron::Deserializer` itself.
+pub fn ron_options() -> ron::Options {
+    options()
 }
 
 /// Parses `text` (the content of `file`, used only for error reporting) into `T`.
@@ -40,7 +46,7 @@ pub fn to_ron<T: Serialize>(value: &T) -> Result<String, Diagnostic> {
         .map_err(|err| Diagnostic::error(format!("cannot write RON: {err}")))
 }
 
-fn spanned_to_diagnostic(err: &ron::error::SpannedError, file: &str) -> Diagnostic {
+pub(crate) fn spanned_to_diagnostic(err: &ron::error::SpannedError, file: &str) -> Diagnostic {
     use ron::error::Error;
 
     let line = u32::try_from(err.span.start.line).unwrap_or(u32::MAX);

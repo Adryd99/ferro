@@ -5,7 +5,9 @@ use std::collections::BTreeSet;
 use std::fmt;
 
 use ferro_core::{SimTime, TickRate, WorldRng};
-use ferro_ecs::{CommandError, Component, Despawned, EcsError, Event, Resource, Spawned, World};
+use ferro_ecs::{
+    CommandError, Component, Despawned, EcsError, Event, Registry, Resource, Spawned, World,
+};
 use schemars::JsonSchema;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -111,10 +113,15 @@ pub struct AppBuilder {
 }
 
 impl AppBuilder {
-    /// An empty configuration: 128 Hz, seed 0, 8 catch-up ticks, no systems.
+    /// An empty configuration: 128 Hz, seed 0, 8 catch-up ticks, no systems. The app-owned
+    /// types (`SimTime`, `WorldRng`, `Spawned`, `Despawned`) are registered right away, so
+    /// [`AppBuilder::registry`] lists them before [`AppBuilder::build`] (ADR-0097).
     pub(crate) fn new() -> Self {
+        let mut world = World::new();
+        register_app_types(&mut world)
+            .expect("the app-owned types have valid, distinct names and the registry is empty");
         Self {
-            world: World::new(),
+            world,
             systems: Vec::new(),
             startup: Vec::new(),
             tick_rate: TickRate::DEFAULT,
@@ -176,6 +183,23 @@ impl AppBuilder {
         self
     }
 
+    /// Runs a function that registers several types at once (such as
+    /// `ferro_scene::register`); its error is reported by [`AppBuilder::build`] like any
+    /// registration error.
+    pub fn register_with(
+        &mut self,
+        register: impl FnOnce(&mut World) -> Result<(), EcsError>,
+    ) -> &mut Self {
+        let result = register(&mut self.world);
+        self.keep(result)
+    }
+
+    /// The types registered so far, the app-owned ones included: what a scene file can name
+    /// (scenes are loaded with it before the app is built, ADR-0097).
+    pub fn registry(&self) -> &Registry {
+        self.world.registry()
+    }
+
     /// Inserts (or replaces) a resource. `SimTime` and `WorldRng` are set by the app from the
     /// tick rate and the seed.
     pub fn insert_resource<R: Resource>(&mut self, resource: R) -> &mut Self {
@@ -221,15 +245,9 @@ impl AppBuilder {
             max_catch_up,
             mut errors,
         } = self;
-        for result in [
-            world.register_resource::<SimTime>(),
-            world.register_resource::<WorldRng>(),
-            world.register_event::<Spawned>(),
-            world.register_event::<Despawned>(),
-        ] {
-            if let Err(error) = result {
-                errors.push(SetupError::Registration(error));
-            }
+        // Already registered by `new`: this only fails if the world was replaced since.
+        if let Err(error) = register_app_types(&mut world) {
+            errors.push(SetupError::Registration(error));
         }
         world.insert_resource(SimTime::new(tick_rate));
         world.insert_resource(WorldRng::new(seed));
@@ -274,6 +292,14 @@ impl fmt::Debug for AppBuilder {
             .field("errors", &self.errors)
             .finish()
     }
+}
+
+/// Registers the types every app has: time, RNG and the lifecycle events.
+fn register_app_types(world: &mut World) -> Result<(), EcsError> {
+    world.register_resource::<SimTime>()?;
+    world.register_resource::<WorldRng>()?;
+    world.register_event::<Spawned>()?;
+    world.register_event::<Despawned>()
 }
 
 /// Checks names (valid, not reserved, unique) and phases of the systems.
@@ -441,6 +467,26 @@ mod tests {
         assert_eq!(world.get::<Score>(first).map(|s| s.0), Some(5));
         assert!(world.find_by_name("deferred").is_some(), "commands applied");
         assert!(world.commands().is_empty());
+    }
+
+    #[test]
+    fn the_registry_is_complete_before_build_and_register_with_reports_errors() {
+        let mut builder = App::builder();
+        assert_eq!(builder.registry().resource_names(), ["SimTime", "WorldRng"]);
+        assert_eq!(builder.registry().event_names(), ["Despawned", "Spawned"]);
+        builder.register_with(|world| {
+            world.register::<Score>()?;
+            world.register::<OtherScore>()
+        });
+        assert!(builder.registry().contains("Score"));
+        let error = builder.build().expect_err("two types named Score");
+        assert!(
+            matches!(
+                error.errors.as_slice(),
+                [SetupError::Registration(EcsError::DuplicateTypeName { .. })]
+            ),
+            "{error}"
+        );
     }
 
     #[test]

@@ -12,6 +12,13 @@
 //!   [`CommandBuffer`] defers structural changes to the `Commands` phase.
 //! - The reflection registry gives access by name and JSON ([`World::set_field`]), JSON
 //!   Schemas, [`Snapshot`]s and the [`World::state_hash`] used by determinism tests.
+//! - [`World::restore`] rebuilds a world from a snapshot (same handles, same future) and
+//!   [`Snapshot::diff`] lists what changed between two snapshots (ADR-0092).
+//! - Content files reach components by name through the registry:
+//!   [`Registry::component_from_ron`] reads a RON value with the component's own type, and
+//!   [`Registry::override_from_ron`] applies a prefab override that changes only the listed
+//!   fields (ADR-0091); [`Registry::asset_paths`] finds the files a value refers to.
+//! - Entity names may be hierarchical, `bot_1/weapon` (ADR-0090).
 //!
 //! ```
 //! use ferro_ecs::{Component, World};
@@ -55,16 +62,19 @@ mod allocator;
 mod bundle;
 mod command;
 mod component;
+mod diff;
 mod entity;
 mod error;
 mod event;
 mod fields;
 mod lifecycle;
+mod merge;
 mod name;
 pub mod query;
 mod reflect;
 mod registry;
 mod resource;
+mod restore;
 mod snapshot;
 mod storage;
 mod world;
@@ -75,13 +85,15 @@ mod test_util;
 pub use bundle::Bundle;
 pub use command::{CommandBuffer, CommandError, CommandReport};
 pub use component::{Component, Event, EventEntity, Immutable, Mutable, Resource};
+pub use diff::{Change, ChangeScope, SnapshotDiff};
 pub use entity::{Entity, EntityParseError};
 pub use error::EcsError;
 pub use event::EventRecord;
 pub use ferro_macros::{Component, Event, Resource};
 pub use lifecycle::{Despawned, Spawned};
-pub use name::{MAX_NAME_LEN, Name};
+pub use name::{MAX_NAME_LEN, MAX_NAME_SEGMENT_LEN, Name};
 pub use query::{Query, QueryData, QueryFilter, QueryIter, With, Without};
 pub use registry::Registry;
+pub use restore::SnapshotError;
 pub use snapshot::{AllocatorSnapshot, EntitySnapshot, Snapshot, canonical_json};
 pub use world::World;

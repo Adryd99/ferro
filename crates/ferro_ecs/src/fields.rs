@@ -9,9 +9,14 @@
 //! ones) and allows no additional properties; maps, flattened extra fields and untyped values
 //! are open. Where the schema does not say which subschema applies to a field (the same field
 //! in two variants of an untagged enum), the walk does not look below it rather than guess.
+//!
+//! The same walk checks the RON text of values read from content files ([`check_ron`],
+//! ADR-0091) and finds the asset paths of a value ([`asset_paths`], ADR-0093).
 
 use std::collections::BTreeSet;
 
+use ferro_core::field_path;
+use ferro_core::{AssetPath, RonField, RonNode, RonShape};
 use serde_json::Value;
 
 use crate::error::EcsError;
@@ -78,6 +83,219 @@ fn walk(
             }
         }
         _ => {}
+    }
+    Ok(())
+}
+
+/// Whether `schema` describes a struct with named fields: an object that declares properties
+/// (overrides of such components list fields, ADR-0091).
+pub(crate) fn is_struct(schema: &Value) -> bool {
+    resolve(schema, schema).is_some_and(|node| {
+        node.get("properties")
+            .and_then(Value::as_object)
+            .is_some_and(|properties| !properties.is_empty())
+    })
+}
+
+/// Every string of `value` whose schema is an asset path (`format` is
+/// [`AssetPath::SCHEMA_FORMAT`]), with its field path inside the value, in value order (object
+/// keys sorted). Where the schema does not say which subschema applies, nothing below is
+/// collected.
+pub(crate) fn asset_paths(schema: &Value, value: &Value) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    collect_assets(schema, schema, value, &mut String::new(), &mut out, 0);
+    out
+}
+
+fn collect_assets(
+    root: &Value,
+    node: &Value,
+    value: &Value,
+    path: &mut String,
+    out: &mut Vec<(String, String)>,
+    depth: usize,
+) {
+    if depth > 4 * MAX_DEPTH {
+        return;
+    }
+    match value {
+        Value::String(text) if is_asset_path(root, node, 0) => {
+            out.push((path.clone(), text.clone()));
+        }
+        Value::Object(map) => {
+            let mut entries: Vec<(&String, &Value)> = map.iter().collect();
+            entries.sort_by(|a, b| a.0.cmp(b.0));
+            for (key, item) in entries {
+                if let Some(child) = property(root, node, key) {
+                    let length = path.len();
+                    field_path::push_key(path, key);
+                    collect_assets(root, child, item, path, out, depth + 1);
+                    path.truncate(length);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                if let Some(child) = element(root, node, index) {
+                    let length = path.len();
+                    field_path::push_index(path, index);
+                    collect_assets(root, child, item, path, out, depth + 1);
+                    path.truncate(length);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Whether the schema `node` (or one of its `allOf`/`anyOf`/`oneOf` branches, e.g. an
+/// `Option<AssetPath>`) is an asset path.
+fn is_asset_path(root: &Value, node: &Value, depth: usize) -> bool {
+    if depth > MAX_DEPTH {
+        return false;
+    }
+    let Some(node) = resolve(root, node) else {
+        return false;
+    };
+    node.get("format").and_then(Value::as_str) == Some(AssetPath::SCHEMA_FORMAT)
+        || branches(node).any(|branch| is_asset_path(root, branch, depth + 1))
+}
+
+/// A struct field written in RON that the schema does not declare.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnknownRonField {
+    /// Field path of the unknown field inside the value (`head.ofset`).
+    pub(crate) path: String,
+    /// Its name (`ofset`).
+    pub(crate) name: String,
+    /// The fields declared at that level, sorted.
+    pub(crate) available: Vec<String>,
+}
+
+/// Rejects a struct field written in the RON text of a value (`node`, at any depth) that the
+/// schema does not declare: the rule of [`check`] for content files, so that a typo is an
+/// error also for types without `deny_unknown_fields` (ADR-0091). Enum variants written as
+/// `Burst(shots: 3)` or `Literal("x")` are followed into the variant's schema; where the
+/// schema does not say which subschema applies, the walk does not look below.
+pub(crate) fn check_ron(schema: &Value, node: &RonNode) -> Result<(), UnknownRonField> {
+    let mut path = String::new();
+    walk_ron(schema, schema, node, &mut path, 0)
+}
+
+fn walk_ron(
+    root: &Value,
+    schema: &Value,
+    node: &RonNode,
+    path: &mut String,
+    depth: usize,
+) -> Result<(), UnknownRonField> {
+    if depth > 4 * MAX_DEPTH {
+        return Ok(());
+    }
+    let variant = node
+        .name
+        .as_deref()
+        .filter(|name| is_variant(root, schema, name, &node.shape));
+    if let Some(name) = variant {
+        let Some(inner) = property(root, schema, name) else {
+            return Ok(());
+        };
+        let length = path.len();
+        field_path::push_key(path, name);
+        let result = match &node.shape {
+            RonShape::Struct(fields) => walk_fields(root, inner, fields, path, depth),
+            RonShape::Tuple(items) if items.len() == 1 => {
+                walk_ron(root, inner, &items[0], path, depth + 1)
+            }
+            RonShape::Tuple(items) => walk_items(root, inner, items, path, depth),
+            _ => Ok(()),
+        };
+        path.truncate(length);
+        return result;
+    }
+    match &node.shape {
+        RonShape::Struct(fields) => walk_fields(root, schema, fields, path, depth),
+        // `Name(x)`: a newtype struct, whose schema is the one of `x`.
+        RonShape::Tuple(items) if node.name.is_some() && items.len() == 1 => {
+            walk_ron(root, schema, &items[0], path, depth + 1)
+        }
+        RonShape::Tuple(items) | RonShape::List(items) => {
+            walk_items(root, schema, items, path, depth)
+        }
+        RonShape::Map(entries) => {
+            for entry in entries {
+                let (Some(key), Some(value)) = (&entry.key_text, &entry.value) else {
+                    continue;
+                };
+                if let Some(child) = property(root, schema, key) {
+                    let length = path.len();
+                    field_path::push_key(path, key);
+                    walk_ron(root, child, value, path, depth + 1)?;
+                    path.truncate(length);
+                }
+            }
+            Ok(())
+        }
+        RonShape::Leaf => Ok(()),
+    }
+}
+
+/// Whether `Name(...)` is the enum variant `name` of the schema rather than a struct called
+/// `name`: the schema declares a key `name` and, for a struct, none of the written fields.
+fn is_variant(root: &Value, schema: &Value, name: &str, shape: &RonShape) -> bool {
+    let Some(Keys::Closed(declared)) = object_keys(root, schema, 0) else {
+        return false;
+    };
+    declared.contains(name)
+        && match shape {
+            RonShape::Struct(fields) => !fields.iter().any(|f| declared.contains(f.name.as_str())),
+            RonShape::Tuple(_) => true,
+            _ => false,
+        }
+}
+
+fn walk_fields(
+    root: &Value,
+    schema: &Value,
+    fields: &[RonField],
+    path: &mut String,
+    depth: usize,
+) -> Result<(), UnknownRonField> {
+    let keys = object_keys(root, schema, 0);
+    for field in fields {
+        let length = path.len();
+        field_path::push_key(path, &field.name);
+        if let Some(Keys::Closed(declared)) = &keys
+            && !declared.contains(field.name.as_str())
+        {
+            return Err(UnknownRonField {
+                path: path.clone(),
+                name: field.name.clone(),
+                available: declared.iter().map(|key| (*key).to_owned()).collect(),
+            });
+        }
+        if let (Some(value), Some(child)) = (&field.value, property(root, schema, &field.name)) {
+            walk_ron(root, child, value, path, depth + 1)?;
+        }
+        path.truncate(length);
+    }
+    Ok(())
+}
+
+fn walk_items(
+    root: &Value,
+    schema: &Value,
+    items: &[RonNode],
+    path: &mut String,
+    depth: usize,
+) -> Result<(), UnknownRonField> {
+    for (index, item) in items.iter().enumerate() {
+        if let Some(child) = element(root, schema, index) {
+            let length = path.len();
+            field_path::push_index(path, index);
+            walk_ron(root, child, item, path, depth + 1)?;
+            path.truncate(length);
+        }
     }
     Ok(())
 }

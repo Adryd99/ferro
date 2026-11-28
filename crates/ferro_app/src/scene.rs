@@ -1,4 +1,5 @@
-//! Scenes written in code, selected as `builtin:<name>` until scene files arrive (M2).
+//! Scenes written in code, selected as `builtin:<name>`: the engine's demos, next to the scene
+//! files of games ([`crate::Game::scene_app`]).
 
 use crate::app::App;
 use crate::builder::{AppBuilder, BuildError};

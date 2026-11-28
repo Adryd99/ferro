@@ -1,0 +1,4 @@
+// style/default.ron: the global look of the trainer (tonemapper, exposure, color grading).
+// Its format belongs to the renderer and arrives in M4; until then scenes only reference this
+// file and the loader checks that it exists.
+()

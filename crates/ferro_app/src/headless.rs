@@ -1,5 +1,6 @@
 //! The headless runner (design §4, §9; ADR-0013, ADR-0014): exactly N ticks at full speed,
-//! without `Extract`, with the event log, per-tick metrics, state hashes and `run.json`.
+//! without `Extract`, with the event log, per-tick metrics, state hashes, `run.json` and the
+//! final state in `snapshot.json` (ADR-0099).
 //!
 //! [`run_headless`] runs all the ticks at once; [`HeadlessRun`] runs them one step at a time
 //! for callers that act between ticks (a scenario runner feeding input and taking snapshots),
@@ -16,7 +17,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::app::{App, TickProfile};
-use crate::output::{EventLine, MetricsLine, OutputError, RunFiles, TickHash, nanos};
+use crate::output::{self, EventLine, MetricsLine, OutputError, RunFiles, TickHash, nanos};
 use crate::phase::Phase;
 use crate::schedule::SystemInfo;
 
@@ -393,9 +394,9 @@ impl<'a> HeadlessRun<'a> {
         None
     }
 
-    /// Ends the run: computes the summary, writes `run.json` (if there is an output
-    /// directory) and returns the report. Finishing before every tick ran records an
-    /// `unfinished` issue.
+    /// Ends the run: computes the summary, writes `snapshot.json` (the state now) and
+    /// `run.json` if there is an output directory, and returns the report. Finishing before
+    /// every tick ran records an `unfinished` issue.
     pub fn finish(mut self) -> Result<RunReport, OutputError> {
         let mut report = self.report;
         report.duration_ms = (self.busy.as_secs_f64() * 1e6).round() / 1e3;
@@ -436,11 +437,21 @@ impl<'a> HeadlessRun<'a> {
         report.entities = self.app.world().entity_count() as u64;
         report.systems = self.timings.summary(&self.systems);
         if let Some(files) = self.files {
+            // The state at the end (where it stopped, for a stopped run), for `ferro diff` and
+            // `ferro sim --from` (ADR-0099).
+            let snapshot = match self.app.world().snapshot() {
+                Ok(snapshot) => Some(snapshot.to_pretty_json()),
+                Err(error) => {
+                    tracing::error!("cannot write {}: {error}", output::SNAPSHOT_JSON);
+                    None
+                }
+            };
             report.files = RunFiles::NAMES
                 .iter()
+                .filter(|name| snapshot.is_some() || **name != output::SNAPSHOT_JSON)
                 .map(|name| (*name).to_owned())
                 .collect();
-            files.finish(&report)?;
+            files.finish(&report, snapshot.as_deref())?;
         }
         match report.failure() {
             None => tracing::info!(

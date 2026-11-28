@@ -11,14 +11,25 @@ name = "ferro"
 path = "src/main.rs"
 
 [features]
-default = ["window"]
+default = ["window", "audio-device"]
 # Windowed runner (`ferro run`). Headless builds use `--no-default-features` (ADR-0001).
-window = ["ferro_app/window"]
+window = ["ferro_app/window", "ferro_input/window"]
+# Real audio output (kira + cpal); without it only the null backend exists.
+audio-device = ["ferro_audio/audio-device"]
 
 [dependencies]
+# The games the binary links (ADR-0005: the CLI sits above games/*).
+angle_trainer = { path = "../../games/angle_trainer" }
 clap.workspace = true
 ferro_app.workspace = true
+ferro_audio.workspace = true
 ferro_core.workspace = true
+ferro_ecs.workspace = true
+ferro_input.workspace = true
+ferro_scene.workspace = true
+ferro_testkit.workspace = true
+ferro_ui.workspace = true
+schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true

@@ -39,6 +39,10 @@ pub enum AssetPathError {
 }
 
 impl AssetPath {
+    /// The `format` of an asset path in JSON Schemas: loaders find the asset paths of any
+    /// value by it, to check that every referenced file exists (ADR-0093).
+    pub const SCHEMA_FORMAT: &'static str = "ferro-asset-path";
+
     /// Parses and validates `text` (`dir/file.ext` or `dir/file.ext#label`).
     pub fn parse(text: &str) -> Result<Self, AssetPathError> {
         let (path, label) = match text.split_once('#') {
@@ -133,6 +137,7 @@ impl JsonSchema for AssetPath {
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         json_schema!({
             "type": "string",
+            "format": AssetPath::SCHEMA_FORMAT,
             "description": "Path relative to the game's content/ folder, forward slashes, optional #label (e.g. models/bot.glb#mesh0).",
             "pattern": "^[^/\\\\#][^\\\\#]*(#[^#]+)?$"
         })
@@ -194,6 +199,13 @@ mod tests {
             AssetPath::parse("a.glb#"),
             Err(AssetPathError::EmptyLabel(_))
         ));
+    }
+
+    #[test]
+    fn the_schema_marks_asset_paths() {
+        let schema = schemars::schema_for!(AssetPath);
+        assert_eq!(schema.as_value()["format"], AssetPath::SCHEMA_FORMAT);
+        assert_eq!(schema.as_value()["type"], "string");
     }
 
     #[test]
