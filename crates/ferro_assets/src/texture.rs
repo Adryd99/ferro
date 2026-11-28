@@ -2,6 +2,12 @@
 
 use thiserror::Error;
 
+/// Largest width or height of a texture (the `max_texture_dimension_2d` of desktop GPUs).
+pub const MAX_TEXTURE_EDGE: u32 = 16_384;
+
+/// Most layers of a texture (the `max_texture_array_layers` of desktop GPUs).
+pub const MAX_TEXTURE_LAYERS: u32 = 2048;
+
 /// Pixel formats Ferro loads and uploads (BC7 for color, BC5 for normals, float for HDR).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TextureFormat {
@@ -42,12 +48,13 @@ impl TextureFormat {
         matches!(self, Self::Rgba8UnormSrgb | Self::Bc7RgbaUnormSrgb)
     }
 
-    /// Byte size of one layer of one mip level of `width` × `height` pixels.
-    pub fn level_size(self, width: u32, height: u32) -> usize {
+    /// Byte size of one layer of one mip level of `width` × `height` pixels, or `None` if it
+    /// does not fit in `usize` (no texture within [`MAX_TEXTURE_EDGE`] is that large).
+    pub fn level_size(self, width: u32, height: u32) -> Option<usize> {
         let (edge, bytes) = self.block();
         let blocks_x = width.div_ceil(edge).max(1) as usize;
         let blocks_y = height.div_ceil(edge).max(1) as usize;
-        blocks_x * blocks_y * bytes
+        blocks_x.checked_mul(blocks_y)?.checked_mul(bytes)
     }
 }
 
@@ -71,8 +78,13 @@ pub struct TextureData {
 /// A [`TextureData`] that breaks its invariants.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum TextureError {
-    /// Width, height or layer count is zero, or a cube map is not square with six layers.
-    #[error("invalid dimensions {width}x{height}, {layers} layers, cube={cube}")]
+    /// Width, height or layer count is zero or above the limits, or a cube map is not square
+    /// with six layers.
+    #[error(
+        "invalid dimensions {width}x{height}, {layers} layers, cube={cube}; expected width and \
+         height from 1 to {MAX_TEXTURE_EDGE}, 1 to {MAX_TEXTURE_LAYERS} layers, and cube maps \
+         square with 6 layers"
+    )]
     Dimensions {
         /// Width of level 0.
         width: u32,
@@ -115,10 +127,14 @@ impl TextureData {
         ((self.width >> shift).max(1), (self.height >> shift).max(1))
     }
 
-    /// Checks dimensions, mip count and the byte size of every level.
+    /// Checks dimensions (within [`MAX_TEXTURE_EDGE`] and [`MAX_TEXTURE_LAYERS`]), mip count and
+    /// the byte size of every level.
     pub fn validate(&self) -> Result<(), TextureError> {
         let bad_cube = self.cube && (self.layers != 6 || self.width != self.height);
-        if self.width == 0 || self.height == 0 || self.layers == 0 || bad_cube {
+        let too_large = self.width > MAX_TEXTURE_EDGE
+            || self.height > MAX_TEXTURE_EDGE
+            || self.layers > MAX_TEXTURE_LAYERS;
+        if self.width == 0 || self.height == 0 || self.layers == 0 || bad_cube || too_large {
             return Err(TextureError::Dimensions {
                 width: self.width,
                 height: self.height,
@@ -135,11 +151,14 @@ impl TextureData {
         }
         for (level, data) in self.mips.iter().enumerate() {
             let (w, h) = self.level_extent(level);
-            let expected = self.format.level_size(w, h) * self.layers as usize;
-            if data.len() != expected {
+            let expected = self
+                .format
+                .level_size(w, h)
+                .and_then(|size| size.checked_mul(self.layers as usize));
+            if expected != Some(data.len()) {
                 return Err(TextureError::LevelSize {
                     level,
-                    expected,
+                    expected: expected.unwrap_or(usize::MAX),
                     found: data.len(),
                 });
             }
@@ -179,12 +198,36 @@ mod tests {
 
     #[test]
     fn block_formats_round_up_to_whole_blocks() {
-        assert_eq!(TextureFormat::Bc7RgbaUnormSrgb.level_size(4, 4), 16);
-        assert_eq!(TextureFormat::Bc7RgbaUnormSrgb.level_size(5, 1), 32);
-        assert_eq!(TextureFormat::Bc5RgUnorm.level_size(1, 1), 16);
+        assert_eq!(TextureFormat::Bc7RgbaUnormSrgb.level_size(4, 4), Some(16));
+        assert_eq!(TextureFormat::Bc7RgbaUnormSrgb.level_size(5, 1), Some(32));
+        assert_eq!(TextureFormat::Bc5RgUnorm.level_size(1, 1), Some(16));
         assert!(TextureFormat::Bc5RgUnorm.is_compressed());
         assert!(!TextureFormat::Rgba16Float.is_compressed());
         assert!(TextureFormat::Bc7RgbaUnormSrgb.is_srgb());
+    }
+
+    #[test]
+    fn huge_dimensions_are_errors_not_overflows() {
+        assert_eq!(
+            TextureFormat::Rgba32Float.level_size(u32::MAX, u32::MAX),
+            None,
+            "does not fit in usize"
+        );
+        let huge = TextureData {
+            width: u32::MAX,
+            height: u32::MAX,
+            layers: u32::MAX,
+            cube: false,
+            format: TextureFormat::Rgba32Float,
+            mips: vec![vec![0; 16]],
+        };
+        let error = huge.validate().expect_err("too large");
+        assert!(matches!(error, TextureError::Dimensions { .. }));
+        assert!(error.to_string().contains("1 to 16384"), "{error}");
+        let mut limit = rgba(16_384, 1, 1);
+        assert_eq!(limit.validate(), Ok(()), "the limit itself is valid");
+        limit.width = 16_385;
+        assert!(limit.validate().is_err());
     }
 
     #[test]

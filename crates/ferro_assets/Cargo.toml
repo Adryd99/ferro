@@ -7,7 +7,30 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+ferro_core.workspace = true
+# BC7/BC5 on the CPU in pure Rust: deterministic (no ISPC kernels that vary per CPU).
+block_compression.workspace = true
+gltf.workspace = true
+half = "2.7.1"
+image.workspace = true
+ktx2.workspace = true
+# LOD and builtin decimation (meshoptimizer, single-threaded and deterministic).
+meshopt.workspace = true
+# Convex hulls and VHACD convex decomposition for collision shapes.
+parry3d.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+xxhash-rust.workspace = true
+# MikkTSpace tangents: safe Rust, no dependencies. The corrected-* features fix two bugs of the
+# reference C code (edge sort of the last triangle, welding of NaN vertices) and are faster.
+bevy_mikktspace = { version = "1.0.0", features = ["corrected-edge-sorting", "corrected-vertex-welding"] }
+# Pure-Rust math (acos, powf) so results do not depend on the platform's C math library.
+libm = { version = "0.2.16", default-features = false }
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true
