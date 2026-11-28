@@ -129,6 +129,54 @@ pub fn prop_glb(rings: u32, segments: u32, texture: u32) -> Vec<u8> {
     write_glb(&model).expect("glb")
 }
 
+/// A flat poster 1 m wide and 1.5 m tall (two triangles in the XY plane, facing +Z) with a
+/// 16 px print: a raw model that a convex hull cannot hold.
+pub fn poster_glb() -> Vec<u8> {
+    let mut data = MeshData {
+        positions: vec![
+            [-0.5, 0.0, 0.0],
+            [0.5, 0.0, 0.0],
+            [0.5, 1.5, 0.0],
+            [-0.5, 1.5, 0.0],
+        ],
+        uvs: vec![[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]],
+        indices: vec![0, 1, 2, 0, 2, 3],
+        ..MeshData::default()
+    };
+    data.generate_smooth_normals().expect("normals");
+    data.generate_tangents().expect("tangents");
+    let model = Model {
+        meshes: vec![Mesh {
+            name: Some("poster".to_owned()),
+            primitives: vec![Primitive {
+                data,
+                material: Some(0),
+            }],
+        }],
+        materials: vec![Material {
+            name: Some("Print".to_owned()),
+            base_color_texture: Some(TextureRef {
+                image: 0,
+                tex_coord: 0,
+            }),
+            ..Material::default()
+        }],
+        images: vec![ModelImage {
+            name: Some("print".to_owned()),
+            image: pattern(16),
+        }],
+        nodes: vec![Node {
+            name: Some("poster".to_owned()),
+            mesh: Some(0),
+            children: Vec::new(),
+            transform: Transform::IDENTITY,
+        }],
+        scene: vec![0],
+        ignored: IgnoredFeatures::default(),
+    };
+    write_glb(&model).expect("glb")
+}
+
 /// PNG bytes of `image`.
 pub fn png(image: &Rgba8Image) -> Vec<u8> {
     let mut out = Vec::new();

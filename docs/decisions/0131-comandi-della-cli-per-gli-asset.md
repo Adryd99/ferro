@@ -39,7 +39,11 @@ le opzioni della pipeline e nient'altro:
   modelli in `raw/<weapons|characters|props|architecture>/` secondo il profilo, materiali in
   `raw/materials/` insieme alle altre mappe del set trovate accanto all'albedo
   (`MaterialMaps::discover` sulla cartella d'origine), HDRI in `raw/hdri/`. Un file dentro
-  `content/` ma fuori da `raw/` non si copia: la pipeline chiede di spostarlo.
+  `content/` ma fuori da `raw/` non si copia: la pipeline chiede di spostarlo. La copia avviene
+  dopo i controlli di riga di comando, configurazione, licenza e Blender, subito prima
+  dell'import: se l'import poi fallisce (per esempio una mesh piatta per una collisione
+  convessa) il sorgente resta in `raw/`, perché un sorgente grezzo non si cancella mai, e il
+  comando successivo lo riusa (stessi byte) o lo importa direttamente da `raw/`.
 - **Licenza**: ogni opzione sostituisce il suo campo; i campi non dati vengono dal manifest
   esistente dello stesso output **se** ha lo stesso sorgente, così reimportare (budget o
   configurazione cambiati) non richiede di riscrivere la licenza. Per un asset nuovo `--license`,
@@ -113,6 +117,7 @@ del fallimento); i soli warning non fanno fallire.
   `usage`, `not_found`, `io`, `validation`, `test_failed`, `internal` più `tool`).
 - ADR-0002, ADR-0031, ADR-0032 e ADR-0099 ricevono la riga "Precisata da: ADR-0131".
 - Test end-to-end in `crates/ferro_cli/tests/`: import di un modello procedurale con
-  `--no-blender` (testo, JSON, codici, licenza riusata, copia in `raw/`, fuori budget), lo stesso
-  con Blender se è installato (altrimenti `skipped`), materiali e HDRI, `assets licenses`, e
-  `validate` con manifest, collisioni e budget, compresi i casi rotti.
+  `--no-blender` (testo, JSON, codici, licenza riusata, copia in `raw/`, sorgente che resta in
+  `raw/` dopo un import fallito, fuori budget), lo stesso con Blender se è installato
+  (altrimenti `skipped`), materiali e HDRI, `assets licenses`, e `validate` con manifest,
+  collisioni e budget, compresi i casi rotti.

@@ -1,7 +1,8 @@
 //! End-to-end tests of `ferro import` (ADR-0131): a procedural model through the builtin tools
 //! (copied into `raw/`, re-imported with its license, byte-identical twice, read back by the
-//! physics in a scene), the options and license rules, an import over budget, tileable
-//! materials and HDRIs, and the same model through Blender when it is installed.
+//! physics in a scene), the options and license rules, a failed import that keeps its source in
+//! `raw/`, an import over budget, tileable materials and HDRIs, and the same model through
+//! Blender when it is installed.
 
 mod common;
 mod procedural;
@@ -394,6 +395,62 @@ fn licenses_and_options_are_checked_before_anything_is_written() {
 
 fn args(line: &[String]) -> Vec<&str> {
     line.iter().map(String::as_str).collect()
+}
+
+#[test]
+fn a_failed_import_keeps_its_source_in_raw() {
+    let dir = temp_dir("ferro_import", "flat");
+    let content = dir.join("content");
+    fs::create_dir_all(&content).expect("content folder");
+    let download = dir.join("downloads").join("poster.glb");
+    fs::create_dir_all(download.parent().expect("parent")).expect("downloads");
+    fs::write(&download, procedural::poster_glb()).expect("write the model");
+    let mut options = vec!["--profile", "prop", "--no-blender"];
+    options.extend(LICENSE);
+
+    // A flat poster has no volume for the convex hull of a prop: the import fails after the
+    // copy into raw/, which stays (a raw source is never deleted); the second attempt reuses it.
+    for attempt in 0..2 {
+        let error = failure(
+            1,
+            &args(&import_line(arg(&download), &content, &dir, &options)),
+        );
+        assert_eq!(error["kind"], "validation", "attempt {attempt}: {error}");
+        let lines = common::diagnostic_lines(&error["diagnostics"]);
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with("raw/props/poster.glb")
+                    && line.contains("the mesh is flat")
+                    && line.contains("profiles.prop.collision")),
+            "attempt {attempt}: {lines:?}"
+        );
+        assert_eq!(
+            fs::read(content.join("raw/props/poster.glb")).expect("staged"),
+            procedural::poster_glb(),
+            "attempt {attempt}"
+        );
+        assert!(!content.join("processed").exists(), "nothing imported");
+    }
+
+    // With a trimesh collision for props, the staged source imports from raw/ directly.
+    write(
+        &content,
+        "import.ron",
+        "ImportConfig(profiles: (prop: (collision: tri_mesh)))\n",
+    );
+    let data = imported(&import_line(
+        "raw/props/poster.glb",
+        &content,
+        &dir,
+        &options,
+    ));
+    assert_eq!(data["collision"]["kind"], "tri_mesh", "{data}");
+    assert!(strings(&data["staged"]).is_empty(), "{data}");
+    assert_eq!(
+        success("validate", &["--content", arg(&content)])["errors"],
+        0
+    );
 }
 
 #[test]
