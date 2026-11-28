@@ -47,6 +47,11 @@ pub struct ShotArgs {
     #[arg(long)]
     pub seed: Option<u64>,
 
+    /// Replay this input recording (*.input.ron) while simulating: a path in the content folder
+    /// (`recordings/a.input.ron`) or on disk. The scene runs at its tick rate.
+    #[arg(long, value_name = "RECORDING")]
+    pub input: Option<String>,
+
     /// Change a field after loading: `[entity:]Component.field=value` or
     /// `Resource.field=value`. Repeatable.
     #[arg(long = "set", value_name = "[ENTITY:]PATH=VALUE")]
@@ -81,7 +86,12 @@ pub fn run(args: &ShotArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
         hash_every: None,
         out: &args.out,
     };
-    shoot("shot", global, (&args.scene, args.seed, &args.set), &shots)
+    shoot(
+        "shot",
+        global,
+        (&args.scene, args.seed, &args.set, args.input.as_deref()),
+        &shots,
+    )
 }
 
 #[cfg(test)]

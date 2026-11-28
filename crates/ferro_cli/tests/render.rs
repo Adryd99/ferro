@@ -573,3 +573,99 @@ fn a_scene_from_another_content_folder_renders_its_own_materials() {
         [r, g, b]
     );
 }
+
+/// A recording for the trainer's range: walk forward, turn and click (the range has no player,
+/// so only the input frames, part of the state, change).
+fn range_recording() -> String {
+    ferro_input::ScriptedInput::new(
+        ferro_core::TickRate::DEFAULT,
+        ferro_input::LookSettings::default(),
+    )
+    .axis(0, "MoveForward", 1.0)
+    .mouse(2, 40.0, -3.0)
+    .fire(3, 0.5, 1.0)
+    .length(8)
+    .build(&ferro_app::engine::default_bindings())
+    .expect("a valid script")
+    .to_ron()
+    .expect("RON text")
+}
+
+#[test]
+fn input_recordings_are_checked_before_the_gpu_opens() {
+    let builtin = common::failure(
+        1,
+        &[
+            "render",
+            "builtin:arena",
+            "--shot",
+            "0",
+            "--input",
+            "x.input.ron",
+        ],
+    );
+    assert_eq!(builtin["kind"], "usage");
+    let missing = common::failure(
+        1,
+        &[
+            "shot",
+            "scenes/range_a.ron",
+            "--tick",
+            "1",
+            "--input",
+            "nope.input.ron",
+        ],
+    );
+    assert_eq!(missing["kind"], "not_found");
+}
+
+#[test]
+fn render_replays_an_input_recording_like_sim() {
+    let dir = temp_dir("ferro_render", "input");
+    let recording = dir.join("range.input.ron");
+    common::write(&dir, "range.input.ron", range_recording());
+    let out = dir.join("render");
+    let Some(data) = render_ok(&[
+        "render",
+        "scenes/range_a.ron",
+        "--shot",
+        "4",
+        "--input",
+        arg(&recording),
+        "--width",
+        "64",
+        "--height",
+        "36",
+        "--out",
+        arg(&out),
+    ]) else {
+        return;
+    };
+    let sim = common::success(
+        "sim",
+        &[
+            "scenes/range_a.ron",
+            "--input",
+            arg(&recording),
+            "--ticks",
+            "5",
+            "--out",
+            arg(&dir.join("sim")),
+        ],
+    );
+    assert_eq!(data["shots"][0]["state_hash"], sim["final_hash"]);
+    let plain = common::success(
+        "sim",
+        &[
+            "scenes/range_a.ron",
+            "--ticks",
+            "5",
+            "--out",
+            arg(&dir.join("plain")),
+        ],
+    );
+    assert_ne!(
+        data["shots"][0]["state_hash"], plain["final_hash"],
+        "the input frames are part of the state"
+    );
+}

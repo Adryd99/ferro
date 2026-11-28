@@ -57,6 +57,11 @@ pub struct RenderArgs {
     #[arg(long)]
     pub seed: Option<u64>,
 
+    /// Replay this input recording (*.input.ron) while simulating: a path in the content folder
+    /// (`recordings/a.input.ron`) or on disk. The scene runs at its tick rate.
+    #[arg(long, value_name = "RECORDING")]
+    pub input: Option<String>,
+
     /// Change a field before running: `[entity:]Component.field=value` or
     /// `Resource.field=value`. Repeatable.
     #[arg(long = "set", value_name = "[ENTITY:]PATH=VALUE")]
@@ -142,11 +147,11 @@ pub(crate) struct Shots<'a> {
 pub(crate) fn shoot(
     command: &str,
     global: &GlobalArgs,
-    (scene, seed, set): (&str, Option<u64>, &[Assignment]),
+    (scene, seed, set, input): (&str, Option<u64>, &[Assignment], Option<&str>),
     shots: &Shots<'_>,
 ) -> Result<Exit, Failure> {
     let project = Project::select(global)?;
-    let mut loaded = scenes::load_with(&project, scene, seed, set)?;
+    let mut loaded = scenes::load_with_input(&project, scene, seed, set, input)?;
     let mut offscreen = offscreen::open(&project)?;
     let id = loaded.id.clone();
     let mut warnings = Warnings::default();
@@ -208,7 +213,7 @@ pub fn run(args: &RenderArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
     shoot(
         "render",
         global,
-        (&args.scene, args.seed, &args.set),
+        (&args.scene, args.seed, &args.set, args.input.as_deref()),
         &shots,
     )
 }

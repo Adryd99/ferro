@@ -67,6 +67,11 @@ pub struct SheetArgs {
     #[arg(long)]
     pub seed: Option<u64>,
 
+    /// Replay this input recording (*.input.ron) while simulating: a path in the content folder
+    /// (`recordings/a.input.ron`) or on disk. The scene runs at its tick rate.
+    #[arg(long, value_name = "RECORDING")]
+    pub input: Option<String>,
+
     /// Change a field after loading: `[entity:]Component.field=value` or
     /// `Resource.field=value`. Repeatable.
     #[arg(long = "set", value_name = "[ENTITY:]PATH=VALUE")]
@@ -221,7 +226,13 @@ fn capture_sheet(
 pub fn run(args: &SheetArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
     let ticks = ticks_for(args.tick)?;
     let project = Project::select(global)?;
-    let mut loaded = scenes::load_with(&project, &args.scene, args.seed, &args.set)?;
+    let mut loaded = scenes::load_with_input(
+        &project,
+        &args.scene,
+        args.seed,
+        &args.set,
+        args.input.as_deref(),
+    )?;
     let mut offscreen = offscreen::open(&project)?;
     let layout = Layout {
         cameras: &args.cameras,
