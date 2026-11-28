@@ -1,0 +1,198 @@
+//! Games built on the engine and apps built from their scene files (design §3, ADR-0097).
+
+use std::fmt;
+use std::path::PathBuf;
+
+use ferro_core::{AssetPath, AssetPathError, ContentRoot, Diagnostic};
+use ferro_ecs::Registry;
+use ferro_scene::{LoadError, SceneData};
+use thiserror::Error;
+
+use crate::app::App;
+use crate::builder::{AppBuilder, BuildError};
+use crate::phase::Phase;
+use crate::scene::BUILTIN_PREFIX;
+
+/// Name of the engine's transform propagation system (first system of `PostUpdate`).
+pub const PROPAGATE_TRANSFORMS: &str = "propagate_transforms";
+
+/// Adds the engine's content to an app: the scene components and resources
+/// (`ferro_scene::register`) and the `propagate_transforms` system, which keeps the
+/// `Transform` of attached children in world space (ADR-0095, ADR-0096). [`Game::builder`]
+/// calls it before the game's setup, so the system is the first of `PostUpdate`.
+pub fn add_scene_content(builder: &mut AppBuilder) {
+    builder.register_with(ferro_scene::register).add_system(
+        Phase::PostUpdate,
+        PROPAGATE_TRANSFORMS,
+        ferro_scene::propagate_transforms,
+    );
+}
+
+/// A game: a crate that registers its own components, resources, events and systems and
+/// points at a content folder (design §3). The CLI links every game (ADR-0005).
+#[derive(Clone, Copy)]
+pub struct Game {
+    /// Name used on the command line (`--game angle_trainer`).
+    pub name: &'static str,
+    /// One line describing the game.
+    pub description: &'static str,
+    /// The content folder; for a game crate
+    /// `concat!(env!("CARGO_MANIFEST_DIR"), "/content")`.
+    pub content_dir: &'static str,
+    /// Registers the game's types and adds its systems.
+    pub setup: fn(&mut AppBuilder),
+}
+
+impl fmt::Debug for Game {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Game")
+            .field("name", &self.name)
+            .field("content_dir", &self.content_dir)
+            .finish_non_exhaustive()
+    }
+}
+
+/// An app built from a scene file, with the scene it was built from.
+pub struct SceneApp {
+    /// The app, its scene spawned (state right after loading, before tick 0).
+    pub app: App,
+    /// The loaded scene: entities, materials for the renderer, dependencies for hot reload.
+    pub scene: SceneData,
+}
+
+impl fmt::Debug for SceneApp {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("SceneApp")
+            .field("app", &self.app)
+            .field("scene", &self.scene.path)
+            .finish()
+    }
+}
+
+/// Why an app could not be built from a scene file.
+#[derive(Debug, Clone, PartialEq, Error)]
+pub enum SceneAppError {
+    /// The scene (or something it references) has problems.
+    #[error(transparent)]
+    Load(LoadError),
+    /// The app setup failed (the game's registrations or systems, or spawning the scene).
+    #[error(transparent)]
+    Build(BuildError),
+}
+
+impl SceneAppError {
+    /// The problems as diagnostics: every load problem, or one per setup error.
+    pub fn diagnostics(&self) -> Vec<Diagnostic> {
+        match self {
+            Self::Load(error) => error.diagnostics.clone(),
+            Self::Build(error) => error
+                .errors
+                .iter()
+                .map(|error| Diagnostic::error(error.to_string()))
+                .collect(),
+        }
+    }
+}
+
+impl Game {
+    /// The game's content folder.
+    pub fn content_root(&self) -> ContentRoot {
+        ContentRoot::new(PathBuf::from(self.content_dir))
+    }
+
+    /// A builder with the engine's content ([`add_scene_content`]) and then the game's setup.
+    pub fn builder(&self) -> AppBuilder {
+        let mut builder = App::builder();
+        add_scene_content(&mut builder);
+        (self.setup)(&mut builder);
+        builder
+    }
+
+    /// Every type an app of the game registers (for `ferro schema` and `ferro validate`).
+    pub fn registry(&self) -> Registry {
+        self.builder().registry().clone()
+    }
+
+    /// Loads and checks the scene file `scene` under `root` with the game's types.
+    pub fn load_scene(
+        &self,
+        root: &ContentRoot,
+        scene: &AssetPath,
+    ) -> Result<SceneData, LoadError> {
+        ferro_scene::load_scene(root, &self.registry(), scene)
+    }
+
+    /// Builds an app of the game from the scene file `scene` under `root` (ADR-0097): the
+    /// scene is loaded and checked first (every problem at once), then the seed is the one of
+    /// the game's setup, replaced by the scene's, replaced by `seed` (`--seed`), and a startup
+    /// function `scene` spawns the entities and resources.
+    pub fn scene_app(
+        &self,
+        root: &ContentRoot,
+        scene: &AssetPath,
+        seed: Option<u64>,
+    ) -> Result<SceneApp, SceneAppError> {
+        let mut builder = self.builder();
+        let data = ferro_scene::load_scene(root, builder.registry(), scene)
+            .map_err(SceneAppError::Load)?;
+        if let Some(seed) = data.seed {
+            builder.seed(seed);
+        }
+        if let Some(seed) = seed {
+            builder.seed(seed);
+        }
+        let spawn = data.clone();
+        builder.add_startup("scene", move |world| spawn.spawn(world).map(drop));
+        let app = builder.build().map_err(SceneAppError::Build)?;
+        Ok(SceneApp { app, scene: data })
+    }
+}
+
+/// A scene named on the command line: `builtin:<name>` or a path under the content folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SceneId {
+    /// A scene written in code (`builtin:arena`): the name after the prefix.
+    Builtin(String),
+    /// A scene file (`scenes/range_a.ron`).
+    File(AssetPath),
+}
+
+impl SceneId {
+    /// Parses `text`: `builtin:<name>`, otherwise a relative asset path.
+    pub fn parse(text: &str) -> Result<Self, AssetPathError> {
+        match text.strip_prefix(BUILTIN_PREFIX) {
+            Some(name) => Ok(Self::Builtin(name.to_owned())),
+            None => AssetPath::parse(text).map(Self::File),
+        }
+    }
+}
+
+impl fmt::Display for SceneId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Builtin(name) => write!(f, "{BUILTIN_PREFIX}{name}"),
+            Self::File(path) => write!(f, "{path}"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SceneId;
+
+    #[test]
+    fn scene_ids_are_builtin_names_or_asset_paths() {
+        assert_eq!(
+            SceneId::parse("builtin:arena"),
+            Ok(SceneId::Builtin("arena".to_owned()))
+        );
+        let file = SceneId::parse("scenes/range_a.ron").expect("a path");
+        assert_eq!(file.to_string(), "scenes/range_a.ron");
+        assert!(matches!(file, SceneId::File(_)));
+        assert!(SceneId::parse("../escape.ron").is_err());
+        assert_eq!(
+            SceneId::Builtin("empty".to_owned()).to_string(),
+            "builtin:empty"
+        );
+    }
+}
