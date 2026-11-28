@@ -12,9 +12,9 @@ fn layer_of(name: &str, manifest: &Path) -> Option<u8> {
     let layer = match name {
         "ferro_core" | "ferro_macros" => 0,
         "ferro_ecs" => 1,
-        "ferro_scene" | "ferro_assets" | "ferro_physics" | "ferro_audio" | "ferro_input" => 2,
-        "ferro_render" => 3,
-        "ferro_ui" => 4,
+        "ferro_scene" => 2,
+        "ferro_assets" | "ferro_physics" | "ferro_input" | "ferro_audio" => 3,
+        "ferro_render" | "ferro_ui" => 4,
         "ferro_app" => 5,
         "ferro_testkit" => 6,
         "ferro_cli" => 8,

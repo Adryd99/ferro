@@ -23,25 +23,52 @@ ferro_app = { path = "crates/ferro_app", default-features = false }
 ferro_testkit = { path = "crates/ferro_testkit" }
 ferro_macros = { path = "crates/ferro_macros" }
 
-# External crates: versions checked on crates.io on 2026-11-28 (`cargo info <crate>`).
-# Never bump from memory: read the release notes and the docs of the new version first.
+# External crates: versions and compatibility verified on 2026-11-28 (`cargo info`, a probe
+# workspace that built and ran every crate together). Never bump from memory: read the release
+# notes and the docs of the new version first.
+#
+# glam stays on 0.33: rapier3d 0.36 -> parry3d 0.31 -> glamx requires glam ^0.33.7, so rapier's
+# math types ARE our glam types. `libm` + `scalar-math` are what rapier's enhanced-determinism
+# forces anyway; declaring them keeps partial builds identical (no SIMD, 4-byte aligned
+# Vec4/Quat/Mat4: GPU structs use [f32; N] arrays). kira keeps a private glam 0.34 (mint interop).
 anyhow = "1.0.105"
+block_compression = { version = "0.11.0", default-features = false, features = ["bc15", "bc6h", "bc7"] }
+bytemuck = { version = "1.25.2", features = ["derive", "extern_crate_alloc"] }
 clap = { version = "4.6.10", features = ["derive"] }
-glam = { version = "0.34.3", features = ["serde"] }
+gilrs = "0.11.2" # Linux build needs libudev-dev: only behind the optional `gamepad` feature.
+glam = { version = "0.33.12", features = ["serde", "bytemuck", "mint-05", "libm", "scalar-math"] }
+gltf = { version = "1.4.1", features = ["extras", "names", "extensions", "KHR_lights_punctual", "KHR_materials_emissive_strength", "KHR_materials_ior", "KHR_materials_specular", "KHR_materials_transmission", "KHR_materials_unlit", "KHR_materials_volume", "KHR_texture_transform"] }
+glyphon = "0.12.0" # requires wgpu ^30
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "hdr", "exr"] }
 indexmap = { version = "2.14.2", features = ["serde"] }
+# No cpal by default: headless Linux builds need no ALSA/D-Bus. Members enable
+# `audio-device = ["kira/cpal"]`; never enable cpal-realtime-dbus.
+kira = { version = "0.12.6", default-features = false, features = ["ogg", "vorbis", "wav", "pcm", "flac", "mp3"] }
+ktx2 = "0.5.0"
+meshopt = "0.7.0"
+notify = "9.0.0"
+notify-debouncer-full = "0.8.0"
+parry3d = { version = "0.31.1", features = ["enhanced-determinism"] } # same instance as rapier3d::parry
+pollster = "1.0.3"
 proc-macro2 = "1.0.107"
 quote = "1.0.47"
 rand_core = "0.10.1"
-rand_pcg = "0.10.3"
+rand_pcg = { version = "0.10.3", features = ["serde"] }
+rapier3d = { version = "0.36.1", features = ["enhanced-determinism"] }
 ron = "0.12.3"
-schemars = "1.2.3"
+# Never enable schemars/preserve_order: it would turn on serde_json/preserve_order everywhere.
+schemars = { version = "1.2.3", features = ["indexmap2"] }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+# Default (sorted, BTreeMap) maps; float_roundtrip makes f32/f64 JSON round-trips bit-exact.
+serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
 syn = { version = "3.0.10", features = ["full"] }
+tempfile = "3.27.0"
 thiserror = "2.0.21"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["fmt", "json", "env-filter"] }
-xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
+wgpu = "30.0.2" # naga: use the wgpu::naga re-export (same 30.x)
+winit = "0.30.13" # 0.31 is still a beta
+xxhash-rust = { version = "0.8.21", features = ["xxh3", "const_xxh3", "std"] }
 
 [workspace.lints.cargo]
 # Entries above are declared up front so parallel branches do not all edit this table

@@ -2,8 +2,6 @@
 
 Nov 28, 2026 · @Adrian
 
-> Trascrizione fedele del documento di design originale (PDF del 28 nov 2026). Il design non si cambia modificando questo file: ogni decisione successiva è un ADR in [docs/decisions/](decisions/).
-
 ## 1. Scopo e principi
 
 Ferro (nome provvisorio) è un motore 3D in Rust per giochi PC, pensato perché l'unico sviluppatore sia un agente AI (Claude Code). Non ha editor grafico: tutto si crea, si modifica e si verifica da file di testo e da riga di comando. Il gioco finito invece gira in una normale finestra per chi lo gioca.
@@ -69,14 +67,14 @@ L'engine è un workspace Cargo di crate piccole a strati: ogni crate dipende sol
 
 *architettura a strati · 13 crate*
 
-Trascrizione testuale del diagramma (sei livelli impilati dall'alto in basso; nessuna freccia disegnata):
+Trascrizione testuale del diagramma (sei livelli impilati dall'alto in basso; nessuna freccia disegnata; il riquadro `ferro_cli` è evidenziato):
 
 ```text
 Ogni livello usa solo quelli sotto; la CLI è l'editor dell'agente
 Crate del workspace Ferro, dai giochi in alto alle fondamenta in basso
 
 Giochi e CLI          games/angle_trainer   Sistemi e contenuti del gioco
-                      ferro_cli             Il binario ferro: l'editor dell'agente   (riquadro evidenziato)
+                      ferro_cli             Il binario ferro: l'editor dell'agente
 Orchestrazione        ferro_app             Game loop, fasi, finestra o headless
                       ferro_testkit         Scenari, golden, test di determinismo
 Sottosistemi          ferro_render          wgpu, PBR stilizzato

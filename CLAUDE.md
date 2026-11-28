@@ -107,6 +107,11 @@ piattaforma.
 ## Rendering e golden
 
 - Le golden sono canoniche su Linux + lavapipe con Mesa bloccata (ADR-0008); su Windows e GPU
-  reali i test golden risultano `skipped`, non superati.
-- `ferro golden --update` solo dopo aver aperto e controllato le nuove immagini.
+  reali i test golden risultano `skipped`, non superati. Sono test `#[ignore]` con `golden` nel
+  nome: `cargo test -- --ignored golden`.
+- In WSL (o nel container della CI) imposta sempre:
+  `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.json WGPU_BACKEND=vulkan
+  WGPU_ADAPTER_NAME=llvmpipe GALLIUM_OVERRIDE_CPU_CAPS=avx LP_NATIVE_VECTOR_WIDTH=256`.
+- `ferro golden --update` (o `FERRO_GOLDEN_BLESS=1`) solo dopo aver aperto e controllato le
+  nuove immagini.
 - Lo sparo usa la mira al momento del clic (campione sub-tick, ADR-0009).
