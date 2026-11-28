@@ -77,11 +77,12 @@ fn explain_syntax_error(text: &str, mut diagnostic: Diagnostic) -> Diagnostic {
     {
         diagnostic.expected = Some(expected.to_owned());
         if diagnostic.found.is_none()
-            && let Some(bytes) = SourceMap::new(text)
+            && let Some(written) = SourceMap::new(text)
                 .find(&path)
                 .and_then(|location| location.value_bytes)
+                .and_then(|bytes| text.get(bytes))
         {
-            diagnostic.found = Some(format!("`{}`", shorten(&text[bytes])));
+            diagnostic.found = Some(format!("`{}`", shorten(written)));
         }
     }
     diagnostic

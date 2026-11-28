@@ -216,6 +216,15 @@ fn texture_errors_are_actionable() {
         .expect_err("missing");
     let diagnostic = error.to_diagnostic();
     assert_eq!(diagnostic.file.as_deref(), Some("textures/missing.png"));
+    let typo = db
+        .texture(&asset("textures/chekcer.png"), ColorSpace::Srgb)
+        .expect_err("typo");
+    assert_eq!(
+        typo.to_string(),
+        "`textures/chekcer.png` does not exist in the content folder; did you mean \
+         `textures/checker.png`?",
+        "relative to the content folder, with the close name"
+    );
 
     write_content(
         db.root(),
@@ -232,11 +241,14 @@ fn texture_errors_are_actionable() {
         db.texture(&asset("textures/broken.png"), ColorSpace::Srgb),
         Err(AssetError::Image { .. })
     ));
+    // The same error on Windows and Linux (ADR-0093): the folders are read, not asked to the
+    // file system.
     let case = db.texture(&asset("Textures/Checker.png"), ColorSpace::Srgb);
     assert!(
         matches!(
-            case,
-            Err(AssetError::Content(ContentError::WrongCase { .. }))
+            &case,
+            Err(AssetError::Content(ContentError::WrongCase { actual, .. }))
+                if actual == "textures/checker.png"
         ),
         "{case:?}"
     );
