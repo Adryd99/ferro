@@ -204,7 +204,12 @@ const GRAZE_RETRIES: usize = 2;
 
 impl PhysicsWorld {
     /// Adds character `id`: a kinematic body with its feet at `feet` and the capsule of
-    /// `controller` (usually [`CollisionLayers::player`] or [`CollisionLayers::bot`]).
+    /// `controller` (usually [`CollisionLayers::player`] or [`CollisionLayers::bot`]). The body
+    /// never rotates: the facing of a character is gameplay state, kept in its entity's
+    /// transform (where its hitboxes follow it, ADR-0007), so its pose reads back with the
+    /// identity rotation and [`PhysicsWorld::write_back`] copies only the translation. Change
+    /// it with [`Self::set_character_controller`], `set_layers` or `set_pose`, never with
+    /// `update_body` or `set_colliders` ([`PhysicsError::CharacterBody`]).
     pub fn add_character(
         &mut self,
         id: u64,
@@ -245,7 +250,7 @@ impl PhysicsWorld {
             return Err(PhysicsError::NotCharacter { id });
         }
         let layers = slot.layers;
-        self.set_colliders(id, &[controller.collider()], layers)?;
+        self.replace_colliders(id, &[controller.collider()], layers)?;
         if let Some(slot) = self.bodies.get_mut(&id) {
             slot.character = Some(*controller);
         }
@@ -289,7 +294,7 @@ impl PhysicsWorld {
         let capsule = *slot
             .colliders
             .first()
-            .ok_or(PhysicsError::NotCharacter { id })?;
+            .ok_or(PhysicsError::MissingCapsule { id })?;
         let start = *self
             .rapier
             .bodies
@@ -319,7 +324,7 @@ impl PhysicsWorld {
             .rapier
             .colliders
             .get(capsule)
-            .ok_or(PhysicsError::NotCharacter { id })?;
+            .ok_or(PhysicsError::MissingCapsule { id })?;
         let local = collider
             .position_wrt_parent()
             .copied()
@@ -1048,6 +1053,99 @@ mod tests {
             world.pose(11).expect("pose").translation.y > 1.0,
             "up the ramp"
         );
+    }
+
+    #[test]
+    fn characters_refuse_changes_that_would_break_them() {
+        let mut world = floor_world();
+        let controller = CharacterController::default();
+        world
+            .add_character(10, Vec3::ZERO, &controller, CollisionLayers::player())
+            .expect("add");
+        let refused = Err(PhysicsError::CharacterBody { id: 10 });
+        // A dynamic or static character would ignore its kinematic targets.
+        assert_eq!(world.update_body(10, &RigidBody::dynamic()), refused);
+        assert_eq!(world.update_body(10, &RigidBody::kinematic()), refused);
+        // Another shape (or none) would not match the controller's step and snap math.
+        let ball = Collider::new(ColliderShape::Sphere { radius: 0.5 });
+        assert_eq!(
+            world.set_colliders(10, &[ball], CollisionLayers::player()),
+            refused
+        );
+        assert_eq!(
+            world.set_colliders(10, &[], CollisionLayers::player()),
+            refused
+        );
+        // Still a working character, and its moves are applied.
+        assert_eq!(world.kind(10), Some(crate::body::BodyKind::Kinematic));
+        let moved = world
+            .move_character(10, Vec3::new(0.05, 0.0, 0.0), DT)
+            .expect("move");
+        world.step(DT).expect("step");
+        assert!((moved.translation.x - 0.05).abs() < 1e-5, "{moved:?}");
+        let feet = world.pose(10).expect("pose").translation;
+        assert!((feet.x - 0.05).abs() < 1e-5, "{feet}");
+        // The supported changes.
+        world
+            .set_layers(10, CollisionLayers::bot())
+            .expect("new layers");
+        let wider = CharacterController {
+            radius: 0.4,
+            ..controller
+        };
+        world
+            .set_character_controller(10, &wider)
+            .expect("new controller");
+        assert!(walk(&mut world, 10, 3.0, 16), "moves with the new capsule");
+    }
+
+    #[test]
+    fn characters_never_rotate_and_the_write_back_keeps_their_facing() {
+        let mut world = floor_world();
+        world
+            .add_character(
+                10,
+                Vec3::ZERO,
+                &CharacterController::default(),
+                CollisionLayers::player(),
+            )
+            .expect("add");
+        let yaw = Quat::from_rotation_y(1.0);
+        let spot = Vec3::new(1.0, 0.0, 2.0);
+        world.set_pose(10, Pose::new(spot, yaw)).expect("teleport");
+        assert_eq!(world.pose(10), Some(Pose::from_translation(spot)));
+        let tilted = Quat::from_rotation_x(0.5);
+        world
+            .set_kinematic_target(10, Pose::new(spot + Vec3::Z, tilted))
+            .expect("target");
+        world.step(DT).expect("step");
+        let pose = world.pose(10).expect("pose");
+        assert_eq!(pose.rotation, Quat::IDENTITY, "the capsule stays upright");
+        assert!(pose.translation.abs_diff_eq(spot + Vec3::Z, 1e-5));
+        // The write-back moves the entity and keeps the facing the gameplay gave it.
+        let mut entity = ferro_core::Transform {
+            translation: Vec3::ZERO,
+            rotation: yaw,
+            scale: Vec3::splat(2.0),
+        };
+        assert!(world.write_back(10, &mut entity));
+        assert_eq!(entity.translation, pose.translation);
+        assert_eq!(entity.rotation, yaw);
+        assert_eq!(entity.scale, Vec3::splat(2.0));
+        // Any other body writes its rotation back too.
+        world
+            .add_body(
+                20,
+                Pose::new(Vec3::new(0.0, 3.0, 0.0), yaw),
+                &RigidBody::fixed(),
+                &[Collider::new(ColliderShape::Sphere { radius: 0.5 })],
+                CollisionLayers::world(),
+            )
+            .expect("prop");
+        let mut prop = ferro_core::Transform::default();
+        assert!(world.write_back(20, &mut prop));
+        assert!(prop.rotation.abs_diff_eq(yaw, 1e-6));
+        assert!(!world.write_back(99, &mut prop), "no such body");
     }
 
     #[test]

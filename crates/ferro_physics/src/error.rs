@@ -91,6 +91,22 @@ pub enum PhysicsError {
         /// The user id.
         id: u64,
     },
+    /// Characters keep their kinematic body and capsule: `update_body` and `set_colliders`
+    /// would break the controller.
+    #[error(
+        "body {id} is a character: change it with set_character_controller, set_layers or \
+         set_pose, or remove it with remove_body and add it again"
+    )]
+    CharacterBody {
+        /// The user id.
+        id: u64,
+    },
+    /// The character's capsule collider is gone (a bug: nothing in the API removes it).
+    #[error("character {id} has no capsule collider: rebuild it with set_character_controller")]
+    MissingCapsule {
+        /// The user id.
+        id: u64,
+    },
     /// The time step is zero, negative or not finite.
     #[error("time step must be finite and greater than 0 seconds, found {dt}")]
     InvalidTimeStep {
@@ -132,6 +148,11 @@ mod tests {
             PhysicsError::NotKinematic { id: 3 }
                 .to_string()
                 .contains("set its kind to Kinematic")
+        );
+        assert!(
+            PhysicsError::CharacterBody { id: 4 }
+                .to_string()
+                .contains("set_character_controller")
         );
     }
 }

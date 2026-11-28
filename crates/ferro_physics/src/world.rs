@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use ferro_core::Diagnostic;
 use ferro_core::math::Vec3;
+use ferro_core::{Diagnostic, Transform};
 use rapier3d::dynamics::{RigidBodyBuilder, RigidBodyHandle};
 use rapier3d::geometry::{Collider as RapierCollider, ColliderHandle};
 use rapier3d::pipeline::PhysicsWorld as RapierWorld;
@@ -58,6 +58,17 @@ pub(crate) struct BodySlot {
     pub(crate) layers: CollisionLayers,
     pub(crate) kind: BodyKind,
     pub(crate) character: Option<CharacterController>,
+}
+
+impl BodySlot {
+    /// The pose the rapier body takes for a requested `pose`: characters never rotate.
+    fn body_pose(&self, pose: Pose) -> Pose {
+        if self.character.is_some() {
+            Pose::from_translation(pose.translation)
+        } else {
+            pose
+        }
+    }
 }
 
 /// Rigid-body simulation on rapier with every body addressed by an opaque `u64` user id
@@ -163,7 +174,8 @@ impl PhysicsWorld {
         Ok(())
     }
 
-    /// Changes the kind and options of body `id`, keeping its pose and colliders.
+    /// Changes the kind and options of body `id`, keeping its pose and colliders. Characters
+    /// refuse it ([`PhysicsError::CharacterBody`]): they stay kinematic.
     pub fn update_body(&mut self, id: u64, body: &RigidBody) -> Result<(), PhysicsError> {
         body.check()
             .map_err(|problem| PhysicsError::Invalid { id, problem })?;
@@ -171,6 +183,9 @@ impl PhysicsWorld {
             .bodies
             .get_mut(&id)
             .ok_or(PhysicsError::UnknownId { id })?;
+        if slot.character.is_some() {
+            return Err(PhysicsError::CharacterBody { id });
+        }
         let rigid_body = self
             .rapier
             .bodies
@@ -185,7 +200,23 @@ impl PhysicsWorld {
     }
 
     /// Replaces all colliders of body `id`. Nothing changes if any collider is invalid.
+    /// Characters refuse it ([`PhysicsError::CharacterBody`]): their capsule comes from
+    /// [`PhysicsWorld::set_character_controller`].
     pub fn set_colliders(
+        &mut self,
+        id: u64,
+        colliders: &[Collider],
+        layers: CollisionLayers,
+    ) -> Result<(), PhysicsError> {
+        let slot = self.bodies.get(&id).ok_or(PhysicsError::UnknownId { id })?;
+        if slot.character.is_some() {
+            return Err(PhysicsError::CharacterBody { id });
+        }
+        self.replace_colliders(id, colliders, layers)
+    }
+
+    /// [`Self::set_colliders`] without the character check.
+    pub(crate) fn replace_colliders(
         &mut self,
         id: u64,
         colliders: &[Collider],
@@ -225,11 +256,13 @@ impl PhysicsWorld {
     }
 
     /// Teleports body `id` to `pose` (no sweep: it can end up overlapping other bodies). A
-    /// kinematic body also drops its pending target.
+    /// kinematic body also drops its pending target. A character only takes the translation:
+    /// its body never rotates (see [`PhysicsWorld::add_character`]).
     pub fn set_pose(&mut self, id: u64, pose: Pose) -> Result<(), PhysicsError> {
         pose.check("pose")
             .map_err(|problem| PhysicsError::Invalid { id, problem })?;
         let slot = self.bodies.get(&id).ok_or(PhysicsError::UnknownId { id })?;
+        let pose = slot.body_pose(pose);
         let body = self
             .rapier
             .bodies
@@ -241,7 +274,8 @@ impl PhysicsWorld {
     }
 
     /// Sets where kinematic body `id` will be after the next step; the solver derives its
-    /// velocity, so it pushes dynamic bodies along the way.
+    /// velocity, so it pushes dynamic bodies along the way. A character only takes the
+    /// translation (and goes through walls: move it with [`PhysicsWorld::move_character`]).
     pub fn set_kinematic_target(&mut self, id: u64, pose: Pose) -> Result<(), PhysicsError> {
         pose.check("target")
             .map_err(|problem| PhysicsError::Invalid { id, problem })?;
@@ -249,6 +283,7 @@ impl PhysicsWorld {
         if slot.kind != BodyKind::Kinematic {
             return Err(PhysicsError::NotKinematic { id });
         }
+        let pose = slot.body_pose(pose);
         let body = self
             .rapier
             .bodies
@@ -336,7 +371,7 @@ impl PhysicsWorld {
         self.bodies.get(&id).map(|slot| slot.layers)
     }
 
-    /// The current pose of body `id`.
+    /// The current pose of body `id` (a character's rotation is always the identity).
     pub fn pose(&self, id: u64) -> Option<Pose> {
         let slot = self.bodies.get(&id)?;
         self.rapier
@@ -345,7 +380,9 @@ impl PhysicsWorld {
             .map(|body| Pose::from_rapier(body.position()))
     }
 
-    /// The poses of all bodies in ascending id order (for the ECS write-back and state hashes).
+    /// The poses of all bodies in ascending id order, for state hashes and debugging. Characters
+    /// report the identity rotation: their facing is gameplay state, so the ECS write-back goes
+    /// through [`Self::write_back`].
     pub fn poses(&self) -> impl Iterator<Item = (u64, Pose)> + '_ {
         self.bodies.iter().filter_map(|(&id, slot)| {
             self.rapier
@@ -353,6 +390,24 @@ impl PhysicsWorld {
                 .get(slot.handle)
                 .map(|body| (id, Pose::from_rapier(body.position())))
         })
+    }
+
+    /// The ECS write-back of body `id` into its entity's `transform`, keeping the scale:
+    /// translation and rotation of a body, only the translation of a character, whose facing
+    /// the gameplay owns. False (and `transform` untouched) if there is no such body.
+    pub fn write_back(&self, id: u64, transform: &mut Transform) -> bool {
+        let Some((slot, pose)) = self.bodies.get(&id).and_then(|slot| {
+            let body = self.rapier.bodies.get(slot.handle)?;
+            Some((slot, Pose::from_rapier(body.position())))
+        }) else {
+            return false;
+        };
+        if slot.character.is_some() {
+            transform.translation = pose.translation;
+        } else {
+            pose.apply_to(transform);
+        }
+        true
     }
 
     /// The linear velocity of body `id` in m/s.

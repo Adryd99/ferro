@@ -60,7 +60,8 @@ impl Pose {
         self.translation + self.rotation * point
     }
 
-    /// Writes translation and rotation into `transform`, keeping its scale (ECS write-back).
+    /// Writes translation and rotation into `transform`, keeping its scale. The ECS write-back
+    /// of a body is [`crate::PhysicsWorld::write_back`], which leaves characters' facing alone.
     pub fn apply_to(&self, transform: &mut Transform) {
         transform.translation = self.translation;
         transform.rotation = self.rotation;

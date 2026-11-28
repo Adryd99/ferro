@@ -23,7 +23,8 @@ giocatore, non in quelle di fine tick.
 - **Corpi**: un corpo per id con N collider (`RigidBody` + `[Collider]` + `CollisionLayers`).
   `Static` → `Fixed` di rapier, `Kinematic` → `KinematicPositionBased` (si muove solo con
   `set_kinematic_target`), `Dynamic`. La fisica non ha scala: pose `Pose { translation,
-  rotation }`, dimensioni nelle forme; l'ECS riscrive solo traslazione e rotazione.
+  rotation }`, dimensioni nelle forme; l'ECS riscrive le pose con `write_back`, che tocca solo
+  traslazione e rotazione (dei personaggi solo la traslazione, sotto).
 - **Step**: `step(dt)` solo quando chiamato, con il `dt` del tick fisso; gravità in
   `PhysicsConfig` (RON). Single-thread, `enhanced-determinism`, mai la feature `parallel`.
 - **Visibilità delle modifiche**: aggiunte, rimozioni, teletrasporti e cambi di collider o
@@ -59,9 +60,16 @@ giocatore, non in quelle di fine tick.
   solo con il layer `World`, mai con sensori né con sé stesso, e restituisce traslazione
   corretta, `grounded` e le normali dei muri toccati (`walls`: superfici non percorribili,
   cioè muri, pendenze oltre il limite e soffitti; mai terreno, rampe o gradini saliti, né lo
-  spigolo su cui si atterra), su cui `resolve_move` taglia la velocità (ADR-0041). Lo
-  scivolamento su muri e pendenze è il `KinematicCharacterController` di rapier; step e snap
-  al suolo sono nostri, sopra di esso:
+  spigolo su cui si atterra), su cui `resolve_move` taglia la velocità (ADR-0041). Il corpo del
+  personaggio non ruota mai: l'orientamento è stato del gameplay, nella rotazione dell'entità a
+  cui sono solidali le hitbox (ADR-0007); `set_pose` e `set_kinematic_target` ne usano solo la
+  traslazione, la sua posa si rilegge con rotazione identità e `write_back` ne copia solo la
+  traslazione, così la riscrittura dell'ECS non azzera lo yaw a ogni tick. `update_body` e
+  `set_colliders` rifiutano i personaggi (`CharacterBody`): un personaggio dinamico ignorerebbe
+  i target cinematici e un'altra forma non corrisponderebbe ai calcoli di step e snap; si
+  cambiano con `set_character_controller`, `set_layers` e `set_pose`. Lo scivolamento su muri e
+  pendenze è il `KinematicCharacterController` di rapier; step e snap al suolo sono nostri,
+  sopra di esso:
   - **step**: passaggio su/lato/giù come Quake e PhysX. L'autostep di rapier misura lo step
     `min_width` più avanti ma avanza solo dello spostamento del tick: a 128 Hz una capsula si
     sposta di pochi centimetri, ricade sullo spigolo e scivola indietro. Come lo `StepMove` di
@@ -108,8 +116,9 @@ giocatore, non in quelle di fine tick.
 ## Conseguenze
 
 - L'integrazione ECS (fase `Physics`, design §4) sincronizza i componenti con il mondo, chiama
-  `step(dt)` e riscrive le pose in ordine di id; i sistemi di gameplay interrogano il mondo dello
-  step precedente.
+  `step(dt)` e riscrive le pose in ordine di id con `write_back`; i sistemi di gameplay
+  interrogano il mondo dello step precedente. Le entità con `CharacterController` diventano
+  personaggi (`add_character`), mai corpi con `RigidBody` + `Collider`.
 - Test: determinismo (stesso setup due volte, hash xxh3 delle pose a ogni tick), scenario
   "cammina, salta, si ferma contro un muro", ordinamento delle query, hitscan testa/corpo,
   filtri di layer.
