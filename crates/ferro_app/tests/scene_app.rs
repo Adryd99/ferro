@@ -302,11 +302,10 @@ fn restore_hooks_rebuild_backend_state_so_every_tick_hash_matches() {
         .scene_app(&root, &scene, None)
         .expect("valid")
         .app;
-    // The engine's physics hook comes first: the subsystems are added before the game's setup
-    // (ADR-0140).
+    // The engine's physics rebuild runs first: the game's own hooks may read the physics world.
     assert_eq!(
         original.restore_hooks(),
-        ["physics_rebuild", "charge_total"]
+        [ferro_app::engine::PHYSICS_REBUILD, "charge_total"]
     );
     hashes(&mut original, 20);
     let snapshot = original.world().snapshot().expect("snapshot");

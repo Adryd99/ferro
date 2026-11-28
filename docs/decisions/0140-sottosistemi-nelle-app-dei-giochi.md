@@ -55,7 +55,9 @@ finale di `builtin:arena` (seed 42, 10.000 tick, `13477c35397795eb`) non cambia.
 `Game::scene_app_with(root, scena, seed, opzioni)` le riceve):
 
 - `audio: AudioOutput`: `Null` (default: i suoni vanno solo nel log) o `Device`
-  (`device_or_null()`, che ripiega sul nullo con un avviso). Il motore si crea **prima** di
+  (`device_or_null()`: il dispositivo predefinito se la build ha la feature `audio-device` e il
+  dispositivo si apre; altrimenti il backend nullo, con un avviso se il dispositivo non si apre e
+  con una sola riga di debug in una build senza la feature). Il motore si crea **prima** di
   `build` dalla cartella dei contenuti passata (`SoundLibrary::load_dir` e `AudioEngine::load`,
   ADR-0063) con `AudioSettings` di default: `audio_begin_tick` gli dà seed e tick rate del mondo
   a ogni tick. Senza cartella `sounds/` la libreria è vuota; un problema dei suoni è
@@ -66,7 +68,8 @@ finale di `builtin:arena` (seed 42, 10.000 tick, `13477c35397795eb`) non cambia.
   il runner con finestra usa con `install_live` e i binding del gioco, poi spinge gli eventi
   grezzi in `ActiveSource::live_mut` (nessun codice winit qui). La sorgente si installa dopo
   `build` (serve `SimTime`), quindi dopo la funzione di avvio della scena: le `LookSettings` di
-  una registrazione vincono sempre.
+  una registrazione vincono sempre, anche su uno snapshot ripristinato (`App::restore` rifiuta
+  quello le cui `LookSettings` ruotano diversamente, vedi **Controlli del ripristino**).
 - **Binding del gioco** (`game_bindings`): `input/bindings.ron` della cartella dei contenuti con
   `Bindings::from_ron`; se il file manca, i **binding di default dell'engine**
   (`DEFAULT_BINDINGS`: le azioni di `ferro_input::actions` su WASD, mouse, spazio e rotella,
@@ -90,9 +93,14 @@ finale di `builtin:arena` (seed 42, 10.000 tick, `13477c35397795eb`) non cambia.
 `ferro_input::move_intent` diventa il componente `ferro_physics::MoveIntent` (`forward`, `right`,
 `jump` premuto nel tick, `crouch` e `walk` tenuti, `yaw_degrees` = yaw della visuale dopo il mouse
 del tick; aggiunto se manca) e `Transform.rotation` diventa la sola rotazione di yaw
-(`Transform::from_yaw_degrees`): il pitch appartiene alla camera figlia. Senza `ViewAngles` il
-ponte non scrive nulla e il personaggio resta fermo; un personaggio senza `InputControlled` (un
-bot) riceve l'intento dal gameplay.
+(`Transform::from_yaw_degrees`): il pitch appartiene alla camera figlia. Un personaggio con
+`InputControlled` senza `ViewAngles` non è guidato: se ha già un `MoveIntent` (ha perso la
+visuale: morte, spettatore) il ponte lo rimette a riposo (assi a zero, nessun pulsante, stesso
+`yaw_degrees`), così si ferma, e cade se è in aria, invece di continuare con l'intento
+dell'ultimo tick guidato e di risaltare a ogni atterraggio; se non l'ha mai avuto non ne riceve
+(senza intento non si muove, ADR-0042). Un personaggio senza `InputControlled` (un bot) riceve
+l'intento dal gameplay e il ponte non lo visita: chi toglie il marcatore (un bot che prende il
+controllo) da quel tick scrive il `MoveIntent` a ogni tick, o lo toglie (ADR-0042).
 
 **Stato derivato della fisica.** `PhysicsWorld` non è nello snapshot (ADR-0042): l'app chiama
 `ferro_physics::ecs::rebuild` dopo le funzioni di avvio di `build`, se il mondo ha la risorsa
@@ -103,7 +111,36 @@ Il mondo fisico nasce quindi sempre dai
 componenti prima del primo tick, allo stesso modo in un'app nuova e in una ripristinata: uno
 snapshot preso subito dopo il caricamento continua identico, e un corpo dinamico ripristinato in
 volo continua identico tick per tick (il test ripristina al tick 100 una cassa che cade e si
-ferma sul pavimento).
+ferma sul pavimento). Lo verificano i test con un sistema `Gameplay` che interroga il mondo
+fisico prima della fisica del tick, come gli hitscan dello sparo: senza ricostruzione
+`physics_sync` riallinea i corpi prima del passo, e un mondo vecchio si vedrebbe solo da una
+query.
+
+**Controlli del ripristino.** `World::restore` toglie le risorse registrate che lo snapshot non
+ha (ADR-0092), e due snapshot lasciavano l'app di un gioco in uno stato sbagliato: uno senza
+`LookSettings` (della build di M2, di un'altra scena o di una scena `builtin:`) fermava il primo
+tick in `input_look` (codice 3, come un bug di Ferro); uno con `LookSettings` diverse da quelle
+di una registrazione (di un'esecuzione senza `--input`, o di `ferro inspect`, che non ha
+`--input`) faceva girare il replay con un'altra sensibilità, senza diagnostiche. `App::restore`
+chiama quindi, dopo i controlli di `SimTime`, `WorldRng` e tick rate e prima di `World::restore`
+(su errore nulla cambia), il controllo dell'engine:
+
+- se l'app ha la risorsa `LookSettings`, lo snapshot deve averla: altrimenti
+  `RestoreError::MissingEngineResource` (campo `resources.LookSettings`: lo snapshot viene da
+  una build precedente o da un altro gioco o scena, se ne scrive uno nuovo con questa build). È
+  l'unica risorsa dei sottosistemi che un sistema legge senza controllo: `input_read` reinserisce
+  `InputFrame` a ogni tick e la fisica legge `PhysicsConfig` solo se c'è, quindi uno snapshot
+  senza queste due si ripristina e continua;
+- se l'app riproduce una registrazione (`ActiveSource::Replay`), le `LookSettings` dello snapshot
+  devono ruotare come quelle dell'header (`LookSettings::rotates_like`, il criterio di
+  `InputRecording::check`): altrimenti `RestoreError::ReplayLook` (campo
+  `resources.LookSettings`, atteso il `look` della registrazione, trovato quello dello snapshot,
+  in JSON). Un valore che non si legge resta a `World::restore`, che lo segnala al suo campo.
+
+`ferro sim --from` li riporta come errore `validation` (codice 1); valgono per ogni runner che
+ripristina con `App::restore` (replay, scenari). Uno snapshot di una scena `builtin:` ripristinato
+nell'app di un gioco è ora rifiutato per la `LookSettings` mancante prima che per i suoi
+componenti sconosciuti.
 
 **`DebugLines`.** `App::tick` lo svuota (se c'è) all'inizio di ogni tick, insieme agli eventi del
 tick precedente (ADR-0042): dopo i tick di un frame restano le righe dell'ultimo. Vale per ogni
@@ -149,21 +186,42 @@ Quello di `scenes/range_a.ron` dopo 1000 tick passa da `3e58cd53b94a881b` a `cd0
   differenza: contro ADR-0051 (l'header decide la simulazione del replay).
 - Registrazioni solo dentro la cartella dei contenuti, come le scene: `ferro record` scrive
   fuori, e il replay di una sessione appena registrata dovrebbe copiarla prima.
+- Controllo delle `LookSettings` del replay nella CLI, dopo `scenes::restore`: ogni runner che
+  riprende un replay da uno snapshot (`ferro replay`, scenari) dovrebbe ripeterlo; in
+  `App::restore` vale per tutti, come il tick rate.
+- `LookSettings` della registrazione reinserite dopo il ripristino, con un avviso: lo stato
+  ripristinato non sarebbe più lo snapshot (ADR-0092), e un hook di ripristino non può
+  cambiarlo (ADR-0097).
+- Tutte le risorse registrate dei sottosistemi obbligatorie nello snapshot: rifiuterebbe snapshot
+  che si ripristinano e continuano (senza `InputFrame` o `PhysicsConfig`).
+- Ponte che toglie il `MoveIntent` di un personaggio senza visuale: senza intento un personaggio
+  non si muove nemmeno per cadere (ADR-0042) e resterebbe sospeso in aria.
 
 ## Conseguenze
 
 - API per le altre onde: `Game::scene_app_with`, `EngineOptions`, `EngineInput`, `AudioOutput`,
   `Replay`, `EngineError`, `engine::game_bindings`, `engine::load_audio`, `engine::input_bridge`
   (`INPUT_BRIDGE`), `engine::add_subsystems` e `engine::add_audio_systems`, `event_lines`,
-  `Phase::from_name`.
+  `Phase::from_name`; le varianti `RestoreError::MissingEngineResource` e
+  `RestoreError::ReplayLook` (aggiunte: un `match` esaustivo su `RestoreError` le deve coprire,
+  `RestoreError::to_diagnostic` le copre già).
 - `ferro_app` dipende da `ferro_physics`, `ferro_input` e `ferro_audio` (strato 3 sotto il 5).
 - Precisano ADR-0013 (`DebugLines`, `Phase::from_name`, `rebuild` in `build` e `restore`),
-  ADR-0042, ADR-0052, ADR-0063, ADR-0097 e ADR-0099.
+  ADR-0042, ADR-0051 (snapshot ripristinato in un replay), ADR-0052, ADR-0063, ADR-0097 e
+  ADR-0099.
 - Test in `crates/ferro_app/tests/engine.rs` (fisica: caduta e riposo, due esecuzioni identiche,
-  ripristino al tick 100 identico; personaggio guidato da un replay letto da file; riga sonora con
-  il suo `seq` in `events.jsonl`; `DebugLines` che non cresce; ordine dei sistemi; binding) e in
-  `crates/ferro_cli/tests/sim_input.rs` (`ferro sim --input` da percorso di contenuto e da file
-  system, durata della registrazione, azione sconosciuta con codice 1). Gli hash finali sono
+  ripristino al tick 100 e di uno snapshot preso subito dopo il caricamento identici tick per
+  tick, con un sistema `Gameplay` che interroga il mondo fisico; personaggio guidato da un replay
+  letto da file e ripristinato con un raggio sul suo corpo; personaggio che perde la visuale e si
+  ferma; ordine di tutti i sistemi con un sistema del gioco in ogni fase; riga sonora con il suo
+  `seq` in `events.jsonl`; `DebugLines` che non cresce; binding del gioco per replay, `Custom` e
+  `Live` e file di binding rotto; snapshot senza `LookSettings` o con `LookSettings` che non sono
+  quelle del replay), nel modulo del ponte (intento a riposo senza visuale), in
+  `crates/ferro_app/tests/scene_app.rs` (elenco dei sistemi; `physics_rebuild` prima degli hook
+  del gioco) e in `crates/ferro_cli/tests/sim_input.rs` (`ferro sim --input` da percorso di
+  contenuto e da file system, durata della registrazione, azione sconosciuta con codice 1,
+  `--from` di un'esecuzione senza `--input` o senza `LookSettings` con codice 1, binding o suoni
+  rotti con codice 1). Gli hash finali sono
   fissati nei test e uguali su Windows e Linux (WSL, 2026-11-28): cassa che cade, 600 tick,
   `cba5f29992d16e88`; camminata del replay senza sistemi di gioco, 192 tick, `db72b01c5e430eec`;
   `ferro sim --input` della stessa camminata con il trainer, `1d8312c3456e6d36` (il `bot_peek`

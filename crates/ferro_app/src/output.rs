@@ -41,7 +41,9 @@ pub struct EventLine {
     /// Tick the event belongs to: the one it was sent in, or for an event sent between two
     /// ticks (startup functions, tools) the next one.
     pub tick: Tick,
-    /// World-wide send order, increasing through the whole file.
+    /// Order of the world's events: non-decreasing through the file and unique for the world's
+    /// events; a sound line carries the number of world events sent before it, so it shares
+    /// its `seq` with the next world event (ADR-0014, ADR-0063).
     pub seq: u64,
     /// Event name (`Spawned`, `Kill`, ...).
     pub kind: String,

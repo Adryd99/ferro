@@ -4,6 +4,7 @@
 - Data: 2026-11-28
 - Milestone: M6
 - Precisata da: [ADR-0052](0052-input-nell-ecs.md) (sorgente e registratore come risorse, registrazione dal tick 0, `LookSettings` dall'header)
+- Precisata da: [ADR-0140](0140-sottosistemi-nelle-app-dei-giochi.md) (`App::restore` rifiuta in un replay uno snapshot le cui `LookSettings` ruotano diversamente da quelle dell'header)
 
 ## Contesto
 

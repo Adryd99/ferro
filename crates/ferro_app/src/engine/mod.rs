@@ -20,6 +20,12 @@
 //!   (ADR-0097) so that every `App::restore` rebuilds it too. `App::tick` empties `DebugLines`
 //!   at the start of every tick. [`event_lines`] are the lines of the event log of a tick, sound lines
 //!   included.
+//! - `App::restore` refuses, before anything changes, a snapshot without the `LookSettings` the
+//!   input systems read every tick (one of an older build, of another game or of a `builtin:`
+//!   scene) and, while the app replays a recording, one whose look settings turn the view
+//!   differently from the recording's, which decide the replay (ADR-0051).
+//! - An input-controlled character that loses its view gets the idle intent from
+//!   [`input_bridge`]; whoever takes a character from the input drives it from then on.
 //!
 //! # Order of the systems
 //!
@@ -71,10 +77,10 @@ use thiserror::Error;
 
 pub use self::audio::{AudioOutput, event_lines, load_audio};
 pub use self::bridge::{INPUT_BRIDGE, input_bridge};
-pub(crate) use self::input::InputSetup;
 pub use self::input::{
     BINDINGS_FILE, DEFAULT_BINDINGS, EngineInput, Replay, default_bindings, game_bindings,
 };
+pub(crate) use self::input::{InputSetup, check_snapshot};
 use crate::builder::AppBuilder;
 use crate::phase::Phase;
 
