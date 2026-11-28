@@ -2,7 +2,7 @@
 //!
 //! The engine decides everything (variation, attenuation, pan, lifetimes) and logs it; a backend
 //! only executes. [`NullBackend`](crate::NullBackend) executes nothing and records what it
-//! receives; [`KiraBackend`](crate::KiraBackend) (feature `audio-device`) plays through kira.
+//! receives; `KiraBackend` (feature `audio-device`) plays through kira.
 
 use std::collections::BTreeMap;
 
@@ -105,5 +105,7 @@ pub fn device_or_null() -> Box<dyn AudioBackend> {
         Ok(backend) => return Box::new(backend),
         Err(err) => tracing::warn!(error = %err, "no audio output; sounds are only logged"),
     }
+    #[cfg(not(feature = "audio-device"))]
+    tracing::debug!("built without the audio-device feature; sounds are only logged");
     Box::new(crate::NullBackend::new())
 }

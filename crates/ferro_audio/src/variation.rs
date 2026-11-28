@@ -50,8 +50,8 @@ impl VariationKey {
         bytes
     }
 
-    /// The raw 64-bit draw of `stream` for this key.
-    pub fn hash(&self, seed: u64, stream: u8) -> u64 {
+    /// The raw 64-bit draw of `stream` (0 file, 1 volume, 2 pitch) for this key.
+    pub(crate) fn hash(&self, seed: u64, stream: u8) -> u64 {
         xxh3_64_with_seed(&self.bytes(stream), seed)
     }
 }

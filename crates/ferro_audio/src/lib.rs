@@ -9,14 +9,20 @@
 //! - **3D** (ADR-0062): Ferro computes attenuation and pan ([`spatial`]); backends only execute.
 //! - **Observability**: every play, stop and bus change is a [`SoundEvent`] for
 //!   `out/events.jsonl`, identical with a device or with the [`NullBackend`].
-//! - **Backends**: [`NullBackend`] always; [`KiraBackend`] with the `audio-device` feature
+//! - **Backends**: [`NullBackend`] always; `KiraBackend` with the `audio-device` feature
 //!   (default, ADR-0001). Without it no system audio library is needed.
+//!
+//! Integration: create the engine with [`device_or_null`] for a windowed run or
+//! [`AudioEngine::null`] for a headless one, both with the seed derived from the world seed;
+//! load `SoundLibrary::load_dir(content)` with [`AudioEngine::load`]; call
+//! [`AudioEngine::update`] at the start of every tick, before the systems that play sounds;
+//! append [`AudioEngine::take_events`] to `out/events.jsonl`.
 //!
 //! ```
 //! use std::collections::BTreeMap;
 //!
 //! use ferro_audio::{AudioEngine, AudioSettings, Clip, NullBackend, PlayParams, SoundDef};
-//! use ferro_audio::{SoundEvent, SoundLibrary, Spatial};
+//! use ferro_audio::{SoundEvent, SoundLibrary};
 //! use ferro_core::math::Vec3;
 //! use ferro_core::{AssetPath, Tick};
 //!
@@ -57,7 +63,7 @@ mod null;
 pub mod spatial;
 pub mod variation;
 
-/// The kira version this crate is built on, for custom [`KiraBackend`] settings.
+/// The kira version this crate is built on, for custom `KiraBackend` settings and clips.
 pub use kira;
 
 pub use backend::{AudioBackend, BackendError, device_or_null};

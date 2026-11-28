@@ -1,9 +1,13 @@
 //! Sound event records: one JSON object per line of `out/events.jsonl` (design §9, ADR-0061).
 //!
+//! A bot 10 m ahead and to the right of a listener at `(0, 1.7, 0)`, with an `Inverse` rolloff
+//! between 2 m and 60 m (line broken here for reading):
+//!
 //! ```json
 //! {"kind":"sound_played","tick":120,"handle":3,"sound":"sounds/rifle_shot.ron",
-//!  "file":"sounds/rifle_shot_02.wav","emitter":7,"position":[8.0,1.5,4.0],"distance":9.2,
-//!  "bus":"Sfx","volume":0.41,"pitch":1.02,"pan":-0.37,"attenuation":0.43,"end_tick":184}
+//!  "file":"sounds/rifle_shot_02.wav","emitter":7,"position":[6.0,1.7,-8.0],"distance":10.0,
+//!  "bus":"Sfx","volume":0.16034482,"pitch":1.01,"pan":0.6,"attenuation":0.1724138,
+//!  "end_tick":184}
 //! ```
 
 use ferro_core::math::Vec3;
