@@ -38,7 +38,7 @@ pub mod texel;
 pub mod textures;
 
 pub use blender::{Blender, BlenderError};
-pub use collision::{CollisionAsset, CollisionError, CollisionShape};
+pub use collision::{COLLISION_SUFFIX, CollisionAsset, CollisionError, CollisionShape};
 pub use compress::{BcFormat, compress_levels};
 pub use config::{
     BakeSettings, Budget, BudgetPatch, CleanupSettings, CollisionKind, DecompositionSettings,
