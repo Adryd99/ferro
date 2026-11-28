@@ -32,7 +32,8 @@ di avvio), non solo il primo:
   funzione `FnMut(&mut World) + Send` (basta una `fn(&mut World)`);
 - funzioni di avvio `FnOnce(&mut World) -> Result<(), EcsError>`, eseguite una volta da
   `build()` dopo registrazioni e risorse, prima del tick 0: creano le entità iniziali
-  direttamente sul mondo.
+  direttamente sul mondo; i comandi che registrano si applicano subito dopo ciascuna. Se ci
+  sono già altri errori di setup non girano affatto: darebbero solo errori a cascata.
 
 L'app registra e inserisce da sé `SimTime` (tick rate scelto) e `WorldRng` (seed scelto):
 tempo e RNG sono sempre nello snapshot e nell'hash. Registra anche gli eventi di ciclo di

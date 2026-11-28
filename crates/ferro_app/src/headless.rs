@@ -224,14 +224,13 @@ pub fn run_headless(app: &mut App, options: &RunOptions) -> Result<RunReport, Ou
     let mut stopped = false;
     let mut command_errors = 0;
     for offset in 0..options.ticks {
-        let tick = Tick(first + offset);
         let outcome = panic::catch_unwind(AssertUnwindSafe(|| app.tick_profiled(&mut profile)));
         let tick_report = match outcome {
             Ok(tick_report) => tick_report,
             Err(payload) => {
                 let system = app.interrupted_system().map(|info| info.name.clone());
                 report.errors.push(RunIssue {
-                    tick: Some(tick),
+                    tick: Some(Tick(first + offset)),
                     kind: IssueKind::Panic,
                     system,
                     message: panic_message(payload.as_ref()),
@@ -240,6 +239,8 @@ pub fn run_headless(app: &mut App, options: &RunOptions) -> Result<RunReport, Ou
                 break;
             }
         };
+        // The tick as the systems saw it (`SimTime.tick` during the tick).
+        let tick = tick_report.tick;
         report.completed_ticks += 1;
         for error in tick_report.commands.errors {
             command_errors += 1;
