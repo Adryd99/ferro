@@ -865,3 +865,70 @@ fn a_rebuilt_world_drops_what_it_no_longer_uses() {
     assert_eq!(frame.scene.instances.len(), 1);
     assert_eq!(gpu.meshes.len(), 2, "the sphere is still cached");
 }
+
+/// A `.gltf` with one triangle whose positions are in the external buffer `tri.bin`.
+const TRIANGLE_GLTF: &str = r#"{
+  "asset": {"version": "2.0"},
+  "buffers": [{"uri": "tri.bin", "byteLength": 36}],
+  "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 36}],
+  "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                 "min": [0, 0, 0], "max": [2, 2, 0]}],
+  "meshes": [{"name": "tri", "primitives": [{"attributes": {"POSITION": 0}}]}],
+  "nodes": [{"mesh": 0}],
+  "scenes": [{"nodes": [0]}],
+  "scene": 0
+}"#;
+
+/// The buffer of [`TRIANGLE_GLTF`]: a triangle of side `size` in the XY plane.
+fn triangle_bin(size: f32) -> Vec<u8> {
+    [[0.0, 0.0, 0.0], [size, 0.0, 0.0], [0.0, size, 0.0]]
+        .iter()
+        .flat_map(|vertex: &[f32; 3]| vertex.iter().flat_map(|v| v.to_le_bytes()))
+        .collect()
+}
+
+#[test]
+fn a_changed_external_buffer_reloads_the_model_that_reads_it() {
+    let fixture = Fixture::new();
+    write(fixture.root(), "models/tri.gltf", TRIANGLE_GLTF);
+    write(fixture.root(), "models/tri.bin", triangle_bin(1.0));
+    let mut world = world();
+    drawn(
+        &mut world,
+        "tri",
+        mesh("models/tri.gltf", "materials/red.ron"),
+        Transform::IDENTITY,
+    );
+    spawn_camera(&mut world, "cam", Vec3::Z);
+    let mut gpu = Recorder::default();
+    let mut extract = fixture.extract();
+    let first = frame(&mut extract, &world, &mut gpu);
+    assert!(first.issues.is_empty(), "{:?}", first.issues);
+    assert_eq!(gpu.meshes.len(), 1);
+
+    write(fixture.root(), "models/tri.bin", triangle_bin(2.0));
+    let report = extract.reload(&[asset("models/tri.bin")], &mut gpu);
+    assert_eq!(
+        report.reloaded,
+        [asset("models/tri.bin"), asset("models/tri.gltf")],
+        "the buffer fed the model"
+    );
+    assert!(report.skipped.is_empty() && report.failed.is_empty());
+    assert_eq!(gpu.meshes.len(), 2, "uploaded again");
+
+    // A buffer of the wrong length keeps the last good mesh and names both files.
+    write(fixture.root(), "models/tri.bin", [0_u8; 8]);
+    let report = extract.reload(&[asset("models/tri.bin")], &mut gpu);
+    let failed: Vec<&AssetPath> = report.failed.iter().map(|f| &f.file).collect();
+    assert_eq!(
+        failed,
+        [&asset("models/tri.bin"), &asset("models/tri.gltf")]
+    );
+    let still = frame(&mut extract, &world, &mut gpu);
+    assert_eq!(
+        still.scene.instances.len(),
+        1,
+        "the last good mesh is drawn"
+    );
+    assert_eq!(still.scene.instances[0].mesh.index(), 1);
+}

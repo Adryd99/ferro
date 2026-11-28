@@ -188,10 +188,24 @@ impl GpuCache {
         })?;
         let mut textures = MaterialTextures::default();
         for (field, texture) in material.textures() {
+            // Color in sRGB, data (normals, occlusion/roughness/metallic) linear (ADR-0021).
             let (slot, space) = match field {
                 "albedo" => (&mut textures.albedo, ColorSpace::Srgb),
                 "normal" => (&mut textures.normal, ColorSpace::Linear),
-                _ => (&mut textures.orm, ColorSpace::Linear),
+                "orm" => (&mut textures.orm, ColorSpace::Linear),
+                other => {
+                    let message = format!(
+                        "material `{path}`: the renderer has no slot for the texture `{other}`"
+                    );
+                    return Err(Failure {
+                        diagnostics: vec![
+                            Diagnostic::error(message.clone())
+                                .in_file(path.path())
+                                .field(other),
+                        ],
+                        message,
+                    });
+                }
             };
             let handle = self
                 .texture(texture, space, load)
@@ -226,9 +240,13 @@ impl GpuCache {
     /// loads keeps its last good version. Materials that failed before are retried.
     pub(crate) fn reload(&mut self, changed: &[AssetPath], load: &mut Loading<'_>) -> ReloadReport {
         let files: BTreeSet<AssetPath> = changed.iter().map(AssetPath::without_label).collect();
-        let mut stale_models = BTreeSet::new();
+        // Each cached asset the changes drop, with the changed file that dropped it (a model
+        // also goes when one of its external buffers or images changes).
+        let mut stale: BTreeMap<AssetPath, AssetPath> = BTreeMap::new();
         for file in &files {
-            stale_models.extend(load.assets.invalidate(file));
+            for dropped in load.assets.invalidate(file) {
+                stale.entry(dropped).or_insert_with(|| file.clone());
+            }
         }
         let mut reloaded = BTreeSet::new();
         let mut failed: BTreeMap<AssetPath, ReloadFailure> = BTreeMap::new();
@@ -299,18 +317,24 @@ impl GpuCache {
                 continue;
             };
             let file = path.without_label();
-            if !(files.contains(&file) || stale_models.contains(&file)) {
+            let Some(cause) = stale
+                .get(&file)
+                .cloned()
+                .or_else(|| files.contains(&file).then(|| file.clone()))
+            else {
                 continue;
-            }
+            };
             match upload_mesh(key, load) {
                 Ok(handles) => {
                     *entry = Ok(handles);
+                    reloaded.insert(cause);
                     reloaded.insert(file);
                 }
                 Err(failure) => {
                     if entry.is_err() {
                         *entry = Err(failure.clone());
                     }
+                    fail(&cause, failure.clone());
                     fail(&file, failure);
                 }
             }
