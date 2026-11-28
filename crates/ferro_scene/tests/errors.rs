@@ -3,7 +3,7 @@
 mod common;
 
 use common::{Content, asset, at, listing, world};
-use ferro_scene::{check_prefab, load_material, load_scene};
+use ferro_scene::{Environment, check_prefab, load_material, load_scene};
 
 /// A valid prefab with a child, used by the broken scenes.
 const BOT: &str = r#"Prefab(
@@ -318,6 +318,63 @@ fn prefabs_and_materials_check_on_their_own() {
     assert_eq!(direct.diagnostics.len(), 2);
     let red = load_material(&content.root(), &asset("materials/red.ron")).expect("valid");
     assert_eq!(red.albedo_tint, [1.0, 0.0, 0.0]);
+}
+
+/// A typo in the environment, a missing style and an unknown component: one load reports all.
+const BAD_ENVIRONMENT: &str = r#"Scene(
+    style: "style/defualt.ron",
+    environment: Environment(sun: Sun(intensty: 6.0)),
+    entities: [
+        (name: "bot", components: { "Helth": (max: 1) }),
+    ],
+)
+"#;
+
+#[test]
+fn a_bad_environment_does_not_hide_the_other_problems() {
+    let content = content();
+    content
+        .file("style/default.ron", "()")
+        .file("scenes/environment.ron", BAD_ENVIRONMENT)
+        .file("scenes/no_environment.ron", "Scene(environment: None)")
+        .file(
+            "scenes/some.ron",
+            "Scene(\n    environment: Some(Environment(probes: \"baked/none.probes\")),\n)\n",
+        );
+    let world = world();
+    let load = |file: &str| load_scene(&content.root(), world.registry(), &asset(file));
+    let error = load("scenes/environment.ron").expect_err("broken");
+    let diagnostics = &error.diagnostics;
+    assert_eq!(diagnostics.len(), 3, "{}", listing(diagnostics));
+    let file = "scenes/environment.ron";
+    let style = at(diagnostics, file, 2, 12);
+    assert!(
+        style.message.ends_with("did you mean `style/default.ron`?"),
+        "{}",
+        style.message
+    );
+    let sun = at(diagnostics, file, 3, 39);
+    assert_eq!(sun.field.as_deref(), Some("environment.sun.intensty"));
+    assert!(
+        sun.message.contains("did you mean `intensity`?"),
+        "{}",
+        sun.message
+    );
+    let component = at(diagnostics, file, 5, 37);
+    assert!(
+        component
+            .message
+            .starts_with("unknown component `Helth`; did you mean `Health`?"),
+        "{}",
+        component.message
+    );
+
+    let none = load("scenes/no_environment.ron").expect("`None` is no environment");
+    assert_eq!(none.environment, Environment::default());
+    let some = load("scenes/some.ron").expect_err("missing probes");
+    assert_eq!(some.diagnostics.len(), 1, "{}", listing(&some.diagnostics));
+    let probes = at(&some.diagnostics, "scenes/some.ron", 2, 43);
+    assert_eq!(probes.field.as_deref(), Some("environment.probes"));
 }
 
 #[test]

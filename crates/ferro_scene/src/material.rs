@@ -83,6 +83,10 @@ pub struct Material {
     pub metallic_scale: f32,
     /// Emitted radiance, added after lighting.
     pub emissive: [f32; 3],
+    /// `Foliage`: fragments whose albedo alpha is below this value are discarded (0 to 1).
+    pub alpha_cutoff: f32,
+    /// `Transparent`: multiplies the albedo alpha (0 invisible, 1 as the texture).
+    pub opacity: f32,
     /// Stylization parameters.
     pub style: StyleParams,
     /// Texture coordinate scale (tiling).
@@ -101,6 +105,8 @@ impl Default for Material {
             roughness_scale: 1.0,
             metallic_scale: 0.0,
             emissive: [0.0; 3],
+            alpha_cutoff: 0.5,
+            opacity: 1.0,
             style: StyleParams::default(),
             uv_scale: [1.0; 2],
         }
@@ -120,10 +126,12 @@ pub struct MaterialIssue {
 
 impl Material {
     /// Every field outside its valid range, in field order: the same limits as the renderer's
-    /// `MaterialDesc::validate` (finite and non-negative values, `style.wrap` between 0 and 1,
-    /// finite non-zero `uv_scale`).
+    /// `MaterialDesc::validate` (finite and non-negative values; `alpha_cutoff`, `opacity` and
+    /// `style.wrap` between 0 and 1; finite non-zero `uv_scale`).
     pub fn issues(&self) -> Vec<MaterialIssue> {
         let non_negative = "finite values >= 0";
+        let unit = |value: f32| (0.0..=1.0).contains(&value);
+        let between = "a value between 0 and 1";
         let mut issues = Vec::new();
         let mut check = |field: &'static str, values: &[f32], valid: fn(f32) -> bool, expected| {
             if !values.iter().all(|&value| valid(value)) {
@@ -159,13 +167,10 @@ impl Material {
             non_negative,
         );
         check("emissive", &self.emissive, positive, non_negative);
+        check("alpha_cutoff", &[self.alpha_cutoff], unit, between);
+        check("opacity", &[self.opacity], unit, between);
         check("style.rim", &[self.style.rim], positive, non_negative);
-        check(
-            "style.wrap",
-            &[self.style.wrap],
-            |value| (0.0..=1.0).contains(&value),
-            "a value between 0 and 1",
-        );
+        check("style.wrap", &[self.style.wrap], unit, between);
         check(
             "style.specular_clamp",
             &[self.style.specular_clamp],
@@ -263,6 +268,8 @@ Material(
         assert_eq!(material.roughness_scale, 1.0);
         assert_eq!(material.metallic_scale, 0.0);
         assert_eq!(material.uv_scale, [1.0; 2]);
+        assert_eq!(material.alpha_cutoff, 0.5);
+        assert_eq!(material.opacity, 1.0);
         assert_eq!(material.style.specular_clamp, 1.0);
         assert_eq!(material.style.saturation, 1.0);
         let parsed: Material = RonSlice::document("m.ron", "Material()")
@@ -273,12 +280,23 @@ Material(
             .parse()
             .expect("ok");
         assert_eq!(unlit.model, MaterialModel::Emissive);
+        let leaves: Material =
+            RonSlice::document("m.ron", "Material(model: Foliage, alpha_cutoff: 0.3)")
+                .parse()
+                .expect("ok");
+        assert_eq!((leaves.alpha_cutoff, leaves.opacity), (0.3, 1.0));
+        let glass: Material = RonSlice::document("m.ron", "(model: Transparent, opacity: 0.25)")
+            .parse()
+            .expect("ok");
+        assert_eq!((glass.alpha_cutoff, glass.opacity), (0.5, 0.25));
     }
 
     #[test]
     fn out_of_range_fields_are_listed() {
         let material = Material {
             metallic_scale: -0.5,
+            alpha_cutoff: 1.5,
+            opacity: f32::NAN,
             uv_scale: [1.0, 0.0],
             style: StyleParams {
                 wrap: 1.5,
@@ -288,15 +306,32 @@ Material(
         };
         let issues = material.issues();
         let fields: Vec<&str> = issues.iter().map(|issue| issue.field).collect();
-        assert_eq!(fields, ["metallic_scale", "style.wrap", "uv_scale"]);
         assert_eq!(
-            issues[1],
+            fields,
+            [
+                "metallic_scale",
+                "alpha_cutoff",
+                "opacity",
+                "style.wrap",
+                "uv_scale"
+            ]
+        );
+        assert_eq!(
+            issues[3],
             MaterialIssue {
                 field: "style.wrap",
                 expected: "a value between 0 and 1",
                 found: "1.5".to_owned()
             }
         );
+        assert_eq!(issues[1].found, "1.5");
+        assert_eq!(issues[2].found, "NaN");
+        let edges = Material {
+            alpha_cutoff: 0.0,
+            opacity: 1.0,
+            ..Material::default()
+        };
+        assert!(edges.issues().is_empty(), "0 and 1 are valid");
     }
 
     #[test]
