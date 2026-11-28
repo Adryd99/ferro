@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use tracing_subscriber::filter::LevelFilter;
 
+use crate::commands::assets::AssetsArgs;
 use crate::commands::diff::DiffArgs;
+use crate::commands::import::ImportArgs;
 use crate::commands::inspect::InspectArgs;
 use crate::commands::query::QueryArgs;
 use crate::commands::schema::SchemaArgs;
@@ -54,6 +56,10 @@ pub enum Command {
     Query(QueryArgs),
     /// Show the differences between two state snapshots.
     Diff(DiffArgs),
+    /// Import a raw model, tileable material or HDRI into the content folder (asset pipeline).
+    Import(ImportArgs),
+    /// Inspect the imported assets (`ferro assets licenses`).
+    Assets(AssetsArgs),
 }
 
 impl Command {
@@ -66,6 +72,8 @@ impl Command {
             Self::Inspect(_) => "inspect",
             Self::Query(_) => "query",
             Self::Diff(_) => "diff",
+            Self::Import(_) => "import",
+            Self::Assets(args) => args.command.name(),
         }
     }
 }

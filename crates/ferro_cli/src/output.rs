@@ -6,8 +6,8 @@
 //! "message": "...", "diagnostics": [...]}}`, where `diagnostics` is there for `validation`
 //! errors; a failed check may add its result as `data`.
 //!
-//! Failure kinds: `usage` (1), `not_found` (1), `io` (1), `validation` (1), `test_failed` (2),
-//! `internal` (3).
+//! Failure kinds: `usage` (1), `not_found` (1), `io` (1), `validation` (1), `tool` (1, ADR-0131),
+//! `test_failed` (2), `internal` (3).
 
 use std::ffi::OsString;
 use std::io::Write as _;
@@ -83,6 +83,11 @@ impl Failure {
             diagnostics,
             ..Self::new(Exit::UserError, "validation", message)
         }
+    }
+
+    /// An external tool the command needs (Blender) is missing or failed (ADR-0131).
+    pub fn tool(message: impl Into<String>) -> Self {
+        Self::new(Exit::UserError, "tool", message)
     }
 
     /// A check that ran and failed (`ferro diff --check`); `data` is its result.

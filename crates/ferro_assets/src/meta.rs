@@ -22,7 +22,7 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::str::FromStr;
 
-use ferro_core::{AssetPath, Diagnostic, from_ron, to_ron};
+use ferro_core::{AssetPath, Diagnostic, RonSlice, to_ron};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -337,9 +337,11 @@ fn problem(field: &str, expected: &str, found: String, message: &str) -> Diagnos
 }
 
 impl AssetMeta {
-    /// Parses a manifest; `file` is used in the diagnostic.
+    /// Parses a manifest; `file` is used in the diagnostic, which has the line, the column and
+    /// the field path in the file (`license.author`) and a "did you mean" for misspelled names
+    /// (ADR-0093).
     pub fn from_ron(text: &str, file: &str) -> Result<Self, Diagnostic> {
-        from_ron(text, file)
+        RonSlice::document(file, text).parse()
     }
 
     /// The manifest as RON with LF line endings on every platform and a final newline.

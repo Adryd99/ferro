@@ -1,0 +1,579 @@
+//! End-to-end tests of `ferro import` (ADR-0131): a procedural model through the builtin tools
+//! (copied into `raw/`, re-imported with its license, byte-identical twice, read back by the
+//! physics in a scene), the options and license rules, an import over budget, tileable
+//! materials and HDRIs, and the same model through Blender when it is installed.
+
+mod common;
+mod procedural;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use common::{arg, code, failure, ferro, json_stdout, stderr, stdout, success, temp_dir, write};
+use ferro_core::math::Vec3;
+use ferro_core::{AssetPath, ContentRoot, SimTime};
+use ferro_ecs::World;
+use ferro_physics::ecs::{self as physics, PHYSICS_PHASE};
+use ferro_physics::{CollisionFiles, PhysicsWorld, QueryFilter, Ray};
+use serde_json::Value;
+
+const LICENSE: [&str; 6] = [
+    "--license",
+    "CC0-1.0",
+    "--author",
+    "Ferro tests",
+    "--source",
+    "generated",
+];
+
+/// A test folder with an empty content folder and a raw prop downloaded outside of it.
+fn folders(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+    let dir = temp_dir("ferro_import", name);
+    let content = dir.join("content");
+    fs::create_dir_all(&content).expect("content folder");
+    let download = dir.join("downloads").join("crate.glb");
+    fs::create_dir_all(download.parent().expect("parent")).expect("downloads");
+    fs::write(&download, procedural::prop_glb(24, 48, 64)).expect("write the model");
+    (dir, content, download)
+}
+
+/// `ferro import <file> <options> --content <content> --out <dir>/out`.
+fn import_line<'a>(
+    file: &'a str,
+    content: &'a Path,
+    dir: &'a Path,
+    options: &[&'a str],
+) -> Vec<String> {
+    let mut line: Vec<String> = vec!["import".to_owned(), file.to_owned()];
+    line.extend(options.iter().map(|o| (*o).to_owned()));
+    line.extend([
+        "--content".to_owned(),
+        arg(content).to_owned(),
+        "--out".to_owned(),
+        arg(&dir.join("out")).to_owned(),
+    ]);
+    line
+}
+
+fn run(line: &[String]) -> std::process::Output {
+    let args: Vec<&str> = line.iter().map(String::as_str).collect();
+    ferro(&args)
+}
+
+/// Runs an import with `--json`, expects exit 0 and returns `data`.
+fn imported(line: &[String]) -> Value {
+    let mut line = line.to_vec();
+    line.push("--json".to_owned());
+    let out = run(&line);
+    assert_eq!(code(&out), Some(0), "{line:?}\nstderr: {}", stderr(&out));
+    let doc = json_stdout(&out);
+    assert_eq!(doc["ok"], true, "{doc}");
+    assert_eq!(doc["command"], "import");
+    doc["data"].clone()
+}
+
+fn strings(value: &Value) -> Vec<String> {
+    value
+        .as_array()
+        .expect("an array")
+        .iter()
+        .map(|v| v.as_str().expect("a string").to_owned())
+        .collect()
+}
+
+fn asset(text: &str) -> AssetPath {
+    AssetPath::parse(text).expect("valid asset path")
+}
+
+#[test]
+fn a_procedural_prop_is_imported_with_the_builtin_tools() {
+    let (dir, content, download) = folders("builtin");
+    let mut options = vec!["--profile", "prop", "--no-blender", "--threads", "2"];
+    options.extend(LICENSE);
+    let data = imported(&import_line(arg(&download), &content, &dir, &options));
+
+    // Copied into raw/ (the folder of its profile), then imported beside it under processed/.
+    assert_eq!(data["kind"], "model");
+    assert_eq!(strings(&data["staged"]), ["raw/props/crate.glb"]);
+    assert_eq!(data["source"], "raw/props/crate.glb");
+    assert_eq!(data["manifest"], "processed/props/crate.glb.meta.ron");
+    assert_eq!(data["profile"], "prop");
+    assert_eq!(data["within_budget"], true, "{data}");
+    assert!(
+        data["work"]
+            .as_str()
+            .is_some_and(|work| Path::new(work).ends_with(Path::new("import").join("crate"))),
+        "{data}"
+    );
+    let triangles: Vec<u64> = data["lods"]
+        .as_array()
+        .expect("lods")
+        .iter()
+        .map(|lod| lod["triangles"].as_u64().expect("count"))
+        .collect();
+    assert_eq!(triangles.len(), 4, "LOD0 and the three LODs of a prop");
+    // Below the budget nothing is decimated; the cleanup drops the degenerate triangles of
+    // the two poles.
+    assert_eq!(triangles[0], 24 * 48 * 2 - 2 * 48);
+    assert!(triangles.windows(2).all(|w| w[1] < w[0]), "{triangles:?}");
+    let roles: Vec<&str> = data["textures"]
+        .as_array()
+        .expect("textures")
+        .iter()
+        .map(|t| t["role"].as_str().expect("role"))
+        .collect();
+    assert_eq!(roles, ["albedo", "normal", "orm"]);
+    assert_eq!(data["collision"]["kind"], "convex_hull");
+    assert_eq!(
+        data["collision"]["path"],
+        "processed/props/crate.collision.ron"
+    );
+    let outputs: Vec<&str> = data["outputs"]
+        .as_array()
+        .expect("outputs")
+        .iter()
+        .map(|o| o["path"].as_str().expect("path"))
+        .collect();
+    assert_eq!(
+        outputs,
+        [
+            "processed/props/crate.glb",
+            "processed/props/crate_albedo.ktx2",
+            "processed/props/crate_normal.ktx2",
+            "processed/props/crate_orm.ktx2",
+            "processed/props/crate.collision.ron"
+        ]
+    );
+    assert!(
+        data["warnings"]
+            .as_array()
+            .expect("warnings")
+            .iter()
+            .any(|w| w.as_str().is_some_and(|w| w.starts_with("builtin tools"))),
+        "{data}"
+    );
+    let root = ContentRoot::new(&content);
+    for file in outputs
+        .iter()
+        .chain(["processed/props/crate.glb.meta.ron", "raw/props/crate.glb"].iter())
+    {
+        assert!(root.exists(&asset(file)), "{file}");
+    }
+    let manifest = fs::read(content.join("processed/props/crate.glb.meta.ron")).expect("manifest");
+
+    // A re-import from the content folder keeps the license and writes the same bytes.
+    let out = run(&import_line(
+        "raw/props/crate.glb",
+        &content,
+        &dir,
+        &["--profile", "prop", "--no-blender"],
+    ));
+    assert_eq!(code(&out), Some(0), "{}", stderr(&out));
+    let text = stdout(&out);
+    for expected in [
+        "imported raw/props/crate.glb (model, profile prop)",
+        "tools: ferro builtin cleanup (meshoptimizer, no bake)",
+        "cleanup: 2304 triangles in, 1 island (removed 0), 2208 after cleanup, 2208 in LOD0",
+        "levels of detail:\n  lod0  2208 triangles  1223 vertices\n  lod1  1104 triangles",
+        "textures:\n  processed/props/crate_albedo.ktx2  albedo  material 0  64 px  \
+         Bc7RgbaUnormSrgb  7 mips",
+        "collision: convex_hull, 1 shape, ",
+        "budget of profile prop: within budget\n  ok  lod0 triangles",
+        "outputs:\n  processed/props/crate.glb ",
+        "manifest: processed/props/crate.glb.meta.ron",
+        "warnings:\n  - ",
+    ] {
+        assert!(text.contains(expected), "missing {expected:?} in:\n{text}");
+    }
+    assert!(!text.contains("copied into raw/"), "{text}");
+    let again = fs::read(content.join("processed/props/crate.glb.meta.ron")).expect("manifest");
+    assert_eq!(again, manifest, "same source and settings, same bytes");
+    let manifest = String::from_utf8(again).expect("text");
+    assert!(
+        manifest.contains("author: \"Ferro tests\""),
+        "the license is kept: {manifest}"
+    );
+
+    // The content validates and lists its license.
+    let validated = success("validate", &["--content", arg(&content)]);
+    assert_eq!(validated["errors"], 0, "{validated}");
+    let formats: Vec<(String, Value)> = validated["files"]
+        .as_array()
+        .expect("files")
+        .iter()
+        .map(|f| {
+            (
+                f["file"].as_str().expect("file").to_owned(),
+                f["format"].clone(),
+            )
+        })
+        .collect();
+    assert!(formats.contains(&(
+        "processed/props/crate.glb.meta.ron".to_owned(),
+        "asset_meta".into()
+    )));
+    assert!(formats.contains(&(
+        "processed/props/crate.collision.ron".to_owned(),
+        "collision".into()
+    )));
+    let out = ferro(&["assets", "licenses", "--content", arg(&content), "--json"]);
+    assert_eq!(code(&out), Some(0), "{}", stderr(&out));
+    let doc = json_stdout(&out);
+    assert_eq!(doc["command"], "assets licenses");
+    let licenses = &doc["data"];
+    assert_eq!(licenses["count"], 1);
+    assert_eq!(licenses["entries"][0]["license"]["author"], "Ferro tests");
+}
+
+/// A world with the scene and physics types, the collision files of `content`, and `scene`
+/// spawned and synced by one physics tick.
+fn physics_scene(content: &Path, scene: &str) -> World {
+    let root = ContentRoot::new(content);
+    let mut world = World::new();
+    world
+        .register_resource::<SimTime>()
+        .expect("register SimTime");
+    world.insert_resource(SimTime::default());
+    ferro_scene::register(&mut world).expect("scene types");
+    physics::register(&mut world).expect("physics types");
+    world.insert_resource(CollisionFiles::new(root.clone()));
+    let scene = ferro_scene::load_scene(&root, world.registry(), &asset(scene))
+        .unwrap_or_else(|error| panic!("the scene loads: {error}"));
+    scene.spawn(&mut world).expect("spawn");
+    for system in physics::SYSTEMS.iter().filter(|s| s.phase == PHYSICS_PHASE) {
+        (system.run)(&mut world);
+    }
+    world
+}
+
+#[test]
+fn an_imported_prop_collides_in_a_scene() {
+    let (dir, content, download) = folders("scene");
+    let mut options = vec!["--profile", "prop", "--no-blender", "--threads", "2"];
+    options.extend(LICENSE);
+    imported(&import_line(arg(&download), &content, &dir, &options));
+    write(
+        &content,
+        "materials/crate.ron",
+        r#"Material(
+    model: StandardPbr,
+    albedo: "processed/props/crate_albedo.ktx2",
+    normal: "processed/props/crate_normal.ktx2",
+    orm: "processed/props/crate_orm.ktx2",
+)
+"#,
+    );
+    write(
+        &content,
+        "prefabs/crate.ron",
+        r#"Prefab(
+    components: {
+        "MeshRenderer": (mesh: "processed/props/crate.glb#mesh0", material: "materials/crate.ron"),
+        "CollisionFile": (collision: "processed/props/crate.collision.ron"),
+    },
+)
+"#,
+    );
+    write(
+        &content,
+        "scenes/props.ron",
+        r#"Scene(
+    entities: [
+        (name: "crate", prefab: "prefabs/crate.ron", transform: (pos: (2, 0, 0))),
+    ],
+)
+"#,
+    );
+    let world = physics_scene(&content, "scenes/props.ron");
+    assert!(world.resource::<PhysicsWorld>().issues().is_empty());
+    let crate_entity = world.find_by_name("crate").expect("the crate");
+    // The prop is 1 m tall with its pivot at the base: a ray at half its height hits its hull.
+    let (hit, ray) = physics::raycast(
+        &world,
+        Ray::new(Vec3::new(-5.0, 0.5, 0.0), Vec3::X),
+        100.0,
+        &QueryFilter::default(),
+    )
+    .expect("the ray hits the crate");
+    assert_eq!((hit, ray.collider), (crate_entity, 0));
+    assert!((ray.point.x - 1.5).abs() < 0.04, "{ray:?}");
+    assert!(
+        physics::raycast(
+            &world,
+            Ray::new(Vec3::new(-5.0, 1.2, 0.0), Vec3::X),
+            100.0,
+            &QueryFilter::default(),
+        )
+        .is_none(),
+        "above the crate"
+    );
+}
+
+#[test]
+fn licenses_and_options_are_checked_before_anything_is_written() {
+    let (dir, content, download) = folders("checks");
+    let file = arg(&download);
+    // A new asset needs its license, and nothing is copied into raw/ without it.
+    let error = failure(
+        1,
+        &args(&import_line(
+            file,
+            &content,
+            &dir,
+            &["--profile", "prop", "--no-blender", "--license", "CC0-1.0"],
+        )),
+    );
+    assert_eq!(error["kind"], "usage");
+    let message = error["message"].as_str().expect("message");
+    assert!(message.contains("--author, --source"), "{message}");
+    assert!(!content.join("raw").exists(), "nothing staged");
+
+    for (options, expected) in [
+        (vec!["--no-blender"], "a model import needs --profile"),
+        (vec!["--profile", "props"], "unknown profile `props`"),
+        (vec!["--profile", "prop", "--height=-2"], "not a height"),
+    ] {
+        let mut options = options;
+        options.extend(LICENSE);
+        let error = failure(1, &args(&import_line(file, &content, &dir, &options)));
+        assert!(
+            error["message"]
+                .as_str()
+                .is_some_and(|m| m.contains(expected)),
+            "{options:?}: {error}"
+        );
+    }
+    let sky = dir.join("downloads").join("sky.hdr");
+    fs::write(&sky, procedural::hdri(16)).expect("write");
+    let mut options = vec!["--profile", "prop", "--stylize"];
+    options.extend(LICENSE);
+    let error = failure(1, &args(&import_line(arg(&sky), &content, &dir, &options)));
+    assert_eq!(
+        error["message"],
+        "--profile, --stylize do not apply to hdri imports (`".to_owned() + arg(&sky) + "`)"
+    );
+    let model = dir.join("downloads").join("crate.fbx");
+    fs::write(&model, b"fbx").expect("write");
+    let error = failure(
+        1,
+        &args(&import_line(arg(&model), &content, &dir, &LICENSE)),
+    );
+    assert!(
+        error["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("cannot import")),
+        "{error}"
+    );
+    let error = failure(
+        1,
+        &args(&import_line(
+            "raw/props/crat.glb",
+            &content,
+            &dir,
+            &["--profile", "prop"],
+        )),
+    );
+    assert_eq!(error["kind"], "not_found");
+    // A content file outside raw/ is not copied: the pipeline asks to move it.
+    write(&content, "models/crate.glb", procedural::prop_glb(4, 8, 4));
+    let mut options = vec!["--profile", "prop", "--no-blender"];
+    options.extend(LICENSE);
+    let error = failure(
+        1,
+        &args(&import_line("models/crate.glb", &content, &dir, &options)),
+    );
+    assert_eq!(error["kind"], "validation");
+    assert!(
+        error["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("under `raw/`")),
+        "{error}"
+    );
+    assert!(!content.join("raw").exists());
+}
+
+fn args(line: &[String]) -> Vec<&str> {
+    line.iter().map(String::as_str).collect()
+}
+
+#[test]
+fn an_import_over_budget_writes_its_files_and_fails() {
+    let (dir, content, download) = folders("over_budget");
+    // Without decimation (`bake: false`) the model keeps its 1104 triangles (1152 less the
+    // degenerate ones of the poles, which the cleanup drops).
+    write(
+        &content,
+        "import.ron",
+        "ImportConfig(profiles: (prop: (bake: false, triangles: (min: 10, max: 1000))))\n",
+    );
+    fs::write(&download, procedural::prop_glb(24, 24, 16)).expect("write");
+    let mut options = vec!["--profile", "prop", "--no-blender"];
+    options.extend(LICENSE);
+    let mut line = import_line(arg(&download), &content, &dir, &options);
+    line.push("--json".to_owned());
+    let out = run(&line);
+    assert_eq!(code(&out), Some(1), "{}", stderr(&out));
+    let doc = json_stdout(&out);
+    assert_eq!(doc["error"]["kind"], "validation");
+    assert_eq!(doc["data"]["within_budget"], false);
+    let diagnostic = &doc["error"]["diagnostics"][0];
+    assert_eq!(diagnostic["file"], "processed/props/crate.glb");
+    assert_eq!(diagnostic["found"], "1104");
+    assert_eq!(diagnostic["expected"], "<= 1000");
+    assert!(
+        content.join("processed/props/crate.glb").is_file(),
+        "written"
+    );
+
+    // ferro validate reports it too, in the manifest, with the numbers.
+    let error = failure(1, &["validate", "--content", arg(&content)]);
+    let lines = common::diagnostic_lines(&error["diagnostics"]);
+    assert!(
+        lines.iter().any(|line| line.starts_with("processed/props/crate.glb.meta.ron:")
+            && line.contains("error: `processed/props/crate.glb` is over the budget of profile `prop`: 1104 triangles in LOD0, at most 1000")),
+        "{lines:?}"
+    );
+    // Human output: the report on stdout, the failure on stderr.
+    let out = run(&import_line(arg(&download), &content, &dir, &options));
+    assert_eq!(code(&out), Some(1));
+    assert!(
+        stdout(&out).contains("budget of profile prop: OVER BUDGET"),
+        "{}",
+        stdout(&out)
+    );
+    assert!(
+        stderr(&out).contains(
+            "error: `processed/props/crate.glb` was imported over the budget of profile `prop`"
+        ),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
+fn tileable_materials_and_hdris_are_imported() {
+    let dir = temp_dir("ferro_import", "material");
+    let content = dir.join("content");
+    fs::create_dir_all(&content).expect("content");
+    let set = dir.join("downloads").join("rock");
+    procedural::material_set(&set, 32);
+    let mut options = vec![
+        "--stylize",
+        "--url",
+        "https://ambientcg.com/view?id=Rock030",
+    ];
+    options.extend([
+        "--license",
+        "CC0-1.0",
+        "--author",
+        "ambientCG",
+        "--source",
+        "ambientCG",
+    ]);
+    let data = imported(&import_line(
+        arg(&set.join("rock_Color.png")),
+        &content,
+        &dir,
+        &options,
+    ));
+    assert_eq!(data["kind"], "material");
+    assert_eq!(
+        strings(&data["staged"]),
+        [
+            "raw/materials/rock_Color.png",
+            "raw/materials/rock_NormalGL.png",
+            "raw/materials/rock_Roughness.png"
+        ],
+        "the whole set is copied"
+    );
+    let textures: Vec<&str> = data["textures"]
+        .as_array()
+        .expect("textures")
+        .iter()
+        .map(|t| t["path"].as_str().expect("path"))
+        .collect();
+    assert_eq!(
+        textures,
+        [
+            "processed/materials/rock_albedo.ktx2",
+            "processed/materials/rock_normal.ktx2",
+            "processed/materials/rock_orm.ktx2"
+        ]
+    );
+    assert_eq!(
+        data["manifest"],
+        "processed/materials/rock_albedo.ktx2.meta.ron"
+    );
+
+    let sky = dir.join("downloads").join("sky.hdr");
+    fs::write(&sky, procedural::hdri(32)).expect("write");
+    let options = [
+        "--license",
+        "CC0-1.0",
+        "--author",
+        "Poly Haven",
+        "--source",
+        "Poly Haven",
+    ];
+    let data = imported(&import_line(arg(&sky), &content, &dir, &options));
+    assert_eq!(data["kind"], "hdri");
+    assert_eq!(strings(&data["staged"]), ["raw/hdri/sky.hdr"]);
+    assert_eq!(data["outputs"][0]["path"], "processed/hdri/sky.ktx2");
+    assert_eq!(data["textures"][0]["role"], "environment");
+
+    // Both validate, and the credits group them by license.
+    assert_eq!(
+        success("validate", &["--content", arg(&content)])["errors"],
+        0
+    );
+    let out = ferro(&["assets", "licenses", "--content", arg(&content)]);
+    assert_eq!(code(&out), Some(0), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(text.starts_with("asset "), "{text}");
+    assert!(text.contains("raw/hdri/sky.hdr"), "{text}");
+    assert!(
+        text.contains("credits:\n  CC0-1.0\n    raw/hdri/sky.hdr: Poly Haven (Poly Haven)\n    raw/materials/rock_Color.png: ambientCG (ambientCG), https://ambientcg.com/view?id=Rock030"),
+        "{text}"
+    );
+    let summary = format!("2 imported assets under 1 license in {}", arg(&content));
+    assert!(text.trim_end().ends_with(&summary), "{text}");
+}
+
+#[test]
+fn a_prop_goes_through_blender_when_it_is_installed() {
+    let blender = match ferro_assets::pipeline::Blender::locate() {
+        Ok(blender) => blender,
+        Err(error) => {
+            eprintln!("skipped a_prop_goes_through_blender_when_it_is_installed: {error}");
+            return;
+        }
+    };
+    let (dir, content, download) = folders("blender");
+    fs::write(&download, procedural::prop_glb(48, 96, 64)).expect("write");
+    // A small budget and few samples keep the bake short.
+    write(
+        &content,
+        "import.ron",
+        "ImportConfig(\n    profiles: (prop: (triangles: (min: 100, max: 2000))),\n    bake: (normal_samples: 4, ao_samples: 16),\n)\n",
+    );
+    let mut options = vec!["--profile", "prop", "--threads", "4"];
+    options.extend(LICENSE);
+    let data = imported(&import_line(arg(&download), &content, &dir, &options));
+    assert_eq!(data["tools"][0], blender.version());
+    assert_eq!(data["within_budget"], true, "{data}");
+    let lod0 = data["lods"][0]["triangles"].as_u64().expect("count");
+    assert!(
+        lod0 <= 2000 && lod0 > 1500,
+        "decimated to the budget: {lod0}"
+    );
+    let inputs =
+        fs::read_to_string(content.join("processed/props/crate.glb.meta.ron")).expect("manifest");
+    assert!(
+        inputs.contains("path: \"import.ron\""),
+        "the configuration is an input: {inputs}"
+    );
+    assert_eq!(
+        success("validate", &["--content", arg(&content)])["errors"],
+        0
+    );
+}

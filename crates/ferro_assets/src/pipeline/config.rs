@@ -13,7 +13,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use ferro_core::{AssetPath, Diagnostic, from_ron};
+use ferro_core::{AssetPath, Diagnostic, RonSlice};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -472,10 +472,19 @@ impl Default for ImportConfig {
 }
 
 impl ImportConfig {
-    /// Parses and validates a configuration; `file` is used in diagnostics.
+    /// Parses and validates a configuration; `file` is used in diagnostics, which have the line,
+    /// the column and the field path in the file (ADR-0093).
     pub fn from_ron(text: &str, file: &str) -> Result<Self, Vec<Diagnostic>> {
-        let config: Self = from_ron(text, file).map_err(|diagnostic| vec![diagnostic])?;
-        let problems = config.validate(file);
+        let document = RonSlice::document(file, text);
+        let config: Self = document.parse().map_err(|diagnostic| vec![diagnostic])?;
+        let problems: Vec<Diagnostic> = config
+            .validate(file)
+            .into_iter()
+            .map(|problem| match problem.field.clone() {
+                Some(field) => document.place(problem, &field),
+                None => problem,
+            })
+            .collect();
         if problems.is_empty() {
             Ok(config)
         } else {

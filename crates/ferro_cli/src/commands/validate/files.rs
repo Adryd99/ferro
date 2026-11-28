@@ -88,7 +88,7 @@ fn is_ron(path: &AssetPath) -> bool {
 pub fn not_validated(file: &str, why: &str) -> Diagnostic {
     Diagnostic::warning(format!(
         "not validated: {why} (validated: scenes, prefabs and materials, input/bindings.ron, \
-         *.input.ron, sounds/, ui/, scenarios/)"
+         *.input.ron, sounds/, ui/, scenarios/, *.meta.ron, *.collision.ron, import.ron)"
     ))
     .in_file(file)
 }

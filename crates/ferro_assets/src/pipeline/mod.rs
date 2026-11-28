@@ -13,8 +13,10 @@
 //! defaults). Every import checks its request before any work and keeps its outputs in memory
 //! until the manifest validates: a failed import writes nothing.
 
+pub mod audit;
 pub mod bake;
 pub mod blender;
+pub mod budget;
 pub mod cleanup;
 pub mod collision;
 pub mod compress;
@@ -37,7 +39,9 @@ pub mod stylize;
 pub mod texel;
 pub mod textures;
 
+pub use audit::{audit_manifest, budget_problems};
 pub use blender::{Blender, BlenderError};
+pub use budget::{budget_checks, lod_warnings, texture_check, triangle_check};
 pub use collision::{COLLISION_SUFFIX, CollisionAsset, CollisionError, CollisionShape};
 pub use compress::{BcFormat, compress_levels};
 pub use config::{
