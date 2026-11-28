@@ -8,7 +8,7 @@ use ferro_ecs::{With, World};
 
 use super::components::MoveIntent;
 use super::ids::body_id;
-use super::issues::log_fresh;
+use super::issues::{Found, log_fresh};
 use crate::character::CharacterController;
 use crate::movement::{self, MoveState, MovementParams};
 use crate::world::PhysicsWorld;
@@ -55,7 +55,7 @@ pub fn move_characters(world: &mut World) {
                     }
                 }
                 Err(error) => {
-                    found.insert(id, error);
+                    found.insert(Some(id), Found::new(error, None));
                 }
             }
         }

@@ -49,9 +49,11 @@ impl MoveIntent {
     }
 }
 
-/// Velocity of a dynamic body: written back after every step (and added when missing), so it is
-/// in the simulated state and a restored world keeps it; a value changed by gameplay is applied
-/// to the body before the next step. Other bodies ignore it (ADR-0042).
+/// Velocity of a dynamic body (zero without the component): written back after every step (and
+/// added when missing), so it is in the simulated state and a restored world keeps it. Before
+/// every step the body takes it wherever its own velocity differs: when it is created, when it
+/// becomes dynamic, when gameplay changed the component. Other bodies ignore it and leave it as
+/// it is: the velocity they take if they become dynamic (ADR-0042).
 #[derive(Component, Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct BodyVelocity {

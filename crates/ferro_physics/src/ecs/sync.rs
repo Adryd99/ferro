@@ -1,9 +1,11 @@
 //! The `physics_sync` system: the physics components of every entity become bodies of the
-//! [`PhysicsWorld`] resource (ADR-0042).
+//! [`PhysicsWorld`] resource (ADR-0042); [`rebuild`] makes a new resource from them.
 //!
 //! The ECS has no change detection, so the sync remembers what it applied to each body (the
 //! components, the layers, the pose it last saw) and compares: equal values cost nothing, and
-//! only real changes reach rapier, where every structural change has a cost (a `refresh`).
+//! only real changes reach rapier, where every structural change has a cost (a `refresh`). The
+//! velocity of a dynamic body is compared with the body itself instead, so that only the
+//! components decide it, as in a world rebuilt from them.
 
 use std::collections::BTreeMap;
 use std::slice;
@@ -13,12 +15,13 @@ use ferro_ecs::{Entity, World};
 
 use super::components::BodyVelocity;
 use super::ids::{body_entity, body_id};
-use super::issues::{Issues, log_fresh};
+use super::issues::{Found, Issues, log_fresh};
 use crate::body::{BodyKind, Collider, RigidBody};
 use crate::character::CharacterController;
 use crate::error::{InvalidValue, PhysicsError};
 use crate::layers::CollisionLayers;
 use crate::pose::Pose;
+use crate::shapes::ColliderShape;
 use crate::world::{PhysicsConfig, PhysicsWorld};
 
 /// Name of the system, as listed in `SYSTEMS` and in issues.
@@ -34,8 +37,6 @@ pub(crate) struct Synced {
     /// The pose of the body when the sync or the write-back last saw it, i.e. the `Transform`
     /// the entity should have unless gameplay moved it (characters: only the translation).
     pub(crate) pose: Pose,
-    /// The velocity last applied or written back (dynamic bodies only).
-    pub(crate) velocity: Option<BodyVelocity>,
 }
 
 /// The components behind a body.
@@ -83,7 +84,7 @@ pub(crate) enum Moving {
 pub(crate) struct SyncState {
     /// The bodies the sync manages, by id (entity order).
     pub(crate) bodies: BTreeMap<u64, Synced>,
-    /// Components that could not be applied.
+    /// Components and settings that could not be applied.
     pub(crate) issues: Issues,
 }
 
@@ -144,6 +145,20 @@ impl<'a> Wanted<'a> {
             velocity: velocity.copied(),
         })
     }
+
+    /// The shape of the collider asked for, if the entity is a body.
+    fn shape(&self) -> Option<&ColliderShape> {
+        match &self.source {
+            WantedSource::Body { collider, .. } => Some(&collider.shape),
+            WantedSource::Character(_) => None,
+        }
+    }
+}
+
+/// The velocity a body of `body` kind must have: its `BodyVelocity` (zero without one) if it is
+/// dynamic, nothing otherwise.
+fn dynamic_velocity(body: &RigidBody, velocity: Option<BodyVelocity>) -> Option<BodyVelocity> {
+    (body.kind == BodyKind::Dynamic).then(|| velocity.unwrap_or_default())
 }
 
 /// Whether `entity` still asks for a body: alive, with a `Transform` and a `Collider` or a
@@ -155,30 +170,28 @@ fn wants_body(world: &World, entity: Entity) -> bool {
 }
 
 /// The `physics_sync` system (phase `Physics`, first): applies the gravity of
-/// [`PhysicsConfig`], removes the bodies of entities that are gone or no longer ask for one,
-/// then, in entity order, creates the new bodies and applies changed components: `Collider`,
-/// `RigidBody`, `CollisionLayers`, `CharacterController`, a `Transform` moved by gameplay
-/// (teleport; target of a kinematic body; translation of a character) and a `BodyVelocity`
-/// changed by gameplay. Creates the [`PhysicsWorld`] resource if missing. Components that cannot
-/// be applied become [`PhysicsWorld::issues`].
+/// [`PhysicsConfig`] (one that is not finite is an issue and is ignored), removes the bodies of
+/// entities that are gone or no longer ask for one, then, in entity order, creates the new
+/// bodies and applies changed components: `Collider`, `RigidBody`, `CollisionLayers`,
+/// `CharacterController`, a `Transform` moved by gameplay (teleport; target of a kinematic
+/// body; translation of a character) and the velocity of a dynamic body when it differs from
+/// its `BodyVelocity` (zero without one). Creates the [`PhysicsWorld`] resource if missing.
+/// What cannot be applied becomes [`PhysicsWorld::issues`].
 pub fn sync_bodies(world: &mut World) {
     if !world.contains_resource::<PhysicsWorld>() {
-        let config = world
-            .get_resource::<PhysicsConfig>()
-            .map(|config| *config)
-            .unwrap_or_default();
-        world.insert_resource(PhysicsWorld::new(&config));
+        world.insert_resource(PhysicsWorld::default());
     }
     let gravity = world
         .get_resource::<PhysicsConfig>()
         .map(|config| config.gravity);
     let fresh = {
         let mut physics = world.resource_mut::<PhysicsWorld>();
+        let mut found = BTreeMap::new();
         if let Some(gravity) = gravity
-            && gravity.is_finite()
             && gravity != physics.gravity()
+            && let Err(error) = physics.set_gravity(gravity)
         {
-            physics.set_gravity(gravity);
+            found.insert(None, Found::new(error, None));
         }
         let gone: Vec<u64> = physics
             .sync
@@ -191,7 +204,6 @@ pub fn sync_bodies(world: &mut World) {
             physics.sync.bodies.remove(&id);
             physics.discard(id);
         }
-        let mut found = BTreeMap::new();
         let mut entities = world.query::<(
             &Transform,
             Option<&RigidBody>,
@@ -207,12 +219,27 @@ pub fn sync_bodies(world: &mut World) {
             };
             let id = body_id(entity);
             if let Err(error) = physics.apply(id, &wanted) {
-                found.insert(id, error);
+                found.insert(Some(id), Found::new(error, wanted.shape()));
             }
         }
         physics.sync.issues.replace(SYNC, found)
     };
     log_fresh(world, SYNC, fresh);
+}
+
+/// Replaces the [`PhysicsWorld`] resource with one built from the components alone: the
+/// gravity of [`PhysicsConfig`] and every body at the pose of its `Transform`, created in
+/// entity order by [`sync_bodies`] and made visible to queries ([`PhysicsWorld::refresh`]).
+///
+/// A world restored from a snapshot calls it right after loading, before its next tick: the
+/// rebuilt world then continues exactly like the original for static, kinematic and character
+/// bodies, because the kinematic bodies move to the targets of that tick from where the
+/// snapshot left them (ADR-0042). Without it, the first `physics_sync` builds the world
+/// lazily, after that tick's gameplay has already moved them.
+pub fn rebuild(world: &mut World) {
+    world.insert_resource(PhysicsWorld::default());
+    sync_bodies(world);
+    world.resource_mut::<PhysicsWorld>().refresh();
 }
 
 impl PhysicsWorld {
@@ -242,7 +269,9 @@ impl PhysicsWorld {
                 (Source::Character(**controller), feet)
             }
             WantedSource::Body { body, collider } => {
-                check_velocity(id, wanted.velocity.as_ref(), body)?;
+                if let Some(velocity) = dynamic_velocity(body, wanted.velocity) {
+                    check_velocity(id, &velocity)?;
+                }
                 self.add_body(
                     id,
                     wanted.pose,
@@ -257,13 +286,12 @@ impl PhysicsWorld {
                 (source, wanted.pose)
             }
         };
-        let mut synced = Synced {
+        let result = self.apply_velocity(id, &source, wanted);
+        let synced = Synced {
             source,
             layers: wanted.layers,
             pose,
-            velocity: None,
         };
-        let result = self.apply_velocity(id, &mut synced, wanted);
         self.sync.bodies.insert(id, synced);
         result
     }
@@ -324,30 +352,32 @@ impl PhysicsWorld {
             // `apply` only updates bodies whose kind did not change.
             _ => {}
         }
-        self.apply_velocity(id, synced, wanted)
+        self.apply_velocity(id, &synced.source, wanted)
     }
 
-    /// Gives a dynamic body the velocity of its `BodyVelocity` when gameplay changed it.
+    /// Gives a dynamic body the velocity of its `BodyVelocity` (zero without one) where the
+    /// body's own differs: after creation, after becoming dynamic, after gameplay changed the
+    /// component (the write-back leaves both equal). Other bodies ignore the component.
     fn apply_velocity(
         &mut self,
         id: u64,
-        synced: &mut Synced,
+        source: &Source,
         wanted: &Wanted<'_>,
     ) -> Result<(), PhysicsError> {
-        let Source::Body { body, .. } = &synced.source else {
+        let Source::Body { body, .. } = source else {
             return Ok(());
         };
-        let Some(velocity) = wanted.velocity else {
+        let Some(velocity) = dynamic_velocity(body, wanted.velocity) else {
             return Ok(());
         };
-        if body.kind != BodyKind::Dynamic || synced.velocity == Some(velocity) {
-            return Ok(());
-        }
         // Both checked first: a half-applied velocity would be applied again every tick.
-        check_velocity(id, Some(&velocity), body)?;
-        self.set_linear_velocity(id, velocity.linear)?;
-        self.set_angular_velocity(id, velocity.angular)?;
-        synced.velocity = Some(velocity);
+        check_velocity(id, &velocity)?;
+        if self.linear_velocity(id) != Some(velocity.linear) {
+            self.set_linear_velocity(id, velocity.linear)?;
+        }
+        if self.angular_velocity(id) != Some(velocity.angular) {
+            self.set_angular_velocity(id, velocity.angular)?;
+        }
         Ok(())
     }
 
@@ -371,18 +401,8 @@ fn same_kind(applied: &Source, wanted: &WantedSource<'_>) -> bool {
     )
 }
 
-/// The velocity of a dynamic body must be finite (other bodies ignore it).
-fn check_velocity(
-    id: u64,
-    velocity: Option<&BodyVelocity>,
-    body: &RigidBody,
-) -> Result<(), PhysicsError> {
-    let Some(velocity) = velocity else {
-        return Ok(());
-    };
-    if body.kind != BodyKind::Dynamic {
-        return Ok(());
-    }
+/// The velocity of a dynamic body must be finite.
+fn check_velocity(id: u64, velocity: &BodyVelocity) -> Result<(), PhysicsError> {
     for (field, value) in [
         ("velocity", velocity.linear),
         ("angular_velocity", velocity.angular),

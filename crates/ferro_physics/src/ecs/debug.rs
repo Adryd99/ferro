@@ -13,8 +13,10 @@ use crate::world::PhysicsWorld;
 /// writes no simulated state). When [`PhysicsDebug`] asks for them, appends to the
 /// `DebugLines` resource (inserted if missing) the wireframes of every collider of the
 /// [`PhysicsWorld`] (in id order, colored by body kind) and of every entity's [`Hitboxes`] at
-/// its `Transform` (in entity order). It only appends: clearing `DebugLines` once per frame is
-/// the job of the app, which owns the frame.
+/// its `Transform` (in entity order). It only appends, like every producer of debug lines:
+/// `Extract` runs at the end of every tick and a frame can run several ticks, so the app empties
+/// `DebugLines` at the start of every tick, and after the ticks of a frame it holds the lines of
+/// the last one (ADR-0042).
 pub fn draw_debug(world: &mut World) {
     let Some(debug) = world.get_resource::<PhysicsDebug>().map(|debug| *debug) else {
         return;

@@ -20,7 +20,8 @@
 //! - **Debug**: collider and hitbox wireframes into [`ferro_core::DebugLines`].
 //! - **ECS** ([`ecs`]): [`ecs::register`], the systems of [`ecs::SYSTEMS`] that keep the
 //!   [`PhysicsWorld`] resource in step with the components (body id = [`ecs::body_id`] of the
-//!   entity), and gameplay queries that return entities.
+//!   entity), [`ecs::rebuild`] for a world restored from a snapshot, and gameplay queries that
+//!   return live entities.
 //!
 //! One second of a player running forward on the id-based API (the [`ecs`] module drives the
 //! same calls from components):

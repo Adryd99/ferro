@@ -21,7 +21,9 @@
 //! [`SYSTEMS`] lists the systems in execution order with the name of their `ferro_app` phase:
 //! [`sync_bodies`], [`move_characters`], [`step_physics`], [`write_back_poses`] in `Physics`
 //! and [`draw_debug`] in `Extract`. Gameplay systems query the world of the previous step
-//! ([`raycast`], [`hitscan`], [`hitscan_at_transforms`], ...).
+//! ([`raycast`], [`hitscan`], [`hitscan_at_transforms`], ...), which skip the bodies of
+//! entities no longer alive. A world restored from a snapshot calls [`rebuild`] before its
+//! next tick.
 //!
 //! One second of a player running forward, driven through the tick protocol of ADR-0013:
 //!
@@ -75,7 +77,7 @@ pub use self::issues::PhysicsIssue;
 pub use self::queries::{hitscan, hitscan_at_transforms, overlap, raycast, raycast_all, shapecast};
 pub use self::step::{step_physics, write_back_poses};
 pub(crate) use self::sync::SyncState;
-pub use self::sync::sync_bodies;
+pub use self::sync::{rebuild, sync_bodies};
 use crate::body::{Collider, RigidBody};
 use crate::character::CharacterController;
 use crate::hitbox::Hitboxes;
@@ -141,9 +143,9 @@ pub const SYSTEMS: [PhysicsSystem; 5] = [
 
 /// Registers the physics components and the [`PhysicsConfig`] resource (simulated state), and
 /// inserts the resources the systems need when missing: [`PhysicsConfig`] (defaults),
-/// [`PhysicsWorld`] (empty, with the configured gravity) and [`PhysicsDebug`] (off). Calling it
-/// again changes nothing; existing resources are kept. The systems also read `SimTime`, which
-/// the app inserts.
+/// [`PhysicsWorld`] (empty, with the configured gravity if it is finite) and [`PhysicsDebug`]
+/// (off). Calling it again changes nothing; existing resources are kept. The systems also read
+/// `SimTime`, which the app inserts.
 pub fn register(world: &mut World) -> Result<(), EcsError> {
     world.register::<Transform>()?;
     world.register::<RigidBody>()?;

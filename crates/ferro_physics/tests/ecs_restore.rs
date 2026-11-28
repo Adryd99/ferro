@@ -1,8 +1,9 @@
 //! Restore from a snapshot (ADR-0042): a world rebuilt from the JSON of its snapshot, through the
-//! registry's by-name APIs, has no `PhysicsWorld`; the first sync rebuilds it from the
-//! components and the world goes on with the same state hash at every tick as the original, for a
-//! scene with static, kinematic and character bodies. Dynamic bodies keep pose and velocity and
-//! continue plausibly (identically while nothing touches them).
+//! registry's by-name APIs, gets its `PhysicsWorld` from `ecs::rebuild` before the next tick and
+//! goes on with the same state hash at every tick as the original, for scenes with static,
+//! kinematic and character bodies, restored at any tick (right after spawns and despawns, mid
+//! jump, on a moving platform). Dynamic bodies keep pose and velocity and continue plausibly
+//! (identically while nothing touches them, kind changes included).
 //!
 //! World restore itself belongs to M2; `restore` here is a test helper made of public APIs.
 
@@ -14,7 +15,8 @@ use ferro_core::{SimTime, Transform};
 use ferro_ecs::{Entity, Name, Snapshot, World};
 use ferro_physics::ecs;
 use ferro_physics::{
-    BodyVelocity, Collider, ColliderShape, CollisionLayers, MoveIntent, PhysicsWorld, RigidBody,
+    BodyKind, BodyVelocity, Collider, ColliderShape, CollisionLayers, MoveIntent, MoveState,
+    PhysicsWorld, RigidBody,
 };
 
 /// What a slot of the snapshot's allocator must hold.
@@ -27,15 +29,14 @@ enum Slot {
 }
 
 /// A world rebuilt from `snapshot` with public APIs only: the same entity handles (generations
-/// and free list, ADR-0010), components and resources set by name, the same event counter.
+/// and free list, ADR-0010), components and resources set by name, the same event counter;
+/// then the physics rebuilds its derived world, as the app does after a restore.
 fn restore(snapshot: &Snapshot) -> World {
     let mut world = World::new();
     world
         .register_resource::<SimTime>()
         .expect("register SimTime");
     ecs::register(&mut world).expect("register the physics");
-    // As M2 will load it: derived state is not in the snapshot.
-    world.remove_resource::<PhysicsWorld>();
 
     let slots = usize::try_from(snapshot.allocator.slots).expect("slot count");
     let mut wanted: Vec<Option<Slot>> = vec![None; slots];
@@ -83,7 +84,53 @@ fn restore(snapshot: &Snapshot) -> World {
         snapshot.next_event_seq,
         "these scenes send no events"
     );
+    // The derived state is not in the snapshot: built from the components before the next tick
+    // (the empty `PhysicsWorld` of `register` knows none of them).
+    ecs::rebuild(&mut world);
     world
+}
+
+/// Runs `original` one tick at a time with `gameplay` until `snapshot_tick`, restores a fresh
+/// world from the JSON of its snapshot, then runs both for `ticks` more ticks and asserts the
+/// same state hash after each one. Returns both.
+fn restore_and_compare(
+    mut original: Sim,
+    snapshot_tick: u64,
+    ticks: u64,
+    gameplay: impl Fn(&mut World, u64),
+) -> (Sim, Sim) {
+    while original.tick_index() < snapshot_tick {
+        let tick = original.tick_index();
+        original.tick(|world| gameplay(world, tick));
+    }
+    let json = original
+        .world
+        .snapshot()
+        .expect("snapshot")
+        .canonical_json();
+    let parsed: Snapshot = serde_json::from_str(&json).expect("snapshot JSON");
+    let mut restored = Sim::from_world(restore(&parsed));
+    assert_eq!(
+        restored
+            .world
+            .snapshot()
+            .expect("snapshot")
+            .canonical_json(),
+        json,
+        "the restored world is the same state"
+    );
+    for _ in 0..ticks {
+        let tick = original.tick_index();
+        assert_eq!(restored.tick_index(), tick);
+        original.tick(|world| gameplay(world, tick));
+        restored.tick(|world| gameplay(world, tick));
+        assert_eq!(
+            original.hash(),
+            restored.hash(),
+            "restored at tick {snapshot_tick}, the world diverges at tick {tick}"
+        );
+    }
+    (original, restored)
 }
 
 /// Floor, walls, a step, a kinematic door that gameplay slides open and shut, the player and a
@@ -211,36 +258,8 @@ const END_TICK: u64 = 650;
 /// Runs the scene to `snapshot_tick`, restores a fresh world from the snapshot's JSON and runs
 /// both to [`END_TICK`], comparing the state hash after every tick.
 fn continue_from(snapshot_tick: u64) -> Sim {
-    let mut original = build();
-    for _ in 0..snapshot_tick {
-        let tick = original.tick_index();
-        original.tick(|world| gameplay(world, tick));
-    }
-    let snapshot = original.world.snapshot().expect("snapshot");
-    let json = snapshot.canonical_json();
-    let parsed: Snapshot = serde_json::from_str(&json).expect("snapshot JSON");
-    let mut restored = Sim::from_world(restore(&parsed));
-    assert!(!restored.world.contains_resource::<PhysicsWorld>());
-    assert_eq!(
-        restored
-            .world
-            .snapshot()
-            .expect("snapshot")
-            .canonical_json(),
-        json,
-        "the restored world is the same state"
-    );
-    while original.tick_index() < END_TICK {
-        let tick = original.tick_index();
-        assert_eq!(restored.tick_index(), tick);
-        original.tick(|world| gameplay(world, tick));
-        restored.tick(|world| gameplay(world, tick));
-        let (a, b) = (original.hash(), restored.hash());
-        assert_eq!(
-            a, b,
-            "restored at tick {snapshot_tick}, the world diverges at tick {tick}"
-        );
-    }
+    let (original, restored) =
+        restore_and_compare(build(), snapshot_tick, END_TICK - snapshot_tick, gameplay);
     // Every body was rebuilt and the crate spawned after the restore got the same handle.
     assert_eq!(
         restored.world.resource::<PhysicsWorld>().len(),
@@ -264,6 +283,16 @@ fn a_restored_world_continues_with_the_same_hashes() {
     );
     let crate_b = end.entity("crate_b");
     assert!(crate_b.generation() > 0, "crate_b reused a freed slot");
+}
+
+#[test]
+fn restores_right_after_spawns_and_despawns_continue_the_same() {
+    // Taken after the ticks whose commands despawned the pillar (60), spawned crate_a (90) and
+    // despawned it (200): the original world changes its bodies at the next sync (a refresh
+    // while the characters move), the restored one already has them right.
+    for snapshot_tick in [61, 91, 201] {
+        continue_from(snapshot_tick);
+    }
 }
 
 #[test]
@@ -341,4 +370,92 @@ fn dynamic_bodies_keep_pose_and_velocity() {
     );
     assert!(original.world.get::<BodyVelocity>(resting).is_some());
     assert!(original.position("flying").y > 20.0, "still in flight");
+}
+
+#[test]
+fn a_dynamic_body_frozen_across_the_snapshot_resumes_the_same() {
+    // A falling ball is made static (or kinematic) at tick 20, the snapshot is taken at 25 and
+    // the ball is released at 30: both worlds give it the velocity of its `BodyVelocity`.
+    for frozen in [BodyKind::Static, BodyKind::Kinematic] {
+        let mut sim = Sim::new();
+        floor(&mut sim.world);
+        sim.world
+            .spawn((
+                Name::new("ball"),
+                Transform::from_translation(Vec3::new(0.0, 8.0, 0.0)),
+                RigidBody::dynamic(),
+                Collider::new(ColliderShape::Sphere { radius: 0.2 }),
+                CollisionLayers::debris(),
+            ))
+            .expect("ball");
+        let freeze = move |world: &mut World, tick: u64| {
+            let kind = match tick {
+                20 => frozen,
+                30 => BodyKind::Dynamic,
+                _ => return,
+            };
+            let ball = world.find_by_name("ball").expect("ball");
+            world.get_mut::<RigidBody>(ball).expect("body").kind = kind;
+        };
+        let (original, _) = restore_and_compare(sim, 25, 35, freeze);
+        let ball = original.entity("ball");
+        let falling = original.world.get::<BodyVelocity>(ball).map(|v| v.linear.y);
+        assert!(falling.is_some_and(|y| y < -2.0), "{frozen:?}: {falling:?}");
+    }
+}
+
+/// A 4 x 4 m kinematic platform (`World` layer) and a character standing on it.
+fn platform_scene() -> Sim {
+    let mut sim = Sim::new();
+    floor(&mut sim.world);
+    sim.world
+        .spawn((
+            Name::new("platform"),
+            Transform::from_translation(Vec3::new(0.0, 0.3, 0.0)),
+            RigidBody::kinematic(),
+            Collider::new(ColliderShape::Box {
+                half_extents: Vec3::new(2.0, 0.1, 2.0),
+            }),
+        ))
+        .expect("platform");
+    character(
+        &mut sim.world,
+        "rider",
+        Vec3::new(0.0, 0.4, 0.0),
+        CollisionLayers::player(),
+    );
+    sim
+}
+
+/// Every 200 ticks the platform rises by 8 cm (slower than the ground snap may lift a character)
+/// and slides 50 cm sideways, and back; the rider strafes slowly to and fro.
+fn ride(world: &mut World, tick: u64) {
+    let phase = (tick % 200) as f32 / 100.0;
+    let out = if phase < 1.0 { phase } else { 2.0 - phase };
+    let platform = world.find_by_name("platform").expect("platform");
+    world
+        .get_mut::<Transform>(platform)
+        .expect("platform")
+        .translation = Vec3::new(0.5 * out, 0.3 + 0.08 * out, 0.0);
+    let rider = world.find_by_name("rider").expect("rider");
+    *world.get_mut::<MoveIntent>(rider).expect("intent") = MoveIntent {
+        right: if (tick / 150).is_multiple_of(2) {
+            0.2
+        } else {
+            -0.2
+        },
+        ..MoveIntent::default()
+    };
+}
+
+#[test]
+fn a_character_on_a_moving_kinematic_platform_continues_the_same() {
+    for snapshot_tick in [50, 120, 170] {
+        let (original, _) = restore_and_compare(platform_scene(), snapshot_tick, 300, ride);
+        // The scene does what it says: the rider stands on the platform, which carried it up.
+        let rider = original.entity("rider");
+        let state = *original.world.get::<MoveState>(rider).expect("state");
+        assert!(state.grounded, "{state:?}");
+        assert!(original.position("rider").y > 0.4, "on the platform");
+    }
 }

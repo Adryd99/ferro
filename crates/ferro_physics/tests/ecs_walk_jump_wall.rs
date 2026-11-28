@@ -6,10 +6,12 @@ mod common;
 
 use common::DT;
 use common::ecs::{FACE_X_DEGREES, Sim, character, floor, set_intent, static_box};
+use ferro_core::Transform;
 use ferro_core::math::Vec3;
+use ferro_ecs::{Name, World};
 use ferro_physics::{
-    CharacterController, CollisionLayers, MoveIntent, MoveState, MovementParams, PhysicsWorld,
-    movement,
+    CharacterController, Collider, ColliderShape, CollisionLayers, MoveIntent, MoveState,
+    MovementParams, PhysicsWorld, movement,
 };
 
 /// One tick of the recorded trace.
@@ -39,6 +41,11 @@ fn intent(tick: u64) -> MoveIntent {
 
 /// The scene as entities, run through the physics systems.
 fn run_ecs() -> Vec<Sample> {
+    run_ecs_with(|_, _| {})
+}
+
+/// [`run_ecs`] with more gameplay at every tick.
+fn run_ecs_with(more: impl Fn(&mut World, u64)) -> Vec<Sample> {
     let mut sim = Sim::new();
     floor(&mut sim.world);
     static_box(&mut sim.world, "wall", WALL_CENTER, WALL_HALF);
@@ -52,7 +59,10 @@ fn run_ecs() -> Vec<Sample> {
     for _ in 0..TICKS {
         let tick = sim.tick_index();
         // The `Input` phase: the input bridge writes the intent of the tick.
-        sim.tick(|world| set_intent(world, player, intent(tick)));
+        sim.tick(|world| {
+            set_intent(world, player, intent(tick));
+            more(world, tick);
+        });
         let state = *sim.world.get::<MoveState>(player).expect("move state");
         trace.push(Sample {
             feet: sim.position("player"),
@@ -171,6 +181,41 @@ fn the_player_walks_jumps_and_stops_against_a_wall() {
     let spread = settled.iter().map(|s| s.feet.x).fold(f32::MIN, f32::max)
         - settled.iter().map(|s| s.feet.x).fold(f32::MAX, f32::min);
     assert!(spread < 1e-3, "no jitter against the wall: {spread} m");
+}
+
+#[test]
+fn spawns_and_despawns_elsewhere_never_change_the_run() {
+    // Each one is a structural change, applied by a refresh at the first character move of the
+    // next tick: the player's run, ground contact included, must not notice (ADR-0042). Spawns
+    // and despawns go on different ticks: a tick that only adds bodies is the one rapier 0.36.1
+    // could leave without a query tree.
+    let plain = run_ecs();
+    for period in [7, 13, 29] {
+        let busy = run_ecs_with(|world, tick| {
+            let wave = tick / period;
+            if tick.is_multiple_of(period) {
+                world.commands().spawn((
+                    Name::new(format!("far_{wave}")),
+                    Transform::from_translation(Vec3::new(-15.0, 0.5, 15.0 - wave as f32 * 0.1)),
+                    Collider::new(ColliderShape::Box {
+                        half_extents: Vec3::splat(0.5),
+                    }),
+                ));
+            } else if tick % period == period / 2
+                && let Some(old) = wave
+                    .checked_sub(2)
+                    .and_then(|old| world.find_by_name(&format!("far_{old}")))
+            {
+                world.commands().despawn(old);
+            }
+        });
+        if let Some(tick) = plain.iter().zip(&busy).position(|(a, b)| a != b) {
+            panic!(
+                "a spawn every {period} ticks changes tick {tick}: {:?} vs {:?}",
+                plain[tick], busy[tick]
+            );
+        }
+    }
 }
 
 #[test]

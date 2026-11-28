@@ -1,6 +1,6 @@
 //! The sync between components and the `PhysicsWorld` resource (ADR-0042): spawns, despawns,
-//! changed components, teleports, kinematic targets, dynamic write-back, invalid components and
-//! gameplay queries that return entities.
+//! changed components, teleports, kinematic targets, dynamic write-back and velocities, invalid
+//! components and settings, and gameplay queries that return live entities.
 
 mod common;
 
@@ -410,19 +410,16 @@ fn invalid_components_are_issues_until_fixed() {
     assert!(!has_body(&sim, broken));
     let issues = sim.world.resource::<PhysicsWorld>().issues();
     assert_eq!(issues.len(), 1, "{issues:?}");
-    assert_eq!(issues[0].entity, broken);
+    assert_eq!(issues[0].entity, Some(broken));
     assert_eq!(issues[0].system, "physics_sync");
-    assert_eq!(issues[0].field().as_deref(), Some("Collider.shape.radius"));
+    let field = issues[0].field.clone().expect("a field");
+    assert_eq!(field, "Collider.shape.Sphere.radius");
     // Retried every tick, still one issue.
     sim.tick(|_| {});
     assert_eq!(sim.world.resource::<PhysicsWorld>().issues().len(), 1);
-    // Fixed through the reflection API, as the CLI would do it.
+    // Fixed through the reflection API at the path of the issue, as the CLI would do it.
     sim.world
-        .set_field(
-            broken,
-            "Collider.shape.Sphere.radius",
-            serde_json::json!(0.5),
-        )
+        .set_field(broken, &field, serde_json::json!(0.5))
         .expect("fix");
     sim.tick(|_| {});
     assert!(has_body(&sim, broken));
@@ -440,14 +437,202 @@ fn invalid_components_are_issues_until_fixed() {
         Some(Quat::IDENTITY)
     );
     let issues = physics.issues();
+    drop(physics);
     assert_eq!(issues.len(), 1);
-    assert_eq!(issues[0].field().as_deref(), Some("Transform.rotation"));
+    let field = issues[0].field.clone().expect("a field");
+    assert_eq!(field, "Transform.rotation");
     assert!(
         issues[0]
             .to_string()
             .starts_with("physics_sync: entity 0v0: `Transform.rotation`"),
         "{}",
         issues[0]
+    );
+    sim.world
+        .set_field(broken, &field, serde_json::json!([0.0, 0.0, 0.0, 1.0]))
+        .expect("fix");
+    sim.tick(|_| {});
+    assert!(sim.world.resource::<PhysicsWorld>().issues().is_empty());
+
+    // A broken character: its field is a path too.
+    let statue = sim
+        .world
+        .spawn((
+            Name::new("statue"),
+            Transform::default(),
+            CharacterController {
+                skin: 0.0,
+                ..CharacterController::default()
+            },
+        ))
+        .expect("statue");
+    sim.tick(|_| {});
+    let field = sim.world.resource::<PhysicsWorld>().issues()[0]
+        .field
+        .clone()
+        .expect("a field");
+    assert_eq!(field, "CharacterController.skin");
+    sim.world
+        .set_field(statue, &field, serde_json::json!(0.01))
+        .expect("fix");
+    sim.tick(|_| {});
+    assert!(has_body(&sim, statue));
+    assert!(sim.world.resource::<PhysicsWorld>().issues().is_empty());
+}
+
+#[test]
+fn a_gravity_that_is_not_finite_is_an_issue_and_ignored() {
+    let mut sim = Sim::new();
+    let nan = Vec3::new(0.0, f32::NAN, 0.0);
+    // Already at registration (a fresh world) and in the sync of every tick.
+    let mut fresh = ferro_ecs::World::new();
+    fresh.insert_resource(PhysicsConfig { gravity: nan });
+    ecs::register(&mut fresh).expect("register");
+    assert_eq!(
+        fresh.resource::<PhysicsWorld>().gravity(),
+        PhysicsConfig::default().gravity
+    );
+    sim.world.resource_mut::<PhysicsConfig>().gravity = nan;
+    let ball = sim
+        .world
+        .spawn((
+            Name::new("ball"),
+            Transform::from_translation(Vec3::new(0.0, 10.0, 0.0)),
+            RigidBody::dynamic(),
+            Collider::new(ColliderShape::Sphere { radius: 0.2 }),
+        ))
+        .expect("ball");
+    for _ in 0..64 {
+        sim.tick(|_| {});
+    }
+    assert!(sim.position("ball").y < 9.0, "falls with the old gravity");
+    let issues = sim.world.resource::<PhysicsWorld>().issues();
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert_eq!(issues[0].entity, None);
+    let field = issues[0].field.clone().expect("a field");
+    assert_eq!(field, "PhysicsConfig.gravity");
+    assert!(issues[0].to_string().contains("three finite values"));
+    sim.world
+        .set_resource_field(&field, serde_json::json!([0.0, 0.0, 0.0]))
+        .expect("fix");
+    sim.tick(|_| {});
+    assert!(sim.world.resource::<PhysicsWorld>().issues().is_empty());
+    assert_eq!(sim.world.resource::<PhysicsWorld>().gravity(), Vec3::ZERO);
+    assert!(sim.world.contains::<BodyVelocity>(ball));
+}
+
+#[test]
+fn queries_skip_entities_that_are_gone() {
+    let mut sim = Sim::new();
+    let wall = static_box(
+        &mut sim.world,
+        "wall",
+        Vec3::new(0.0, 0.0, -5.0),
+        Vec3::new(2.0, 2.0, 0.2),
+    );
+    let back = static_box(
+        &mut sim.world,
+        "back",
+        Vec3::new(0.0, 0.0, -10.0),
+        Vec3::new(2.0, 2.0, 0.2),
+    );
+    sim.tick(|_| {});
+    let ray = Ray::new(Vec3::ZERO, Vec3::NEG_Z);
+    let all = QueryFilter::default();
+    let first = |sim: &Sim| ecs::raycast(&sim.world, ray, 100.0, &all).map(|(e, _)| e);
+    assert_eq!(first(&sim), Some(wall));
+    // Destroyed by a command: it is gone after this tick, its body only at the next sync.
+    sim.tick(|world| world.commands().despawn(wall));
+    assert!(!sim.world.is_alive(wall));
+    assert!(
+        sim.world.resource::<PhysicsWorld>().contains(body_id(wall)),
+        "the body is still in the resource"
+    );
+    assert_eq!(first(&sim), Some(back), "the destroyed wall blocks nothing");
+    let hits: Vec<Entity> = ecs::raycast_all(&sim.world, ray, 100.0, &all)
+        .into_iter()
+        .map(|(entity, _)| entity)
+        .collect();
+    assert_eq!(hits, [back]);
+    let big = PrimitiveShape::Sphere { radius: 20.0 };
+    assert_eq!(ecs::overlap(&sim.world, &big, Pose::IDENTITY, &all), [back]);
+    let swept = ecs::shapecast(
+        &sim.world,
+        &PrimitiveShape::Sphere { radius: 0.2 },
+        Pose::IDENTITY,
+        Vec3::NEG_Z,
+        100.0,
+        &all,
+    );
+    assert_eq!(swept.map(|(e, _)| e), Some(back));
+    let shot = ecs::hitscan_at_transforms(&sim.world, ray, 100.0, &QueryFilter::from(Layer::World));
+    assert_eq!(shot.map(|(e, _)| e), Some(back));
+    sim.tick(|_| {});
+    assert!(!sim.world.resource::<PhysicsWorld>().contains(body_id(wall)));
+}
+
+#[test]
+fn a_body_that_becomes_dynamic_takes_its_body_velocity() {
+    let mut sim = Sim::new();
+    let ball = sim
+        .world
+        .spawn((
+            Name::new("ball"),
+            Transform::from_translation(Vec3::new(0.0, 10.0, 0.0)),
+            RigidBody {
+                gravity_scale: 0.0,
+                ..RigidBody::dynamic()
+            },
+            Collider::new(ColliderShape::Sphere { radius: 0.2 }),
+            BodyVelocity {
+                linear: Vec3::new(1.0, 0.0, 0.0),
+                angular: Vec3::ZERO,
+            },
+        ))
+        .expect("ball");
+    sim.tick(|_| {});
+    let velocity = |sim: &Sim| {
+        sim.world
+            .resource::<PhysicsWorld>()
+            .linear_velocity(body_id(ball))
+            .expect("body")
+    };
+    assert_eq!(velocity(&sim), Vec3::X);
+    // Frozen: the body stops, the component keeps the velocity it will take back.
+    sim.world.get_mut::<RigidBody>(ball).expect("body").kind = BodyKind::Static;
+    for _ in 0..8 {
+        sim.tick(|_| {});
+    }
+    assert_eq!(velocity(&sim), Vec3::ZERO);
+    let frozen_at = sim.position("ball");
+    assert_eq!(
+        sim.world.get::<BodyVelocity>(ball).map(|v| v.linear),
+        Some(Vec3::X)
+    );
+    sim.world.get_mut::<RigidBody>(ball).expect("body").kind = BodyKind::Dynamic;
+    sim.tick(|_| {});
+    assert_eq!(velocity(&sim), Vec3::X, "released with its velocity");
+    assert!(sim.position("ball").x > frozen_at.x);
+    // Without the component, a body that becomes dynamic starts at rest, even one that was
+    // moving as a kinematic body.
+    sim.world.get_mut::<RigidBody>(ball).expect("body").kind = BodyKind::Kinematic;
+    for _ in 0..4 {
+        sim.tick(|world| {
+            world
+                .get_mut::<Transform>(ball)
+                .expect("ball")
+                .translation
+                .y += 0.01;
+        });
+    }
+    assert!(velocity(&sim).y > 1.0, "carried up as a kinematic body");
+    sim.world.remove::<BodyVelocity>(ball);
+    sim.world.get_mut::<RigidBody>(ball).expect("body").kind = BodyKind::Dynamic;
+    sim.tick(|_| {});
+    assert_eq!(velocity(&sim), Vec3::ZERO);
+    assert_eq!(
+        sim.world.get::<BodyVelocity>(ball).map(|v| *v),
+        Some(BodyVelocity::default())
     );
 }
 

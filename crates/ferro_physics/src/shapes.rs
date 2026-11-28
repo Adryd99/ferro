@@ -148,6 +148,18 @@ impl From<PrimitiveShape> for ColliderShape {
 }
 
 impl ColliderShape {
+    /// The name of the variant, as in RON, JSON and reflection paths
+    /// (`Collider.shape.Sphere.radius`).
+    pub(crate) fn variant(&self) -> &'static str {
+        match self {
+            Self::Box { .. } => "Box",
+            Self::Sphere { .. } => "Sphere",
+            Self::Capsule { .. } => "Capsule",
+            Self::ConvexHull { .. } => "ConvexHull",
+            Self::TriMesh { .. } => "TriMesh",
+        }
+    }
+
     /// Checks sizes, point counts and mesh indices; field paths are relative to the shape.
     pub fn check(&self) -> Result<(), InvalidValue> {
         match self {
@@ -358,6 +370,10 @@ mod tests {
         ];
         for shape in &shapes {
             assert!(shape.to_shared().is_ok(), "{shape:?}");
+            // The variant names the serialized form uses, which reflection paths go through.
+            let json = serde_json::to_value(shape).expect("json");
+            let keys: Vec<&String> = json.as_object().expect("tagged").keys().collect();
+            assert_eq!(keys, [shape.variant()]);
         }
     }
 

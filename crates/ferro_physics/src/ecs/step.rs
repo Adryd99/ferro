@@ -24,8 +24,9 @@ pub fn step_physics(world: &mut World) {
 /// The `physics_write_back` system (phase `Physics`, last): in entity order, copies the pose of
 /// every dynamic and kinematic body into its `Transform` (translation and rotation; the scale
 /// stays) and only the translation of characters, whose facing is gameplay state (ADR-0040).
-/// Dynamic bodies also get their velocity in [`BodyVelocity`] (added when missing). Static
-/// bodies never move on their own and are left alone.
+/// Dynamic bodies also get their velocity in [`BodyVelocity`] (added when missing); on other
+/// bodies the component is left as it is, the velocity they take if they become dynamic.
+/// Static bodies never move on their own and are left alone.
 pub fn write_back_poses(world: &mut World) {
     let mut added = Vec::new();
     {
@@ -52,16 +53,14 @@ pub fn write_back_poses(world: &mut World) {
                 Moving::Character => Pose::from_translation(transform.translation),
                 Moving::Kinematic | Moving::Dynamic => Pose::from(&*transform),
             };
+            if let Some(synced) = physics.sync.bodies.get_mut(&id) {
+                synced.pose = pose;
+            }
+            // The body's own velocity, which the sync compares with the component next tick.
             let velocity = (kind == Moving::Dynamic).then(|| BodyVelocity {
                 linear: physics.linear_velocity(id).unwrap_or_default(),
                 angular: physics.angular_velocity(id).unwrap_or_default(),
             });
-            if let Some(synced) = physics.sync.bodies.get_mut(&id) {
-                synced.pose = pose;
-                if velocity.is_some() {
-                    synced.velocity = velocity;
-                }
-            }
             if let Some(velocity) = velocity {
                 match velocities.get(entity) {
                     Some(component) => *component = velocity,

@@ -117,12 +117,27 @@ pub(crate) fn query_reach(max_distance: f32) -> Option<f32> {
     (max_distance >= 0.0).then(|| max_distance.min(f32::MAX))
 }
 
+/// The bodies a query may return on top of what its filter says, by id: all of them for the
+/// id-based API, those of live entities for the ECS queries (ADR-0042).
+pub(crate) type Among<'a> = &'a dyn Fn(u64) -> bool;
+
+/// Every body ([`Among`]).
+pub(crate) fn every_body(_: u64) -> bool {
+    true
+}
+
 impl PhysicsWorld {
-    /// Runs `f` with rapier queries restricted to the colliders `filter` accepts.
-    fn with_queries<R>(&self, filter: &QueryFilter, f: impl FnOnce(&QueryPipeline<'_>) -> R) -> R {
+    /// Runs `f` with rapier queries restricted to the colliders `filter` accepts, of the bodies
+    /// `among` accepts.
+    fn with_queries<R>(
+        &self,
+        filter: &QueryFilter,
+        among: Among<'_>,
+        f: impl FnOnce(&QueryPipeline<'_>) -> R,
+    ) -> R {
         let accepts = |_: ColliderHandle, collider: &RapierCollider| {
             let (id, _, membership) = collider_info(collider);
-            filter.accepts(id, membership, collider.is_sensor())
+            filter.accepts(id, membership, collider.is_sensor()) && among(id)
         };
         let queries = self
             .rapier
@@ -134,7 +149,18 @@ impl PhysicsWorld {
     /// limit); ties go to the smaller id, then the smaller collider index. Degenerate input
     /// (zero or non-finite ray, negative or NaN distance) never hits.
     pub fn raycast(&self, ray: Ray, max_distance: f32, filter: &QueryFilter) -> Option<RayHit> {
-        self.ray_hits(ray, max_distance, filter)
+        self.raycast_among(ray, max_distance, filter, &every_body)
+    }
+
+    /// [`Self::raycast`] among the bodies `among` accepts.
+    pub(crate) fn raycast_among(
+        &self,
+        ray: Ray,
+        max_distance: f32,
+        filter: &QueryFilter,
+        among: Among<'_>,
+    ) -> Option<RayHit> {
+        self.ray_hits(ray, max_distance, filter, among)
             .into_iter()
             .min_by(ray_order)
     }
@@ -142,19 +168,36 @@ impl PhysicsWorld {
     /// Every collider hit by `ray` within `max_distance` (one hit per collider, where the ray
     /// enters it), sorted by distance, then id, then collider index.
     pub fn raycast_all(&self, ray: Ray, max_distance: f32, filter: &QueryFilter) -> Vec<RayHit> {
-        let mut hits = self.ray_hits(ray, max_distance, filter);
+        self.raycast_all_among(ray, max_distance, filter, &every_body)
+    }
+
+    /// [`Self::raycast_all`] among the bodies `among` accepts.
+    pub(crate) fn raycast_all_among(
+        &self,
+        ray: Ray,
+        max_distance: f32,
+        filter: &QueryFilter,
+        among: Among<'_>,
+    ) -> Vec<RayHit> {
+        let mut hits = self.ray_hits(ray, max_distance, filter, among);
         hits.sort_by(ray_order);
         hits
     }
 
-    fn ray_hits(&self, ray: Ray, max_distance: f32, filter: &QueryFilter) -> Vec<RayHit> {
+    fn ray_hits(
+        &self,
+        ray: Ray,
+        max_distance: f32,
+        filter: &QueryFilter,
+        among: Among<'_>,
+    ) -> Vec<RayHit> {
         let (Some((origin, direction)), Some(reach)) =
             (ray.normalized(), query_reach(max_distance))
         else {
             return Vec::new();
         };
         let rapier_ray = RapierRay::new(origin, direction);
-        self.with_queries(filter, |queries| {
+        self.with_queries(filter, among, |queries| {
             queries
                 .intersect_ray(rapier_ray, reach, true)
                 .map(|(_, collider, hit)| {
@@ -183,6 +226,19 @@ impl PhysicsWorld {
         max_distance: f32,
         filter: &QueryFilter,
     ) -> Option<ShapeHit> {
+        self.shapecast_among(shape, pose, direction, max_distance, filter, &every_body)
+    }
+
+    /// [`Self::shapecast`] among the bodies `among` accepts.
+    pub(crate) fn shapecast_among(
+        &self,
+        shape: &PrimitiveShape,
+        pose: Pose,
+        direction: Vec3,
+        max_distance: f32,
+        filter: &QueryFilter,
+        among: Among<'_>,
+    ) -> Option<ShapeHit> {
         if shape.check().is_err() || pose.check("pose").is_err() {
             return None;
         }
@@ -198,7 +254,7 @@ impl PhysicsWorld {
             stop_at_penetration: true,
             compute_impact_geometry_on_penetration: true,
         };
-        self.with_queries(filter, |queries| {
+        self.with_queries(filter, among, |queries| {
             queries
                 .intersect_aabb_conservative(swept)
                 .filter_map(|(_, collider)| {
@@ -247,11 +303,22 @@ impl PhysicsWorld {
     /// unique (trigger volumes need [`QueryFilter::with_sensors`]). Degenerate input overlaps
     /// nothing.
     pub fn overlap(&self, shape: &PrimitiveShape, pose: Pose, filter: &QueryFilter) -> Vec<u64> {
+        self.overlap_among(shape, pose, filter, &every_body)
+    }
+
+    /// [`Self::overlap`] among the bodies `among` accepts.
+    pub(crate) fn overlap_among(
+        &self,
+        shape: &PrimitiveShape,
+        pose: Pose,
+        filter: &QueryFilter,
+        among: Among<'_>,
+    ) -> Vec<u64> {
         if shape.check().is_err() || pose.check("pose").is_err() {
             return Vec::new();
         }
         let probe = shape.to_shared();
-        let mut ids: Vec<u64> = self.with_queries(filter, |queries| {
+        let mut ids: Vec<u64> = self.with_queries(filter, among, |queries| {
             queries
                 .intersect_shape(pose.to_rapier(), probe.as_ref())
                 .map(|(_, collider)| collider_info(collider).0)
@@ -274,6 +341,18 @@ impl PhysicsWorld {
         filter: &QueryFilter,
         targets: &[HitscanTarget<'_>],
     ) -> Option<ShotHit> {
+        self.hitscan_among(ray, max_distance, filter, targets, &every_body)
+    }
+
+    /// [`Self::hitscan`] with the world colliders of the bodies `among` accepts.
+    pub(crate) fn hitscan_among(
+        &self,
+        ray: Ray,
+        max_distance: f32,
+        filter: &QueryFilter,
+        targets: &[HitscanTarget<'_>],
+        among: Among<'_>,
+    ) -> Option<ShotHit> {
         let reach = query_reach(max_distance)?;
         let world_filter = QueryFilter {
             layers: filter.layers.without(Layer::Hitbox),
@@ -283,7 +362,7 @@ impl PhysicsWorld {
         let wall = if world_filter.layers.is_empty() {
             None
         } else {
-            self.raycast(ray, reach, &world_filter)
+            self.raycast_among(ray, reach, &world_filter, among)
         };
         let reach = wall.map_or(reach, |hit| hit.distance);
         let hitbox = if filter.layers.contains(Layer::Hitbox) {
