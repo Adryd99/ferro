@@ -7,13 +7,20 @@ rust-version.workspace = true
 publish.workspace = true
 
 [features]
-default = ["window"]
+default = ["window", "audio-device"]
 # Windowed runner (winit, M3). Headless builds use `--no-default-features` (ADR-0001).
 window = []
+# Real audio output for `AudioOutput::Device` (ADR-0062, ADR-0140); without it the device
+# falls back to the null backend.
+audio-device = ["ferro_audio/audio-device"]
 
 [dependencies]
+# Engine subsystems wired into every game's app (ADR-0140).
+ferro_audio.workspace = true
 ferro_core.workspace = true
 ferro_ecs.workspace = true
+ferro_input.workspace = true
+ferro_physics.workspace = true
 ferro_scene.workspace = true
 indexmap.workspace = true
 # Content watcher for hot reload (ADR-0098); the debouncer groups the events of one save.

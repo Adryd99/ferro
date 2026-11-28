@@ -774,8 +774,11 @@ dependencies = [
 name = "ferro_app"
 version = "0.1.0"
 dependencies = [
+ "ferro_audio",
  "ferro_core",
  "ferro_ecs",
+ "ferro_input",
+ "ferro_physics",
  "ferro_scene",
  "indexmap",
  "notify",
