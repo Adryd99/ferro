@@ -7,6 +7,16 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+ferro_core.workspace = true
+ferro_macros.workspace = true
+schemars.workspace = true
+serde.workspace = true
+# `float_roundtrip`: JSON numbers parse back to exactly the same float (ADR-0011).
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+# Field paths of deserialization errors (`Health.current: invalid type ...`); checked with
+# `cargo info serde_path_to_error` on 2026-11-28.
+serde_path_to_error = "0.1.20"
+thiserror.workspace = true
 
 [lints]
 workspace = true

@@ -1,1 +1,68 @@
 //! Entity-component-system: entities, components, resources, events, queries, command buffers and the reflection registry.
+//!
+//! Layer 1 of the engine (ADR-0005), designed for a deterministic fixed-tick simulation
+//! (design §4, ADR-0010, ADR-0011):
+//!
+//! - [`Entity`]: `(index, generation)` handles from a deterministic allocator.
+//! - Components are plain data (`#[derive(Component, Serialize, Deserialize, JsonSchema)]`)
+//!   stored in one sparse set per type, always iterated in entity order.
+//! - [`World::query`] gives typed queries (`(&A, &mut B)`, `Option<&C>`, [`With`],
+//!   [`Without`]) with runtime-checked borrows, so a system can hold several at once.
+//! - Resources are typed singletons; events are typed queues cleared every tick; the
+//!   [`CommandBuffer`] defers structural changes to the `Commands` phase.
+//! - The reflection registry gives access by name and JSON ([`World::set_field`]), JSON
+//!   Schemas, [`Snapshot`]s and the [`World::state_hash`] used by determinism tests.
+//!
+//! ```
+//! use ferro_ecs::{Component, World};
+//! use schemars::JsonSchema;
+//! use serde::{Deserialize, Serialize};
+//!
+//! #[derive(Component, Serialize, Deserialize, JsonSchema, Clone, Debug)]
+//! struct Health { current: i32 }
+//!
+//! let mut world = World::new();
+//! world.register::<Health>()?;
+//! let bot = world.spawn((ferro_ecs::Name::new("bot_1"), Health { current: 100 }))?;
+//! for (_, health) in &mut world.query::<&mut Health>() {
+//!     health.current -= 30;
+//! }
+//! world.set_field(bot, "Health.current", serde_json::json!(50))?;
+//! assert_eq!(world.get_json(bot, "Health")?, serde_json::json!({"current": 50}));
+//! # Ok::<(), ferro_ecs::EcsError>(())
+//! ```
+
+// The derives refer to `::ferro_ecs`; this makes them usable inside this crate too.
+extern crate self as ferro_ecs;
+
+mod allocator;
+mod bundle;
+mod command;
+mod component;
+mod entity;
+mod error;
+mod event;
+mod name;
+pub mod query;
+mod reflect;
+mod registry;
+mod resource;
+mod snapshot;
+mod storage;
+mod world;
+
+#[cfg(test)]
+mod test_util;
+
+pub use bundle::Bundle;
+pub use command::{CommandBuffer, CommandError, CommandReport};
+pub use component::{Component, Event, EventEntity, Resource};
+pub use entity::{Entity, EntityParseError};
+pub use error::EcsError;
+pub use event::EventRecord;
+pub use ferro_macros::{Component, Event, Resource};
+pub use name::Name;
+pub use query::{Query, QueryData, QueryFilter, QueryIter, With, Without};
+pub use registry::Registry;
+pub use snapshot::{EntitySnapshot, Snapshot, canonical_json};
+pub use world::World;
