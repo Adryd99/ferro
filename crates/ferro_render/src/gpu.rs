@@ -387,6 +387,28 @@ impl Gpu {
     }
 }
 
+/// Runs `body` inside wgpu error scopes, turning validation and out-of-memory errors into
+/// [`RenderError::Gpu`] instead of wgpu's default panic.
+pub(crate) fn catch_errors<T>(
+    device: &wgpu::Device,
+    operation: &'static str,
+    body: impl FnOnce() -> T,
+) -> Result<T, RenderError> {
+    let out_of_memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+    let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let value = body();
+    // Scopes pop in reverse order of creation.
+    let validation_error = pollster::block_on(validation.pop());
+    let memory_error = pollster::block_on(out_of_memory.pop());
+    match validation_error.or(memory_error) {
+        Some(error) => Err(RenderError::Gpu {
+            operation,
+            message: error.to_string(),
+        }),
+        None => Ok(value),
+    }
+}
+
 /// Fails unless the adapter provides WebGPU's default limits, listing the missing ones.
 fn check_limits(adapter: &wgpu::Adapter, info: &AdapterInfo) -> Result<(), RenderError> {
     let mut missing = Vec::new();

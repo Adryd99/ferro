@@ -88,6 +88,16 @@ pub enum RenderError {
         /// Largest side the device supports.
         max: u32,
     },
+    /// A handle that does not belong to this renderer.
+    #[error("unknown {kind} handle {index}: this renderer has {loaded} of them")]
+    UnknownHandle {
+        /// `mesh`, `texture` or `material`.
+        kind: &'static str,
+        /// Index of the handle.
+        index: u32,
+        /// Resources of that kind loaded so far.
+        loaded: usize,
+    },
     /// More resources than handles can address.
     #[error("too many {kind} resources (the limit is {max})")]
     TooManyResources {

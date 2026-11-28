@@ -34,6 +34,7 @@ mod readback;
 mod renderer;
 mod scene;
 mod settings;
+mod target;
 mod texture;
 mod timing;
 

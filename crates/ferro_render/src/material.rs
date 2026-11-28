@@ -177,7 +177,11 @@ pub struct MaterialError {
 }
 
 impl MaterialError {
-    fn new(field: &'static str, expected: impl Into<String>, found: impl Into<String>) -> Self {
+    pub(crate) fn new(
+        field: &'static str,
+        expected: impl Into<String>,
+        found: impl Into<String>,
+    ) -> Self {
         Self {
             field,
             expected: expected.into(),
@@ -195,7 +199,8 @@ pub(crate) enum TextureSlot {
 }
 
 impl TextureSlot {
-    fn field(self) -> &'static str {
+    /// Name of the slot's field in [`MaterialDesc`].
+    pub(crate) fn field(self) -> &'static str {
         match self {
             Self::Albedo => "albedo",
             Self::Normal => "normal",
@@ -288,6 +293,60 @@ pub(crate) struct GpuMaterial {
     pub label: String,
     pub desc: MaterialDesc,
     pub bind_group: wgpu::BindGroup,
+}
+
+impl GpuMaterial {
+    /// Creates the uniform buffer and the group-1 bind group of `desc`; `textures` are the
+    /// albedo, normal and ORM views, already checked against their slots.
+    pub(crate) fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layout: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        label: &str,
+        desc: &MaterialDesc,
+        textures: [&wgpu::TextureView; 3],
+    ) -> Self {
+        let uniform = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: size_of::<MaterialUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&uniform, 0, bytemuck::bytes_of(&MaterialUniform::new(desc)));
+        let [albedo, normal, orm] = textures;
+        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(label),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(albedo),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::TextureView(normal),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(orm),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+            ],
+        });
+        Self {
+            label: label.to_owned(),
+            desc: desc.clone(),
+            bind_group,
+        }
+    }
 }
 
 #[cfg(test)]
