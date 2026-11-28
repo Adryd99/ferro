@@ -6,7 +6,7 @@ use ferro_core::{Diagnostic, SimTime, Tick, TickRate, WorldRng};
 use ferro_ecs::{CommandReport, Resource, Snapshot, SnapshotError, World};
 use thiserror::Error;
 
-use crate::builder::AppBuilder;
+use crate::builder::{AppBuilder, RestoreFn};
 use crate::fixed_step::FixedStep;
 use crate::phase::Phase;
 use crate::schedule::{Run, Schedule, SystemInfo};
@@ -83,6 +83,8 @@ impl RestoreError {
 pub struct App {
     world: World,
     schedule: Schedule,
+    /// Run by [`App::restore`] after the world is restored, in order.
+    restore_hooks: Vec<(String, RestoreFn)>,
     seed: u64,
     fixed_step: FixedStep,
     extract: bool,
@@ -101,10 +103,17 @@ impl App {
 
     /// Assembles a built app (called by [`AppBuilder::build`]); the events of the startup
     /// functions belong to tick 0.
-    pub(crate) fn new(world: World, schedule: Schedule, seed: u64, fixed_step: FixedStep) -> Self {
+    pub(crate) fn new(
+        world: World,
+        schedule: Schedule,
+        restore_hooks: Vec<(String, RestoreFn)>,
+        seed: u64,
+        fixed_step: FixedStep,
+    ) -> Self {
         Self {
             world,
             schedule,
+            restore_hooks,
             seed,
             fixed_step,
             extract: false,
@@ -151,6 +160,14 @@ impl App {
             .collect()
     }
 
+    /// Names of the restore hooks ([`AppBuilder::add_restore`]), in the order they run.
+    pub fn restore_hooks(&self) -> Vec<&str> {
+        self.restore_hooks
+            .iter()
+            .map(|(name, _)| name.as_str())
+            .collect()
+    }
+
     /// A fixed-step driver set up with the tick rate and catch-up limit of this app, for a
     /// real-time loop.
     pub fn fixed_step(&self) -> FixedStep {
@@ -169,8 +186,16 @@ impl App {
 
     /// Replaces the simulated state with `snapshot` (ADR-0092, ADR-0097): the world is
     /// restored, the next tick is the snapshot's `SimTime.tick` (the state at tick N continues
-    /// with tick N + 1) and the seed is the snapshot's. The snapshot must come from an app with
-    /// the same registrations and tick rate; on error nothing changes.
+    /// with tick N + 1) and the seed is the snapshot's; then the restore hooks
+    /// ([`AppBuilder::add_restore`]) rebuild, in order, the state the snapshot does not hold.
+    /// The snapshot must come from an app with the same registrations and tick rate; on error
+    /// nothing changes.
+    ///
+    /// # Panics
+    ///
+    /// If a restore hook changes the simulated state (the state hash), records commands or
+    /// sends events: the restored app would no longer continue like the original (its
+    /// commands are discarded first). The app is then unusable.
     pub fn restore(&mut self, snapshot: &Snapshot) -> Result<(), RestoreError> {
         let time = snapshot
             .resources
@@ -197,7 +222,37 @@ impl App {
         self.world.restore(snapshot)?;
         self.events_mark = snapshot.next_event_seq;
         self.seed = self.world.resource::<WorldRng>().seed();
+        self.run_restore_hooks();
         Ok(())
+    }
+
+    /// Runs the restore hooks in order, checking after each one that the simulated state is
+    /// the restored one (see [`App::restore`]).
+    fn run_restore_hooks(&mut self) {
+        if self.restore_hooks.is_empty() {
+            return;
+        }
+        // The event counter is part of the hash, so an event sent by a hook changes it too.
+        let restored = self.world.state_hash().ok();
+        for (name, hook) in &mut self.restore_hooks {
+            hook(&mut self.world);
+            let commands = self.world.commands().len();
+            if commands > 0 {
+                self.world.commands().clear();
+                panic!(
+                    "restore hook `{name}` recorded {commands} command(s): restore hooks rebuild \
+                     state outside the snapshot and must not change the simulated state \
+                     (ADR-0097)"
+                );
+            }
+            if self.world.state_hash().ok() != restored {
+                panic!(
+                    "restore hook `{name}` changed the simulated state (registered components \
+                     or resources, or the event counter): restore hooks rebuild state outside \
+                     the snapshot only (ADR-0097)"
+                );
+            }
+        }
     }
 
     /// The system that was running when a tick panicked, if any.
@@ -303,6 +358,7 @@ impl std::fmt::Debug for App {
         f.debug_struct("App")
             .field("world", &self.world)
             .field("systems", &self.systems())
+            .field("restore_hooks", &self.restore_hooks())
             .field("seed", &self.seed)
             .field("tick_rate", &self.tick_rate())
             .field("extract", &self.extract)
@@ -598,5 +654,131 @@ mod tests {
     fn app_is_send() {
         fn assert_send<T: Send>() {}
         assert_send::<App>();
+    }
+
+    /// State outside the snapshot, rebuilt from the components by a restore hook.
+    #[derive(ferro_ecs::Resource, Debug)]
+    struct Cache(u32);
+
+    fn rebuild_cache(world: &mut World) {
+        let total = world
+            .query::<&Counter>()
+            .iter()
+            .map(|(_, counter)| counter.0)
+            .sum();
+        world.insert_resource(Cache(total));
+    }
+
+    /// An app with one `Counter(3)` and the restore hook `hook` called `name`.
+    fn app_with_hook(name: &str, hook: impl FnMut(&mut World) + Send + 'static) -> App {
+        let mut builder = App::builder();
+        builder
+            .register::<Counter>()
+            .add_startup("spawn", |world| {
+                world.spawn((Name::new("counter"), Counter(3)))?;
+                Ok(())
+            })
+            .add_restore(name, hook);
+        builder.build().expect("build")
+    }
+
+    #[test]
+    fn restore_hooks_rebuild_state_outside_the_snapshot_in_order() {
+        let log = Log::default();
+        let seen = Arc::clone(&log);
+        let mut app = app_with_hook("rebuild_cache", rebuild_cache);
+        let mut builder = App::builder();
+        builder
+            .register::<Counter>()
+            .add_restore("rebuild_cache", rebuild_cache)
+            .add_restore("after", move |world: &mut World| {
+                let cache = world.resource::<Cache>().0;
+                seen.lock().expect("log").push(format!("after: {cache}"));
+            });
+        let mut ordered = builder.build().expect("build");
+        assert_eq!(ordered.restore_hooks(), ["rebuild_cache", "after"]);
+        assert_eq!(app.restore_hooks(), ["rebuild_cache"]);
+        assert!(
+            app.world().get_resource::<Cache>().is_none(),
+            "hooks run only on restore"
+        );
+
+        let mut snapshot = app.world().snapshot().expect("snapshot");
+        snapshot.entities[0]
+            .components
+            .insert("Counter".to_owned(), serde_json::json!(5));
+        app.restore(&snapshot).expect("restore");
+        assert_eq!(
+            app.world().resource::<Cache>().0,
+            5,
+            "rebuilt from the snapshot"
+        );
+        assert_eq!(
+            app.world().snapshot().expect("snapshot"),
+            snapshot,
+            "the simulated state is the snapshot's"
+        );
+        ordered.restore(&snapshot).expect("restore");
+        assert_eq!(
+            *log.lock().expect("log"),
+            ["after: 5"],
+            "after rebuild_cache"
+        );
+
+        // A failed restore runs no hook.
+        let mut foreign = snapshot.clone();
+        foreign.resources.remove("WorldRng");
+        assert!(ordered.restore(&foreign).is_err());
+        assert_eq!(log.lock().expect("log").len(), 1);
+    }
+
+    /// Runs `restore` on `app`, which must panic, and returns the panic message.
+    fn panicking_restore(app: &mut App) -> String {
+        let snapshot = app.world().snapshot().expect("snapshot");
+        let payload =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| app.restore(&snapshot)))
+                .expect_err("the restore panics");
+        payload
+            .downcast_ref::<String>()
+            .cloned()
+            .expect("a formatted panic message")
+    }
+
+    #[test]
+    fn restore_hooks_must_not_change_the_simulated_state() {
+        let mut writer = app_with_hook("bump", |world: &mut World| {
+            for (_, counter) in &mut world.query::<&mut Counter>() {
+                counter.0 += 1;
+            }
+        });
+        let message = panicking_restore(&mut writer);
+        assert!(
+            message.starts_with("restore hook `bump` changed the simulated state"),
+            "{message}"
+        );
+
+        let mut sender = app_with_hook("hello", |world: &mut World| {
+            world.send_event(Spawned {
+                entity: ferro_ecs::Entity::from_raw(0, 0),
+            });
+        });
+        let message = panicking_restore(&mut sender);
+        assert!(
+            message.starts_with("restore hook `hello` changed the simulated state"),
+            "an event moves the event counter: {message}"
+        );
+
+        let mut commander = app_with_hook("spawner", |world: &mut World| {
+            world.commands().spawn(Counter(1));
+        });
+        let message = panicking_restore(&mut commander);
+        assert!(
+            message.starts_with("restore hook `spawner` recorded 1 command(s)"),
+            "{message}"
+        );
+        assert!(
+            commander.world().commands().is_empty(),
+            "the commands are discarded"
+        );
     }
 }

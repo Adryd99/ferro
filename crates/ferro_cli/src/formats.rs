@@ -94,8 +94,8 @@ impl Format {
 
     /// The format of the content file `path` whose text is `text`, if `ferro validate` knows
     /// it: `input/bindings.ron`, `*.input.ron`, a scene, prefab or material
-    /// ([`ContentKind::detect`]: the struct name, or the folder), then by folder: `sounds/`,
-    /// `ui/`, `scenarios/`.
+    /// ([`ContentKind::detect`]: the struct name, otherwise the folder, even when the file
+    /// names another struct or has no value), then by folder: `sounds/`, `ui/`, `scenarios/`.
     pub fn detect(path: &AssetPath, text: &str) -> Option<Self> {
         let path_text = path.path();
         if path_text == "input/bindings.ron" {
@@ -161,6 +161,16 @@ mod tests {
         );
         assert_eq!(detect("style/default.ron", "()"), None);
         assert_eq!(detect("input/other.ron", "()"), None);
+        // A mistyped struct name or an empty file in scenes/, prefabs/ or materials/ is
+        // validated (and fails), not skipped.
+        assert_eq!(detect("scenes/typo.ron", "Scen()"), Some(Format::Scene));
+        assert_eq!(detect("scenes/empty.ron", "// none"), Some(Format::Scene));
+        assert_eq!(detect("prefabs/p.ron", "Prefb()"), Some(Format::Prefab));
+        assert_eq!(
+            detect("materials/m.ron", "Materal()"),
+            Some(Format::Material)
+        );
+        assert_eq!(detect("sounds/empty.ron", ""), Some(Format::Sound));
     }
 
     #[test]

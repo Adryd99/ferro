@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use ferro_core::{AssetPath, RonSlice, SourceMap, Transform};
-use ferro_ecs::{Component, World};
+use ferro_ecs::{Component, Resource, World};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -627,4 +627,58 @@ fn asset_paths_are_found_in_any_component_value() {
             .is_empty()
     );
     assert!(registry.asset_paths("Nope", &json!({})).is_err());
+}
+
+/// A resource that names files, like a scene's environment.
+#[derive(Resource, Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Sky {
+    hdri: Option<AssetPath>,
+    probes: Option<AssetPath>,
+    layers: Vec<AssetPath>,
+    intensity: f32,
+}
+
+#[test]
+fn asset_paths_are_found_in_resource_values() {
+    let mut world = World::new();
+    world.register_resource::<Sky>().expect("register");
+    let registry = world.registry();
+    let sky = Sky {
+        hdri: Some(AssetPath::parse("hdri/noon.ktx2").expect("path")),
+        probes: Some(AssetPath::parse("baked/range_a.probes").expect("path")),
+        layers: vec![AssetPath::parse("textures/clouds.ktx2").expect("path")],
+        intensity: 1.0,
+    };
+    let found: Vec<(String, String)> = registry
+        .resource_asset_paths("Sky", &serde_json::to_value(&sky).expect("json"))
+        .expect("registered")
+        .into_iter()
+        .map(|(path, asset)| (path, asset.to_string()))
+        .collect();
+    let expected = [
+        ("hdri", "hdri/noon.ktx2"),
+        ("layers[0]", "textures/clouds.ktx2"),
+        ("probes", "baked/range_a.probes"),
+    ]
+    .map(|(path, asset)| (path.to_owned(), asset.to_owned()));
+    assert_eq!(found, expected);
+    let none = json!({"hdri": null, "probes": null, "layers": [], "intensity": 1.0});
+    assert!(
+        registry
+            .resource_asset_paths("Sky", &none)
+            .expect("registered")
+            .is_empty()
+    );
+    let unknown = registry
+        .resource_asset_paths("Skye", &json!({}))
+        .expect_err("not registered");
+    assert_eq!(
+        unknown.to_string(),
+        "unknown resource `Skye`; registered: `Sky`"
+    );
+    assert!(
+        registry.asset_paths("Sky", &none).is_err(),
+        "a resource is not a component"
+    );
 }

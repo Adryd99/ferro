@@ -2,10 +2,11 @@
 //! order with their full names.
 
 use ferro_core::{AssetPath, Diagnostic, RonSlice};
-use ferro_ecs::MAX_NAME_LEN;
+use ferro_ecs::{MAX_NAME_LEN, Resource};
 
 use super::written::Written;
 use super::{Loader, Template};
+use crate::environment::Environment;
 use crate::format::SceneFile;
 use crate::scene_data::{Dependency, EntityData, SceneData};
 
@@ -27,17 +28,9 @@ impl Loader<'_> {
         if let Some(style) = &scene.style {
             self.reference(&written, "style", style, Dependency::Style);
         }
-        if let Some(environment) = &scene.environment {
-            let files = [
-                ("environment.sky_hdri", &environment.sky_hdri),
-                ("environment.probes", &environment.probes),
-            ];
-            for (field, file) in files {
-                if let Some(file) = file {
-                    self.reference(&written, field, file, Dependency::Asset);
-                }
-            }
-        }
+        let environment = written
+            .field("environment")
+            .and_then(|slice| self.environment(slice));
         let mut roots: Vec<Template> = Vec::new();
         for slice in written.items("entities") {
             let Some(entity) = self.entity(slice) else {
@@ -70,11 +63,44 @@ impl Loader<'_> {
             path: path.clone(),
             seed: scene.seed,
             style: scene.style,
-            environment: scene.environment.unwrap_or_default(),
+            environment: environment.unwrap_or_default(),
             entities,
             materials,
             dependencies: self.dependencies.clone(),
         })
+    }
+
+    /// Reads the scene's `environment`, written in `slice`, and checks the files it names.
+    /// They are found through the schema of the registered `Environment` resource (ADR-0093),
+    /// so a field added later is checked too. `None` when it is written `None` or does not
+    /// parse (reported, and the rest of the scene is still checked).
+    fn environment(&mut self, slice: RonSlice<'_>) -> Option<Environment> {
+        let environment = match slice.parse::<Option<Environment>>() {
+            Ok(environment) => environment?,
+            Err(diagnostic) => {
+                self.push(diagnostic);
+                return None;
+            }
+        };
+        let written = Written::new(slice);
+        let references = serde_json::to_value(&environment)
+            .map_err(|err| {
+                Diagnostic::error(format!("the environment cannot be written as JSON: {err}"))
+            })
+            .and_then(|value| {
+                self.registry
+                    .resource_asset_paths(Environment::NAME, &value)
+                    .map_err(|err| err.to_diagnostic())
+            });
+        match references {
+            Ok(references) => {
+                for (field, file) in references {
+                    self.reference(&written, &field, &file, Dependency::Asset);
+                }
+            }
+            Err(diagnostic) => self.push(written.at_value(diagnostic, "")),
+        }
+        Some(environment)
     }
 
     /// Appends `templates` (children of `parent`, an index into `out`) and their descendants

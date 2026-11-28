@@ -61,20 +61,25 @@ impl ContentKind {
     }
 
     /// The kind of the RON file `path` whose text is `text`: the struct name written at the
-    /// top (`Prefab(...)`), or, for a value written without one, the first folder of the path.
-    /// `None` for anything else (other formats, or text without a value).
+    /// top when it is `Scene`, `Prefab` or `Material`; otherwise (another struct name, a value
+    /// without one, or no value at all) the first folder of the path, so that a mistyped
+    /// `Scen(...)` or an empty file in `scenes/` is still checked as a scene and reported.
+    /// `None` for files outside `scenes/`, `prefabs/` and `materials/` that do not name a kind
+    /// (other formats).
     pub fn detect(path: &AssetPath, text: &str) -> Option<Self> {
         let map = SourceMap::new(text);
-        let root = map.root()?;
-        match root.name.as_deref() {
-            Some(name) => Self::ALL
-                .into_iter()
-                .find(|kind| kind.struct_name() == name),
-            None => {
-                let folder = path.path().split('/').next()?;
-                Self::ALL.into_iter().find(|kind| kind.folder() == folder)
-            }
-        }
+        let named = map
+            .root()
+            .and_then(|root| root.name.as_deref())
+            .and_then(|name| {
+                Self::ALL
+                    .into_iter()
+                    .find(|kind| kind.struct_name() == name)
+            });
+        named.or_else(|| {
+            let folder = path.path().split('/').next()?;
+            Self::ALL.into_iter().find(|kind| kind.folder() == folder)
+        })
     }
 
     /// The JSON Schema of the format.
@@ -136,7 +141,29 @@ mod tests {
         assert_eq!(detect("materials/a.ron", "()"), Some(ContentKind::Material));
         assert_eq!(detect("input/bindings.ron", "Bindings()"), None);
         assert_eq!(detect("style/default.ron", "()"), None);
-        assert_eq!(detect("scenes/empty.ron", "// nothing"), None);
+        assert_eq!(detect("misc/empty.ron", "// nothing"), None);
+        // In the three folders a file is of the folder's kind unless it names another one, so
+        // a mistyped name or a missing value is reported by the check instead of skipped.
+        assert_eq!(
+            detect("scenes/typo.ron", "Scen(entities: [])"),
+            Some(ContentKind::Scene)
+        );
+        assert_eq!(
+            detect("scenes/empty.ron", "// nothing"),
+            Some(ContentKind::Scene)
+        );
+        assert_eq!(
+            detect("prefabs/p.ron", "Prefb()"),
+            Some(ContentKind::Prefab)
+        );
+        assert_eq!(
+            detect("materials/m.ron", "Materal(model: Unlit)"),
+            Some(ContentKind::Material)
+        );
+        assert_eq!(
+            detect("materials/empty.ron", ""),
+            Some(ContentKind::Material)
+        );
         assert_eq!(ContentKind::from_name("prefab"), Some(ContentKind::Prefab));
         assert_eq!(ContentKind::from_name("Prefab"), None);
     }
