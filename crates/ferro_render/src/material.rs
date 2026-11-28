@@ -27,7 +27,7 @@ use crate::texture::TextureInfo;
 )]
 pub enum MaterialModel {
     /// Cook-Torrance GGX metallic/roughness lit by the sun (with shadows), the local lights and
-    /// the ambient light, with the style parameters (ADR-0025).
+    /// the indirect light (ADR-0102), with the style parameters (ADR-0025).
     #[default]
     StandardPbr,
     /// Albedo plus emission, no lighting.

@@ -37,9 +37,9 @@ l'ordine delle operazioni.
   `Diagnostic` con file, riga e cosa ci si aspettava. `Lut3d::identity(size)` è generata in
   codice. `Renderer::add_lut(label, &lut) -> LutHandle` la carica come texture 3D
   `Rgba16Float` filtrata trilinearmente. `RenderSettings::lut: Option<LutHandle>` (nessuna di
-  default: si usa l'identità 2×2×2, esatta con l'interpolazione) e `lut_strength` (0–1, default
-  1). Si applica ai valori codificati sRGB dopo la curva, come i `.cube` esportati dagli strumenti
-  di grading: `mix(c, lut(c), strength)`.
+  default: il grading si salta, con un'identità 2×2×2 legata ma mai letta) e `lut_strength`
+  (0–1, default 1). Si applica ai valori codificati sRGB dopo la curva, come i `.cube` esportati
+  dagli strumenti di grading: `mix(c, lut(c), strength)`.
 - **Vignetta** `vignette` (0–1, default 0,2): `c · (1 - vignette · smoothstep(0,25, 1, r))`, con
   `r` la distanza dal centro divisa per mezza diagonale (0 al centro, 1 negli angoli).
 - **Sharpening** `sharpening` (0–1, default 0, spento): contrast adaptive sharpening (AMD
