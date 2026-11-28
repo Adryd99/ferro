@@ -1,0 +1,371 @@
+//! `ferro replay <recording> --scene <scene> [--check <hashes.jsonl>]`: replays an input
+//! recording headless in a scene file of the game for the recording's length, with the run
+//! files of `ferro sim`, and checks that every state hash matches a previous run's (design §9,
+//! ADR-0051, ADR-0122).
+
+mod check;
+mod reference;
+
+use std::num::NonZeroU64;
+use std::path::{Path, PathBuf};
+
+use clap::Args;
+use ferro_app::{BUILTIN_PREFIX, EngineInput, EngineOptions, HeadlessRun, RunOptions, RunReport};
+use ferro_core::Hash64;
+use serde::Serialize;
+
+use self::check::{Check, CheckOutcome, Divergence};
+use self::reference::Reference;
+use crate::cli::GlobalArgs;
+use crate::games::Project;
+use crate::output::{self, Exit, Failure};
+use crate::scenes;
+
+/// Arguments of `ferro replay`.
+#[derive(Debug, Args)]
+pub struct ReplayArgs {
+    /// The input recording (*.input.ron): a path in the content folder
+    /// (`recordings/a.input.ron`) or on disk. It runs at its tick rate and look settings.
+    pub recording: String,
+
+    /// The scene file of the game the session was recorded in (`scenes/fps_course.ron`).
+    #[arg(long)]
+    pub scene: String,
+
+    /// Compare the state hash after every tick with the hashes.jsonl of a previous run of the
+    /// same recording: exit 2 at the first tick that differs.
+    #[arg(long, value_name = "HASHES")]
+    pub check: Option<PathBuf>,
+
+    /// Output directory for run.json, events.jsonl, metrics.jsonl, hashes.jsonl and
+    /// snapshot.json.
+    #[arg(long, value_name = "DIR", default_value = "out")]
+    pub out: PathBuf,
+
+    /// Seed of the world RNG (default: the seed of the scene).
+    #[arg(long)]
+    pub seed: Option<u64>,
+
+    /// Also record the state hash every K ticks in hashes.jsonl (the last tick always is);
+    /// `--hash-every 1` writes the reference a later `--check` compares with.
+    #[arg(long, value_name = "K", value_parser = clap::value_parser!(u64).range(1..))]
+    pub hash_every: Option<u64>,
+}
+
+/// `data` of the JSON envelope of `ferro replay` (also of a failed check).
+#[derive(Debug, Serialize)]
+struct ReplayOutput<'a> {
+    scene: &'a str,
+    recording: &'a str,
+    seed: u64,
+    tick_rate: u32,
+    /// Ticks the recording lasts.
+    recording_ticks: u64,
+    /// Ticks run: all of them, or up to the first that differs from the reference.
+    ticks: u64,
+    /// Hash of the state where the replay ended.
+    final_hash: Hash64,
+    duration_ms: f64,
+    entities: u64,
+    events: u64,
+    errors: usize,
+    out_dir: String,
+    files: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    check: Option<CheckOutcome>,
+}
+
+/// Replays the recording, checks it if asked and prints the summary.
+pub fn run(args: &ReplayArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
+    let project = Project::select(global)?;
+    if args.scene.starts_with(BUILTIN_PREFIX) {
+        return Err(Failure::usage(format!(
+            "a recording replays in a scene file of the game; `{}` is a scene written in code, \
+             which has no input",
+            args.scene
+        )));
+    }
+    let replay = scenes::read_recording(&project, &args.recording)?;
+    let recording = replay.file.clone();
+    let recording_ticks = replay.recording.ticks;
+    let mut check = match &args.check {
+        Some(file) => {
+            let reference = Reference::read(file)?;
+            reference.within(recording_ticks, &recording)?;
+            Some(Check::new(reference))
+        }
+        None => None,
+    };
+    let engine = EngineOptions {
+        input: EngineInput::Replay(replay),
+        ..EngineOptions::default()
+    };
+    let mut loaded = scenes::load_with_engine(&project, &args.scene, args.seed, engine)?;
+    let options = RunOptions {
+        ticks: recording_ticks,
+        hash_every: args.hash_every.and_then(NonZeroU64::new),
+        out_dir: Some(args.out.clone()),
+        command: command_line(),
+        scene: loaded.id.clone(),
+    };
+    let io = |error: ferro_app::OutputError| Failure::io(error.to_string());
+    let mut run = HeadlessRun::new(&mut loaded.app, &options).map_err(io)?;
+    while let Some(tick) = run.step().map_err(io)? {
+        if let Some(check) = check.as_mut()
+            && !check.observe(tick, run.app().world())?
+        {
+            break;
+        }
+    }
+    let report = run.finish().map_err(io)?;
+    let check = check.map(Check::outcome);
+    let divergence = check.as_ref().and_then(|check| check.divergence);
+    let final_hash = match divergence {
+        Some(divergence) => divergence.found,
+        None => completed_hash(&report, &args.out)?,
+    };
+    let summary = ReplayOutput {
+        scene: &report.scene,
+        recording: &recording,
+        seed: report.seed,
+        tick_rate: report.tick_rate.hz(),
+        recording_ticks,
+        ticks: report.completed_ticks,
+        final_hash,
+        duration_ms: report.duration_ms,
+        entities: report.entities,
+        events: report.events,
+        errors: report.command_errors(),
+        out_dir: args.out.display().to_string(),
+        files: &report.files,
+        check,
+    };
+    let failure = divergence.map(|divergence| diverged(&summary, divergence, &args.out));
+    if global.json {
+        if let Some(mut failure) = failure {
+            failure.data = Some(output::to_value(&summary)?);
+            return Err(failure);
+        }
+        output::print_success("replay", &summary)?;
+    } else {
+        output::print_text(&human_summary(&summary))?;
+        if let Some(failure) = failure {
+            return Err(failure);
+        }
+    }
+    Ok(Exit::Ok)
+}
+
+/// The `test_failed` failure of a replay that differs from its reference at `divergence`,
+/// with the commands that show why.
+fn diverged(summary: &ReplayOutput<'_>, divergence: Divergence, out: &Path) -> Failure {
+    let tick = divergence.tick.0;
+    let reference = summary
+        .check
+        .as_ref()
+        .map_or("the reference", |check| check.reference.as_str());
+    let identical = summary.check.as_ref().map_or(0, |check| check.identical);
+    let snapshot = out.join(ferro_app::output::SNAPSHOT_JSON);
+    let snapshot = snapshot.display();
+    Failure::test_failed(
+        format!(
+            "the replay of `{recording}` differs from `{reference}` at tick {tick}: expected \
+             hash {expected}, found {found} ({identical} earlier hashes identical). The state at \
+             tick {tick} is in {snapshot}; on the machine that wrote `{reference}`, `ferro sim \
+             {scene} --input {recording} --ticks {next} --out <dir>` writes the same state to \
+             <dir>/snapshot.json, and `ferro diff <dir>/snapshot.json {snapshot}` lists the \
+             fields that differ",
+            recording = summary.recording,
+            expected = divergence.expected,
+            found = divergence.found,
+            scene = summary.scene,
+            next = tick + 1,
+        ),
+        None,
+    )
+}
+
+/// The final hash of a completed replay, or the internal failure that stopped it.
+fn completed_hash(report: &RunReport, out: &Path) -> Result<Hash64, Failure> {
+    if let Some(failure) = report.failure() {
+        let tick = failure
+            .tick
+            .map_or_else(String::new, |tick| format!(" at tick {}", tick.0));
+        let system = failure
+            .system
+            .as_deref()
+            .map_or_else(String::new, |system| format!(" in system `{system}`"));
+        return Err(Failure::internal(format!(
+            "the replay stopped{tick}{system}: {}; details in {}",
+            failure.message,
+            out.join(ferro_app::output::RUN_JSON).display()
+        )));
+    }
+    report
+        .final_hash
+        .ok_or_else(|| Failure::internal("the replay completed without a final hash"))
+}
+
+/// The short text summary printed without `--json`.
+fn human_summary(summary: &ReplayOutput<'_>) -> String {
+    let rate = if summary.duration_ms > 0.0 {
+        format!(
+            " ({:.0} ticks/s)",
+            summary.ticks as f64 * 1000.0 / summary.duration_ms
+        )
+    } else {
+        String::new()
+    };
+    let ticks = if summary.ticks == summary.recording_ticks {
+        format!("{} ticks", summary.ticks)
+    } else {
+        format!("{} of {} ticks", summary.ticks, summary.recording_ticks)
+    };
+    let check = match &summary.check {
+        None => String::new(),
+        Some(check) => match check.divergence {
+            Some(divergence) => format!(
+                "\ncheck: tick {} differs from {} after {} identical hashes",
+                divergence.tick.0, check.reference, check.identical
+            ),
+            None => format!(
+                "\ncheck: {} hashes identical to {}{}",
+                check.identical,
+                check.reference,
+                match (check.first_tick, check.last_tick) {
+                    (Some(first), Some(last)) => format!(" (ticks {} to {})", first.0, last.0),
+                    _ => String::new(),
+                }
+            ),
+        },
+    };
+    format!(
+        "{}: replayed {}, {ticks} at {} Hz, seed {}, in {:.1} ms{rate}\n\
+         final hash {}\n\
+         {} entities, {} events, {} errors{check}\n\
+         output in {} ({})",
+        summary.scene,
+        summary.recording,
+        summary.tick_rate,
+        summary.seed,
+        summary.duration_ms,
+        summary.final_hash,
+        summary.entities,
+        summary.events,
+        summary.errors,
+        summary.out_dir,
+        summary.files.join(", ")
+    )
+}
+
+/// The command line for `run.json`, starting with `ferro` whatever the binary path.
+fn command_line() -> Vec<String> {
+    std::iter::once("ferro".to_owned())
+        .chain(
+            std::env::args_os()
+                .skip(1)
+                .map(|arg| arg.to_string_lossy().into_owned()),
+        )
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use ferro_core::{Hash64, Tick};
+
+    use super::{CheckOutcome, Divergence, ReplayOutput, diverged, human_summary};
+    use crate::output::Exit;
+
+    fn output(files: &[String], check: Option<CheckOutcome>, ticks: u64) -> ReplayOutput<'_> {
+        ReplayOutput {
+            scene: "scenes/course.ron",
+            recording: "recordings/a.input.ron",
+            seed: 7,
+            tick_rate: 128,
+            recording_ticks: 100,
+            ticks,
+            final_hash: Hash64(0xab),
+            duration_ms: 50.0,
+            entities: 3,
+            events: 9,
+            errors: 0,
+            out_dir: "out".to_owned(),
+            files,
+            check,
+        }
+    }
+
+    fn outcome(divergence: Option<Divergence>) -> CheckOutcome {
+        CheckOutcome {
+            reference: "ref/hashes.jsonl".to_owned(),
+            hashes: 100,
+            identical: 41,
+            first_tick: Some(Tick(0)),
+            last_tick: Some(Tick(40)),
+            divergence,
+        }
+    }
+
+    #[test]
+    fn human_summaries_say_what_ran_and_what_the_check_found() {
+        let files = vec!["run.json".to_owned()];
+        assert_eq!(
+            human_summary(&output(&files, None, 100)),
+            "scenes/course.ron: replayed recordings/a.input.ron, 100 ticks at 128 Hz, seed 7, \
+             in 50.0 ms (2000 ticks/s)\n\
+             final hash 00000000000000ab\n\
+             3 entities, 9 events, 0 errors\n\
+             output in out (run.json)"
+        );
+        let checked = output(&files, Some(outcome(None)), 100);
+        assert!(
+            human_summary(&checked)
+                .contains("\ncheck: 41 hashes identical to ref/hashes.jsonl (ticks 0 to 40)\n"),
+            "{}",
+            human_summary(&checked)
+        );
+        let divergence = Divergence {
+            tick: Tick(41),
+            expected: Hash64(1),
+            found: Hash64(2),
+        };
+        let stopped = output(&files, Some(outcome(Some(divergence))), 42);
+        let text = human_summary(&stopped);
+        assert!(text.contains("42 of 100 ticks"), "{text}");
+        assert!(
+            text.contains("\ncheck: tick 41 differs from ref/hashes.jsonl after 41 identical"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_divergence_names_the_tick_the_hashes_and_the_commands_that_show_why() {
+        let divergence = Divergence {
+            tick: Tick(41),
+            expected: Hash64(1),
+            found: Hash64(2),
+        };
+        let files = vec!["run.json".to_owned()];
+        let stopped = output(&files, Some(outcome(Some(divergence))), 42);
+        let failure = diverged(&stopped, divergence, Path::new("out"));
+        assert_eq!(
+            (failure.exit, failure.kind),
+            (Exit::TestFailed, "test_failed")
+        );
+        let snapshot = Path::new("out").join("snapshot.json").display().to_string();
+        assert_eq!(
+            failure.message,
+            format!(
+                "the replay of `recordings/a.input.ron` differs from `ref/hashes.jsonl` at tick \
+                 41: expected hash 0000000000000001, found 0000000000000002 (41 earlier hashes \
+                 identical). The state at tick 41 is in {snapshot}; on the machine that wrote \
+                 `ref/hashes.jsonl`, `ferro sim scenes/course.ron --input \
+                 recordings/a.input.ron --ticks 42 --out <dir>` writes the same state to \
+                 <dir>/snapshot.json, and `ferro diff <dir>/snapshot.json {snapshot}` lists the \
+                 fields that differ"
+            )
+        );
+    }
+}
