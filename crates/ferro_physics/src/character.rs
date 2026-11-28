@@ -1,0 +1,787 @@
+//! Kinematic character controller: a vertical capsule moved by rapier's controller against the
+//! `World` layer, with step climbing, a slope limit and ground snapping (ADR-0040, ADR-0041).
+//!
+//! Rapier slides the capsule along walls and slopes; steps and ground snapping are ours.
+//! Rapier's autostep measures the step `min_width` ahead but advances only by the tick's move,
+//! so a round capsule moving a few centimeters per tick (128 Hz) lands back on the step edge
+//! and slides off: we use an up/side/down pass instead, as Quake and PhysX do. Rapier's snap
+//! casts from inside the skin, so on large boxes the GJK error accumulates tick after tick and
+//! the capsule sinks: our casts toward the ground start [`GROUND_LIFT`] above the capsule.
+
+use ferro_core::Diagnostic;
+use ferro_core::math::Vec3;
+use rapier3d::control::{CharacterLength, KinematicCharacterController};
+use rapier3d::geometry::{Collider as RapierCollider, ColliderHandle, Ray as RapierRay, Shape};
+use rapier3d::math::Pose as RapierPose;
+use rapier3d::parry::query::ShapeCastOptions;
+use rapier3d::pipeline::{QueryFilter as RapierFilter, QueryPipeline};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::body::{Collider, RigidBody};
+use crate::error::{InvalidValue, PhysicsError, diagnostics};
+use crate::layers::{CollisionLayers, Layer};
+use crate::pose::Pose;
+use crate::shapes::ColliderShape;
+use crate::world::{PhysicsWorld, collider_info};
+
+/// The character's capsule and how it climbs, loadable from RON. The body origin is at the
+/// feet: the capsule floats `skin` above it, so a character standing on the ground has its
+/// origin exactly on the ground. Defaults: ADR-0041.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct CharacterController {
+    /// Capsule radius in meters (default 0.3).
+    pub radius: f32,
+    /// Total capsule height in meters, bottom to top (default 1.8).
+    pub height: f32,
+    /// Highest step climbed without jumping, in meters (default 0.35, 0 disables steps).
+    pub step_height: f32,
+    /// Steepest walkable slope in degrees; steeper surfaces act as walls (default 45).
+    pub max_slope_degrees: f32,
+    /// Drop followed while staying grounded, e.g. down stairs, in meters (default 0.35).
+    pub snap_to_ground: f32,
+    /// Gap kept between the capsule and the world, in meters (default 0.01).
+    pub skin: f32,
+}
+
+impl Default for CharacterController {
+    fn default() -> Self {
+        Self {
+            radius: 0.3,
+            height: 1.8,
+            step_height: 0.35,
+            max_slope_degrees: 45.0,
+            snap_to_ground: 0.35,
+            skin: 0.01,
+        }
+    }
+}
+
+impl CharacterController {
+    /// Content checks beyond parsing; empty when valid.
+    pub fn validate(&self) -> Vec<Diagnostic> {
+        diagnostics(self.problems())
+    }
+
+    fn problems(&self) -> Vec<InvalidValue> {
+        let mut problems = Vec::new();
+        let mut require = |ok: bool, field: &str, expected: &str, value: f32| {
+            if !(ok && value.is_finite()) {
+                problems.push(InvalidValue::new(field, expected, value.to_string()));
+            }
+        };
+        require(
+            self.radius > 0.0,
+            "radius",
+            "a finite value > 0",
+            self.radius,
+        );
+        require(
+            self.height >= 2.0 * self.radius,
+            "height",
+            "a finite value >= 2 * radius",
+            self.height,
+        );
+        require(
+            self.step_height >= 0.0 && self.step_height < self.height,
+            "step_height",
+            "a finite value in [0, height)",
+            self.step_height,
+        );
+        require(
+            self.max_slope_degrees > 0.0 && self.max_slope_degrees < 90.0,
+            "max_slope_degrees",
+            "an angle in (0, 90) degrees",
+            self.max_slope_degrees,
+        );
+        require(
+            self.snap_to_ground >= 0.0,
+            "snap_to_ground",
+            "a finite value >= 0",
+            self.snap_to_ground,
+        );
+        require(
+            self.skin > 0.0 && self.skin < self.radius,
+            "skin",
+            "a finite value in (0, radius)",
+            self.skin,
+        );
+        problems
+    }
+
+    /// The movement collider: a Y capsule spanning `skin..skin + height` above the feet.
+    pub fn collider(&self) -> Collider {
+        Collider {
+            friction: 0.0,
+            ..Collider::new(ColliderShape::Capsule {
+                half_height: (self.height * 0.5 - self.radius).max(0.0),
+                radius: self.radius,
+            })
+            .with_offset(Pose::from_translation(Vec3::new(
+                0.0,
+                self.skin + self.height * 0.5,
+                0.0,
+            )))
+        }
+    }
+
+    fn max_slope(&self) -> f32 {
+        self.max_slope_degrees.to_radians()
+    }
+
+    /// Rapier's controller for the slide: steps and ground snapping are ours (module docs).
+    fn rapier(&self) -> KinematicCharacterController {
+        KinematicCharacterController {
+            up: Vec3::Y,
+            offset: CharacterLength::Absolute(self.skin),
+            slide: true,
+            autostep: None,
+            max_slope_climb_angle: self.max_slope(),
+            min_slope_slide_angle: self.max_slope(),
+            snap_to_ground: None,
+            ..KinematicCharacterController::default()
+        }
+    }
+
+    fn walkable(&self, normal: Vec3) -> bool {
+        normal.y > 0.0 && Vec3::Y.angle_between(normal) <= self.max_slope()
+    }
+}
+
+/// What [`PhysicsWorld::move_character`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct CharacterMove {
+    /// The translation actually applied (desired minus what the world blocked, plus steps and
+    /// ground snapping), in meters.
+    pub translation: Vec3,
+    /// Touching walkable ground (or a step edge) after the move.
+    pub grounded: bool,
+}
+
+/// Moves shorter than wanted by more than this, in meters, count as blocked.
+const STEP_EPSILON: f32 = 1.0e-4;
+/// How far past and above a step edge the walkable top is probed, in meters.
+const STEP_PROBE: f32 = 0.05;
+/// Casts towards the ground start this far above the capsule, so they never begin inside the
+/// skin and their errors never accumulate from tick to tick (meters).
+const GROUND_LIFT: f32 = 0.05;
+/// A support this far below the resting position still counts as standing on it (meters).
+const GROUND_TOLERANCE: f32 = 0.05;
+/// The ground snap lifts the capsule by at most this much per tick (meters): enough to undo a
+/// shape-cast error, never enough to creep up a wall the cast grazed.
+const MAX_SNAP_RISE: f32 = 1.0e-3;
+
+impl PhysicsWorld {
+    /// Adds character `id`: a kinematic body with its feet at `feet` and the capsule of
+    /// `controller` (usually [`CollisionLayers::player`] or [`CollisionLayers::bot`]).
+    pub fn add_character(
+        &mut self,
+        id: u64,
+        feet: Vec3,
+        controller: &CharacterController,
+        layers: CollisionLayers,
+    ) -> Result<(), PhysicsError> {
+        if let Some(problem) = controller.problems().into_iter().next() {
+            return Err(PhysicsError::Invalid {
+                id,
+                problem: problem.within("controller"),
+            });
+        }
+        self.insert(
+            id,
+            Pose::from_translation(feet),
+            &RigidBody::kinematic(),
+            &[controller.collider()],
+            layers,
+            Some(*controller),
+        )
+    }
+
+    /// Replaces the controller settings of character `id` and rebuilds its capsule.
+    pub fn set_character_controller(
+        &mut self,
+        id: u64,
+        controller: &CharacterController,
+    ) -> Result<(), PhysicsError> {
+        if let Some(problem) = controller.problems().into_iter().next() {
+            return Err(PhysicsError::Invalid {
+                id,
+                problem: problem.within("controller"),
+            });
+        }
+        let slot = self.bodies.get(&id).ok_or(PhysicsError::UnknownId { id })?;
+        if slot.character.is_none() {
+            return Err(PhysicsError::NotCharacter { id });
+        }
+        let layers = slot.layers;
+        self.set_colliders(id, &[controller.collider()], layers)?;
+        if let Some(slot) = self.bodies.get_mut(&id) {
+            slot.character = Some(*controller);
+        }
+        Ok(())
+    }
+
+    /// The controller settings of character `id`.
+    pub fn character_controller(&self, id: u64) -> Option<&CharacterController> {
+        self.bodies.get(&id)?.character.as_ref()
+    }
+
+    /// Moves character `id` by `desired` meters this tick against the `World` layer (never
+    /// sensors, never itself): slides along walls, climbs steps up to `step_height`, treats
+    /// slopes steeper than the limit as walls and snaps to the ground. The result becomes the
+    /// body's kinematic target, reached at the next [`PhysicsWorld::step`]; moves within one
+    /// tick chain from the previous target. Applies pending structural changes first
+    /// ([`PhysicsWorld::refresh`]).
+    pub fn move_character(
+        &mut self,
+        id: u64,
+        desired: Vec3,
+        dt: f32,
+    ) -> Result<CharacterMove, PhysicsError> {
+        if !desired.is_finite() {
+            return Err(PhysicsError::Invalid {
+                id,
+                problem: InvalidValue::new(
+                    "desired",
+                    "three finite values",
+                    format!("{:?}", desired.to_array()),
+                ),
+            });
+        }
+        if !(dt.is_finite() && dt > 0.0) {
+            return Err(PhysicsError::InvalidTimeStep { dt });
+        }
+        self.refresh();
+        let slot = self.bodies.get(&id).ok_or(PhysicsError::UnknownId { id })?;
+        let controller = slot.character.ok_or(PhysicsError::NotCharacter { id })?;
+        let body_handle = slot.handle;
+        let capsule = *slot
+            .colliders
+            .first()
+            .ok_or(PhysicsError::NotCharacter { id })?;
+        let start = *self
+            .rapier
+            .bodies
+            .get(body_handle)
+            .ok_or(PhysicsError::UnknownId { id })?
+            .next_position();
+        let movement = self.sweep_character(id, capsule, &start, &controller, desired, dt)?;
+        let body = self
+            .rapier
+            .bodies
+            .get_mut(body_handle)
+            .ok_or(PhysicsError::UnknownId { id })?;
+        body.set_next_kinematic_translation(start.translation + movement.translation);
+        Ok(movement)
+    }
+
+    fn sweep_character(
+        &self,
+        id: u64,
+        capsule: ColliderHandle,
+        start: &RapierPose,
+        controller: &CharacterController,
+        desired: Vec3,
+        dt: f32,
+    ) -> Result<CharacterMove, PhysicsError> {
+        let collider = self
+            .rapier
+            .colliders
+            .get(capsule)
+            .ok_or(PhysicsError::NotCharacter { id })?;
+        let local = collider
+            .position_wrt_parent()
+            .copied()
+            .unwrap_or(RapierPose::IDENTITY);
+        let shape_pose = *start * local;
+        let world_only = |_: ColliderHandle, other: &RapierCollider| {
+            let (other_id, _, membership) = collider_info(other);
+            other_id != id && membership.contains(Layer::World)
+        };
+        let filter = RapierFilter::new().exclude_sensors().predicate(&world_only);
+        let queries = self.rapier.query_pipeline_with_filter(filter);
+        let sweep = CharacterSweep {
+            queries: &queries,
+            shape: collider.shape(),
+            start: shape_pose,
+            controller,
+            dt,
+        };
+        Ok(sweep.run(desired))
+    }
+}
+
+/// One controller move: rapier's slide, our step pass if a wall stopped it on the ground, then
+/// our ground snap.
+struct CharacterSweep<'q, 'a> {
+    queries: &'q QueryPipeline<'a>,
+    shape: &'q dyn Shape,
+    start: RapierPose,
+    controller: &'q CharacterController,
+    dt: f32,
+}
+
+impl CharacterSweep<'_, '_> {
+    fn run(&self, desired: Vec3) -> CharacterMove {
+        let rising = desired.y > 0.0;
+        let on_ground = !rising && self.ground_below(&self.start, GROUND_TOLERANCE).is_some();
+        if !on_ground {
+            let plain = self.slide(&self.start, desired, &mut false);
+            let end = self.start.append_translation(plain);
+            return CharacterMove {
+                translation: plain,
+                grounded: !rising && self.ground_below(&end, GROUND_TOLERANCE).is_some(),
+            };
+        }
+        // On the ground the snap below keeps the capsule down: pushing it into the floor only
+        // trips rapier's slide (it can stall when it starts inside the skin).
+        let horizontal = Vec3::new(desired.x, 0.0, desired.z);
+        let mut hit_wall = false;
+        let plain = self.slide(&self.start, horizontal, &mut hit_wall);
+        if hit_wall
+            && self.controller.step_height > 0.0
+            && let Some(stepped) = self.step_up(horizontal, plain)
+        {
+            return stepped;
+        }
+        // Stay on the ground: follow it down (slopes, stairs) up to `snap_to_ground`.
+        let end = self.start.append_translation(plain);
+        match self.ground_below(&end, self.controller.snap_to_ground) {
+            Some(drop) => CharacterMove {
+                translation: plain - Vec3::Y * drop,
+                grounded: true,
+            },
+            None => CharacterMove {
+                translation: plain,
+                grounded: false,
+            },
+        }
+    }
+
+    /// Rapier's move: slides along walls and slopes; reports whether a wall was touched.
+    fn slide(&self, from: &RapierPose, translation: Vec3, hit_wall: &mut bool) -> Vec3 {
+        self.controller
+            .rapier()
+            .move_shape(
+                self.dt,
+                self.queries,
+                self.shape,
+                from,
+                translation,
+                |collision| {
+                    let normal = collision.hit.normal1;
+                    *hit_wall |= normal.y >= 0.0 && !self.controller.walkable(normal);
+                },
+            )
+            .translation
+    }
+
+    /// How far down the capsule at `pose` must move to rest `skin` above its support (negative
+    /// if it sank into it, but never more than [`MAX_SNAP_RISE`] up), or `None` if no support
+    /// lies within `reach` below. A support is walkable ground, the edge of a walkable top (a
+    /// step), or a steep face next to walkable ground right under the capsule (the foot of a
+    /// wall-like ramp); a steep slope alone never supports.
+    fn ground_below(&self, pose: &RapierPose, reach: f32) -> Option<f32> {
+        let origin = pose.append_translation(Vec3::Y * GROUND_LIFT);
+        let (_, hit) = self.cast(&origin, Vec3::NEG_Y, GROUND_LIFT + reach)?;
+        let drop = (hit.time_of_impact - GROUND_LIFT).max(-MAX_SNAP_RISE);
+        let axis = pose.translation;
+        let outward =
+            Vec3::new(hit.witness1.x - axis.x, 0.0, hit.witness1.z - axis.z).normalize_or_zero();
+        let supported = hit.normal1.y > 0.0
+            && (self.controller.walkable(hit.normal1)
+                || self.walkable_ahead(hit.witness1, outward)
+                || self.walkable_under(pose, drop));
+        supported.then_some(drop)
+    }
+
+    /// True if walkable ground lies right under the capsule axis, at most `drop` plus the
+    /// tolerance below the capsule bottom (plus the skin).
+    fn walkable_under(&self, pose: &RapierPose, drop: f32) -> bool {
+        let bottom = pose.translation - Vec3::Y * (self.controller.height * 0.5);
+        let origin = bottom + Vec3::Y * GROUND_LIFT;
+        let reach = GROUND_LIFT + self.controller.skin + drop.max(0.0) + GROUND_TOLERANCE;
+        self.queries
+            .cast_ray_and_get_normal(&RapierRay::new(origin, Vec3::NEG_Y), reach, true)
+            .is_some_and(|(_, hit)| {
+                hit.time_of_impact > 0.0 && self.controller.walkable(hit.normal)
+            })
+    }
+
+    /// Up, side and down passes: lift by the step height, move horizontally, drop back. Kept
+    /// only if it goes further than the plain move and lands on walkable ground or on the edge
+    /// of a walkable top (a step, not a steep ramp).
+    fn step_up(&self, desired: Vec3, plain: Vec3) -> Option<CharacterMove> {
+        let horizontal = Vec3::new(desired.x, 0.0, desired.z);
+        let direction = horizontal.try_normalize()?;
+        let achieved = plain.dot(direction);
+        if achieved >= horizontal.length() - STEP_EPSILON {
+            return None;
+        }
+        let step = self.controller.step_height;
+        let lift = self
+            .cast(&self.start, Vec3::Y, step)
+            .map_or(step, |(_, hit)| hit.time_of_impact.min(step));
+        if lift <= STEP_EPSILON {
+            return None;
+        }
+        let lifted = self.start.append_translation(Vec3::Y * lift);
+        let side = self.slide(&lifted, horizontal, &mut false);
+        let side = Vec3::new(side.x, 0.0, side.z);
+        if side.dot(direction) <= achieved + STEP_EPSILON {
+            return None;
+        }
+        let over = lifted.append_translation(side);
+        let (_, landing) = self.cast(&over, Vec3::NEG_Y, lift + self.controller.skin)?;
+        // The support must be within one step of the feet at the start of the move, so resting
+        // on an edge mid-climb never adds up to more than `step_height`.
+        let feet = self.start.translation.y - self.controller.height * 0.5 - self.controller.skin;
+        if landing.witness1.y > feet + step + STEP_EPSILON {
+            return None;
+        }
+        if !(self.controller.walkable(landing.normal1)
+            || self.walkable_ahead(landing.witness1, direction))
+        {
+            return None;
+        }
+        let landed = over.translation - Vec3::Y * landing.time_of_impact;
+        Some(CharacterMove {
+            translation: landed - self.start.translation,
+            grounded: true,
+        })
+    }
+
+    /// Casts the capsule from `from` along the unit `direction`, stopping `skin` short.
+    fn cast(
+        &self,
+        from: &RapierPose,
+        direction: Vec3,
+        distance: f32,
+    ) -> Option<(ColliderHandle, rapier3d::geometry::ShapeCastHit)> {
+        self.queries.cast_shape(
+            from,
+            direction,
+            self.shape,
+            ShapeCastOptions {
+                target_distance: self.controller.skin,
+                stop_at_penetration: false,
+                max_time_of_impact: distance,
+                compute_impact_geometry_on_penetration: true,
+            },
+        )
+    }
+
+    /// True if, just past `contact` along `direction`, a walkable surface lies right below:
+    /// the top of a step. On a steep ramp the probe starts inside the ramp and fails.
+    fn walkable_ahead(&self, contact: Vec3, direction: Vec3) -> bool {
+        let origin = contact + direction * STEP_PROBE + Vec3::Y * STEP_PROBE;
+        self.queries
+            .cast_ray_and_get_normal(&RapierRay::new(origin, Vec3::NEG_Y), 2.0 * STEP_PROBE, true)
+            .is_some_and(|(_, hit)| {
+                hit.time_of_impact > 0.0 && self.controller.walkable(hit.normal)
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ferro_core::math::{Quat, Vec3};
+
+    use super::CharacterController;
+    use crate::body::{Collider, RigidBody};
+    use crate::error::PhysicsError;
+    use crate::layers::CollisionLayers;
+    use crate::pose::Pose;
+    use crate::shapes::ColliderShape;
+    use crate::world::PhysicsWorld;
+
+    const DT: f32 = 1.0 / 128.0;
+
+    fn add_box(world: &mut PhysicsWorld, id: u64, pose: Pose, half: Vec3, layers: CollisionLayers) {
+        world
+            .add_body(
+                id,
+                pose,
+                &RigidBody::fixed(),
+                &[Collider::new(ColliderShape::Box { half_extents: half })],
+                layers,
+            )
+            .expect("box");
+    }
+
+    fn floor_world() -> PhysicsWorld {
+        let mut world = PhysicsWorld::default();
+        add_box(
+            &mut world,
+            1,
+            Pose::from_translation(Vec3::new(0.0, -0.5, 0.0)),
+            Vec3::new(20.0, 0.5, 20.0),
+            CollisionLayers::world(),
+        );
+        world
+    }
+
+    /// Walks the character along +X at `speed` for `ticks` (no gravity: the controller's snap
+    /// keeps it on the ground); returns whether it ended grounded.
+    fn walk(world: &mut PhysicsWorld, id: u64, speed: f32, ticks: u32) -> bool {
+        let mut grounded = false;
+        for _ in 0..ticks {
+            let movement = world
+                .move_character(id, Vec3::new(speed * DT, 0.0, 0.0), DT)
+                .expect("move");
+            grounded = movement.grounded;
+            world.step(DT).expect("step");
+        }
+        grounded
+    }
+
+    #[test]
+    fn defaults_are_valid_and_ron_loadable() {
+        assert!(CharacterController::default().validate().is_empty());
+        let parsed: CharacterController =
+            ferro_core::from_ron("CharacterController(step_height: 0.4)", "c.ron").expect("ron");
+        assert_eq!(parsed.step_height, 0.4);
+        assert_eq!(parsed.radius, CharacterController::default().radius);
+        let bad = CharacterController {
+            height: 0.4,
+            step_height: 1.0,
+            max_slope_degrees: 95.0,
+            ..CharacterController::default()
+        };
+        let fields: Vec<_> = bad.validate().into_iter().filter_map(|d| d.field).collect();
+        assert_eq!(fields, ["height", "step_height", "max_slope_degrees"]);
+    }
+
+    #[test]
+    fn standing_on_the_ground_keeps_the_origin_on_it() {
+        let mut world = floor_world();
+        world
+            .add_character(
+                10,
+                Vec3::ZERO,
+                &CharacterController::default(),
+                CollisionLayers::player(),
+            )
+            .expect("add");
+        assert!(
+            walk(&mut world, 10, 0.0, 64),
+            "idle on the floor is grounded"
+        );
+        assert!(
+            walk(&mut world, 10, 3.0, 256),
+            "walking on the floor stays grounded"
+        );
+        let feet = world.pose(10).expect("pose").translation;
+        assert!(feet.y.abs() < 1.0e-3, "origin on the floor: {feet}");
+        assert!(
+            (feet.x - 6.0).abs() < 0.01,
+            "free walking keeps its speed: {feet}"
+        );
+    }
+
+    #[test]
+    fn climbs_steps_but_not_tall_boxes() {
+        let mut world = floor_world();
+        let controller = CharacterController::default();
+        // 0.3 m steps on two lanes and a 0.6 m box on a third; all start at x = 2.
+        for (id, z, height) in [(2, 0.0, 0.3), (3, 5.0, 0.6), (4, -5.0, 0.3)] {
+            add_box(
+                &mut world,
+                id,
+                Pose::from_translation(Vec3::new(10.0, height * 0.5, z)),
+                Vec3::new(8.0, height * 0.5, 1.0),
+                CollisionLayers::world(),
+            );
+        }
+        world
+            .add_character(10, Vec3::ZERO, &controller, CollisionLayers::player())
+            .expect("a");
+        world
+            .add_character(
+                11,
+                Vec3::new(0.0, 0.0, 5.0),
+                &controller,
+                CollisionLayers::player(),
+            )
+            .expect("b");
+        world
+            .add_character(
+                12,
+                Vec3::new(0.0, 0.0, -5.0),
+                &controller,
+                CollisionLayers::player(),
+            )
+            .expect("c");
+        // Walking (2.7 cm per tick) and running (5.3 cm per tick): both much less than the
+        // capsule radius per tick.
+        for (id, speed) in [(10, 3.51), (12, 6.75)] {
+            assert!(walk(&mut world, id, speed, 128), "grounded on the step");
+            let on_step = world.pose(id).expect("pose").translation;
+            assert!(
+                on_step.x > 2.5,
+                "walked onto the step at {speed} m/s: {on_step}"
+            );
+            assert!(
+                (on_step.y - 0.3).abs() < 0.005,
+                "standing on the step: {on_step}"
+            );
+        }
+        walk(&mut world, 11, 3.51, 128);
+        let blocked = world.pose(11).expect("pose").translation;
+        assert!(
+            blocked.x < 2.0 - controller.radius,
+            "stopped by the box: {blocked}"
+        );
+        assert!(blocked.y.abs() < 0.005, "still on the floor: {blocked}");
+    }
+
+    #[test]
+    fn walks_down_steps_staying_grounded() {
+        let mut world = floor_world();
+        // Start on a 0.3 m platform and walk off its edge onto the floor.
+        add_box(
+            &mut world,
+            2,
+            Pose::from_translation(Vec3::new(0.0, 0.15, 0.0)),
+            Vec3::new(2.0, 0.15, 1.0),
+            CollisionLayers::world(),
+        );
+        world
+            .add_character(
+                10,
+                Vec3::new(0.0, 0.3, 0.0),
+                &CharacterController::default(),
+                CollisionLayers::player(),
+            )
+            .expect("add");
+        let mut airborne_ticks = 0;
+        for _ in 0..128 {
+            let movement = world
+                .move_character(10, Vec3::new(3.51 * DT, 0.0, 0.0), DT)
+                .expect("move");
+            if !movement.grounded {
+                airborne_ticks += 1;
+            }
+            world.step(DT).expect("step");
+        }
+        let feet = world.pose(10).expect("pose").translation;
+        assert!(
+            feet.x > 3.0 && feet.y.abs() < 0.005,
+            "down on the floor: {feet}"
+        );
+        assert!(
+            airborne_ticks <= 2,
+            "snapped down the step: {airborne_ticks} airborne ticks"
+        );
+    }
+
+    #[test]
+    fn walls_of_other_layers_and_sensors_do_not_block() {
+        let mut world = floor_world();
+        let controller = CharacterController::default();
+        // A trigger volume and a debris-layer box on the path: neither is World.
+        world
+            .add_body(
+                2,
+                Pose::from_translation(Vec3::new(1.5, 1.0, 0.0)),
+                &RigidBody::fixed(),
+                &[Collider::new(ColliderShape::Box {
+                    half_extents: Vec3::new(0.5, 1.0, 1.0),
+                })
+                .as_sensor()],
+                CollisionLayers::trigger(),
+            )
+            .expect("trigger");
+        add_box(
+            &mut world,
+            3,
+            Pose::from_translation(Vec3::new(3.0, 1.0, 0.0)),
+            Vec3::new(0.2, 1.0, 1.0),
+            CollisionLayers::debris(),
+        );
+        // A real wall further on.
+        add_box(
+            &mut world,
+            4,
+            Pose::from_translation(Vec3::new(5.5, 1.0, 0.0)),
+            Vec3::new(0.5, 1.0, 1.0),
+            CollisionLayers::world(),
+        );
+        world
+            .add_character(10, Vec3::ZERO, &controller, CollisionLayers::player())
+            .expect("add");
+        walk(&mut world, 10, 4.0, 256);
+        let x = world.pose(10).expect("pose").translation.x;
+        let wall_face = 5.0 - controller.radius;
+        assert!(
+            x > 4.0 && x <= wall_face,
+            "passed the trigger and the debris, stopped at the wall: {x}"
+        );
+        assert!(wall_face - x < 0.05, "close to the wall: {x}");
+    }
+
+    #[test]
+    fn slope_limit_turns_steep_ramps_into_walls() {
+        let controller = CharacterController::default();
+        for (degrees, climbs) in [(30.0_f32, true), (60.0_f32, false)] {
+            let mut world = floor_world();
+            let rotation = Quat::from_rotation_z(degrees.to_radians());
+            // A long ramp rising along +X whose top face starts on the floor at x = 1.
+            let half = Vec3::new(4.0, 0.1, 2.0);
+            let center = Vec3::new(1.0, 0.0, 0.0) + rotation * Vec3::new(half.x, -half.y, 0.0);
+            add_box(
+                &mut world,
+                2,
+                Pose::new(center, rotation),
+                half,
+                CollisionLayers::world(),
+            );
+            world
+                .add_character(10, Vec3::ZERO, &controller, CollisionLayers::player())
+                .expect("add");
+            walk(&mut world, 10, 4.0, 256);
+            let y = world.pose(10).expect("pose").translation.y;
+            assert_eq!(y > 0.5, climbs, "{degrees}° ramp: feet at {y}");
+        }
+    }
+
+    #[test]
+    fn misuse_is_reported() {
+        let mut world = floor_world();
+        assert_eq!(
+            world.move_character(1, Vec3::X, DT),
+            Err(PhysicsError::NotCharacter { id: 1 })
+        );
+        assert_eq!(
+            world.move_character(99, Vec3::X, DT),
+            Err(PhysicsError::UnknownId { id: 99 })
+        );
+        let bad = CharacterController {
+            radius: 0.0,
+            ..CharacterController::default()
+        };
+        assert!(matches!(
+            world.add_character(5, Vec3::ZERO, &bad, CollisionLayers::player()),
+            Err(PhysicsError::Invalid { id: 5, .. })
+        ));
+        world
+            .add_character(
+                5,
+                Vec3::ZERO,
+                &CharacterController::default(),
+                CollisionLayers::player(),
+            )
+            .expect("add");
+        let taller = CharacterController {
+            height: 2.0,
+            ..CharacterController::default()
+        };
+        world.set_character_controller(5, &taller).expect("update");
+        assert_eq!(world.character_controller(5), Some(&taller));
+        assert_eq!(
+            world.set_character_controller(1, &taller),
+            Err(PhysicsError::NotCharacter { id: 1 })
+        );
+    }
+}
