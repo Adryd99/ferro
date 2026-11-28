@@ -1,0 +1,16 @@
+InputRecording(
+    version: 1,
+    tick_rate: 128,
+    bindings_hash: "298292069b0d64e1",
+    ticks: 64,
+    frames: [
+        (tick: 0, presses: [(action: "Walk")], held: ["Walk"], axes: {"MoveForward": 1.0}),
+        (tick: 10, held: ["Walk"], axes: {"MoveForward": 1.0}, axes2: {"Look": (12.0, -3.0)}, mouse: (12.0, -3.0)),
+        (tick: 11, held: ["Walk"], axes: {"MoveForward": 1.0}),
+        (tick: 12, presses: [(action: "Fire", at: 0.375, mouse: (8.0, -2.0), alpha: 0.4)], released: ["Fire"], held: ["Walk"], axes: {"MoveForward": 1.0}, axes2: {"Look": (12.0, -3.0)}, mouse: (12.0, -3.0)),
+        (tick: 13, held: ["Walk"], axes: {"MoveForward": 1.0}),
+        (tick: 20, held: ["Walk"]),
+        (tick: 24, released: ["Walk"]),
+        (tick: 30, presses: [(action: "Jump", at: 0.5)], released: ["Jump"]),
+    ],
+)
