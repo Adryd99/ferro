@@ -110,8 +110,9 @@ fn the_bot_peeks_and_its_children_follow() {
 /// The state hash of the range after 1000 ticks. Windows and Linux must agree on it (M2
 /// report); it changes whenever the range's content or the trainer's systems change, and is
 /// then updated after running this test on both systems. M2's `3e58cd53b94a881b` changed when
-/// the engine's subsystems added their resources to every game's state (ADR-0140).
-const RANGE_A_HASH_1000: &str = "cd02602291d2ff35";
+/// the engine's subsystems added their resources to every game's state (ADR-0140), and
+/// `cd02602291d2ff35` when the bots got their hitboxes and with them a pose history (ADR-0121).
+const RANGE_A_HASH_1000: &str = "fa9a02f7a813775d";
 
 #[test]
 fn range_a_has_the_same_hash_on_every_platform() {

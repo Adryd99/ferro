@@ -9,8 +9,9 @@
 //   ViewAngles, not with the transform's yaw_deg, which the view replaces at the first tick.
 // - Every press of Fire is a hitscan shot from the eye along the view at the click (ADR-0009,
 //   ADR-0120); damage and rate of fire are the trainer's rules (M9).
-// - The eye is the child `eye` at the weapon's eye height (1.62 m, the bots' head height):
-//   where shots start and where the camera goes (it gets the renderer's Camera component).
+// - The eye is the child `eye` at the weapon's eye height (1.62 m, the bots' head height): where
+//   shots start and where the camera sits; the eye takes the pitch of the view (Eye, ADR-0121).
+//   The renderer's Camera component joins it when the runtime brings it.
 Prefab(
     components: {
         "CharacterController": (
