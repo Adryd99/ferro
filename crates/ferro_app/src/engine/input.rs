@@ -4,10 +4,11 @@
 use std::fmt;
 
 use ferro_core::{AssetPath, ContentError, ContentRoot, Diagnostic, SourceMap, Tick, TickRate};
-use ferro_ecs::World;
-use ferro_input::{Bindings, InputFrame, InputRecording, InputSource, LookSettings};
+use ferro_ecs::{Resource, Snapshot, World};
+use ferro_input::{ActiveSource, Bindings, InputFrame, InputRecording, InputSource, LookSettings};
 
 use super::EngineError;
+use crate::app::RestoreError;
 
 /// The content path of a game's bindings (ADR-0050).
 pub const BINDINGS_FILE: &str = "input/bindings.ron";
@@ -216,6 +217,38 @@ impl InputSetup {
             }
         }
         Ok(())
+    }
+}
+
+/// What the input of a game's app needs from a snapshot, checked by `App::restore` before
+/// anything changes (ADR-0140): the `LookSettings` that `input_look` reads every tick, when the
+/// app has them (`World::restore` would remove them, ADR-0092), and, while the app replays a
+/// recording, look settings that turn the view like the recording's, which decide the replay
+/// (ADR-0051), as `InputRecording::check` requires before the build. A `LookSettings` value that
+/// does not read is left to `World::restore`, which reports it at its field.
+pub(crate) fn check_snapshot(world: &World, snapshot: &Snapshot) -> Result<(), RestoreError> {
+    if !world.contains_resource::<LookSettings>() {
+        return Ok(());
+    }
+    let Some(value) = snapshot.resources.get(LookSettings::NAME) else {
+        return Err(RestoreError::MissingEngineResource {
+            resource: LookSettings::NAME,
+        });
+    };
+    let Some(source) = world.get_resource::<ActiveSource>() else {
+        return Ok(());
+    };
+    let Some(replay) = source.replay() else {
+        return Ok(());
+    };
+    let header = replay.recording().look;
+    match serde_json::from_value::<LookSettings>(value.clone()) {
+        Ok(restored) if !header.rotates_like(&restored) => Err(RestoreError::ReplayLook {
+            recording: serde_json::to_value(header)
+                .map_or_else(|_| format!("{header:?}"), |look| look.to_string()),
+            snapshot: value.to_string(),
+        }),
+        Ok(_) | Err(_) => Ok(()),
     }
 }
 
