@@ -9,8 +9,9 @@
 //!   are read by name through the registry with their own types (ADR-0091).
 //! - [`load_scene`] reads a scene and everything it references, resolves prefabs (once each,
 //!   with cycle detection), applies `components` then `overrides`, checks every asset
-//!   reference, and reports **every** problem as a [`Diagnostic`] with file, line, column and
-//!   field ([`LoadError`]). Its [`SceneData`] spawns the entities in file order, depth-first.
+//!   reference, and reports **every** problem as a [`Diagnostic`](ferro_core::Diagnostic) with
+//!   file, line, column and field ([`LoadError`]). Its [`SceneData`] spawns the entities in file
+//!   order, depth-first.
 //! - Children are entities named `<parent>/<child>` with an [`Attachment`];
 //!   [`propagate_transforms`] keeps every `Transform` in world space (ADR-0095).
 //! - The engine's content: [`MeshRenderer`] with a mesh or a [`Primitive`], [`Material`] files,

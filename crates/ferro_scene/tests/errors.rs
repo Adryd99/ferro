@@ -319,3 +319,35 @@ fn prefabs_and_materials_check_on_their_own() {
     let red = load_material(&content.root(), &asset("materials/red.ron")).expect("valid");
     assert_eq!(red.albedo_tint, [1.0, 0.0, 0.0]);
 }
+
+#[test]
+fn scene_references_and_full_name_lengths_are_checked() {
+    let content = content();
+    let long = "a".repeat(64);
+    let nested = format!(
+        "Scene(\n    style: \"style/missing.ron\",\n    environment: Environment(sky_hdri: \"hdri/none.ktx2\"),\n    entities: [\n        (name: \"{long}\", children: [(name: \"{long}\", children: [(name: \"{long}\", children: [(name: \"{long}\")])])]),\n    ],\n)\n"
+    );
+    content.file("scenes/refs.ron", &nested);
+    let world = world();
+    let error = load_scene(&content.root(), world.registry(), &asset("scenes/refs.ron"))
+        .expect_err("broken");
+    let diagnostics = &error.diagnostics;
+    assert_eq!(diagnostics.len(), 3, "{}", listing(diagnostics));
+    let style = at(diagnostics, "scenes/refs.ron", 2, 12);
+    assert_eq!(style.field.as_deref(), Some("style"));
+    let sky = at(diagnostics, "scenes/refs.ron", 3, 40);
+    assert_eq!(sky.field.as_deref(), Some("environment.sky_hdri"));
+    let deep = diagnostics
+        .iter()
+        .find(|d| d.message.starts_with("the full entity name"))
+        .unwrap_or_else(|| panic!("{}", listing(diagnostics)));
+    assert!(
+        deep.message.contains("259 characters, more than 255"),
+        "{}",
+        deep.message
+    );
+    assert_eq!(
+        deep.field.as_deref(),
+        Some("entities[0].children[0].children[0].children[0].name")
+    );
+}
