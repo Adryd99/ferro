@@ -4,26 +4,19 @@
 //!
 //! [`run_headless`] runs all the ticks at once; [`HeadlessRun`] runs them one step at a time
 //! for callers that act between ticks (a scenario runner feeding input and taking snapshots),
-//! with the same files and report.
+//! with the same files and report. Both record through [`RunRecorder`].
 
-use std::any::Any;
 use std::num::NonZeroU64;
-use std::panic::{self, AssertUnwindSafe};
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
 
-use ferro_core::{Hash64, SimTime, Tick, TickRate};
+use ferro_core::{Hash64, Tick, TickRate};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::app::{App, TickProfile};
-use crate::engine::event_lines;
-use crate::output::{self, MetricsLine, OutputError, RunFiles, TickHash, nanos};
+use crate::app::App;
+use crate::output::{OutputError, TickHash};
 use crate::phase::Phase;
-use crate::schedule::SystemInfo;
-
-/// Command errors logged as warnings before switching to a summary (all go to `run.json`).
-const MAX_WARNINGS: usize = 20;
+use crate::recorder::RunRecorder;
 
 /// What [`run_headless`] runs and records.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -146,48 +139,6 @@ impl RunReport {
     }
 }
 
-/// Accumulated time per schedule entry.
-struct Timings {
-    total: Vec<Duration>,
-    max: Vec<Duration>,
-    runs: Vec<u64>,
-}
-
-impl Timings {
-    fn new(len: usize) -> Self {
-        Self {
-            total: vec![Duration::ZERO; len],
-            max: vec![Duration::ZERO; len],
-            runs: vec![0; len],
-        }
-    }
-
-    fn add(&mut self, profile: &TickProfile) {
-        for (index, time) in profile.systems.iter().enumerate() {
-            if let Some(time) = *time {
-                self.total[index] += time;
-                self.max[index] = self.max[index].max(time);
-                self.runs[index] += 1;
-            }
-        }
-    }
-
-    fn summary(&self, systems: &[SystemInfo]) -> Vec<SystemSummary> {
-        systems
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| self.runs[*index] > 0)
-            .map(|(index, info)| SystemSummary {
-                phase: info.phase,
-                name: info.name.clone(),
-                total_ns: nanos(self.total[index]),
-                mean_ns: nanos(self.total[index]) / self.runs[index],
-                max_ns: nanos(self.max[index]),
-            })
-            .collect()
-    }
-}
-
 /// Runs `options.ticks` ticks of `app` at full speed (with `Extract` off during the ticks),
 /// recording events, metrics and state hashes, and writes the run files if `options.out_dir`
 /// is set: [`HeadlessRun`] stepped to the end.
@@ -211,69 +162,15 @@ pub fn run_headless(app: &mut App, options: &RunOptions) -> Result<RunReport, Ou
 /// by the caller between steps is not part of `duration_ms`.
 pub struct HeadlessRun<'a> {
     app: &'a mut App,
-    ticks: u64,
-    hash_every: Option<NonZeroU64>,
-    files: Option<RunFiles>,
-    systems: Vec<SystemInfo>,
-    timings: Timings,
-    profile: TickProfile,
-    report: RunReport,
-    /// Real time spent inside steps.
-    busy: Duration,
-    /// Set when an issue stopped the run.
-    stopped: bool,
-    command_errors: usize,
-    /// Files the caller wrote in the output directory (screenshots), listed after the run files.
-    extra_files: Vec<String>,
+    recorder: RunRecorder,
 }
 
 impl<'a> HeadlessRun<'a> {
     /// Starts a run of `options.ticks` ticks of `app`, creating the output files if
     /// `options.out_dir` is set.
     pub fn new(app: &'a mut App, options: &RunOptions) -> Result<Self, OutputError> {
-        let files = options
-            .out_dir
-            .as_deref()
-            .map(RunFiles::create)
-            .transpose()?;
-        let systems = app.systems();
-        let report = RunReport {
-            command: options.command.clone(),
-            scene: options.scene.clone(),
-            seed: app.seed(),
-            tick_rate: app.tick_rate(),
-            ticks: options.ticks,
-            completed_ticks: 0,
-            completed: false,
-            duration_ms: 0.0,
-            final_hash: None,
-            entities: 0,
-            events: 0,
-            errors: Vec::new(),
-            systems: Vec::new(),
-            files: Vec::new(),
-            hashes: Vec::new(),
-        };
-        tracing::info!(
-            scene = %options.scene,
-            seed = app.seed(),
-            ticks = options.ticks,
-            "simulation started"
-        );
-        Ok(Self {
-            timings: Timings::new(systems.len()),
-            app,
-            ticks: options.ticks,
-            hash_every: options.hash_every,
-            files,
-            systems,
-            profile: TickProfile::default(),
-            report,
-            busy: Duration::ZERO,
-            stopped: false,
-            command_errors: 0,
-            extra_files: Vec::new(),
-        })
+        let recorder = RunRecorder::new(app, options)?;
+        Ok(Self { app, recorder })
     }
 
     /// The app, between ticks.
@@ -285,7 +182,7 @@ impl<'a> HeadlessRun<'a> {
     /// (a screenshot of `ferro render`: `shots/cam_overview_12.png`): `run.json` lists it after
     /// the run files.
     pub fn add_file(&mut self, relative: impl Into<String>) {
-        self.extra_files.push(relative.into());
+        self.recorder.add_file(relative);
     }
 
     /// The app, mutably, between ticks (e.g. to set the input of the next tick).
@@ -295,223 +192,29 @@ impl<'a> HeadlessRun<'a> {
 
     /// Whether the run is over: every requested tick ran, or an issue stopped it.
     pub fn is_done(&self) -> bool {
-        self.stopped || self.report.completed_ticks == self.ticks
+        self.recorder.is_done()
     }
 
     /// Runs the next tick and records it; `Some(tick)` if it completed and was recorded,
     /// `None` if the run is over (now or before: the report says why). Only I/O errors on
     /// the output files are returned as `Err`.
     pub fn step(&mut self) -> Result<Option<Tick>, OutputError> {
-        if self.is_done() {
-            return Ok(None);
-        }
-        let started = Instant::now();
-        let outcome = self.record_tick();
-        self.busy += started.elapsed();
-        outcome
-    }
-
-    fn record_tick(&mut self) -> Result<Option<Tick>, OutputError> {
-        let next = self
-            .app
-            .world()
-            .get_resource::<SimTime>()
-            .map(|time| time.tick);
-        let extract = self.app.extract();
-        self.app.set_extract(false);
-        let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
-            self.app.tick_profiled(&mut self.profile)
-        }));
-        self.app.set_extract(extract);
-        let tick_report = match outcome {
-            Ok(tick_report) => tick_report,
-            Err(payload) => {
-                let system = self.app.interrupted_system().map(|info| info.name.clone());
-                return Ok(self.stop(RunIssue {
-                    tick: next,
-                    kind: IssueKind::Panic,
-                    system,
-                    message: panic_message(payload.as_ref()),
-                }));
-            }
-        };
-        // The tick as the systems saw it (`SimTime.tick` during the tick).
-        let tick = tick_report.tick;
-        self.report.completed_ticks += 1;
-        for error in tick_report.commands.errors {
-            self.command_errors += 1;
-            if self.command_errors <= MAX_WARNINGS {
-                tracing::warn!(tick = tick.0, "{error}");
-            }
-            self.report.errors.push(RunIssue {
-                tick: Some(tick),
-                kind: IssueKind::Command,
-                system: None,
-                message: error.to_string(),
-            });
-        }
-
-        // The world's events and the sound lines of the tick (ADR-0063, ADR-0140).
-        let lines = match event_lines(self.app.world(), tick) {
-            Ok(lines) => lines,
-            Err(error) => return Ok(self.stop(issue(tick, IssueKind::EventLog, &error))),
-        };
-        let events = lines.len() as u64;
-        self.report.events += events;
-        if let Some(files) = self.files.as_mut() {
-            for line in &lines {
-                files.event(line)?;
-            }
-        }
-
-        let last = self.report.completed_ticks == self.ticks;
-        let due = self
-            .hash_every
-            .is_some_and(|every| (tick.0 + 1).is_multiple_of(every.get()));
-        let mut hash_ns = None;
-        if last || due {
-            let hash_started = Instant::now();
-            match self.app.world().state_hash() {
-                Ok(hash) => {
-                    let line = TickHash { tick, hash };
-                    self.report.hashes.push(line);
-                    if let Some(files) = self.files.as_mut() {
-                        files.hash(&line)?;
-                    }
-                }
-                Err(error) => return Ok(self.stop(issue(tick, IssueKind::Hash, &error))),
-            }
-            hash_ns = Some(nanos(hash_started.elapsed()));
-        }
-
-        self.timings.add(&self.profile);
-        if let Some(files) = self.files.as_mut() {
-            let entities = self.app.world().entity_count() as u64;
-            files.metrics(&MetricsLine::new(
-                tick,
-                &self.profile,
-                &self.systems,
-                hash_ns,
-                entities,
-                events,
-            ))?;
-        }
-        Ok(Some(tick))
-    }
-
-    /// Records the issue that stops the run.
-    fn stop(&mut self, issue: RunIssue) -> Option<Tick> {
-        self.report.errors.push(issue);
-        self.stopped = true;
-        None
+        self.recorder.step(self.app)
     }
 
     /// Ends the run: computes the summary, writes `snapshot.json` (the state now) and
     /// `run.json` if there is an output directory, and returns the report. Finishing before
     /// every tick ran records an `unfinished` issue.
-    pub fn finish(mut self) -> Result<RunReport, OutputError> {
-        let mut report = self.report;
-        report.duration_ms = (self.busy.as_secs_f64() * 1e6).round() / 1e3;
-        if !self.stopped && report.completed_ticks < self.ticks {
-            report.errors.push(RunIssue {
-                tick: None,
-                kind: IssueKind::Unfinished,
-                system: None,
-                message: format!(
-                    "the run was finished after {} of {} ticks",
-                    report.completed_ticks, self.ticks
-                ),
-            });
-            self.stopped = true;
-        }
-        if !self.stopped {
-            if self.ticks == 0 {
-                match self.app.world().state_hash() {
-                    Ok(hash) => report.final_hash = Some(hash),
-                    Err(error) => report.errors.push(RunIssue {
-                        tick: None,
-                        kind: IssueKind::Hash,
-                        system: None,
-                        message: error.to_string(),
-                    }),
-                }
-            } else {
-                report.final_hash = report.hashes.last().map(|line| line.hash);
-            }
-            report.completed = report.final_hash.is_some();
-        }
-        if self.command_errors > MAX_WARNINGS {
-            tracing::warn!(
-                "{} more command errors; all of them are in run.json",
-                self.command_errors - MAX_WARNINGS
-            );
-        }
-        report.entities = self.app.world().entity_count() as u64;
-        report.systems = self.timings.summary(&self.systems);
-        if let Some(files) = self.files {
-            // The state at the end (where it stopped, for a stopped run), for `ferro diff` and
-            // `ferro sim --from` (ADR-0099).
-            let snapshot = match self.app.world().snapshot() {
-                Ok(snapshot) => Some(snapshot.to_pretty_json()),
-                Err(error) => {
-                    tracing::error!("cannot write {}: {error}", output::SNAPSHOT_JSON);
-                    None
-                }
-            };
-            report.files = RunFiles::NAMES
-                .iter()
-                .filter(|name| snapshot.is_some() || **name != output::SNAPSHOT_JSON)
-                .map(|name| (*name).to_owned())
-                .chain(self.extra_files)
-                .collect();
-            files.finish(&report, snapshot.as_deref())?;
-        }
-        match report.failure() {
-            None => tracing::info!(
-                final_hash = %report.final_hash.map(|h| h.to_string()).unwrap_or_default(),
-                duration_ms = report.duration_ms,
-                "simulation finished"
-            ),
-            Some(failure) => tracing::error!(
-                tick = failure.tick.map(|t| t.0),
-                system = failure.system.as_deref(),
-                "simulation stopped: {}",
-                failure.message
-            ),
-        }
-        Ok(report)
+    pub fn finish(self) -> Result<RunReport, OutputError> {
+        self.recorder.finish(self.app)
     }
 }
 
 impl std::fmt::Debug for HeadlessRun<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HeadlessRun")
-            .field("scene", &self.report.scene)
-            .field("ticks", &self.ticks)
-            .field("completed_ticks", &self.report.completed_ticks)
-            .field("stopped", &self.stopped)
+            .field("recorder", &self.recorder)
             .finish_non_exhaustive()
-    }
-}
-
-/// An issue that stops the run at `tick`.
-fn issue(tick: Tick, kind: IssueKind, error: &dyn std::fmt::Display) -> RunIssue {
-    RunIssue {
-        tick: Some(tick),
-        kind,
-        system: None,
-        message: error.to_string(),
-    }
-}
-
-/// The message of a panic payload (`panic!` gives a `&str` or a `String`).
-fn panic_message(payload: &(dyn Any + Send)) -> String {
-    if let Some(text) = payload.downcast_ref::<&str>() {
-        (*text).to_owned()
-    } else if let Some(text) = payload.downcast_ref::<String>() {
-        text.clone()
-    } else {
-        "the system panicked with a non-text payload".to_owned()
     }
 }
 

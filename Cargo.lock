@@ -782,6 +782,7 @@ dependencies = [
  "ferro_physics",
  "ferro_render",
  "ferro_scene",
+ "ferro_ui",
  "image",
  "indexmap",
  "notify",
@@ -792,6 +793,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+ "winit",
 ]
 
 [[package]]

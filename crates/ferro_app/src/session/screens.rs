@@ -1,0 +1,322 @@
+//! The UI screens of a session (ADR-0112): the game's `ui/hud.ron` and menus (`ui/<name>.ron`),
+//! the engine's menus for those the game lacks, and the runner's own notice panel; with the
+//! keys that drive the menus.
+
+use std::collections::BTreeMap;
+
+use ferro_core::{AssetPath, ContentError, ContentRoot, Diagnostic};
+use ferro_input::Key;
+use ferro_ui::{MenuInput, Screen, parse_screen};
+
+/// The runner's notice panel (a `notice.text` binding shown while `notice.visible`).
+pub const NOTICE_SCREEN: &str = include_str!("notice.ron");
+
+/// Name of the pause menu, opened with Esc.
+pub const PAUSE: &str = "pause";
+
+/// The content path of the screen `name`: `ui/<name>.ron`.
+pub fn screen_path(name: &str) -> Option<AssetPath> {
+    AssetPath::parse(&format!("ui/{name}.ron")).ok()
+}
+
+/// The menu input of a key pressed while a menu is open: arrows or WASD move and change
+/// values, Enter or Space confirm, Esc or Backspace go back.
+pub fn menu_input(key: Key) -> Option<MenuInput> {
+    match key {
+        Key::ArrowUp | Key::KeyW => Some(MenuInput::Up),
+        Key::ArrowDown | Key::KeyS => Some(MenuInput::Down),
+        Key::ArrowLeft | Key::KeyA => Some(MenuInput::Left),
+        Key::ArrowRight | Key::KeyD => Some(MenuInput::Right),
+        Key::Enter | Key::NumpadEnter | Key::Space => Some(MenuInput::Confirm),
+        Key::Escape | Key::Backspace => Some(MenuInput::Back),
+        _ => None,
+    }
+}
+
+/// Where a screen came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScreenSource {
+    /// The game's content folder.
+    Content(AssetPath),
+    /// The engine's built-in screens (`ferro_ui::builtin`).
+    Builtin,
+}
+
+/// A loaded screen.
+#[derive(Debug, Clone)]
+struct Loaded {
+    screen: Screen,
+    source: ScreenSource,
+}
+
+/// The screens of a session.
+#[derive(Debug, Clone)]
+pub struct Screens {
+    root: ContentRoot,
+    hud: Option<Loaded>,
+    menus: BTreeMap<String, Loaded>,
+    notice: Screen,
+}
+
+/// A screen that could not be loaded, with its problems.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScreenProblem {
+    /// The file, or the screen name when it does not exist anywhere.
+    pub file: String,
+    /// What is wrong (file, line, field).
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+impl Screens {
+    /// The screens of the game whose content folder is `root`: its HUD (none without
+    /// `ui/hud.ron`) and the pause menu (the engine's without `ui/pause.ron`), with the
+    /// problems of the files that do not load (a broken menu falls back to the engine's).
+    pub fn load(root: &ContentRoot) -> (Self, Vec<ScreenProblem>) {
+        let notice = parse_screen(NOTICE_SCREEN, "ferro_app/session/notice.ron")
+            .expect("the notice screen is valid (tested)");
+        let mut screens = Self {
+            root: root.clone(),
+            hud: None,
+            menus: BTreeMap::new(),
+            notice,
+        };
+        let mut problems = Vec::new();
+        match screens.read("hud") {
+            Ok(Some(hud)) => screens.hud = Some(hud),
+            Ok(None) => tracing::info!("the game has no `ui/hud.ron`: no HUD"),
+            Err(problem) => problems.push(problem),
+        }
+        if let Err(problem) = screens.menu(PAUSE) {
+            problems.push(problem);
+        }
+        (screens, problems)
+    }
+
+    /// The HUD, if the game has one.
+    pub fn hud(&self) -> Option<&Screen> {
+        self.hud.as_ref().map(|loaded| &loaded.screen)
+    }
+
+    /// The notice panel.
+    pub fn notice(&self) -> &Screen {
+        &self.notice
+    }
+
+    /// Where the menu `name` came from, if it is loaded.
+    pub fn source(&self, name: &str) -> Option<&ScreenSource> {
+        self.menus.get(name).map(|loaded| &loaded.source)
+    }
+
+    /// The menu `name`, loaded the first time it is asked for: `ui/<name>.ron` of the game, or
+    /// the engine's screen of that name. A game file that does not load is reported, and the
+    /// engine's screen of that name, if any, is used instead.
+    pub fn menu(&mut self, name: &str) -> Result<&Screen, ScreenProblem> {
+        if !self.menus.contains_key(name) {
+            let (loaded, problem) = match self.read(name) {
+                Ok(Some(loaded)) => (Some(loaded), None),
+                Ok(None) => (builtin(name), None),
+                Err(problem) => (builtin(name), Some(problem)),
+            };
+            match (loaded, problem) {
+                (Some(loaded), problem) => {
+                    self.menus.insert(name.to_owned(), loaded);
+                    if let Some(problem) = problem {
+                        return Err(problem);
+                    }
+                }
+                (None, Some(problem)) => return Err(problem),
+                (None, None) => {
+                    return Err(ScreenProblem {
+                        file: format!("ui/{name}.ron"),
+                        diagnostics: vec![Diagnostic::error(format!(
+                            "no menu screen `{name}`: the game has no `ui/{name}.ron` and the \
+                             engine has no built-in screen of that name"
+                        ))],
+                    });
+                }
+            }
+        }
+        Ok(&self.menus[name].screen)
+    }
+
+    /// Reads the game's `ui/<name>.ron`: `None` if it does not exist.
+    fn read(&self, name: &str) -> Result<Option<Loaded>, ScreenProblem> {
+        let Some(path) = screen_path(name) else {
+            return Ok(None);
+        };
+        let text = match self.root.read_to_string(&path) {
+            Ok(text) => text,
+            Err(ContentError::NotFound { .. }) => return Ok(None),
+            Err(error) => {
+                return Err(ScreenProblem {
+                    file: path.to_string(),
+                    diagnostics: vec![error.to_diagnostic()],
+                });
+            }
+        };
+        parse_screen(&text, path.path())
+            .map(|screen| {
+                Some(Loaded {
+                    screen,
+                    source: ScreenSource::Content(path.clone()),
+                })
+            })
+            .map_err(|error| ScreenProblem {
+                file: path.to_string(),
+                diagnostics: error.diagnostics,
+            })
+    }
+
+    /// Reads again the loaded screens among `changed` (hot reload): `Ok` for those that load
+    /// now, the problems of those that do not (they keep their last good version). A deleted
+    /// file gives back the engine's screen, or no HUD.
+    pub fn reload(&mut self, changed: &[AssetPath]) -> Vec<(AssetPath, Result<(), ScreenProblem>)> {
+        let mut outcomes = Vec::new();
+        for path in changed {
+            let Some(name) = path
+                .path()
+                .strip_prefix("ui/")
+                .and_then(|file| file.strip_suffix(".ron"))
+                .filter(|name| !name.contains('/'))
+            else {
+                continue;
+            };
+            let is_hud = name == "hud";
+            if !is_hud && !self.menus.contains_key(name) {
+                continue;
+            }
+            let outcome = match self.read(name) {
+                Ok(Some(loaded)) => {
+                    self.put(name, Some(loaded));
+                    Ok(())
+                }
+                Ok(None) => {
+                    self.put(name, if is_hud { None } else { builtin(name) });
+                    Ok(())
+                }
+                Err(problem) => Err(problem),
+            };
+            outcomes.push((path.clone(), outcome));
+        }
+        outcomes
+    }
+
+    fn put(&mut self, name: &str, loaded: Option<Loaded>) {
+        if name == "hud" {
+            self.hud = loaded;
+        } else {
+            match loaded {
+                Some(loaded) => {
+                    self.menus.insert(name.to_owned(), loaded);
+                }
+                None => {
+                    self.menus.remove(name);
+                }
+            }
+        }
+    }
+}
+
+/// The engine's screen `name`, if there is one (they are tested to be valid).
+fn builtin(name: &str) -> Option<Loaded> {
+    let screen = ferro_ui::builtin::screen(name)?.ok()?;
+    Some(Loaded {
+        screen,
+        source: ScreenSource::Builtin,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use ferro_core::{AssetPath, ContentRoot};
+    use ferro_input::Key;
+    use ferro_ui::MenuInput;
+
+    use super::{NOTICE_SCREEN, PAUSE, ScreenSource, Screens, menu_input};
+
+    #[test]
+    fn menu_keys() {
+        assert_eq!(menu_input(Key::ArrowUp), Some(MenuInput::Up));
+        assert_eq!(menu_input(Key::KeyS), Some(MenuInput::Down));
+        assert_eq!(menu_input(Key::KeyA), Some(MenuInput::Left));
+        assert_eq!(menu_input(Key::ArrowRight), Some(MenuInput::Right));
+        assert_eq!(menu_input(Key::Enter), Some(MenuInput::Confirm));
+        assert_eq!(menu_input(Key::Space), Some(MenuInput::Confirm));
+        assert_eq!(menu_input(Key::Escape), Some(MenuInput::Back));
+        assert_eq!(menu_input(Key::Backspace), Some(MenuInput::Back));
+        assert_eq!(menu_input(Key::KeyQ), None);
+    }
+
+    #[test]
+    fn the_notice_screen_is_valid() {
+        let screen = ferro_ui::parse_screen(NOTICE_SCREEN, "notice.ron").expect("valid");
+        assert!(screen.menu.is_none());
+    }
+
+    #[test]
+    fn game_screens_win_and_engine_menus_fill_in() {
+        let dir = tempfile::tempdir().expect("folder");
+        let root = ContentRoot::new(dir.path());
+        let (mut screens, problems) = Screens::load(&root);
+        assert!(problems.is_empty(), "{problems:?}");
+        assert!(screens.hud().is_none(), "no ui/hud.ron, no HUD");
+        assert_eq!(screens.source(PAUSE), Some(&ScreenSource::Builtin));
+        assert!(screens.menu("settings").is_ok(), "the engine's settings");
+        assert!(screens.menu("credits").is_err(), "no such screen anywhere");
+
+        fs::create_dir_all(dir.path().join("ui")).expect("folder");
+        fs::write(
+            dir.path().join("ui/hud.ron"),
+            "Screen(nodes: [Text(text: Literal(\"HUD\"))])",
+        )
+        .expect("write");
+        fs::write(
+            dir.path().join("ui/pause.ron"),
+            "Screen(nodes: [Rect(colour: \"#000\")])",
+        )
+        .expect("write");
+        let (screens, problems) = Screens::load(&root);
+        assert!(screens.hud().is_some());
+        assert_eq!(problems.len(), 1, "the broken pause menu");
+        assert_eq!(problems[0].file, "ui/pause.ron");
+        assert!(problems[0].diagnostics[0].line.is_some(), "{problems:?}");
+        assert_eq!(
+            screens.source(PAUSE),
+            Some(&ScreenSource::Builtin),
+            "the engine's pause menu stands in"
+        );
+    }
+
+    #[test]
+    fn loaded_screens_reload_and_keep_their_last_good_version() {
+        let dir = tempfile::tempdir().expect("folder");
+        fs::create_dir_all(dir.path().join("ui")).expect("folder");
+        let pause = dir.path().join("ui/pause.ron");
+        fs::write(&pause, "Screen(nodes: [Rect(color: \"#000000\")])").expect("write");
+        let root = ContentRoot::new(dir.path());
+        let (mut screens, _) = Screens::load(&root);
+        let path = AssetPath::parse("ui/pause.ron").expect("path");
+        assert_eq!(
+            screens.source(PAUSE),
+            Some(&ScreenSource::Content(path.clone()))
+        );
+
+        fs::write(&pause, "Screen(nodes: [Rect(color: \"#00000\")])").expect("write");
+        let outcomes = screens.reload(std::slice::from_ref(&path));
+        assert_eq!(outcomes.len(), 1);
+        assert!(outcomes[0].1.is_err(), "a bad color");
+        assert_eq!(screens.menu(PAUSE).expect("kept").nodes.len(), 1);
+
+        fs::write(&pause, "Screen(nodes: [])").expect("write");
+        assert!(screens.reload(std::slice::from_ref(&path))[0].1.is_ok());
+        assert!(screens.menu(PAUSE).expect("new").nodes.is_empty());
+
+        fs::remove_file(&pause).expect("remove");
+        assert!(screens.reload(std::slice::from_ref(&path))[0].1.is_ok());
+        assert_eq!(screens.source(PAUSE), Some(&ScreenSource::Builtin));
+        let other = AssetPath::parse("materials/x.ron").expect("path");
+        assert!(screens.reload(&[other]).is_empty(), "not a screen");
+    }
+}
