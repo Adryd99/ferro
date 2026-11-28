@@ -73,13 +73,13 @@ pub fn run(args: &ValidateArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
             .formats
             .iter()
             .map(|(file, format)| FileReport {
-                file: file.to_string(),
+                file: file.clone(),
                 format: format.map(Format::name),
                 errors: 0,
                 warnings: checked
                     .diagnostics
                     .iter()
-                    .filter(|d| d.file.as_deref() == Some(file.path()))
+                    .filter(|d| d.file.as_deref() == Some(file.as_str()))
                     .count(),
             })
             .collect();
@@ -150,10 +150,10 @@ fn count(n: usize, noun: &str) -> String {
     }
 }
 
-/// What a validation found: the format of every selected file and every diagnostic, sorted
-/// by file, line and column, without duplicates.
+/// What a validation found: the format of every selected file (`None`: not validated), by
+/// path, and every diagnostic, sorted by file, line and column, without duplicates.
 struct Checked {
-    formats: Vec<(AssetPath, Option<Format>)>,
+    formats: Vec<(String, Option<Format>)>,
     diagnostics: Vec<Diagnostic>,
 }
 
@@ -167,7 +167,7 @@ fn check(root: &ContentRoot, registry: &Registry, selection: &Selection) -> Chec
             Ok(text) => text,
             Err(error) => {
                 diagnostics.push(error.to_diagnostic());
-                formats.push((file.clone(), None));
+                formats.push((file.to_string(), None));
                 continue;
             }
         };
@@ -180,11 +180,13 @@ fn check(root: &ContentRoot, registry: &Registry, selection: &Selection) -> Chec
                 "Ferro has no format for this file",
             )),
         }
-        formats.push((file.clone(), format));
+        formats.push((file.to_string(), format));
     }
     if !sounds.is_empty() {
         diagnostics.extend(files::check_sounds(root, &sounds, selection.everything));
     }
+    formats.extend(selection.others.iter().map(|name| (name.clone(), None)));
+    formats.sort();
     Checked {
         formats,
         diagnostics: sorted_unique(diagnostics),

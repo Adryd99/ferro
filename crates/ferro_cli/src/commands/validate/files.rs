@@ -12,6 +12,9 @@ use crate::output::Failure;
 pub struct Selection {
     /// RON files to check.
     pub files: Vec<AssetPath>,
+    /// Other files of the selection, which are not validated: files without the `.ron`
+    /// extension given on the command line and names that cannot be content paths.
+    pub others: Vec<String>,
     /// Missing paths (errors) and files that are not validated (warnings).
     pub diagnostics: Vec<Diagnostic>,
     /// Whether the whole content folder is checked (every sound problem is then reported).
@@ -33,16 +36,24 @@ impl Selection {
             let path = project.content_path(arg)?;
             match root.resolve(&path) {
                 Ok(_) if is_ron(&path) => selection.files.push(path),
-                Ok(_) => selection
-                    .diagnostics
-                    .push(not_validated(path.path(), "only RON files are validated")),
+                Ok(_) => selection.other(path.path(), "only RON files are validated"),
                 Err(ContentError::NotAFile { .. }) => selection.add_folder(root, Some(&path))?,
                 Err(error) => selection.diagnostics.push(error.to_diagnostic()),
             }
         }
         selection.files.sort();
         selection.files.dedup();
+        selection.others.sort();
+        selection.others.dedup();
         Ok(selection)
+    }
+
+    /// Records a file that is not validated, with the warning that says why.
+    fn other(&mut self, name: &str, why: &str) {
+        if !self.others.iter().any(|other| other == name) {
+            self.others.push(name.to_owned());
+            self.diagnostics.push(not_validated(name, why));
+        }
     }
 
     /// Adds every RON file under `folder` (the whole content folder for `None`).
@@ -59,10 +70,10 @@ impl Selection {
         })?;
         self.files.extend(listing.files);
         for name in listing.skipped {
-            self.diagnostics.push(not_validated(
+            self.other(
                 &name,
                 "its name cannot be a content path (not UTF-8, or with `#` or `\\`)",
-            ));
+            );
         }
         Ok(())
     }

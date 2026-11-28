@@ -341,8 +341,13 @@ fn given_paths_files_and_folders_are_checked_alone() {
             "prefabs/bot.ron",
             "prefabs/floor_tile.ron",
             "prefabs/rifle.ron",
-            "sounds/shot.ron"
+            "sounds/shot.ron",
+            "textures/readme.txt"
         ]
+    );
+    assert_eq!(
+        (data["validated"].as_u64(), data["not_validated"].as_u64()),
+        (Some(4), Some(1))
     );
     let lines = diagnostic_lines(&data["diagnostics"]);
     assert_eq!(lines.len(), 1, "{lines:?}");
