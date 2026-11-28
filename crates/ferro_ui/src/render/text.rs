@@ -60,12 +60,21 @@ struct Slot {
     size: [f32; 2],
 }
 
-#[derive(PartialEq)]
+/// What a slot was shaped from: reshaping is needed only when one of these changes.
 struct SlotKey {
     text: String,
     font_size: u32,
     bold: bool,
     align: u8,
+}
+
+impl SlotKey {
+    fn matches(&self, item: &TextItem, align: u8) -> bool {
+        self.text == item.text
+            && self.font_size == item.font_size.to_bits()
+            && self.bold == item.bold
+            && self.align == align
+    }
 }
 
 /// Fonts, glyph atlas and glyphon renderers for one target format.
@@ -214,13 +223,11 @@ fn align_of(pivot_x: f32) -> (Align, u8) {
 
 fn shape(slot: &mut Slot, system: &mut FontSystem, family: &str, item: &TextItem) {
     let (align, align_key) = align_of(item.pivot[0]);
-    let key = SlotKey {
-        text: item.text.clone(),
-        font_size: item.font_size.to_bits(),
-        bold: item.bold,
-        align: align_key,
-    };
-    if slot.key.as_ref() == Some(&key) {
+    if slot
+        .key
+        .as_ref()
+        .is_some_and(|key| key.matches(item, align_key))
+    {
         return;
     }
     let weight = if item.bold {
@@ -242,7 +249,12 @@ fn shape(slot: &mut Slot, system: &mut FontSystem, family: &str, item: &TextItem
         buffer.shape_until_scroll(system, false);
     }
     slot.size = size;
-    slot.key = Some(key);
+    slot.key = Some(SlotKey {
+        text: item.text.clone(),
+        font_size: item.font_size.to_bits(),
+        bold: item.bold,
+        align: align_key,
+    });
 }
 
 /// Width of the widest line, total height and number of lines of a shaped buffer.

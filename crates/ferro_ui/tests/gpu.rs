@@ -422,6 +422,59 @@ fn texts_are_drawn_where_their_anchor_says() {
     assert!(((y0 + y1) / 2 - 180).abs() <= 3, "{family}: {y0}..{y1}");
 }
 
+/// Leftmost and rightmost bright columns in the rows `y0..y1`.
+fn bright_columns(pixels: &Pixels, y0: i32, y1: i32) -> Option<(i32, i32)> {
+    let mut columns: Option<(i32, i32)> = None;
+    for y in y0..y1 {
+        for x in 0..pixels.size.width as i32 {
+            if pixels.rgb(x, y).iter().any(|&c| c > 128) {
+                columns = Some(columns.map_or((x, x + 1), |(a, b)| (a.min(x), b.max(x + 1))));
+            }
+        }
+    }
+    columns
+}
+
+#[test]
+fn multiline_texts_align_every_line() {
+    let Some(gpu) = gpu() else { return };
+    let mut ui = renderer(&gpu, SRGB);
+    if !ui.has_font() {
+        eprintln!("skipped: no font available");
+        return;
+    }
+    let size = ScreenSize::new(1920, 1080);
+    // 60 px font, 72 px lines: line 1 covers rows 100..172, line 2 rows 172..244.
+    for (anchor, offset) in [("TopRight", "(-100, 100)"), ("Top", "(0, 100)")] {
+        let screen = parse_screen(
+            &format!(
+                r##"Screen(nodes: [Text(anchor: {anchor}, offset: {offset}, font_size: 60,
+                    text: Literal("I\nWWWWW"), color: "#FFFFFF")])"##
+            ),
+            "tests/multiline.ron",
+        )
+        .expect("valid");
+        let draw = layout(&screen, size, &NoValues, None);
+        let (pixels, _) = render_list(&gpu, &mut ui, &draw, Color::BLACK).expect("render");
+        let (a0, a1) = bright_columns(&pixels, 100, 172).expect("first line");
+        let (b0, b1) = bright_columns(&pixels, 172, 244).expect("second line");
+        assert!(
+            b1 - b0 > 3 * (a1 - a0),
+            "{anchor}: the second line is the wide one"
+        );
+        if anchor == "TopRight" {
+            assert!((a1 - b1).abs() <= 6, "{anchor}: right edges {a1} and {b1}");
+            assert!((1808..=1821).contains(&b1), "{anchor}: right edge {b1}");
+        } else {
+            let (ca, cb) = ((a0 + a1) / 2, (b0 + b1) / 2);
+            assert!(
+                (ca - cb).abs() <= 4 && (cb - 960).abs() <= 4,
+                "{anchor}: centers {ca} {cb}"
+            );
+        }
+    }
+}
+
 #[test]
 fn texts_and_quads_keep_file_order() {
     let Some(gpu) = gpu() else { return };
