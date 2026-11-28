@@ -22,7 +22,7 @@ senza aspettare `ferro_app`.
   - present mode `AutoVsync` o `AutoNoVsync`, latenza massima 2 frame (da tarare in M9 con
     l'utente), alpha `Auto`.
 - `WindowSurface::resize` riconfigura; una dimensione nulla (finestra minimizzata) si ignora.
-- `Renderer::render_to_surface(&mut surface, &scene, &settings)` disegna le stesse passate della
+- `Renderer::render_to_surface(&surface, &scene, &settings)` disegna le stesse passate della
   cattura e presenta. Gestione di `CurrentSurfaceTexture` (wgpu 30):
   - `Success`: disegna e presenta; `Suboptimal`: disegna, presenta e riconfigura;
   - `Timeout`, `Occluded`: frame saltato, risultato `Ok(None)`;
