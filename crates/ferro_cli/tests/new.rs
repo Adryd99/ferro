@@ -109,6 +109,23 @@ fn end_marker(text: &str) -> usize {
         + 1
 }
 
+/// The games registered between the markers of `text`: the leading name of every line.
+fn block(text: &str) -> Vec<String> {
+    text.lines()
+        .skip_while(|line| !line.trim().ends_with("ferro-new: games begin"))
+        .skip(1)
+        .take_while(|line| !line.trim().ends_with("ferro-new: games end"))
+        .filter_map(|line| {
+            let name: String = line
+                .trim_start()
+                .chars()
+                .take_while(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == '_')
+                .collect();
+            (!name.is_empty()).then_some(name)
+        })
+        .collect()
+}
+
 #[test]
 fn a_new_game_gets_its_crate_its_content_and_its_registration() {
     let dir = workspace("create");
@@ -190,7 +207,8 @@ fn a_new_game_gets_its_crate_its_content_and_its_registration() {
     .expect("a run without files");
     assert!(report.completed, "{:?}", report.failure());
 
-    // One line in each file of the CLI, in name order; the rest is unchanged.
+    // One line in each file of the CLI, in the block of the games, which stays sorted by name
+    // (whatever other games the repository links); the rest of the file is unchanged.
     for (index, (file, line)) in [
         (
             EDITED[1],
@@ -201,12 +219,24 @@ fn a_new_game_gets_its_crate_its_content_and_its_registration() {
     .into_iter()
     .enumerate()
     {
-        let before = original(file);
-        let at = end_marker(&before);
-        assert_eq!(read(&dir, file), inserted(&before, at, line), "{file}");
-        assert_eq!(data["edits"][index]["file"], file);
-        assert_eq!(data["edits"][index]["line"], at);
-        assert_eq!(data["edits"][index]["text"], line);
+        let edit = &data["edits"][index];
+        assert_eq!(edit["file"], file);
+        assert_eq!(edit["text"], line);
+        let at = edit["line"]
+            .as_u64()
+            .and_then(|at| usize::try_from(at).ok())
+            .expect("a line number");
+        let after = read(&dir, file);
+        let mut lines: Vec<&str> = after.split_inclusive('\n').collect();
+        assert_eq!(lines[at - 1], format!("{line}\n"), "{file}:{at}");
+        lines.remove(at - 1);
+        assert_eq!(lines.concat(), original(file), "{file}: one line more");
+        let games = block(&after);
+        assert!(games.iter().any(|game| game == "demo_game"), "{games:?}");
+        assert!(
+            games.windows(2).all(|pair| pair[0] < pair[1]),
+            "{file}: {games:?}"
+        );
     }
     let cli: DocumentMut = read(&dir, EDITED[1]).parse().expect("still TOML");
     assert_eq!(
@@ -234,14 +264,25 @@ fn the_human_output_lists_files_edits_and_next_steps() {
         text.contains("\n  games/arena_game/content/scenes/empty.ron\n"),
         "{text}"
     );
-    let at = end_marker(&original(EDITED[1]));
-    assert!(
-        text.contains(&format!(
-            "\nregistered it in the CLI:\n  crates/ferro_cli/Cargo.toml:{at}: arena_game = {{ \
-             path = \"../../games/arena_game\" }}\n"
-        )),
-        "{text}"
-    );
+    let registered: Vec<&str> = text
+        .lines()
+        .skip_while(|line| *line != "registered it in the CLI:")
+        .skip(1)
+        .take(2)
+        .collect();
+    assert_eq!(registered.len(), 2, "{text}");
+    for (line, (file, added)) in registered.iter().zip([
+        (
+            "crates/ferro_cli/Cargo.toml",
+            "arena_game = { path = \"../../games/arena_game\" }",
+        ),
+        ("crates/ferro_cli/src/games.rs", "arena_game::GAME,"),
+    ]) {
+        let (place, written) = line.trim_start().split_once(": ").expect("file:line: text");
+        let (edited, number) = place.split_once(':').expect("file:line");
+        assert_eq!((edited, written), (file, added), "{line}");
+        assert!(number.parse::<usize>().is_ok(), "{line}");
+    }
     assert!(
         text.contains("\nnext: rebuild ferro (`cargo build -p ferro_cli`"),
         "{text}"
