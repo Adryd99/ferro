@@ -1,10 +1,14 @@
 //! The scenes the CLI runs (ADR-0097, ADR-0099): `builtin:<name>` (the engine demos written in
-//! code) or a scene file of the game, and the snapshots it resumes from.
+//! code) or a scene file of the game, the snapshots it resumes from and the input recordings
+//! it replays (ADR-0140).
 
 use std::path::Path;
 
-use ferro_app::{App, BUILTIN_PREFIX, BuiltinScene, SceneAppError, demo, find_builtin};
-use ferro_core::{ContentError, Diagnostic};
+use ferro_app::{
+    App, BUILTIN_PREFIX, BuiltinScene, EngineError, EngineOptions, Replay, SceneAppError, demo,
+    find_builtin,
+};
+use ferro_core::{AssetPath, ContentError, Diagnostic};
 use ferro_ecs::{Snapshot, SnapshotError};
 
 use crate::games::Project;
@@ -48,6 +52,18 @@ pub struct Loaded {
 /// `seed` replacing the scene's own. A missing file is `not_found` (with a "did you mean"); a
 /// scene with problems is a `validation` failure with every diagnostic.
 pub fn load(project: &Project, scene: &str, seed: Option<u64>) -> Result<Loaded, Failure> {
+    load_with_engine(project, scene, seed, EngineOptions::default())
+}
+
+/// [`load`] with the engine's subsystems set up by `options` (ADR-0140): sounds, bindings or a
+/// recording that do not fit are `validation` failures with their diagnostics. A `builtin:`
+/// scene has no subsystems and ignores `options`.
+pub fn load_with_engine(
+    project: &Project,
+    scene: &str,
+    seed: Option<u64>,
+    options: EngineOptions,
+) -> Result<Loaded, Failure> {
     if scene.starts_with(BUILTIN_PREFIX) {
         let builtin = find(scene)?;
         let app = builtin.build(seed).map_err(|err| {
@@ -63,19 +79,19 @@ pub fn load(project: &Project, scene: &str, seed: Option<u64>) -> Result<Loaded,
     if let Err(error) = root.resolve(&path) {
         return Err(missing_scene(&error, root.path()));
     }
-    match project.game.scene_app(root, &path, seed) {
+    match project.game.scene_app_with(root, &path, seed, options) {
         Ok(built) => Ok(Loaded {
             app: built.app,
             id: path.to_string(),
         }),
         Err(SceneAppError::Load(error)) => {
             let count = error.error_count();
-            let plural = if count == 1 { "" } else { "s" };
             Err(Failure::validation(
-                format!("cannot load the scene `{path}`: {count} error{plural}"),
+                format!("cannot load the scene `{path}`: {}", errors(count)),
                 error.diagnostics,
             ))
         }
+        Err(SceneAppError::Engine(error)) => Err(engine_failure(&path, error)),
         Err(error @ SceneAppError::Build(_)) => Err(Failure::internal(format!(
             "the app of the scene `{path}` cannot be built: {}",
             error
@@ -86,6 +102,94 @@ pub fn load(project: &Project, scene: &str, seed: Option<u64>) -> Result<Loaded,
                 .join("; ")
         ))),
     }
+}
+
+/// `1 error`, `3 errors`.
+fn errors(count: usize) -> String {
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} error{plural}")
+}
+
+/// The failure for subsystems that cannot be set up from the content of the scene `path`'s game.
+fn engine_failure(path: &AssetPath, error: EngineError) -> Failure {
+    let what = match &error {
+        EngineError::Sounds(_) => "its sounds cannot be loaded".to_owned(),
+        EngineError::Bindings(_) => "its input bindings cannot be loaded".to_owned(),
+        EngineError::Recording(problems) => {
+            let file = problems
+                .iter()
+                .find_map(|problem| problem.file.as_deref())
+                .unwrap_or("the recording");
+            format!("the recording `{file}` does not fit the game's bindings")
+        }
+        EngineError::Input(error) => {
+            return Failure::internal(format!(
+                "the input of the scene `{path}` cannot be installed: {error}"
+            ));
+        }
+    };
+    let diagnostics = error.diagnostics();
+    let count = diagnostics.iter().filter(|d| d.is_error()).count();
+    Failure::validation(
+        format!("cannot run the scene `{path}`: {what}: {}", errors(count)),
+        diagnostics,
+    )
+}
+
+/// Reads the input recording `arg` (ADR-0140): a content path (`recordings/a.input.ron`) if
+/// that file exists in the content folder, otherwise a path of the file system, inside the
+/// content folder or not. A missing file is `not_found`; a recording that does not parse is a
+/// `validation` failure with every diagnostic (file, line, field).
+pub fn read_recording(project: &Project, arg: &str) -> Result<Replay, Failure> {
+    let root = project.content()?;
+    if let Ok(path) = project.content_path(arg)
+        && root.exists(&path)
+    {
+        let text = root
+            .read_to_string(&path)
+            .map_err(|error| unreadable_recording(&path.to_string(), &error.to_diagnostic()))?;
+        return parse_recording(text, path.to_string());
+    }
+    let file = Path::new(arg);
+    if !file.is_file() {
+        let hint = AssetPath::parse(arg)
+            .ok()
+            .and_then(|path| root.resolve(&path).err())
+            .map(|error| format!(": {error}"))
+            .unwrap_or_default();
+        return Err(Failure::not_found(format!(
+            "the recording `{arg}` is neither a file of the content folder `{}` nor a file on \
+             disk{hint}",
+            root.path().display()
+        )));
+    }
+    let label = arg.replace('\\', "/");
+    let text = std::fs::read_to_string(file).map_err(|error| {
+        unreadable_recording(
+            &label,
+            &Diagnostic::error(format!("cannot read the file: {error}")).in_file(&label),
+        )
+    })?;
+    parse_recording(text, label)
+}
+
+/// The recording in `text`, named `file`, or every problem of it.
+fn parse_recording(text: String, file: String) -> Result<Replay, Failure> {
+    Replay::parse(text, file.clone()).map_err(|diagnostics| {
+        let count = diagnostics.iter().filter(|d| d.is_error()).count();
+        Failure::validation(
+            format!("cannot read the recording `{file}`: {}", errors(count)),
+            diagnostics,
+        )
+    })
+}
+
+/// The failure for a recording file that exists but cannot be read as text.
+fn unreadable_recording(file: &str, diagnostic: &Diagnostic) -> Failure {
+    Failure::validation(
+        format!("cannot read the recording `{file}`"),
+        vec![diagnostic.clone()],
+    )
 }
 
 /// The failure for a scene file that cannot be read.

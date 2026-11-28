@@ -1,12 +1,13 @@
 //! `ferro sim <scene> --ticks N`: runs a scene headless at full speed and writes the run
 //! files (design §9, ADR-0013, ADR-0014); with `--from` it continues from a snapshot, with
-//! `--set` it changes fields first (ADR-0099).
+//! `--set` it changes fields first (ADR-0099), with `--input` it replays a recording
+//! (ADR-0140).
 
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use ferro_app::{RunOptions, RunReport, run_headless};
+use ferro_app::{BUILTIN_PREFIX, EngineInput, EngineOptions, RunOptions, RunReport, run_headless};
 use ferro_core::Hash64;
 use serde::Serialize;
 
@@ -23,9 +24,15 @@ pub struct SimArgs {
     /// `builtin:<name>`, a scene written in code.
     pub scene: String,
 
-    /// Number of ticks to run (after the snapshot's tick with --from).
-    #[arg(long)]
-    pub ticks: u64,
+    /// Number of ticks to run (after the snapshot's tick with --from); with --input the
+    /// default is the rest of the recording.
+    #[arg(long, required_unless_present = "input")]
+    pub ticks: Option<u64>,
+
+    /// Replay this input recording (*.input.ron): a path in the content folder
+    /// (`recordings/a.input.ron`) or on disk. The scene runs at its tick rate.
+    #[arg(long, value_name = "RECORDING")]
+    pub input: Option<String>,
 
     /// Seed of the world RNG (default: the seed of the scene).
     #[arg(long, conflicts_with = "from")]
@@ -66,6 +73,8 @@ struct SimOutput<'a> {
     errors: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    input: Option<String>,
     out_dir: String,
     files: &'a [String],
 }
@@ -73,14 +82,38 @@ struct SimOutput<'a> {
 /// Runs the scene and prints the summary.
 pub fn run(args: &SimArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
     let project = Project::select(global)?;
-    let mut loaded = scenes::load(&project, &args.scene, args.seed)?;
+    let replay = match &args.input {
+        Some(_) if args.scene.starts_with(BUILTIN_PREFIX) => {
+            return Err(Failure::usage(format!(
+                "--input replays a recording in a scene file of the game; `{}` is a scene \
+                 written in code, which has no input",
+                args.scene
+            )));
+        }
+        Some(file) => Some(scenes::read_recording(&project, file)?),
+        None => None,
+    };
+    let recording = replay
+        .as_ref()
+        .map(|replay| (replay.file.clone(), replay.recording.ticks));
+    let engine = EngineOptions {
+        input: replay.map_or(EngineInput::None, EngineInput::Replay),
+        ..EngineOptions::default()
+    };
+    let mut loaded = scenes::load_with_engine(&project, &args.scene, args.seed, engine)?;
     if let Some(file) = &args.from {
         scenes::restore(&mut loaded.app, file)?;
     }
     set::apply(loaded.app.world_mut(), &args.set)?;
     let first_tick = loaded.app.current_tick().0;
+    // Without --ticks, the run ends where the recording ends.
+    let ticks = match (args.ticks, &recording) {
+        (Some(ticks), _) => ticks,
+        (None, Some((_, length))) => length.saturating_sub(first_tick),
+        (None, None) => return Err(Failure::usage("--ticks is required without --input")),
+    };
     let options = RunOptions {
-        ticks: args.ticks,
+        ticks,
         hash_every: args.hash_every.and_then(NonZeroU64::new),
         out_dir: Some(args.out.clone()),
         command: command_line(),
@@ -102,6 +135,7 @@ pub fn run(args: &SimArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
         events: report.events,
         errors: report.errors.len(),
         from: args.from.as_ref().map(|file| file.display().to_string()),
+        input: recording.map(|(file, _)| file),
         out_dir: args.out.display().to_string(),
         files: &report.files,
     };
@@ -148,8 +182,12 @@ fn human_summary(summary: &SimOutput<'_>) -> String {
         Some(file) => format!(" from tick {} ({file})", summary.first_tick),
         None => String::new(),
     };
+    let input = match &summary.input {
+        Some(file) => format!(" with input {file}"),
+        None => String::new(),
+    };
     format!(
-        "{}: {} ticks{from} at {} Hz, seed {}, in {:.1} ms{rate}\n\
+        "{}: {} ticks{from}{input} at {} Hz, seed {}, in {:.1} ms{rate}\n\
          final hash {}\n\
          {} entities, {} events, {} errors\n\
          output in {} ({})",
@@ -256,6 +294,7 @@ mod tests {
             events: 9,
             errors: 0,
             from: None,
+            input: None,
             out_dir: "out".to_owned(),
             files: &files,
         };
@@ -271,6 +310,15 @@ mod tests {
         assert!(
             human_summary(&summary)
                 .starts_with("builtin:arena: 100 ticks from tick 500 (mid.json) at 128 Hz"),
+            "{}",
+            human_summary(&summary)
+        );
+        summary.input = Some("recordings/walk.input.ron".to_owned());
+        assert!(
+            human_summary(&summary).starts_with(
+                "builtin:arena: 100 ticks from tick 500 (mid.json) with input \
+                 recordings/walk.input.ron at 128 Hz"
+            ),
             "{}",
             human_summary(&summary)
         );
