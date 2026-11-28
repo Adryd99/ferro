@@ -1,0 +1,19 @@
+// scenes/range_a.ron: the first range of the trainer, the scene of design §5. Until the
+// models exist (M7) everything is drawn with primitives, and the scene names no sky image
+// or light probes (M4, M10).
+Scene(
+    seed: 42,
+    style: "style/default.ron",
+    environment: Environment(
+        sun: Sun(direction: (-0.4, -1.0, -0.3), color: (1.0, 0.96, 0.9), intensity: 6.0),
+    ),
+    entities: [
+        (name: "floor", prefab: "prefabs/floor_tile.ron",
+         transform: (pos: (0, 0, 0), scale: (20, 1, 20))),
+        (name: "bot_1", prefab: "prefabs/bot.ron",
+         transform: (pos: (8, 0, 4), yaw_deg: 180),
+         overrides: { "BotBrain": (reaction_ms: 220, peek: Wide) }),
+        (name: "player_spawn", components: { "SpawnPoint": () },
+         transform: (pos: (0, 0, -6))),
+    ],
+)

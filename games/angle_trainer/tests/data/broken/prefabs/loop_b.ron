@@ -1,0 +1,3 @@
+Prefab(
+    children: [(name: "a", prefab: "prefabs/loop_a.ron")],
+)

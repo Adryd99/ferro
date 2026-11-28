@@ -1,0 +1,6 @@
+Prefab(
+    components: {
+        "Health": (max: 150),
+        "BotBrain": (reaction_ms: 250, peek: Jiggle),
+    },
+)

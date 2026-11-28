@@ -56,3 +56,8 @@ scena (stessi sistemi e registrazioni); entità e risorse della scena vengono so
   sceglie il gioco con `--game` (unico per ora).
 - Le scene `builtin:` non ricevono i contenuti dell'engine né i componenti di un gioco: i loro hash
   di M1 non cambiano.
+- Le code degli eventi non sono nello snapshot (ADR-0011): uno snapshot preso subito dopo il
+  caricamento, prima del tick 0, non porta con sé gli `Spawned` delle funzioni di avvio, che
+  l'esecuzione originale vede nel tick 0. Stato e hash coincidono a ogni tick; il log eventi del
+  tick 0 no, e un sistema che reagisse a `Spawned` nel tick 0 divergerebbe (oggi nessuno lo fa).
+  Da uno snapshot dopo il tick N non si perde nulla: gli eventi del tick N sono già nel log.

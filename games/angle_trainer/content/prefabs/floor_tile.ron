@@ -1,0 +1,6 @@
+// prefabs/floor_tile.ron: a 1 x 1 m floor tile; scenes scale it to the size of the range.
+Prefab(
+    components: {
+        "MeshRenderer": (primitive: Plane, material: "materials/concrete_floor.ron"),
+    },
+)

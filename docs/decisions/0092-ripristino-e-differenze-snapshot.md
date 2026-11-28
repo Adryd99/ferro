@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M2
+- Precisata da: [ADR-0097](0097-giochi-e-app-da-file-di-scena.md) (`App::restore`: tick rate, prossimo tick e seed)
 
 ## Contesto
 

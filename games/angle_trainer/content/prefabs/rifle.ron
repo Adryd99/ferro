@@ -1,0 +1,7 @@
+// prefabs/rifle.ron: the bots' rifle, a box until the model is imported (M7). The holder's
+// prefab sizes it with its transform.
+Prefab(
+    components: {
+        "MeshRenderer": (primitive: Cube, material: "materials/rifle_black.ron"),
+    },
+)

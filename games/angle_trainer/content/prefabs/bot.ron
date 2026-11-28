@@ -1,0 +1,17 @@
+// prefabs/bot.ron: a training bot (design §5, §12). Body and head are primitives until the
+// bot model is imported (M7); the head is where the design puts the head hitbox (radius 0.14
+// at 1.62 m), so scenarios can aim at `<bot>/head`.
+Prefab(
+    components: {
+        "Health": (max: 150),
+        "BotBrain": (reaction_ms: 250, peek: Jiggle),
+    },
+    children: [
+        (name: "body", transform: (pos: (0, 0.75, 0), scale: (0.44, 1.5, 0.3)),
+         components: { "MeshRenderer": (primitive: Cube, material: "materials/bot_red.ron") }),
+        (name: "head", transform: (pos: (0, 1.62, 0), scale: 0.28),
+         components: { "MeshRenderer": (primitive: Sphere, material: "materials/bot_red.ron") }),
+        (name: "weapon", prefab: "prefabs/rifle.ron",
+         transform: (pos: (0.25, 1.3, -0.3), scale: (0.06, 0.1, 0.7))),
+    ],
+)

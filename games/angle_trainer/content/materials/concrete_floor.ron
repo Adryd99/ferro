@@ -1,0 +1,8 @@
+// materials/concrete_floor.ron: plain concrete, tiled once per meter on the 20 m floor.
+Material(
+    model: StandardPbr,
+    albedo_tint: (0.55, 0.54, 0.5),
+    roughness_scale: 0.9,
+    style: StyleParams(wrap: 0.2, saturation: 0.9),
+    uv_scale: (20, 20),
+)

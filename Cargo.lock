@@ -112,6 +112,16 @@ dependencies = [
 [[package]]
 name = "angle_trainer"
 version = "0.1.0"
+dependencies = [
+ "ferro_app",
+ "ferro_core",
+ "ferro_ecs",
+ "ferro_scene",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "anstream"

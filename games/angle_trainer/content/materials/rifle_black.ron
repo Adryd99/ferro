@@ -1,0 +1,7 @@
+// materials/rifle_black.ron: dark gunmetal.
+Material(
+    model: StandardPbr,
+    albedo_tint: (0.05, 0.05, 0.06),
+    roughness_scale: 0.4,
+    metallic_scale: 0.8,
+)
