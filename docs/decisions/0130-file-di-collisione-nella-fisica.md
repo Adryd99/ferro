@@ -59,8 +59,9 @@ che dice di inserire `CollisionFiles::new(content_root)`. `CollisionFiles::inser
 forme di un file costruito in codice (test, contenuti `builtin:`).
 
 **Controlli** (`CollisionShapes::from_ron`, gli stessi di `ferro validate` sui `*.collision.ron`):
-almeno una forma; `ConvexHull` con almeno 4 punti finiti e volume (l'inviluppo si costruisce una
-volta alla lettura); `TriMesh` con vertici finiti, almeno un triangolo e indici validi. Ogni
+almeno una forma; `ConvexHull` con almeno 4 punti finiti e volume (l'inviluppo si prova una volta,
+alla lettura del file; i collider di ogni corpo si costruiscono poi dalle forme già controllate,
+scalate); `TriMesh` con vertici finiti, almeno un triangolo e indici validi. Ogni
 problema ha file, riga, colonna e campo (`shapes[1].indices[4]`). Un pezzo più grande di
 `MAX_PRECISE_SIZE` è un warning, come per `Collider` (ADR-0040), scritto nel log alla lettura.
 

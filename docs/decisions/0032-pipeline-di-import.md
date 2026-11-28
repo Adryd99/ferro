@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M7 (fase 2: pipeline)
+- Precisata da: [ADR-0131](0131-comandi-della-cli-per-gli-asset.md) (`ferro import`: opzioni, sorgenti fuori da `content/`, licenza alla reimportazione, errori, import fuori budget)
 
 ## Contesto
 

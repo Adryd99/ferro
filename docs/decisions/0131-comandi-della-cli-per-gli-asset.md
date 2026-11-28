@@ -111,6 +111,7 @@ del fallimento); i soli warning non fanno fallire.
 - `ferro_cli` dipende da `ferro_assets` e `ferro_physics`.
 - `crates/ferro_cli/src/output.rs` aggiunge `Failure::tool`; ADR-0002 resta valido (i tipi
   `usage`, `not_found`, `io`, `validation`, `test_failed`, `internal` più `tool`).
+- ADR-0002, ADR-0031, ADR-0032 e ADR-0099 ricevono la riga "Precisata da: ADR-0131".
 - Test end-to-end in `crates/ferro_cli/tests/`: import di un modello procedurale con
   `--no-blender` (testo, JSON, codici, licenza riusata, copia in `raw/`, fuori budget), lo stesso
   con Blender se è installato (altrimenti `skipped`), materiali e HDRI, `assets licenses`, e
