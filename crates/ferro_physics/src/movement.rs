@@ -6,6 +6,7 @@
 
 use ferro_core::Diagnostic;
 use ferro_core::math::{Quat, Vec3};
+use ferro_ecs::Component;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -13,8 +14,9 @@ use crate::character::CharacterMove;
 use crate::error::{InvalidValue, diagnostics};
 
 /// Movement tuning, loadable from RON; every field is optional. Defaults and their origin are in
-/// ADR-0041 (Valorant speeds, CS2 acceleration constants).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+/// ADR-0041 (Valorant speeds, CS2 acceleration constants). As a component it belongs to one
+/// character; a character without it moves with the defaults (ADR-0042).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct MovementParams {
     /// Top ground speed when running, m/s (default 6.75, Valorant with the knife).
@@ -105,10 +107,13 @@ pub struct MoveInput {
     pub jump: bool,
 }
 
-/// The movement state carried from tick to tick.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+/// The movement state carried from tick to tick. As a component it is simulated state of a
+/// character, written by the character system (and added by it when missing, ADR-0042).
+#[derive(Component, Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
 pub struct MoveState {
     /// Velocity in m/s.
+    #[schemars(with = "[f32; 3]")]
     pub velocity: Vec3,
     /// Standing on walkable ground.
     pub grounded: bool,

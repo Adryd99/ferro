@@ -1,12 +1,13 @@
 //! Physics on top of rapier: bodies, colliders, character controller, raycasts and collision layers.
 //!
-//! Layer 3 of the engine (ADR-0005): it depends only on `ferro_core`. The decisions behind the
-//! API are in ADR-0040 (bodies by user id, deterministic queries, hitboxes outside rapier) and
-//! ADR-0041 (movement model and its defaults).
+//! Layer 3 of the engine (ADR-0005): it depends on `ferro_core` and `ferro_ecs`. The decisions
+//! behind the API are in ADR-0040 (bodies by user id, deterministic queries, hitboxes outside
+//! rapier), ADR-0041 (movement model and its defaults) and ADR-0042 (ECS integration).
 //!
 //! - **Data** ([`RigidBody`], [`Collider`], [`CollisionLayers`], [`Hitboxes`],
-//!   [`CharacterController`], [`MovementParams`], [`PhysicsConfig`]): plain serde structs that
-//!   load from RON with [`ferro_core::from_ron`] and become ECS components later.
+//!   [`CharacterController`], [`MovementParams`], [`MoveIntent`], [`MoveState`],
+//!   [`BodyVelocity`], [`PhysicsConfig`]): plain serde structs that load from RON with
+//!   [`ferro_core::from_ron`] and are the ECS components (and resource) of the physics.
 //! - **World** ([`PhysicsWorld`]): every body carries an opaque `u64` user id; the simulation
 //!   advances only in [`PhysicsWorld::step`], single-threaded with rapier's
 //!   `enhanced-determinism`, and everything that lists bodies does so in ascending id order.
@@ -17,8 +18,12 @@
 //! - **Movement** ([`movement`]): the Quake/Source model as pure functions, fed to
 //!   [`PhysicsWorld::move_character`].
 //! - **Debug**: collider and hitbox wireframes into [`ferro_core::DebugLines`].
+//! - **ECS** ([`ecs`]): [`ecs::register`], the systems of [`ecs::SYSTEMS`] that keep the
+//!   [`PhysicsWorld`] resource in step with the components (body id = [`ecs::body_id`] of the
+//!   entity), and gameplay queries that return entities.
 //!
-//! One second of a player running forward, as the game loop will drive it:
+//! One second of a player running forward on the id-based API (the [`ecs`] module drives the
+//! same calls from components):
 //!
 //! ```
 //! use ferro_core::math::Vec3;
@@ -51,6 +56,7 @@
 pub mod body;
 pub mod character;
 pub mod debug;
+pub mod ecs;
 pub mod error;
 pub mod hitbox;
 pub mod layers;
@@ -63,6 +69,7 @@ pub mod world;
 pub use body::{BodyKind, Collider, RigidBody};
 pub use character::{CharacterController, CharacterMove};
 pub use debug::{colors, draw_hitboxes};
+pub use ecs::{BodyVelocity, MoveIntent, PhysicsDebug};
 pub use error::{InvalidValue, PhysicsError};
 pub use hitbox::{Hitbox, HitboxHit, Hitboxes, HitscanTarget, hitscan};
 pub use layers::{CollisionLayers, Layer, LayerMask, QueryFilter};

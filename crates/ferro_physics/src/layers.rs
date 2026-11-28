@@ -1,5 +1,6 @@
 //! Collision layers: a small fixed set of named layers, masks over them, and query filters.
 
+use ferro_ecs::{Component, Entity};
 use rapier3d::geometry::{Group, InteractionGroups, InteractionTestMode};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -151,8 +152,12 @@ impl From<LayerMask> for Vec<Layer> {
 }
 
 /// Which layers a collider belongs to and which layers it collides with. Two colliders interact
-/// only if each one's `filter` contains a layer of the other's `membership`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+/// only if each one's `filter` contains a layer of the other's `membership`. As a component it is
+/// optional: bodies without it use [`CollisionLayers::world`], characters
+/// [`CollisionLayers::player`] (ADR-0042).
+#[derive(
+    Component, Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct CollisionLayers {
     /// Layers the collider belongs to (what queries and other colliders see).
@@ -271,6 +276,12 @@ impl QueryFilter {
             exclude: Some(id),
             ..self
         }
+    }
+
+    /// A copy that also ignores every collider (and the hitboxes) of the body of `entity`, e.g.
+    /// the shooter ([`crate::ecs::body_id`]).
+    pub const fn excluding_entity(self, entity: Entity) -> Self {
+        self.excluding(crate::ecs::body_id(entity))
     }
 
     /// A copy that also sees sensors, e.g. to find the trigger volumes around a point.

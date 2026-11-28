@@ -1,6 +1,7 @@
-//! Rigid bodies and movement colliders as plain data (future ECS components, RON content).
+//! Rigid bodies and movement colliders as plain data: ECS components and RON content.
 
 use ferro_core::Diagnostic;
+use ferro_ecs::Component;
 use rapier3d::dynamics::RigidBodyType;
 use rapier3d::geometry::ColliderBuilder;
 use schemars::JsonSchema;
@@ -22,8 +23,9 @@ pub enum BodyKind {
     Kinematic,
 }
 
-/// A rigid body: `RigidBody(kind: Dynamic)`; the other fields are optional.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+/// A rigid body: `RigidBody(kind: Dynamic)`; the other fields are optional. As a component it
+/// sits next to a [`Collider`], which alone makes a static body (ADR-0042).
+#[derive(Component, Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RigidBody {
     /// How the body moves.
@@ -91,8 +93,10 @@ impl RigidBody {
     }
 }
 
-/// A movement collider attached to a body: `Collider(shape: Box(half_extents: (1, 1, 1)))`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+/// A movement collider attached to a body: `Collider(shape: Box(half_extents: (1, 1, 1)))`. As a
+/// component there is one per entity, and with a `Transform` it makes the entity a body
+/// (ADR-0042).
+#[derive(Component, Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Collider {
     /// The shape, in the collider's local frame.

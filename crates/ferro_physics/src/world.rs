@@ -5,6 +5,7 @@ use std::fmt;
 
 use ferro_core::math::Vec3;
 use ferro_core::{Diagnostic, Transform};
+use ferro_ecs::Resource;
 use rapier3d::dynamics::{RigidBodyBuilder, RigidBodyHandle};
 use rapier3d::geometry::{Collider as RapierCollider, ColliderHandle};
 use rapier3d::pipeline::PhysicsWorld as RapierWorld;
@@ -13,12 +14,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::body::{BodyKind, Collider, RigidBody};
 use crate::character::CharacterController;
+use crate::ecs::SyncState;
 use crate::error::{InvalidValue, PhysicsError, diagnostics};
 use crate::layers::{CollisionLayers, LayerMask};
 use crate::pose::Pose;
 
-/// World settings, loadable from RON: `PhysicsConfig(gravity: (0.0, -9.81, 0.0))`.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+/// World settings, loadable from RON: `PhysicsConfig(gravity: (0.0, -9.81, 0.0))`. As a
+/// registered ECS resource it is simulated state; the sync applies its gravity every tick
+/// (ADR-0042).
+#[derive(Resource, Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct PhysicsConfig {
     /// Acceleration of dynamic bodies in m/s² (default `(0, -9.81, 0)`; characters use
@@ -75,10 +79,17 @@ impl BodySlot {
 /// (ADR-0040). It only advances when [`PhysicsWorld::step`] is called; everything that lists
 /// bodies does so in ascending id order. Structural changes (add, remove, teleport, new colliders
 /// or layers) become visible to queries at the next `step` or [`PhysicsWorld::refresh`].
+///
+/// In an ECS world it is a resource that is **not registered**: derived state, rebuilt from the
+/// components by [`crate::ecs::sync_bodies`] and never part of snapshots or state hashes
+/// (ADR-0042). Its bodies then belong to that sync, with ids from [`crate::ecs::body_id`].
+#[derive(Resource)]
 pub struct PhysicsWorld {
     pub(crate) rapier: RapierWorld,
     pub(crate) bodies: BTreeMap<u64, BodySlot>,
     pending: bool,
+    /// What the ECS sync applied to its bodies (empty when the world is used directly).
+    pub(crate) sync: SyncState,
 }
 
 impl Default for PhysicsWorld {
@@ -96,6 +107,7 @@ impl PhysicsWorld {
             rapier,
             bodies: BTreeMap::new(),
             pending: false,
+            sync: SyncState::default(),
         }
     }
 
@@ -165,13 +177,21 @@ impl PhysicsWorld {
 
     /// Removes body `id` and its colliders.
     pub fn remove_body(&mut self, id: u64) -> Result<(), PhysicsError> {
-        let slot = self
-            .bodies
-            .remove(&id)
-            .ok_or(PhysicsError::UnknownId { id })?;
+        if self.discard(id) {
+            Ok(())
+        } else {
+            Err(PhysicsError::UnknownId { id })
+        }
+    }
+
+    /// Removes body `id` if it exists; true if it did.
+    pub(crate) fn discard(&mut self, id: u64) -> bool {
+        let Some(slot) = self.bodies.remove(&id) else {
+            return false;
+        };
         self.rapier.remove_body(slot.handle);
         self.pending = true;
-        Ok(())
+        true
     }
 
     /// Changes the kind and options of body `id`, keeping its pose and colliders. Characters
@@ -315,6 +335,29 @@ impl PhysicsWorld {
         Ok(())
     }
 
+    /// Sets the angular velocity of body `id` in rad/s around each world axis (meaningful for
+    /// dynamic bodies).
+    pub fn set_angular_velocity(&mut self, id: u64, velocity: Vec3) -> Result<(), PhysicsError> {
+        if !velocity.is_finite() {
+            return Err(PhysicsError::Invalid {
+                id,
+                problem: InvalidValue::new(
+                    "angular_velocity",
+                    "three finite values",
+                    format!("{:?}", velocity.to_array()),
+                ),
+            });
+        }
+        let slot = self.bodies.get(&id).ok_or(PhysicsError::UnknownId { id })?;
+        let body = self
+            .rapier
+            .bodies
+            .get_mut(slot.handle)
+            .ok_or(PhysicsError::UnknownId { id })?;
+        body.set_angvel(velocity, true);
+        Ok(())
+    }
+
     /// Advances the simulation by `dt` seconds (the fixed tick, e.g. 1/128 s).
     pub fn step(&mut self, dt: f32) -> Result<(), PhysicsError> {
         if !(dt.is_finite() && dt > 0.0) {
@@ -418,6 +461,15 @@ impl PhysicsWorld {
             .get(slot.handle)
             .map(|body| body.linvel())
     }
+
+    /// The angular velocity of body `id` in rad/s around each world axis.
+    pub fn angular_velocity(&self, id: u64) -> Option<Vec3> {
+        let slot = self.bodies.get(&id)?;
+        self.rapier
+            .bodies
+            .get(slot.handle)
+            .map(|body| body.angvel())
+    }
 }
 
 impl fmt::Debug for PhysicsWorld {
@@ -426,6 +478,7 @@ impl fmt::Debug for PhysicsWorld {
             .field("bodies", &self.bodies.len())
             .field("gravity", &self.rapier.gravity)
             .field("pending", &self.pending)
+            .field("synced", &self.sync.len())
             .finish_non_exhaustive()
     }
 }
