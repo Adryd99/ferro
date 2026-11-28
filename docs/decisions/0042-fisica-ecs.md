@@ -66,16 +66,18 @@ sincronizzazione: il gameplay li legge con le query e li cambia attraverso i com
 **Sistemi** (`ferro_physics::ecs::SYSTEMS`: nome, fase di `ferro_app` per nome e
 `fn(&mut World)`), in quest'ordine:
 
-1. `physics_sync` (`Physics`): applica la gravità di `PhysicsConfig`; rimuove i corpi delle
-   entità sparite o che non ne vogliono più uno; poi, in ordine di entità, crea i corpi nuovi e
-   applica i cambiamenti confrontando i componenti con quelli applicati l'ultima volta
-   (`PartialEq`): `Collider` con `set_colliders`, `RigidBody` con `update_body`,
-   `CollisionLayers` con `set_layers`, `CharacterController` con `set_character_controller`; il
-   passaggio fra corpo e personaggio rimuove e ricrea. Un `Transform` diverso dalla posa scritta
-   per ultima è un intervento del gameplay: teletrasporto (`set_pose`) per i corpi statici e
+1. `physics_sync` (`Physics`): applica la gravità di `PhysicsConfig` (una gravità non finita
+   si ignora: la segnala la validazione dei contenuti); rimuove i corpi delle entità sparite o
+   che non ne vogliono più uno; poi, in ordine di entità, crea i corpi nuovi e applica i
+   cambiamenti confrontando i componenti con quelli applicati l'ultima volta (`PartialEq`):
+   `Collider` con `set_colliders`, `RigidBody` con `update_body`, `CollisionLayers` con
+   `set_layers`, `CharacterController` con `set_character_controller`; il passaggio fra corpo e
+   personaggio rimuove e ricrea. Un `Transform` diverso dalla posa applicata o riscritta per
+   ultima è un intervento del gameplay: teletrasporto (`set_pose`) per i corpi statici e
    dinamici, della sola traslazione per i personaggi, **target cinematico** per i corpi
    cinematici, che così seguono il loro `Transform` e spingono i dinamici lungo il percorso. Un
-   `BodyVelocity` cambiato dal gameplay si applica al corpo dinamico.
+   `BodyVelocity` cambiato dal gameplay si applica al corpo dinamico. Se manca, crea la risorsa
+   `PhysicsWorld` con la gravità di `PhysicsConfig`.
 2. `physics_characters` (`Physics`): per le entità con `CharacterController` e `MoveIntent`, in
    ordine di entità, `plan_velocity` → `move_character` → `resolve_move` con `MovementParams` (o
    i default) e `MoveState` (ADR-0041).
@@ -114,8 +116,10 @@ primo `physics_sync` ricrea tutti i corpi dai componenti, in ordine di entità.
 
 - Corpi statici, cinematici e personaggi continuano identici: la loro posa è nel `Transform`, il
   target cinematico viene dal `Transform`, lo stato del personaggio è in `MoveState`, e il
-  controller legge solo pose e forme. Il test di ripristino lo verifica hash per hash. Due
-  eccezioni note, assenti dalle scene del trainer: un corpo cinematico del layer `World` che si
+  controller legge solo pose e forme. Il test di ripristino lo verifica hash per hash per 400
+  tick dopo uno snapshot preso a terra e per 490 dopo uno preso a metà salto, con una porta
+  cinematica in movimento e spawn e despawn prima e dopo lo snapshot. Due eccezioni note,
+  assenti dalle scene del trainer: un corpo cinematico del layer `World` che si
   muove a contatto con un personaggio (rapier trascina il personaggio con la velocità del corpo,
   che il `refresh()` del primo tick azzera, come in ogni tick con cambi strutturali, ADR-0040) e
   due superfici colpite dalle cast interne del controller di rapier alla stessa identica distanza
@@ -124,7 +128,9 @@ primo `physics_sync` ricrea tutti i corpi dai componenti, in ordine di entità.
 - Corpi dinamici: si conservano posa (`Transform`), velocità (`BodyVelocity`) e opzioni
   (`RigidBody`); si perdono il warm start del solver (gli impulsi accumulati dei contatti), i
   manifold e lo stato della narrow phase, il sonno e le isole. Dopo un ripristino continuano in
-  modo fisicamente plausibile, non identico bit per bit.
+  modo fisicamente plausibile, non identico bit per bit: misurato, un corpo in volo (senza
+  contatti) resta identico, una cassa ferma sul pavimento si scosta di meno di 5 mm in un
+  secondo.
 - Il trainer non ha bisogno di corpi dinamici nella simulazione: bossoli e detriti sono solo
   visivi (ADR-0007), i bot sono personaggi e il livello è statico. Le sue scene si ricaricano
   quindi identiche (DoD di M2).
@@ -165,5 +171,6 @@ primo `physics_sync` ricrea tutti i corpi dai componenti, in ordine di entità.
 - Test: lo scenario della DoD di M5 sull'ECS, identico bit per bit allo stesso scenario
   sull'API per id; il determinismo con cambi strutturali a metà esecuzione (despawn, spawn,
   teletrasporto, cambio di layer, di collider e di controller) con gli hash stampati per il
-  confronto fra Windows e WSL; il ripristino da snapshot con hash identici tick per tick; uno
+  confronto fra Windows e WSL, risultati uguali (1200 tick: hash finale `e923e845eb5cf565`,
+  catena `abbc5829de3441c6`); il ripristino da snapshot con hash identici tick per tick; uno
   sparo sulla testa di un bot; query, sincronizzazione e disegno di debug.

@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M5
+- Precisata da: [ADR-0042](0042-fisica-ecs.md) (`MovementParams` per personaggio, intento di movimento `MoveIntent`)
 
 ## Contesto
 

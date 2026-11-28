@@ -158,7 +158,11 @@ fn gameplay(world: &mut World, tick: u64) {
     };
     *world.get_mut::<MoveIntent>(player).expect("intent") = intent;
     if let Some(bot) = world.find_by_name("bot") {
-        let right = if (tick / 40).is_multiple_of(2) { 1.0 } else { -1.0 };
+        let right = if (tick / 40).is_multiple_of(2) {
+            1.0
+        } else {
+            -1.0
+        };
         *world.get_mut::<MoveIntent>(bot).expect("bot intent") = MoveIntent {
             right,
             ..MoveIntent::default()

@@ -9,7 +9,7 @@
 //! edge the capsule rides, a ramp: the slide keeps only `cos²` of the move up a slope) and the
 //! farther move wins, so walkable ramps and stairs keep the full horizontal move. Rapier's snap
 //! casts from inside the skin, so on large boxes the GJK error accumulates tick after tick and
-//! the capsule sinks: our casts toward the ground start [`GROUND_LIFT`] above the capsule.
+//! the capsule sinks: our casts toward the ground start `GROUND_LIFT` (5 cm) above the capsule.
 //!
 //! Two details keep the feet still against walls: a vertical cast that only grazed a wall the
 //! capsule rests against is repeated a skin away from it, and walking only rises up walkable

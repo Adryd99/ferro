@@ -141,7 +141,7 @@ pub(crate) fn log_fresh(world: &World, system: &'static str, fresh: Vec<(u64, Ph
             system,
             entity = %issue.entity,
             name,
-            "{issue}; the entity keeps its previous physics state until the component is fixed"
+            "{issue}; the physics ignores this component (retrying every tick) until it is fixed"
         );
     }
 }
