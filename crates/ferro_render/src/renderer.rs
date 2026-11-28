@@ -495,3 +495,29 @@ fn next_index(kind: &'static str, count: usize) -> Result<u32, RenderError> {
         max: u32::MAX,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Renderer, next_index, program_for};
+    use crate::capture::Capture;
+    use crate::gpu::Gpu;
+    use crate::material::MaterialModel;
+    use crate::shader::ShaderProgram;
+
+    fn assert_send<T: Send>() {}
+
+    #[test]
+    fn renderer_and_frames_can_move_to_another_thread() {
+        assert_send::<Renderer>();
+        assert_send::<Gpu>();
+        assert_send::<Capture>();
+    }
+
+    #[test]
+    fn every_model_has_a_validated_program() {
+        for model in [MaterialModel::StandardPbr, MaterialModel::Unlit] {
+            assert!(ShaderProgram::ALL.contains(program_for(model)), "{model:?}");
+        }
+        assert_eq!(next_index("mesh", 3).ok(), Some(3));
+    }
+}
