@@ -3,6 +3,8 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M1
+- Precisata da: [ADR-0063](0063-audio-nell-ecs.md) (gli eventi sonori sono eventi ECS
+  registrati: righe e `seq` come ogni altro evento)
 
 ## Contesto
 
