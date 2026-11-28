@@ -45,6 +45,19 @@ handle!(
     /// A material created with [`crate::Renderer::add_material`].
     MaterialHandle
 );
+handle!(
+    /// An HDR environment (sky and image-based light) created with
+    /// [`crate::Renderer::add_environment`] (ADR-0102).
+    EnvironmentHandle
+);
+handle!(
+    /// A light probe grid uploaded with [`crate::Renderer::add_probe_grid`] (ADR-0102).
+    ProbeGridHandle
+);
+handle!(
+    /// A color grading 3D LUT uploaded with [`crate::Renderer::add_lut`] (ADR-0104).
+    LutHandle
+);
 
 #[cfg(test)]
 mod tests {

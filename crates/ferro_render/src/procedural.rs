@@ -30,6 +30,25 @@ pub fn cube(size: f32) -> MeshData {
     mesh
 }
 
+/// A box of `size` meters centered on the origin, laid out like [`cube`] but with texture
+/// coordinates in meters on every face (U from 0 to the face width, V from 0 at the top edge to
+/// the face height), so one material tiles walls and blocks of any size at the same density
+/// (`uv_scale` = 1 / the texture's size in meters).
+pub fn block(size: Vec3) -> MeshData {
+    let half = size * 0.5;
+    let mut mesh = MeshData::default();
+    for (normal, right) in CUBE_FACES {
+        let down = right.cross(normal);
+        let start = mesh.uvs.len();
+        quad(&mut mesh, normal * half, right * half, down * half, normal);
+        let meters = [right.dot(size).abs(), down.dot(size).abs()];
+        for uv in &mut mesh.uvs[start..] {
+            *uv = [uv[0] * meters[0], uv[1] * meters[1]];
+        }
+    }
+    mesh
+}
+
 /// A plane of `width` (X) by `depth` (Z) meters through the origin, facing +Y. U grows along
 /// +X and V along +Z, so the texture is upright when seen from above with -Z ahead.
 pub fn plane(width: f32, depth: f32) -> MeshData {
@@ -98,6 +117,117 @@ pub fn uv_sphere(radius: f32, segments: u32, rings: u32) -> MeshData {
             }
             if ring + 1 < rings {
                 mesh.indices.extend([top_right, bottom_left, bottom_right]);
+            }
+        }
+    }
+    mesh
+}
+
+/// A capsule along +Y centered on the origin: two hemispheres of `radius` joined by a cylinder of
+/// `height` (total height `height + 2 * radius`), with `segments` slices around +Y (at least 3)
+/// and `rings` stacks per hemisphere (at least 1). Smooth normals; U wraps eastwards from +Z as
+/// on [`uv_sphere`], V follows the arc length from the top (0) to the bottom (1).
+pub fn capsule(radius: f32, height: f32, segments: u32, rings: u32) -> MeshData {
+    let segments = segments.max(3);
+    let rings = rings.max(1);
+    let half = height.max(0.0) * 0.5;
+    let length = PI * radius + 2.0 * half;
+    let mut mesh = MeshData::default();
+    // Rows from the north pole to the equator of the top hemisphere, then from the equator to
+    // the south pole of the bottom one: the band between the two equators is the cylinder.
+    for row in 0..=2 * rings + 1 {
+        let (theta, offset, arc) = if row <= rings {
+            let theta = row as f32 / rings as f32 * PI * 0.5;
+            (theta, half, radius * theta)
+        } else {
+            let theta = (1.0 + (row - rings - 1) as f32 / rings as f32) * PI * 0.5;
+            (theta, -half, radius * theta + 2.0 * half)
+        };
+        for segment in 0..=segments {
+            let u = segment as f32 / segments as f32;
+            let phi = u * TAU;
+            let normal = Vec3::new(
+                theta.sin() * phi.sin(),
+                theta.cos(),
+                theta.sin() * phi.cos(),
+            );
+            mesh.positions
+                .push((normal * radius + Vec3::Y * offset).to_array());
+            mesh.normals.push(normal.to_array());
+            mesh.uvs.push([u, arc / length]);
+        }
+    }
+    let stride = segments + 1;
+    let bands = 2 * rings + 1;
+    for band in 0..bands {
+        for segment in 0..segments {
+            let top_left = band * stride + segment;
+            let bottom_left = top_left + stride;
+            let (top_right, bottom_right) = (top_left + 1, bottom_left + 1);
+            // Skip the triangles that collapse into the poles.
+            if band > 0 {
+                mesh.indices.extend([top_left, bottom_left, top_right]);
+            }
+            if band + 1 < bands {
+                mesh.indices.extend([top_right, bottom_left, bottom_right]);
+            }
+        }
+    }
+    mesh
+}
+
+/// A closed cylinder along +Y centered on the origin, of `radius` and `height`, with `segments`
+/// slices (at least 3): smooth side normals (U wraps eastwards from +Z, V from the top edge down)
+/// and flat caps mapped from above (U along +X, V along +Z).
+pub fn cylinder(radius: f32, height: f32, segments: u32) -> MeshData {
+    let segments = segments.max(3);
+    let half = height * 0.5;
+    let mut mesh = MeshData::default();
+    let around = |segment: u32| {
+        let phi = segment as f32 / segments as f32 * TAU;
+        Vec3::new(phi.sin(), 0.0, phi.cos())
+    };
+    for (y, v) in [(half, 0.0), (-half, 1.0)] {
+        for segment in 0..=segments {
+            let normal = around(segment);
+            mesh.positions
+                .push((normal * radius + Vec3::Y * y).to_array());
+            mesh.normals.push(normal.to_array());
+            mesh.uvs.push([segment as f32 / segments as f32, v]);
+        }
+    }
+    let stride = segments + 1;
+    for segment in 0..segments {
+        let (top_left, bottom_left) = (segment, segment + stride);
+        mesh.indices.extend([
+            top_left,
+            bottom_left,
+            top_left + 1,
+            top_left + 1,
+            bottom_left,
+            bottom_left + 1,
+        ]);
+    }
+    for (y, normal) in [(half, Vec3::Y), (-half, Vec3::NEG_Y)] {
+        let center = u32::try_from(mesh.positions.len()).unwrap_or(u32::MAX);
+        mesh.positions.push([0.0, y, 0.0]);
+        mesh.normals.push(normal.to_array());
+        mesh.uvs.push([0.5, 0.5]);
+        for segment in 0..segments {
+            let p = around(segment) * radius;
+            mesh.positions.push([p.x, y, p.z]);
+            mesh.normals.push(normal.to_array());
+            mesh.uvs
+                .push([p.x / (2.0 * radius) + 0.5, p.z / (2.0 * radius) + 0.5]);
+        }
+        for segment in 0..segments {
+            let a = center + 1 + segment;
+            let b = center + 1 + (segment + 1) % segments;
+            // Counter-clockwise seen from the side the cap faces.
+            if normal.y > 0.0 {
+                mesh.indices.extend([center, a, b]);
+            } else {
+                mesh.indices.extend([center, b, a]);
             }
         }
     }
@@ -220,12 +350,50 @@ fn encode(linear: f32, srgb: bool) -> u8 {
     (v * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
+/// An equirectangular HDR image (`Rgba32Float`) of `width` x `width / 2` texels for
+/// [`crate::Renderer::add_environment`]: the texel looking along the unit `direction` holds
+/// `radiance(direction)`, with the mapping of ADR-0102 (the image center looks along -Z, u
+/// grows towards +X, the top row is the zenith). Procedural skies and test environments.
+pub fn equirect(width: u32, radiance: impl Fn(Vec3) -> [f32; 3]) -> TextureData {
+    let width = width.max(2);
+    let height = width / 2;
+    let mut bytes = Vec::with_capacity(width as usize * height as usize * 16);
+    for y in 0..height {
+        for x in 0..width {
+            let u = (x as f32 + 0.5) / width as f32;
+            let v = (y as f32 + 0.5) / height as f32;
+            let theta = v * PI;
+            let phi = (u - 0.5) * TAU;
+            let direction = Vec3::new(
+                theta.sin() * phi.sin(),
+                theta.cos(),
+                -theta.sin() * phi.cos(),
+            );
+            let [r, g, b] = radiance(direction);
+            for value in [r, g, b, 1.0] {
+                bytes.extend(value.to_le_bytes());
+            }
+        }
+    }
+    TextureData {
+        width,
+        height,
+        layers: 1,
+        cube: false,
+        format: TextureFormat::Rgba32Float,
+        mips: vec![bytes],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use ferro_assets::{MeshData, TextureFormat};
     use ferro_core::math::Vec3;
 
-    use super::{checker_texture, cube, decode, encode, plane, tile_normal_map, uv_sphere};
+    use super::{
+        block, capsule, checker_texture, cube, cylinder, decode, encode, equirect, plane,
+        tile_normal_map, uv_sphere,
+    };
     use crate::mesh::generate_tangents;
 
     /// Every triangle is counter-clockwise seen from the side its normals point to.
@@ -256,6 +424,28 @@ mod tests {
             assert_eq!(position[1] == 1.0, uv[1] == 0.0, "{position:?} {uv:?}");
         }
         // Analytic tangent frames: U to the right, bitangent up, never mirrored.
+        assert!(generate_tangents(&mesh).iter().all(|t| t[3] == 1.0));
+    }
+
+    #[test]
+    fn block_maps_every_face_in_meters() {
+        let size = Vec3::new(4.0, 3.0, 0.5);
+        let mesh = block(size);
+        assert_eq!(mesh.validate(), Ok(()));
+        assert_eq!((mesh.vertex_count(), mesh.triangle_count()), (24, 12));
+        assert_eq!(mesh.bounds(), Some(([-2.0, -1.5, -0.25], [2.0, 1.5, 0.25])));
+        assert_outward_ccw(&mesh);
+        // The front face (+Z, the first four vertices) spans 4 m along U and 3 m along V, with
+        // V = 0 on its top edge; the top face spans the width and the depth.
+        for (position, uv) in mesh.positions.iter().zip(&mesh.uvs).take(4) {
+            assert_eq!(uv[0], position[0] + 2.0, "{position:?} {uv:?}");
+            assert_eq!(uv[1], 1.5 - position[1], "{position:?} {uv:?}");
+        }
+        let top: Vec<[f32; 2]> = mesh.uvs[16..20].to_vec();
+        assert!(
+            top.contains(&[4.0, 0.5]) && top.contains(&[0.0, 0.0]),
+            "{top:?}"
+        );
         assert!(generate_tangents(&mesh).iter().all(|t| t[3] == 1.0));
     }
 
@@ -295,6 +485,53 @@ mod tests {
         assert_eq!(tangents[front][3], 1.0);
         assert_eq!(mesh.uvs[0][1], 0.0);
         assert_eq!(mesh.positions[0][1], 0.5);
+    }
+
+    #[test]
+    fn capsule_is_a_closed_outward_pill() {
+        let (radius, height) = (0.3, 1.2);
+        let mesh = capsule(radius, height, 16, 6);
+        assert_eq!(mesh.validate(), Ok(()));
+        assert_eq!(mesh.vertex_count(), 17 * 14);
+        assert_eq!(mesh.triangle_count(), 16 * 2 * 13 - 2 * 16);
+        assert_outward_ccw(&mesh);
+        let (min, max) = mesh.bounds().expect("bounds");
+        assert!((max[1] - 0.9).abs() < 1e-5 && (min[1] + 0.9).abs() < 1e-5);
+        assert!((max[0] - radius).abs() < 1e-5 && (min[2] + radius).abs() < 1e-5);
+        for (position, normal) in mesh.positions.iter().zip(&mesh.normals) {
+            let p = Vec3::from(*position);
+            // Every vertex lies at `radius` from the capsule's axis segment.
+            let axis = Vec3::new(0.0, p.y.clamp(-height / 2.0, height / 2.0), 0.0);
+            assert!(((p - axis).length() - radius).abs() < 1e-5, "{p}");
+            assert!(
+                (p - axis)
+                    .normalize()
+                    .abs_diff_eq(Vec3::from(*normal), 1e-5)
+            );
+        }
+        assert_eq!(mesh.uvs[0][1], 0.0);
+        assert!((mesh.uvs.last().expect("uvs")[1] - 1.0).abs() < 1e-6);
+        // On the side U grows to the right (+X at the front) and the frame is not mirrored.
+        let tangents = generate_tangents(&mesh);
+        let front = mesh
+            .normals
+            .iter()
+            .position(|n| Vec3::from(*n).abs_diff_eq(Vec3::Z, 1e-5))
+            .expect("a vertex at the front");
+        assert!(Vec3::from_slice(&tangents[front][..3]).abs_diff_eq(Vec3::X, 1e-2));
+        assert_eq!(tangents[front][3], 1.0);
+    }
+
+    #[test]
+    fn cylinder_has_a_smooth_side_and_flat_caps() {
+        let mesh = cylinder(0.5, 2.0, 12);
+        assert_eq!(mesh.validate(), Ok(()));
+        assert_eq!(mesh.vertex_count(), 2 * 13 + 2 * 13);
+        assert_eq!(mesh.triangle_count(), 12 * 2 + 2 * 12);
+        assert_outward_ccw(&mesh);
+        assert_eq!(mesh.bounds(), Some(([-0.5, -1.0, -0.5], [0.5, 1.0, 0.5])));
+        let caps = mesh.normals.iter().filter(|n| n[1].abs() == 1.0).count();
+        assert_eq!(caps, 26, "13 vertices per cap face +Y or -Y");
     }
 
     #[test]
@@ -338,5 +575,27 @@ mod tests {
             assert_eq!(encode(decode(value, true), true), value);
             assert_eq!(encode(decode(value, false), false), value);
         }
+    }
+
+    #[test]
+    fn equirect_images_follow_the_mapping_of_adr_0102() {
+        let image = equirect(8, |d| [d.x, d.y, d.z]);
+        assert_eq!((image.width, image.height), (8, 4));
+        assert_eq!(image.format, TextureFormat::Rgba32Float);
+        assert_eq!(image.validate(), Ok(()));
+        let texel = |x: usize, y: usize| {
+            let start = (y * 8 + x) * 16;
+            let channel = |c: usize| {
+                let bytes = &image.mips[0][start + c * 4..start + c * 4 + 4];
+                f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+            };
+            Vec3::new(channel(0), channel(1), channel(2))
+        };
+        // Just right of the center looks almost along -Z, a quarter turn further along +X.
+        let center = texel(4, 2);
+        assert!(center.z < -0.8 && center.x > 0.0, "{center}");
+        let right = texel(6, 1);
+        assert!(right.x > 0.6 && right.y > 0.0, "{right}");
+        assert!(texel(0, 0).y > 0.9, "the top row is the zenith");
     }
 }

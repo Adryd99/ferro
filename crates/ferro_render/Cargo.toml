@@ -16,6 +16,7 @@ window = []
 bytemuck.workspace = true
 ferro_assets.workspace = true
 ferro_core.workspace = true
+half.workspace = true
 image.workspace = true
 pollster.workspace = true
 schemars.workspace = true
@@ -26,6 +27,7 @@ tracing.workspace = true
 wgpu.workspace = true
 
 [dev-dependencies]
+ferro_testkit.workspace = true
 tempfile.workspace = true
 tracing-subscriber.workspace = true
 winit.workspace = true

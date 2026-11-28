@@ -111,8 +111,9 @@ pub enum BackendError {
 }
 
 /// The backend of a windowed run: the default output device when this build has the
-/// `audio-device` feature and the device opens; otherwise the null backend, with a warning,
-/// so that a machine without audio output can still run the game. The null fallback keeps no
+/// `audio-device` feature and the device opens; otherwise the null backend, so that a machine
+/// without audio output can still run the game. A device that fails to open logs a warning; a
+/// build without the `audio-device` feature only logs at debug level. The null fallback keeps no
 /// copy of the events ([`NullBackend::without_log`](crate::NullBackend::without_log)): the
 /// engine's log is the record.
 pub fn device_or_null() -> Box<dyn AudioBackend> {

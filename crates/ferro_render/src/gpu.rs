@@ -146,6 +146,21 @@ pub enum GpuBackend {
     Noop,
 }
 
+impl GpuBackend {
+    /// Lowercase name as wgpu writes it (`vulkan`, `dx12`, ...): the backend of the golden gate
+    /// (ADR-0070).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Vulkan => "vulkan",
+            Self::Dx12 => "dx12",
+            Self::Metal => "metal",
+            Self::Gl => "gl",
+            Self::WebGpu => "webgpu",
+            Self::Noop => "noop",
+        }
+    }
+}
+
 impl From<wgpu::Backend> for GpuBackend {
     fn from(backend: wgpu::Backend) -> Self {
         match backend {
@@ -537,6 +552,21 @@ mod tests {
         let json = serde_json::to_value(adapter("llvmpipe", GpuDeviceType::Cpu)).expect("json");
         assert_eq!(json["backend"], "vulkan");
         assert_eq!(json["device_type"], "cpu");
+        // The backend names are wgpu's `Backend::to_str`, which the golden gate compares.
+        for backend in [
+            wgpu::Backend::Vulkan,
+            wgpu::Backend::Dx12,
+            wgpu::Backend::Metal,
+            wgpu::Backend::Gl,
+            wgpu::Backend::BrowserWebGpu,
+            wgpu::Backend::Noop,
+        ] {
+            assert_eq!(
+                GpuBackend::from(backend).name(),
+                backend.to_str(),
+                "{backend:?}"
+            );
+        }
         let features = GpuFeatures::default();
         assert!(features.wgpu().is_empty());
         let both = GpuFeatures {
