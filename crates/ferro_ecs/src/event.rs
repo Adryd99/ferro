@@ -73,6 +73,11 @@ impl EventQueues {
     pub(crate) fn next_seq(&self) -> u64 {
         self.next_seq.get()
     }
+
+    /// Sets the sequence number of the next event (restoring a snapshot, with empty queues).
+    pub(crate) fn set_next_seq(&mut self, seq: u64) {
+        self.next_seq.set(seq);
+    }
 }
 
 /// One logged event: what the event log (`events.jsonl`) writes for it, besides the tick.

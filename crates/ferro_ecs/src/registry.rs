@@ -34,6 +34,7 @@ pub(crate) struct ComponentEntry {
 pub(crate) struct ResourceEntry {
     pub(crate) name: &'static str,
     pub(crate) type_name: &'static str,
+    pub(crate) type_id: TypeId,
     pub(crate) get_json: fn(&World) -> Option<Result<Value, EcsError>>,
     pub(crate) insert_json: fn(&mut World, Value) -> Result<(), EcsError>,
 }
@@ -69,6 +70,7 @@ impl Entry for EventEntry {
 }
 
 /// Entries of one kind, by name and by type, with the JSON Schema of each (generated once).
+#[derive(Clone)]
 struct Table<E> {
     kind: &'static str,
     by_name: BTreeMap<&'static str, E>,
@@ -151,6 +153,7 @@ fn is_valid_name(name: &str) -> bool {
 }
 
 /// Registered component, resource and event types, by name (sorted).
+#[derive(Clone)]
 pub struct Registry {
     components: Table<ComponentEntry>,
     resources: Table<ResourceEntry>,
@@ -277,6 +280,7 @@ impl World {
         let entry = ResourceEntry {
             name: R::NAME,
             type_name: type_name::<R>(),
+            type_id: TypeId::of::<R>(),
             get_json: |world| {
                 world
                     .get_resource::<R>()

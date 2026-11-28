@@ -15,6 +15,16 @@ pub(crate) struct Resources {
 }
 
 impl Resources {
+    /// Takes out the stored resource of type `type_id`, whatever its type.
+    pub(crate) fn take(&mut self, type_id: TypeId) -> Option<Box<dyn Any + Send>> {
+        self.by_type.remove(&type_id)
+    }
+
+    /// Stores a resource taken out with [`Resources::take`] (replacing any other).
+    pub(crate) fn put(&mut self, type_id: TypeId, resource: Box<dyn Any + Send>) {
+        self.by_type.insert(type_id, resource);
+    }
+
     fn cell<R: Resource>(&self) -> Option<&RefCell<R>> {
         self.by_type.get(&TypeId::of::<R>())?.downcast_ref()
     }

@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M1
+- Precisata da: [ADR-0092](0092-ripristino-e-differenze-snapshot.md) (ripristino da snapshot e differenze)
 
 ## Contesto
 

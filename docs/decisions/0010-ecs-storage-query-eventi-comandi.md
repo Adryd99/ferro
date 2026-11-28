@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M1
+- Precisata da: [ADR-0090](0090-nomi-gerarchici-entita.md) (nomi gerarchici `bot_1/weapon`)
 
 ## Contesto
 
