@@ -78,9 +78,10 @@ finale di `builtin:arena` (seed 42, 10.000 tick, `13477c35397795eb`) non cambia.
   (`InputRecording::from_ron`, diagnostiche con la riga), `Replay::new` prende una registrazione
   fatta in codice (`ScriptedInput`). L'app gira al tick rate dell'header e `install_replay` mette
   le sue `LookSettings` (ADR-0051: l'header decide la simulazione del replay); prima di `build`
-  `Replay::check` esegue `InputRecording::check` con i binding del gioco. Gli errori (azione
-  sconosciuta o di un altro tipo, un'altra azione legata al mouse) sono `EngineError::Recording`
-  con file, campo e, per un file letto, la riga del campo (`SourceMap`, ADR-0093); gli avvisi
+  `Replay::check` esegue `InputRecording::check` con i binding del gioco. Con almeno un errore
+  (azione sconosciuta o di un altro tipo, un'altra azione legata al mouse) l'app non si
+  costruisce: `EngineError::Recording` porta tutti i problemi, avvisi compresi, con file, campo
+  e, per un file letto, la riga del campo (`SourceMap`, ADR-0093); senza errori gli avvisi
   (hash dei binding diverso) vanno nel log.
 
 **Ponte input-fisica** (`input_bridge`, fase `Input`, dopo `input_look`): per ogni entità con
@@ -119,9 +120,9 @@ resta obbligatorio. Una scena `builtin:` con `--input` è un errore `usage`. Con
 ha anche `input` (il nome del file).
 
 **Hash.** Le app dei giochi registrano ora anche le risorse `PhysicsConfig`, `InputFrame` e
-`LookSettings`, che entrano in snapshot e hash: l'hash di ogni scena da file cambia rispetto a M2
-(quello di `scenes/range_a.ron` dopo 1000 tick è fissato nei test di `angle_trainer` e della CLI;
-`docs/milestones/M2.md` resta la storia).
+`LookSettings`, che entrano in snapshot e hash: l'hash di ogni scena da file cambia rispetto a M2.
+Quello di `scenes/range_a.ron` dopo 1000 tick passa da `3e58cd53b94a881b` a `cd02602291d2ff35`
+(fissato nei test di `angle_trainer` e della CLI; `docs/milestones/M2.md` resta la storia).
 
 ## Alternative considerate
 
@@ -158,5 +159,8 @@ ha anche `input` (il nome del file).
   ripristino al tick 100 identico; personaggio guidato da un replay letto da file; riga sonora con
   il suo `seq` in `events.jsonl`; `DebugLines` che non cresce; ordine dei sistemi; binding) e in
   `crates/ferro_cli/tests/sim_input.rs` (`ferro sim --input` da percorso di contenuto e da file
-  system, durata della registrazione, azione sconosciuta con codice 1). Gli hash finali della scena
-  fisica e del run con `--input` sono fissati nei test e uguali su Windows e Linux (WSL).
+  system, durata della registrazione, azione sconosciuta con codice 1). Gli hash finali sono
+  fissati nei test e uguali su Windows e Linux (WSL, 2026-11-28): cassa che cade, 600 tick,
+  `cba5f29992d16e88`; camminata del replay senza sistemi di gioco, 192 tick, `db72b01c5e430eec`;
+  `ferro sim --input` della stessa camminata con il trainer, `1d8312c3456e6d36` (il `bot_peek`
+  del trainer crea il suo stream casuale, che è stato di `WorldRng`).
