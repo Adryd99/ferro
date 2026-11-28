@@ -3,7 +3,7 @@
 //! column and field (design §5, §9, ADR-0002, ADR-0099).
 
 mod files;
-mod scenario;
+pub mod scenario;
 
 use clap::Args;
 use ferro_core::{AssetPath, ContentRoot, Diagnostic};

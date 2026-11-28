@@ -1,0 +1,187 @@
+//! `ferro scenario <file> | --all [--out DIR]`: runs gameplay scenarios headless and reports
+//! every expectation (design §9, ADR-0072, ADR-0160). Every selected file is checked as
+//! `ferro validate` checks scenarios before anything runs; then each runs with
+//! `ferro_testkit::runner`, writing its files to `<out>/scenarios/<name>/`.
+
+mod report;
+mod select;
+mod text;
+
+use std::path::{Path, PathBuf};
+
+use clap::Args;
+use ferro_core::Diagnostic;
+use ferro_testkit::runner::{self, RunnerError, RunnerOptions};
+use ferro_testkit::scenario::Scenario;
+use serde::Serialize;
+
+use crate::cli::GlobalArgs;
+use crate::commands::validate::scenario::check_text;
+use crate::games::Project;
+use crate::output::{self, Exit, Failure};
+
+use report::{Entry, Summary};
+use select::{Selected, Selection};
+
+/// Arguments of `ferro scenario`.
+#[derive(Debug, Args)]
+pub struct ScenarioArgs {
+    /// Scenario to run: a content path (`scenarios/bot_peeks.ron`) or a file on disk.
+    #[arg(value_name = "FILE", required_unless_present = "all", conflicts_with = "all")]
+    pub file: Option<String>,
+
+    /// Run every scenario under `scenarios/` of the content folder, in path order.
+    #[arg(long)]
+    pub all: bool,
+
+    /// Output directory: each scenario writes its run files and report.json to
+    /// <DIR>/scenarios/<name>/.
+    #[arg(long, value_name = "DIR", default_value = "out")]
+    pub out: PathBuf,
+}
+
+/// `data` of the JSON envelope of `ferro scenario` (also of its failures).
+#[derive(Debug, Serialize)]
+struct ScenarioOutput<'a> {
+    content: String,
+    scenarios: &'a [Entry],
+    summary: Summary,
+    diagnostics: &'a [Diagnostic],
+}
+
+/// Checks the selected scenarios, runs them and prints the report.
+pub fn run(args: &ScenarioArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
+    let project = Project::select(global)?;
+    let root = project.content()?.clone();
+    let selection = match &args.file {
+        Some(file) => select::one(&project, file)?,
+        None => select::all(&project)?,
+    };
+    let warnings = check(&project, &selection)?;
+    let command = command_line();
+    let mut entries = Vec::new();
+    for selected in &selection.scenarios {
+        let scenario = Scenario::parse(&selected.text, &selected.file).map_err(|diagnostic| {
+            Failure::validation(
+                format!("the scenario `{}` does not parse", selected.file),
+                vec![diagnostic],
+            )
+        })?;
+        let out_dir = scenario_dir(&args.out, &selected.name);
+        let options = RunnerOptions {
+            file: selected.file.clone(),
+            out_dir: Some(out_dir.clone()),
+            command: command.clone(),
+        };
+        tracing::info!(scenario = %selected.file, "running scenario");
+        let entry = match runner::run(&project.game, &root, &scenario, &options) {
+            Ok(run) => Entry::ran(selected, out_dir.display().to_string(), run.files, run.result),
+            Err(error) => not_run(selected, error)?,
+        };
+        entries.push(entry);
+    }
+    let data = ScenarioOutput {
+        content: root.path().display().to_string(),
+        scenarios: &entries,
+        summary: Summary::of(&entries),
+        diagnostics: &warnings,
+    };
+    let failure = report::verdict(&entries, &data)?;
+    if global.json {
+        if let Some(failure) = failure {
+            return Err(failure);
+        }
+        output::print_success("scenario", &data)?;
+    } else {
+        let shown: Vec<String> = warnings.iter().map(ToString::to_string).collect();
+        output::print_text(&text::render(&shown, &entries, &data.summary))?;
+        if let Some(failure) = failure {
+            return Err(failure);
+        }
+    }
+    Ok(Exit::Ok)
+}
+
+/// The checks of `ferro validate` on every selected scenario; any error fails the command
+/// (`validation`, exit 1) before anything runs. Returns the warnings.
+fn check(project: &Project, selection: &Selection) -> Result<Vec<Diagnostic>, Failure> {
+    let root = project.content()?;
+    let registry = project.game.registry();
+    let mut diagnostics = selection.warnings.clone();
+    for selected in &selection.scenarios {
+        diagnostics.extend(check_text(root, &registry, &selected.file, &selected.text));
+    }
+    diagnostics.sort_by(|a, b| {
+        (&a.file, a.line, a.column, a.severity).cmp(&(&b.file, b.line, b.column, b.severity))
+    });
+    diagnostics.dedup();
+    let errors = diagnostics.iter().filter(|d| d.is_error()).count();
+    if errors > 0 {
+        let invalid = selection
+            .scenarios
+            .iter()
+            .filter(|s| {
+                diagnostics
+                    .iter()
+                    .any(|d| d.is_error() && d.file.as_deref() == Some(s.file.as_str()))
+            })
+            .count();
+        return Err(Failure::validation(
+            format!(
+                "{} invalid ({}); nothing was run",
+                report::count(invalid, "scenario"),
+                report::count(errors, "error")
+            ),
+            diagnostics,
+        ));
+    }
+    Ok(diagnostics)
+}
+
+/// The entry of a scenario the runner refused or could not finish, or the failure that stops
+/// the command (a problem of the content or of the output folder).
+fn not_run(selected: &Selected, error: RunnerError) -> Result<Entry, Failure> {
+    match error {
+        RunnerError::Invalid { .. } | RunnerError::Scene { .. } => Err(Failure::validation(
+            format!("the scenario `{}` cannot run: {error}", selected.file),
+            error.diagnostics(),
+        )),
+        RunnerError::Output(_) | RunnerError::Write { .. } => Err(Failure::io(error.to_string())),
+        RunnerError::Input(_)
+        | RunnerError::Build { .. }
+        | RunnerError::App(_)
+        | RunnerError::Capture { .. } => Ok(Entry::not_run(selected, error.to_string())),
+    }
+}
+
+/// `<out>/scenarios/<name>` (a name may have `/`-separated folders).
+fn scenario_dir(out: &Path, name: &str) -> PathBuf {
+    name.split('/')
+        .fold(out.join("scenarios"), |dir, part| dir.join(part))
+}
+
+/// The command line for `run.json`, starting with `ferro` whatever the binary path.
+fn command_line() -> Vec<String> {
+    std::iter::once("ferro".to_owned())
+        .chain(
+            std::env::args_os()
+                .skip(1)
+                .map(|arg| arg.to_string_lossy().into_owned()),
+        )
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::scenario_dir;
+
+    #[test]
+    fn every_scenario_has_its_folder_under_scenarios() {
+        assert_eq!(
+            scenario_dir(Path::new("out"), "sub/peek"),
+            Path::new("out").join("scenarios").join("sub").join("peek")
+        );
+    }
+}

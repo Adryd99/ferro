@@ -9,8 +9,13 @@ use ferro_core::{AssetPath, ContentError, ContentRoot, suggest};
 use crate::cli::GlobalArgs;
 use crate::output::Failure;
 
-/// Every game linked into `ferro`.
-pub const GAMES: [Game; 1] = [angle_trainer::GAME];
+/// Every game linked into `ferro`, sorted by name; `ferro new` adds a game between the
+/// markers (ADR-0161).
+pub const GAMES: &[Game] = &[
+    // ferro-new: games begin
+    angle_trainer::GAME,
+    // ferro-new: games end
+];
 
 /// The game a command uses and its content folder.
 #[derive(Debug, Clone)]
@@ -144,7 +149,7 @@ fn find(name: &str) -> Result<Game, Failure> {
 
 /// The game used without `--game`: the only linked one.
 fn only_game() -> Result<Game, Failure> {
-    match GAMES.as_slice() {
+    match GAMES {
         [game] => Ok(*game),
         _ => {
             let names: Vec<&str> = GAMES.iter().map(|game| game.name).collect();

@@ -14,7 +14,18 @@ pub fn check(
     path: &AssetPath,
     text: &str,
 ) -> Vec<Diagnostic> {
-    let file = path.path();
+    check_text(root, registry, path.path(), text)
+}
+
+/// Every problem of the scenario named `file` in diagnostics (a content path, or a file
+/// outside the content folder, as `ferro scenario` accepts) with text `text`; its scene and
+/// recording are files of `root`.
+pub fn check_text(
+    root: &ContentRoot,
+    registry: &Registry,
+    file: &str,
+    text: &str,
+) -> Vec<Diagnostic> {
     let scenario = match Scenario::parse(text, file) {
         Ok(scenario) => scenario,
         Err(diagnostic) => return vec![diagnostic],
@@ -67,6 +78,12 @@ fn placed(document: &RonSlice<'_>, mut diagnostic: Diagnostic) -> Diagnostic {
         Some(field) => at_value(document, diagnostic, &field),
         None => diagnostic.in_file(document.file()),
     }
+}
+
+/// `diagnostic` about the scenario `file` with text `text`, at the value written at `field`
+/// (`expect[2].check`), or at the nearest written field.
+pub fn at_field(file: &str, text: &str, diagnostic: Diagnostic, field: &str) -> Diagnostic {
+    at_value(&RonSlice::document(file, text), diagnostic, field)
 }
 
 /// `diagnostic` at the value written at `field` (where the mistake is), or at the nearest

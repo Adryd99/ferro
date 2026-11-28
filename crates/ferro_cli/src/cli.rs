@@ -8,7 +8,9 @@ use tracing_subscriber::filter::LevelFilter;
 
 use crate::commands::diff::DiffArgs;
 use crate::commands::inspect::InspectArgs;
+use crate::commands::new::NewArgs;
 use crate::commands::query::QueryArgs;
+use crate::commands::scenario::ScenarioArgs;
 use crate::commands::schema::SchemaArgs;
 use crate::commands::sim::SimArgs;
 use crate::commands::validate::ValidateArgs;
@@ -54,6 +56,10 @@ pub enum Command {
     Query(QueryArgs),
     /// Show the differences between two state snapshots.
     Diff(DiffArgs),
+    /// Run gameplay scenarios headless and report every expectation.
+    Scenario(ScenarioArgs),
+    /// Create a game crate with its content folders, an empty scene and a CLAUDE.md.
+    New(NewArgs),
 }
 
 impl Command {
@@ -66,6 +72,8 @@ impl Command {
             Self::Inspect(_) => "inspect",
             Self::Query(_) => "query",
             Self::Diff(_) => "diff",
+            Self::Scenario(_) => "scenario",
+            Self::New(_) => "new",
         }
     }
 }

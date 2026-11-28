@@ -3,7 +3,9 @@
 
 pub mod diff;
 pub mod inspect;
+pub mod new;
 pub mod query;
+pub mod scenario;
 pub mod schema;
 pub mod sim;
 pub mod validate;
@@ -20,5 +22,7 @@ pub fn run(command: &Command, global: &GlobalArgs) -> Result<Exit, Failure> {
         Command::Inspect(args) => inspect::run(args, global),
         Command::Query(args) => query::run(args, global),
         Command::Diff(args) => diff::run(args, global),
+        Command::Scenario(args) => scenario::run(args, global),
+        Command::New(args) => new::run(args, global),
     }
 }
