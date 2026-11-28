@@ -5,8 +5,9 @@
 //! A 24 x 24 m courtyard in calm, desaturated colors: a tiled floor, two-tone painted walls with
 //! inner corners (shadows and ambient occlusion), an inner wall to clear, a low cover block,
 //! crates and barrels in rough dielectrics, metal only on a pipe and the sign frame, a painted
-//! site letter, an emissive direction sign with a warm lamp and a white spot in the shade, and a
-//! saturated red "enemy" capsule that must stand out from the walls (figure/ground contrast).
+//! site letter, an emissive direction sign, a warm lamp above the crates and a white spot, both
+//! in the shade, and a saturated red "enemy" capsule that must stand out from the walls
+//! (figure/ground contrast).
 //! The sun shines from the south-west, about 48 degrees high; the sky is an HDR image generated
 //! in code ([`sky_image`]) that lights the scene and is its background. Four fixed cameras at
 //! eye height ([`cameras`]) give the golden images.
@@ -151,12 +152,13 @@ pub fn cameras() -> Vec<ReferenceCamera> {
     ]
 }
 
-/// The local lights: a warm lamp above the crates and a white spot in the shade of the inner
-/// wall, both where the sun does not reach.
+/// The local lights, both where the sun does not reach: a warm lamp on the west wall above the
+/// crates, in the wall's own shade (the wall faces away from the sun), and a white spot in the
+/// shade of the inner wall.
 pub fn lights() -> Vec<Light> {
     vec![
         Light::Point(PointLight {
-            position: Vec3::new(-5.0, 2.7, -7.55),
+            position: Vec3::new(-7.55, 2.55, -6.5),
             color: [1.0, 0.72, 0.42],
             intensity: 6.0,
             range: 6.0,
@@ -547,13 +549,14 @@ pub fn build(renderer: &mut Renderer) -> Result<ReferenceScene, RenderError> {
         0.0,
         Vec3::new(0.04, 0.4, 1.6),
     );
-    // Light fixtures of the local lights.
+    // Light fixtures of the local lights: the warm lamp on the west wall, the spot on the
+    // inner wall.
     layout.place(
         "lamp_warm",
         (cube, m.lamp_warm),
-        Vec3::new(-5.0, 2.85, -7.91),
+        Vec3::new(-7.91, 2.85, -6.5),
         0.0,
-        Vec3::new(0.32, 0.12, 0.18),
+        Vec3::new(0.18, 0.12, 0.32),
     );
     layout.place(
         "lamp_spot",
@@ -590,7 +593,14 @@ pub fn build(renderer: &mut Renderer) -> Result<ReferenceScene, RenderError> {
 mod tests {
     use ferro_assets::TextureFormat;
 
-    use super::{EYE_HEIGHT, cameras, lights, sky_colors, sky_image, sun, textures};
+    use std::f32::consts::{PI, TAU};
+
+    use ferro_core::math::Vec3;
+
+    use super::{
+        EYE_HEIGHT, SKY_WIDTH, SUN_DISC_DEGREES, SUN_DISC_RADIANCE, cameras, lights, sky_colors,
+        sky_image, sun, textures,
+    };
     use crate::scene::RenderScene;
 
     #[test]
@@ -624,9 +634,39 @@ mod tests {
 
     #[test]
     fn the_sky_has_its_sun_disc() {
-        let sky = sky_image(64);
-        assert_eq!((sky.width, sky.height), (64, 32));
+        let sky = sky_image(SKY_WIDTH);
+        assert_eq!((sky.width, sky.height), (SKY_WIDTH, SKY_WIDTH / 2));
         assert_eq!(sky.validate(), Ok(()));
+        // Every texel with its direction (the mapping of `procedural::equirect`, ADR-0102):
+        // the disc is where the sun is, and nowhere else.
+        let to_sun = sun().to_sun();
+        let (width, height) = (sky.width as usize, sky.height as usize);
+        let (mut brightest, mut brightest_angle) = (0.0_f32, 180.0_f32);
+        let mut away = 0.0_f32;
+        for (index, texel) in sky.mips[0].as_chunks::<16>().0.iter().enumerate() {
+            let (x, y) = (index % width, index / width);
+            let theta = (y as f32 + 0.5) / height as f32 * PI;
+            let phi = ((x as f32 + 0.5) / width as f32 - 0.5) * TAU;
+            let direction = Vec3::new(
+                theta.sin() * phi.sin(),
+                theta.cos(),
+                -theta.sin() * phi.cos(),
+            );
+            let red = f32::from_le_bytes([texel[0], texel[1], texel[2], texel[3]]);
+            let angle = direction.dot(to_sun).clamp(-1.0, 1.0).acos().to_degrees();
+            if red > brightest {
+                (brightest, brightest_angle) = (red, angle);
+            }
+            if angle > 15.0 {
+                away = away.max(red);
+            }
+        }
+        assert!(brightest >= SUN_DISC_RADIANCE, "the disc: {brightest}");
+        assert!(
+            brightest_angle < SUN_DISC_DEGREES,
+            "the brightest texel is {brightest_angle} degrees from the sun"
+        );
+        assert!(away < 2.0, "15 degrees away only the sky is left: {away}");
     }
 
     #[test]

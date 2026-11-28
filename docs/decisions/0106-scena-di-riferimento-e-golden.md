@@ -33,10 +33,13 @@ golden, come si producono screenshot, contact sheet e tempi, e cosa diventa il t
   (sabbia calda), muri alti 3,6 m dipinti in due toni (crema sopra, fascia blu-grigia in basso)
   che formano angoli interni (ombre e AO), un muro interno perpendicolare da 4 m che fa da angolo
   da pulire, una copertura bassa, casse e barili in dielettrici ruvidi (roughness 0,55–0,95), la
-  lettera «A» di sito dipinta come decal `Transparent` sul muro nord, metallo solo dove serve (un
-  tubo e la cornice dell'insegna), un'insegna `Emissive` (freccia e «A») sulla faccia in ombra del
-  muro interno, una lampada (point) calda sopra le casse nell'ombra del muro ovest, una spot bianca
-  nell'ombra del muro interno, e un «nemico» (capsula alta 1,8 m) rosso saturo con rim che sbuca
+  lettera «A» di sito dipinta come decal `Transparent` sul muro nord in blu-grigio scuro (il
+  colore del battiscopa: contrasto di luminanza di circa 4:1 sul crema, senza competere in
+  saturazione con il nemico), metallo solo dove serve (un tubo e la cornice dell'insegna),
+  un'insegna `Emissive` (freccia e «A») sulla faccia in ombra del muro interno, una lampada
+  (point) calda sul muro ovest sopra le casse, nell'ombra del muro stesso (la sua faccia interna
+  non vede mai il sole), una spot bianca nell'ombra del muro interno, e un «nemico» (capsula alta
+  1,8 m) rosso saturo con rim che sbuca
   dal muro interno, contro muri calmi e desaturati (contrasto figura/sfondo). Nessuna
   evidenziazione di default (design §6); la contact sheet la mostra accesa.
 - **Cielo**: `sky_image(1024)` è un'immagine equirettangolare HDR generata in codice: il gradiente
@@ -98,3 +101,12 @@ golden, come si producono screenshot, contact sheet e tempi, e cosa diventa il t
   (immagini aperte, differenza voluta) nello stesso commit.
 - L'onda di integrazione scrive `scenes/style_reference.ron` dal codice di `reference::build`; le
   golden della versione file devono coincidere con queste a parità di impostazioni.
+
+## Revisione di M4 (2026-11-28)
+
+Dopo la revisione del ramo `w2/lighting`: la prima versione aveva la lampada sul muro nord, in
+pieno sole e sopra la lettera (che si leggeva come «Ā»), e la lettera in bianco sporco, quasi
+invisibile sul crema. La lampada è passata sul muro ovest sopra le casse, la lettera in
+blu-grigio scuro; le golden e gli screenshot sono stati rigenerati dopo averli guardati. Il test
+della saturazione confronta il nemico con ogni texel delle texture dipinte, non più con le sole
+tinte, e quello del cielo campiona il disco solare.

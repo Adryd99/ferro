@@ -7,10 +7,11 @@ mod support;
 
 use std::collections::BTreeSet;
 
+use ferro_assets::{TextureData, TextureFormat};
 use ferro_core::math::Vec3;
-use ferro_render::reference::{self, ENEMY};
-use ferro_render::{Image, MaterialModel, RenderScene, RenderSettings, Renderer};
-use support::{luma, renderer};
+use ferro_render::reference::{self, ENEMY, ReferenceTextures};
+use ferro_render::{Image, MaterialDesc, MaterialModel, RenderScene, RenderSettings, Renderer};
+use support::{linear_of, luma, renderer};
 
 /// Size of the frames: large enough for the enemy to cover a few dozen pixels.
 const WIDTH: u32 = 480;
@@ -166,14 +167,52 @@ fn the_shade_is_never_black() {
     }
 }
 
+/// The generated albedo texture of the textured instance called `name`.
+fn albedo_texture<'a>(textures: &'a ReferenceTextures, name: &str) -> Option<&'a TextureData> {
+    match name {
+        "floor" => Some(&textures.floor),
+        "letter_a" => Some(&textures.letter),
+        "sign" => Some(&textures.sign),
+        name if name.starts_with("wall_") => Some(&textures.wall),
+        name if name.starts_with("crate_") => Some(&textures.crate_planks),
+        _ => None,
+    }
+}
+
+/// The most saturated color a surface of `material` shows (linear RGB, style saturation
+/// applied as the shader does): its tint, times every painted texel (alpha at least one half)
+/// of its albedo `texture`.
+fn most_saturated_color(material: &MaterialDesc, texture: Option<&TextureData>) -> f32 {
+    let styled = |rgb: [f32; 3]| {
+        let color = [0, 1, 2].map(|c| rgb[c] * material.albedo_tint[c]);
+        let gray = 0.2126 * color[0] + 0.7152 * color[1] + 0.0722 * color[2];
+        let s = material.style.saturation;
+        saturation(color.map(|c| (gray + (c - gray) * s).max(0.0)))
+    };
+    match texture {
+        None => styled([1.0; 3]),
+        Some(texture) => {
+            assert_eq!(texture.format, TextureFormat::Rgba8UnormSrgb);
+            texture.mips[0]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|texel| texel[3] >= 128)
+                .map(|texel| styled([0, 1, 2].map(|c| linear_of(texel[c]))))
+                .fold(0.0, f32::max)
+        }
+    }
+}
+
 #[test]
 fn materials_follow_the_style_rules() {
     let Some(mut renderer) = renderer() else {
         return;
     };
     let reference = reference::build(&mut renderer).expect("reference scene");
+    let textures = reference::textures();
     let mut metallic = Vec::new();
-    let mut most_saturated = (0.0, "");
+    let mut surfaces = Vec::new();
     for (instance, &name) in reference.scene.instances.iter().zip(&reference.names) {
         let material = renderer.material(instance.material).expect("material");
         if material.metallic_scale > 0.0 {
@@ -182,15 +221,34 @@ fn materials_follow_the_style_rules() {
         if material.model == MaterialModel::StandardPbr && material.metallic_scale == 0.0 {
             // Design §2: medium-high roughness on dielectrics.
             assert!(material.roughness_scale >= 0.5, "{name}: {material:?}");
-            let tint = material.albedo_tint.map(|c| c * 255.0);
-            let s = saturation(tint);
-            if s > most_saturated.0 {
-                most_saturated = (s, name);
-            }
+        }
+        let texture = albedo_texture(&textures, name);
+        assert_eq!(
+            texture.is_some(),
+            material.albedo.is_some(),
+            "{name}: list the albedo texture of every textured instance"
+        );
+        // Painted surfaces: everything the light shades. Emitters (the sign, the lamps) show
+        // the color of their light instead.
+        if matches!(
+            material.model,
+            MaterialModel::StandardPbr | MaterialModel::Foliage | MaterialModel::Transparent
+        ) {
+            surfaces.push((most_saturated_color(material, texture), name));
         }
     }
     // Design §2: metal only where needed.
     assert_eq!(metallic, ["pipe_run", "pipe_drop", "sign_frame"]);
-    // Figure/ground: the enemy is the most saturated surface of the scene.
-    assert_eq!(most_saturated.1, ENEMY);
+    // Figure/ground: the enemy is the most saturated surface of the scene, ahead of every
+    // texel of the textured ones (crates, wall band, floor, the painted letter).
+    surfaces.sort_by(|a, b| b.0.total_cmp(&a.0));
+    assert_eq!(surfaces[0].1, ENEMY, "{surfaces:?}");
+    assert!(
+        surfaces[0].0 > surfaces[1].0 + 0.1,
+        "the enemy stands clearly apart: {surfaces:?}"
+    );
+    assert!(
+        surfaces.iter().any(|(_, name)| name.starts_with("crate_")),
+        "{surfaces:?}"
+    );
 }

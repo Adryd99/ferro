@@ -151,11 +151,16 @@ fn letter_a(min: Vec2, max: Vec2) -> [(Vec2, Vec2); 3] {
     [(left, apex), (apex, right), (at(left), at(right))]
 }
 
+/// Paint of the site letter: the dark blue-gray of the walls' trim, so the letter reads
+/// clearly on the light upper wall (about 4:1 in luminance) without competing in saturation
+/// with the enemy (design §2).
+pub(super) const LETTER_PAINT: [u8; 3] = [52, 74, 84];
+
 /// The painted site letter "A" (design §12: site letters of a tactical map) for a transparent
-/// decal: off-white paint where the letter is (alpha 1, anti-aliased edges), the same color with
-/// alpha 0 elsewhere, so filtering never darkens the edges.
+/// decal: [`LETTER_PAINT`] where the letter is (alpha 1, anti-aliased edges), the same color
+/// with alpha 0 elsewhere, so filtering never lightens or darkens the edges.
 pub(super) fn painted_letter(size: u32) -> TextureData {
-    let paint = [236, 232, 220];
+    let paint = LETTER_PAINT;
     let s = size as f32;
     let strokes = letter_a(Vec2::new(0.2 * s, 0.12 * s), Vec2::new(0.8 * s, 0.88 * s));
     let half_width = 0.06 * s;
