@@ -694,3 +694,12 @@ fn boxed_engines_and_settings() {
         PlayParams::at(Vec3::new(1.0, 2.0, 3.0)).with_emitter(EmitterId(4))
     );
 }
+
+#[test]
+fn engines_and_backends_can_live_in_shared_resources() {
+    fn send_sync<T: Send + Sync>() {}
+    send_sync::<AudioEngine>();
+    send_sync::<AudioEngine<NullBackend>>();
+    #[cfg(feature = "audio-device")]
+    send_sync::<crate::KiraBackend>();
+}

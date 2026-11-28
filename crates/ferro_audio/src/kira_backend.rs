@@ -24,11 +24,28 @@ use crate::event::{BusVolumeChanged, SoundHandle, SoundPlayed, SoundStopped};
 /// real device ([`KiraBackend::open_default_device`]), kira's `MockBackend` in tests.
 pub struct KiraBackend<B: Backend = CpalBackend> {
     manager: AudioManager<B>,
+    buses: BusTracks,
+    clips: BTreeMap<AssetPath, Clip>,
+    voices: BTreeMap<SoundHandle, StaticSoundHandle>,
+}
+
+/// The kira sub-tracks of the three buses under the main track.
+struct BusTracks {
     sfx: TrackHandle,
     music: TrackHandle,
     voice: TrackHandle,
-    clips: BTreeMap<AssetPath, Clip>,
-    voices: BTreeMap<SoundHandle, StaticSoundHandle>,
+}
+
+impl BusTracks {
+    /// The track of `bus`; `None` for the master bus, which is kira's main track.
+    fn get_mut(&mut self, bus: Bus) -> Option<&mut TrackHandle> {
+        match bus {
+            Bus::Master => None,
+            Bus::Sfx => Some(&mut self.sfx),
+            Bus::Music => Some(&mut self.music),
+            Bus::Voice => Some(&mut self.voice),
+        }
+    }
 }
 
 impl KiraBackend<CpalBackend> {
@@ -68,14 +85,14 @@ impl<B: Backend> KiraBackend<B> {
                 .add_sub_track(TrackBuilder::new())
                 .map_err(|err| BackendError::Rejected(err.to_string()))
         };
-        let sfx = bus_track()?;
-        let music = bus_track()?;
-        let voice = bus_track()?;
+        let buses = BusTracks {
+            sfx: bus_track()?,
+            music: bus_track()?,
+            voice: bus_track()?,
+        };
         Ok(Self {
             manager,
-            sfx,
-            music,
-            voice,
+            buses,
             clips: BTreeMap::new(),
             voices: BTreeMap::new(),
         })
@@ -146,11 +163,9 @@ where
             settings = settings.loop_region(..);
         }
         let data = clip.data().with_settings(settings);
-        let played = match sound.bus {
-            Bus::Master => self.manager.play(data),
-            Bus::Sfx => self.sfx.play(data),
-            Bus::Music => self.music.play(data),
-            Bus::Voice => self.voice.play(data),
+        let played = match self.buses.get_mut(sound.bus) {
+            Some(track) => track.play(data),
+            None => self.manager.play(data),
         };
         let handle = played.map_err(|err| match err {
             PlaySoundError::SoundLimitReached => BackendError::SoundLimit(sound.bus),
@@ -189,11 +204,9 @@ where
 
     fn set_bus_volume(&mut self, change: &BusVolumeChanged) -> Result<(), BackendError> {
         let volume = decibels(change.volume);
-        match change.bus {
-            Bus::Master => self.manager.main_track().set_volume(volume, smoothing()),
-            Bus::Sfx => self.sfx.set_volume(volume, smoothing()),
-            Bus::Music => self.music.set_volume(volume, smoothing()),
-            Bus::Voice => self.voice.set_volume(volume, smoothing()),
+        match self.buses.get_mut(change.bus) {
+            Some(track) => track.set_volume(volume, smoothing()),
+            None => self.manager.main_track().set_volume(volume, smoothing()),
         }
         Ok(())
     }
@@ -460,6 +473,31 @@ mod tests {
             Err(BackendError::UnknownClip("sounds/missing.wav".into()))
         );
         assert_eq!(engine.backend().tracked_voices(), 0);
+    }
+
+    #[test]
+    fn master_bus_records_play_on_the_main_track() {
+        // Definitions cannot use the master bus, but a backend still honors such a record.
+        let (mut engine, captured) = engine_with(false);
+        let record = SoundPlayed {
+            tick: Tick(0),
+            handle: SoundHandle(50),
+            sound: "sounds/dc.ron".into(),
+            file: id("sounds/dc.wav"),
+            emitter: None,
+            position: None,
+            distance: None,
+            bus: Bus::Master,
+            volume: 0.5,
+            pitch: 1.0,
+            pan: 0.0,
+            attenuation: 1.0,
+            looping: false,
+            end_tick: Some(Tick(256)),
+        };
+        engine.backend_mut().play(&record).expect("play on master");
+        let (left, right) = level(&render(&mut engine, &captured, 2));
+        assert!(close(left, 0.25) && close(right, 0.25), "{left} {right}");
     }
 
     /// A quiet 440 Hz tone with a smooth start and end (no click).
