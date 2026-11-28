@@ -332,7 +332,33 @@ fn snapshots_from_other_scenes_or_broken_files_are_rejected() {
     assert_eq!(error["kind"], "validation");
     let lines = diagnostic_lines(&error["diagnostics"]);
     assert!(
-        lines[0].contains("arena.json: error: entity 0v0"),
+        lines[0].contains("arena.json: error: the snapshot has no `LookSettings` resource"),
+        "a scene written in code has no input, the trainer's app reads the look settings at \
+         every tick (ADR-0140): {lines:?}"
+    );
+    // With them, the arena's entities still do not fit the trainer's types.
+    let mut snapshot: Value =
+        serde_json::from_str(&fs::read_to_string(&arena).expect("arena.json")).expect("JSON");
+    snapshot["resources"]["LookSettings"] = serde_json::json!({"sensitivity": 0.028});
+    write(
+        &dir,
+        "arena_look.json",
+        serde_json::to_string_pretty(&snapshot).expect("JSON"),
+    );
+    let error = failure(
+        1,
+        &[
+            "sim",
+            "scenes/range_a.ron",
+            "--from",
+            arg(&dir.join("arena_look.json")),
+            "--ticks",
+            "1",
+        ],
+    );
+    let lines = diagnostic_lines(&error["diagnostics"]);
+    assert!(
+        lines[0].contains("arena_look.json: error: entity 0v0"),
         "the arena's entities do not fit the trainer's types: {lines:?}"
     );
 

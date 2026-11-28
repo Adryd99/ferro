@@ -15,8 +15,15 @@ pub const INPUT_BRIDGE: &str = "input_bridge";
 /// input ([`ferro_input::move_intent`]) becomes its [`MoveIntent`] component (added if
 /// missing): `forward` and `right` in [-1, 1], `jump` pressed during the tick, `crouch` and
 /// `walk` held, `yaw_degrees` the view's yaw after the tick's mouse motion. The same yaw becomes
-/// the rotation of its `Transform` (yaw only: the pitch belongs to the camera). An entity
-/// without a view gets nothing and stands still.
+/// the rotation of its `Transform` (yaw only: the pitch belongs to the camera).
+///
+/// A controlled character without a view (it lost it: death, spectating) is not driven: the
+/// intent it still has becomes the idle one (no movement, no button, the same yaw), so it comes
+/// to rest (falling if it is in the air) instead of running on with the input of the last
+/// driven tick; one that never had an intent gets none, and without one a character does not
+/// move at all (ADR-0042). Only entities marked [`InputControlled`] are visited: whoever removes
+/// the marker (a bot taking over) drives the character from then on and writes its
+/// [`MoveIntent`] every tick, or removes it (ADR-0042).
 ///
 /// # Panics
 ///
@@ -29,6 +36,12 @@ pub fn input_bridge(world: &mut World) {
         .collect();
     for entity in characters {
         let Some(input) = ferro_input::move_intent(world, entity) else {
+            if let Some(current) = world.get_mut::<MoveIntent>(entity) {
+                *current = MoveIntent {
+                    yaw_degrees: current.yaw_degrees,
+                    ..MoveIntent::default()
+                };
+            }
             continue;
         };
         let intent = MoveIntent {
@@ -185,5 +198,62 @@ mod tests {
                 "{entity}"
             );
         }
+    }
+
+    #[test]
+    fn a_character_that_loses_its_view_gets_the_idle_intent() {
+        let script = ScriptedInput::new(TickRate::DEFAULT, LookSettings::default())
+            .axis(0, "MoveForward", 1.0)
+            .press(1, "Walk")
+            .press(1, "Jump")
+            .mouse(1, -1000.0, 0.0);
+        let mut world = world(script);
+        let player = world
+            .spawn((
+                Transform::default(),
+                CharacterController::default(),
+                InputControlled {},
+                ViewAngles::new(0.0, 0.0),
+            ))
+            .expect("spawn");
+        // A bot that gameplay drives: not visited, whatever its intent.
+        let running = MoveIntent {
+            forward: -1.0,
+            jump: true,
+            ..MoveIntent::default()
+        };
+        let bot = world
+            .spawn((
+                Transform::default(),
+                CharacterController::default(),
+                running,
+            ))
+            .expect("a bot");
+        input_phase(&mut world);
+        input_phase(&mut world);
+        let driven = *world.get::<MoveIntent>(player).expect("an intent");
+        assert!(
+            driven.forward == 1.0 && driven.jump && driven.walk,
+            "{driven:?}"
+        );
+
+        // The view goes (death, spectating): the intent of the last driven tick must not stay,
+        // or the character would run on and jump again at every landing.
+        world.remove::<ViewAngles>(player);
+        for _ in 0..2 {
+            input_phase(&mut world);
+            assert_eq!(
+                *world.get::<MoveIntent>(player).expect("kept"),
+                MoveIntent {
+                    yaw_degrees: driven.yaw_degrees,
+                    ..MoveIntent::default()
+                },
+                "idle, facing where it did"
+            );
+        }
+        assert_eq!(
+            world.get::<MoveIntent>(bot).map(|intent| *intent),
+            Some(running)
+        );
     }
 }

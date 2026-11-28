@@ -1,7 +1,7 @@
 //! End-to-end tests of `ferro sim --input` (ADR-0140): a recording replayed in a scene file,
 //! from the content folder or from anywhere on disk, for the length of the recording; with
-//! `--from` it continues where a snapshot left off; recordings that do not fit the game exit 1
-//! with diagnostics.
+//! `--from` it continues where a snapshot of the same replay left off; recordings, snapshots,
+//! bindings and sounds that do not fit the game exit 1 with diagnostics.
 
 mod common;
 
@@ -10,7 +10,7 @@ use std::path::Path;
 
 use common::{arg, failure, ferro, stdout, success, temp_dir, write};
 use ferro_core::TickRate;
-use ferro_input::{LookSettings, ScriptedInput};
+use ferro_input::{LookSettings, ScriptedInput, Sensitivity};
 use serde_json::Value;
 
 /// A floor and a player character that the input controls.
@@ -250,6 +250,219 @@ fn a_replay_resumed_from_a_snapshot_continues_with_the_same_hashes() {
     assert_eq!(rest["final_hash"], all["final_hash"]);
     let direct_hashes = lines(&direct.join("hashes.jsonl"));
     assert_eq!(lines(&resumed.join("hashes.jsonl")), direct_hashes[100..]);
+}
+
+/// The walk with a view that turns at 0.1 degrees per count instead of the default 0.028.
+fn fast_recording() -> String {
+    let fast = LookSettings::new(Sensitivity::from_degrees_per_count(0.1).expect("valid"));
+    ScriptedInput::new(TickRate::DEFAULT, fast)
+        .axis(0, "MoveForward", 1.0)
+        .mouse(120, -1000.0, 0.0)
+        .length(192)
+        .build(&ferro_app::engine::default_bindings())
+        .expect("a valid script")
+        .to_ron()
+        .expect("RON text")
+}
+
+/// `scenes/walk.ron --content <content> --out <out>`, then `extra`.
+fn walk_args<'a>(content: &'a Path, out: &'a Path, extra: &[&'a str]) -> Vec<&'a str> {
+    let mut line = vec![
+        "scenes/walk.ron",
+        "--content",
+        arg(content),
+        "--out",
+        arg(out),
+    ];
+    line.extend_from_slice(extra);
+    line
+}
+
+#[test]
+fn a_replay_resumes_only_from_a_snapshot_with_its_look_settings() {
+    let content = walk_content("look");
+    write(&content, "recordings/fast.input.ron", fast_recording());
+    // A run without --input (and `ferro inspect`) writes the default look settings: the
+    // recording's view would turn at another speed, and its header decides the replay.
+    let plain = content.join("plain");
+    success("sim", &walk_args(&content, &plain, &["--ticks", "100"]));
+    let snapshot = plain.join("snapshot.json");
+    let refused = content.join("refused");
+    let replay = ["--input", "recordings/fast.input.ron"];
+    let from_plain = ["--from", arg(&snapshot)];
+    let line = [
+        &["sim"][..],
+        &walk_args(&content, &refused, &[&replay[..], &from_plain[..]].concat()),
+    ]
+    .concat();
+    let error = failure(1, &line);
+    assert_eq!(error["kind"], "validation");
+    let problem = &error["diagnostics"][0];
+    assert_eq!(problem["file"], arg(&snapshot));
+    assert_eq!(problem["field"], "resources.LookSettings");
+    assert!(
+        problem["expected"]
+            .as_str()
+            .is_some_and(|text| text.contains("\"sensitivity\":0.1")),
+        "{problem}"
+    );
+    assert!(
+        problem["found"]
+            .as_str()
+            .is_some_and(|text| text.contains("\"sensitivity\":0.028")),
+        "{problem}"
+    );
+    assert!(!refused.join("run.json").exists(), "nothing ran");
+
+    // From a snapshot of the same replay it continues like the run that never stopped.
+    let direct = content.join("direct");
+    let all = success("sim", &walk_args(&content, &direct, &replay));
+    let first = content.join("first");
+    let short = [&replay[..], &["--ticks", "100"][..]].concat();
+    success("sim", &walk_args(&content, &first, &short));
+    let from = first.join("snapshot.json");
+    let resumed = content.join("resumed");
+    let from_replay = [&replay[..], &["--from", arg(&from)][..]].concat();
+    let rest = success("sim", &walk_args(&content, &resumed, &from_replay));
+    assert_eq!(rest["first_tick"], 100);
+    assert_eq!(rest["final_hash"], all["final_hash"]);
+}
+
+#[test]
+fn a_snapshot_without_look_settings_exits_1_naming_the_resource() {
+    let content = walk_content("old_snapshot");
+    let plain = content.join("plain");
+    success(
+        "sim",
+        &[
+            "scenes/walk.ron",
+            "--ticks",
+            "100",
+            "--content",
+            arg(&content),
+            "--out",
+            arg(&plain),
+        ],
+    );
+    // The snapshots of the M2 build (`ferro inspect --out`) have none of the resources of the
+    // engine's subsystems: `input_look` would stop the run at its first tick (exit 3).
+    let text = fs::read_to_string(plain.join("snapshot.json")).expect("snapshot.json");
+    let mut snapshot: Value = serde_json::from_str(&text).expect("JSON");
+    let resources = snapshot["resources"].as_object_mut().expect("resources");
+    for resource in ["LookSettings", "InputFrame", "PhysicsConfig"] {
+        resources.remove(resource);
+    }
+    let old = content.join("old.json");
+    write(
+        &content,
+        "old.json",
+        serde_json::to_string_pretty(&snapshot).expect("JSON"),
+    );
+    let error = failure(
+        1,
+        &[
+            "sim",
+            "scenes/walk.ron",
+            "--from",
+            arg(&old),
+            "--ticks",
+            "10",
+            "--content",
+            arg(&content),
+            "--out",
+            arg(&content.join("refused")),
+        ],
+    );
+    assert_eq!(error["kind"], "validation");
+    let problem = &error["diagnostics"][0];
+    assert_eq!(problem["file"], arg(&old));
+    assert_eq!(problem["field"], "resources.LookSettings");
+    assert!(
+        problem["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("older build")),
+        "{problem}"
+    );
+}
+
+#[test]
+fn broken_bindings_or_sounds_exit_1_with_the_diagnostics_of_the_file() {
+    // The bindings are read only by a run with input.
+    let content = walk_content("broken_bindings");
+    write(
+        &content,
+        "input/bindings.ron",
+        "Bindings(\n    actions: [(name: \"Fire\", kind: Trigger)],\n    bindings: [],\n)\n",
+    );
+    let out = content.join("out");
+    let quiet = [
+        "scenes/walk.ron",
+        "--ticks",
+        "5",
+        "--content",
+        arg(&content),
+        "--out",
+        arg(&out),
+    ];
+    success("sim", &quiet);
+    let error = failure(
+        1,
+        &[
+            "sim",
+            "scenes/walk.ron",
+            "--input",
+            "recordings/walk.input.ron",
+            "--content",
+            arg(&content),
+            "--out",
+            arg(&out),
+        ],
+    );
+    assert_eq!(error["kind"], "validation");
+    assert!(
+        error["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("its input bindings cannot be loaded")),
+        "{error}"
+    );
+    assert_eq!(error["diagnostics"][0]["file"], "input/bindings.ron");
+    assert_eq!(error["diagnostics"][0]["line"], 2);
+
+    // The sounds are loaded by every run.
+    let content = walk_content("broken_sounds");
+    write(
+        &content,
+        "sounds/beep.ron",
+        "SoundDef(files: [\"sounds/missing.wav\"])\n",
+    );
+    let error = failure(
+        1,
+        &[
+            "sim",
+            "scenes/walk.ron",
+            "--ticks",
+            "5",
+            "--content",
+            arg(&content),
+            "--out",
+            arg(&content.join("out")),
+        ],
+    );
+    assert_eq!(error["kind"], "validation");
+    assert!(
+        error["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("its sounds cannot be loaded")),
+        "{error}"
+    );
+    let problem = error["diagnostics"]
+        .as_array()
+        .expect("diagnostics")
+        .iter()
+        .find(|problem| problem["file"] == "sounds/beep.ron")
+        .expect("a problem of the sound definition")
+        .clone();
+    assert_eq!(problem["line"], 1, "{problem}");
 }
 
 #[test]
