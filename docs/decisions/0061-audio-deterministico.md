@@ -3,8 +3,8 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M8
-- Precisata da: [ADR-0063](0063-audio-nell-ecs.md) (motore nell'ECS, record come eventi ECS,
-  seed audio = seed del mondo)
+- Precisata da: [ADR-0063](0063-audio-nell-ecs.md) (motore nell'ECS, record come righe del log
+  condiviso senza numero di sequenza proprio, seed audio = seed del mondo)
 
 ## Contesto
 
@@ -51,14 +51,16 @@ audio, che non è deterministico e non esiste nel backend nullo.
   `generation << 32 | index` (`EmitterId::from_entity` o `From<Entity>`, `index()`,
   `generation()`, `entity()`): le entità di generazione 0 hanno per id il loro indice e
   l'entità si ritrova senza tabelle.
-- **Log condiviso**: i record `SoundPlayed`, `SoundStopped` e `BusVolumeChanged` sono essi
-  stessi eventi ECS registrati (ADR-0063): il sistema `audio_log` li invia nel tick in cui il
-  motore li registra e `ferro_app` li scrive nel suo `out/events.jsonl` (ADR-0014, righe
-  `{tick, seq, kind, entity?, entity_id?, by?, by_id?, data}`) come ogni evento, `seq` del mondo
-  compreso. `kind` = `Event::NAME` = `SoundEvent::name()`; `entity` (nome) ed `entity_id`
-  (handle) sono l'entità dell'emettitore (`Event::entity`, decodificata da `EmitterId`) per play
-  e stop; un cambio di volume non ha entità; `data` = il record senza `kind`, con `tick` anche
-  lì. Il formato autonomo con `kind` in snake_case resta per test e strumenti senza ECS.
+- **Log condiviso**: nell'ECS i record `SoundPlayed`, `SoundStopped` e `BusVolumeChanged` sono
+  righe del log condiviso ma non eventi del mondo (ADR-0063): il sistema `audio_log` li mette
+  nella `SoundLog` nel tick in cui il motore li registra, e `ferro_audio::event_records` li
+  unisce agli eventi del tick, che `ferro_app` scrive nel suo `out/events.jsonl` (ADR-0014,
+  righe `{tick, seq, kind, entity?, entity_id?, by?, by_id?, data}`). `kind` =
+  `SoundEvent::name()`; `entity` (nome) ed `entity_id` (handle) sono l'entità dell'emettitore
+  (decodificata da `EmitterId`) per play e stop; un cambio di volume non ha entità; `data` = il
+  record senza `kind`, con `tick` anche lì; `seq` = il numero di eventi del mondo inviati prima
+  della riga, così i suoni non cambiano mai l'hash dello stato. Il formato autonomo con `kind`
+  in snake_case resta per test e strumenti senza ECS.
 
 ## Alternative considerate
 
@@ -70,10 +72,13 @@ audio, che non è deterministico e non esiste nel backend nullo.
   codifica l'entità basta.
 - Righe del log ECS scritte dall'integratore con `take_events()` (prima versione di questo ADR,
   quando l'audio non dipendeva da `ferro_ecs`): ogni app avrebbe ripetuto l'involucro e deciso
-  da sé `seq`; come eventi ECS (ADR-0063) le righe e l'ordine li dà il mondo.
+  da sé `seq`; con `ferro_audio::event_records` (ADR-0063) involucro, nomi e ordine li dà
+  l'audio, e `seq` segue gli eventi del mondo senza consumarne.
+- Record come eventi ECS registrati (una versione intermedia di ADR-0063): ogni record
+  consumava un numero di sequenza, che è nell'hash, e l'hash dipendeva da ciò che si sente.
 
 ## Conseguenze
 
-- Nell'ECS i sistemi di ADR-0063 chiamano `update(tick)` all'inizio del tick e inviano gli eventi
-  del motore; gli scenari verificano `SoundPlayed` per tick ed entità.
+- Nell'ECS i sistemi di ADR-0063 chiamano `update(tick)` all'inizio del tick e mettono i record
+  del motore nelle righe del log; gli scenari verificano `SoundPlayed` per tick ed entità.
 - Due esecuzioni con lo stesso seed e gli stessi play producono log identici byte per byte.
