@@ -72,8 +72,8 @@ impl Loader<'_> {
         }
     }
 
-    /// Reports a `MeshRenderer` without exactly one of `mesh` and `primitive`, at the field
-    /// written last.
+    /// Reports a `MeshRenderer` without exactly one of `mesh` and `primitive`: at `primitive`
+    /// if the value writes it, otherwise at `mesh`, otherwise at the value.
     fn mesh_source(&mut self, value: &Value, written: &Written<'_>) {
         let Ok(renderer) = serde_json::from_value::<MeshRenderer>(value.clone()) else {
             return;
