@@ -1,0 +1,523 @@
+//! WGSL sources embedded in the binary, the `#include` expansion and the list of shader
+//! programs, with naga validation (ADR-0022).
+
+use thiserror::Error;
+use wgpu::naga;
+
+/// One WGSL file of the repository's `shaders/` folder, embedded with `include_str!`.
+#[derive(Debug, Clone, Copy)]
+struct SourceFile {
+    name: &'static str,
+    text: &'static str,
+}
+
+/// Every embedded file. A new shader file is added here and, if it is an entry file, to
+/// [`ShaderProgram::ALL`].
+const SOURCES: &[SourceFile] = &[
+    SourceFile {
+        name: "common.wgsl",
+        text: include_str!("../../../shaders/common.wgsl"),
+    },
+    SourceFile {
+        name: "forward.wgsl",
+        text: include_str!("../../../shaders/forward.wgsl"),
+    },
+];
+
+/// Names of the embedded WGSL files.
+pub fn source_names() -> impl Iterator<Item = &'static str> {
+    SOURCES.iter().map(|file| file.name)
+}
+
+/// Text of an embedded WGSL file, before `#include` expansion.
+pub fn source(name: &str) -> Option<&'static str> {
+    find(SOURCES, name).map(|file| file.text)
+}
+
+/// A shader program used by a pipeline: a WGSL entry file and its entry points.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ShaderProgram {
+    /// Short name, used in labels and errors.
+    pub name: &'static str,
+    /// Entry file in `shaders/`.
+    pub file: &'static str,
+    /// Vertex entry point.
+    pub vertex: &'static str,
+    /// Fragment entry point.
+    pub fragment: &'static str,
+}
+
+impl ShaderProgram {
+    /// Opaque meshes with unlit shading (M3 stage 1: every material model).
+    pub const FORWARD_UNLIT: Self = Self {
+        name: "forward_unlit",
+        file: "forward.wgsl",
+        vertex: "vs_main",
+        fragment: "fs_unlit",
+    };
+
+    /// Every program the renderer creates pipelines for; the shader tests validate them all.
+    pub const ALL: &'static [Self] = &[Self::FORWARD_UNLIT];
+}
+
+/// A broken shader source: unknown file, bad `#include`, or a WGSL error found by naga.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum ShaderError {
+    /// No embedded file has this name.
+    #[error("unknown shader file `{0}`")]
+    UnknownFile(String),
+    /// An `#include` names a file that is not embedded.
+    #[error("{file}:{line}: `#include` of unknown file `{target}`")]
+    UnknownInclude {
+        /// File containing the directive.
+        file: String,
+        /// 1-based line of the directive.
+        line: u32,
+        /// The missing file.
+        target: String,
+    },
+    /// A line starting with `#` is not a valid directive.
+    #[error("{file}:{line}: malformed directive `{text}`: expected `#include \"file.wgsl\"`")]
+    MalformedDirective {
+        /// File containing the directive.
+        file: String,
+        /// 1-based line.
+        line: u32,
+        /// The line as written.
+        text: String,
+    },
+    /// Files include each other.
+    #[error("{file}:{line}: include cycle {cycle}")]
+    IncludeCycle {
+        /// File containing the directive that closes the cycle.
+        file: String,
+        /// 1-based line.
+        line: u32,
+        /// The chain of files, `a.wgsl -> b.wgsl -> a.wgsl`.
+        cycle: String,
+    },
+    /// naga rejected the expanded module.
+    #[error("{location}: {message}")]
+    Invalid {
+        /// `file:line` in the original sources (or the program name if unknown).
+        location: String,
+        /// naga's report.
+        message: String,
+    },
+    /// An entry point of a program is missing or has the wrong stage.
+    #[error("program `{program}`: {stage} entry point `{entry_point}` not found in `{file}`")]
+    MissingEntryPoint {
+        /// Program name.
+        program: &'static str,
+        /// Entry file.
+        file: &'static str,
+        /// `vertex` or `fragment`.
+        stage: &'static str,
+        /// Expected function name.
+        entry_point: &'static str,
+    },
+}
+
+/// A module after `#include` expansion, with the origin of every line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExpandedSource {
+    /// WGSL text ready for wgpu or naga.
+    pub text: String,
+    origins: Vec<(&'static str, u32)>,
+}
+
+impl ExpandedSource {
+    /// File and 1-based line where 1-based line `line` of [`Self::text`] comes from.
+    pub fn origin(&self, line: u32) -> Option<(&'static str, u32)> {
+        let index = usize::try_from(line.checked_sub(1)?).ok()?;
+        self.origins.get(index).copied()
+    }
+}
+
+/// Expands the `#include` directives of embedded file `name`.
+///
+/// A line whose first non-blank character is `#` must be `#include "file.wgsl"` (optionally
+/// followed by a `//` comment). Each file is included at most once per module; cycles and
+/// unknown files are errors.
+pub fn expand(name: &str) -> Result<ExpandedSource, ShaderError> {
+    expand_from(SOURCES, name)
+}
+
+/// Expands, parses and validates `program` with naga, without a GPU (ADR-0022).
+pub fn validate(program: &ShaderProgram) -> Result<(), ShaderError> {
+    let (_, module) = parse_and_validate(program.file)?;
+    let stages = [
+        ("vertex", program.vertex, naga::ShaderStage::Vertex),
+        ("fragment", program.fragment, naga::ShaderStage::Fragment),
+    ];
+    for (stage, entry_point, naga_stage) in stages {
+        let found = module
+            .entry_points
+            .iter()
+            .any(|entry| entry.name == entry_point && entry.stage == naga_stage);
+        if !found {
+            return Err(ShaderError::MissingEntryPoint {
+                program: program.name,
+                file: program.file,
+                stage,
+                entry_point,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// Creates the wgpu shader module of embedded entry file `file`.
+pub(crate) fn create_module(
+    device: &wgpu::Device,
+    file: &'static str,
+) -> Result<wgpu::ShaderModule, ShaderError> {
+    let expanded = expand(file)?;
+    Ok(device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(file),
+        source: wgpu::ShaderSource::Wgsl(expanded.text.into()),
+    }))
+}
+
+/// Expands, parses and validates embedded file `file`.
+fn parse_and_validate(file: &str) -> Result<(ExpandedSource, naga::Module), ShaderError> {
+    let expanded = expand(file)?;
+    let module = naga::front::wgsl::parse_str(&expanded.text).map_err(|err| {
+        let line = err.location(&expanded.text).map(|loc| loc.line_number);
+        ShaderError::Invalid {
+            location: describe_location(&expanded, file, line),
+            message: err.emit_to_string(&expanded.text),
+        }
+    })?;
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::default(),
+    )
+    .validate(&module)
+    .map_err(|err| {
+        let line = err.location(&expanded.text).map(|loc| loc.line_number);
+        ShaderError::Invalid {
+            location: describe_location(&expanded, file, line),
+            message: err.emit_to_string(&expanded.text),
+        }
+    })?;
+    Ok((expanded, module))
+}
+
+fn describe_location(expanded: &ExpandedSource, file: &str, line: Option<u32>) -> String {
+    match line.and_then(|line| expanded.origin(line)) {
+        Some((origin, origin_line)) => format!("{origin}:{origin_line}"),
+        None => file.to_owned(),
+    }
+}
+
+fn find<'a>(files: &'a [SourceFile], name: &str) -> Option<&'a SourceFile> {
+    files.iter().find(|file| file.name == name)
+}
+
+fn expand_from(files: &[SourceFile], name: &str) -> Result<ExpandedSource, ShaderError> {
+    let root = find(files, name).ok_or_else(|| ShaderError::UnknownFile(name.to_owned()))?;
+    let mut expansion = Expansion {
+        files,
+        stack: Vec::new(),
+        included: Vec::new(),
+        out: ExpandedSource {
+            text: String::new(),
+            origins: Vec::new(),
+        },
+    };
+    expansion.file(root)?;
+    Ok(expansion.out)
+}
+
+/// State of one `#include` expansion.
+struct Expansion<'a> {
+    files: &'a [SourceFile],
+    /// Files being expanded, outermost first (cycle detection).
+    stack: Vec<&'static str>,
+    /// Files already expanded once.
+    included: Vec<&'static str>,
+    out: ExpandedSource,
+}
+
+impl Expansion<'_> {
+    fn file(&mut self, file: &SourceFile) -> Result<(), ShaderError> {
+        self.stack.push(file.name);
+        self.included.push(file.name);
+        for (index, text) in file.text.lines().enumerate() {
+            let line = u32::try_from(index + 1).unwrap_or(u32::MAX);
+            match directive(text) {
+                Directive::None => {
+                    self.out.text.push_str(text);
+                    self.out.text.push('\n');
+                    self.out.origins.push((file.name, line));
+                }
+                Directive::Malformed => {
+                    return Err(ShaderError::MalformedDirective {
+                        file: file.name.to_owned(),
+                        line,
+                        text: text.trim().to_owned(),
+                    });
+                }
+                Directive::Include(target) => {
+                    let child =
+                        find(self.files, target).ok_or_else(|| ShaderError::UnknownInclude {
+                            file: file.name.to_owned(),
+                            line,
+                            target: target.to_owned(),
+                        })?;
+                    if self.stack.contains(&child.name) {
+                        let mut chain = self.stack.clone();
+                        chain.push(child.name);
+                        return Err(ShaderError::IncludeCycle {
+                            file: file.name.to_owned(),
+                            line,
+                            cycle: chain.join(" -> "),
+                        });
+                    }
+                    if !self.included.contains(&child.name) {
+                        self.file(child)?;
+                    }
+                }
+            }
+        }
+        self.stack.pop();
+        Ok(())
+    }
+}
+
+/// What a source line is for the preprocessor.
+#[derive(Debug, PartialEq, Eq)]
+enum Directive<'a> {
+    /// Ordinary WGSL.
+    None,
+    /// `#include "target"`.
+    Include(&'a str),
+    /// Starts with `#` but is not a valid include.
+    Malformed,
+}
+
+fn directive(line: &str) -> Directive<'_> {
+    let trimmed = line.trim();
+    if !trimmed.starts_with('#') {
+        return Directive::None;
+    }
+    let Some(rest) = trimmed.strip_prefix("#include") else {
+        return Directive::Malformed;
+    };
+    let Some(quoted) = rest.trim_start().strip_prefix('"') else {
+        return Directive::Malformed;
+    };
+    let Some((target, tail)) = quoted.split_once('"') else {
+        return Directive::Malformed;
+    };
+    let tail = tail.trim();
+    if target.is_empty() || !(tail.is_empty() || tail.starts_with("//")) {
+        return Directive::Malformed;
+    }
+    Directive::Include(target)
+}
+
+#[cfg(test)]
+mod tests {
+    use wgpu::naga;
+
+    use super::{
+        Directive, SOURCES, ShaderError, ShaderProgram, SourceFile, directive, expand, expand_from,
+        parse_and_validate, source, source_names, validate,
+    };
+    use crate::frame::FrameUniform;
+    use crate::material::{MaterialModel, MaterialUniform};
+    use crate::settings::DebugView;
+
+    const FAKE: &[SourceFile] = &[
+        SourceFile {
+            name: "a.wgsl",
+            text: "#include \"b.wgsl\"\n#include \"c.wgsl\" // twice through b\nfn a() {}\n",
+        },
+        SourceFile {
+            name: "b.wgsl",
+            text: "  #include \"c.wgsl\"\nfn b() {}\n",
+        },
+        SourceFile {
+            name: "c.wgsl",
+            text: "fn c() {}\n",
+        },
+        SourceFile {
+            name: "loop.wgsl",
+            text: "#include \"loop2.wgsl\"\n",
+        },
+        SourceFile {
+            name: "loop2.wgsl",
+            text: "fn x() {}\n#include \"loop.wgsl\"\n",
+        },
+        SourceFile {
+            name: "missing.wgsl",
+            text: "fn y() {}\n#include \"nope.wgsl\"\n",
+        },
+        SourceFile {
+            name: "bad.wgsl",
+            text: "#define X 1\n",
+        },
+    ];
+
+    #[test]
+    fn includes_expand_once_with_line_origins() {
+        let expanded = expand_from(FAKE, "a.wgsl").expect("expands");
+        assert_eq!(expanded.text, "fn c() {}\nfn b() {}\nfn a() {}\n");
+        assert_eq!(expanded.origin(1), Some(("c.wgsl", 1)));
+        assert_eq!(expanded.origin(2), Some(("b.wgsl", 2)));
+        assert_eq!(expanded.origin(3), Some(("a.wgsl", 3)));
+        assert_eq!(expanded.origin(0), None);
+        assert_eq!(expanded.origin(4), None);
+    }
+
+    #[test]
+    fn bad_includes_are_reported_with_file_and_line() {
+        assert_eq!(
+            expand_from(FAKE, "loop.wgsl"),
+            Err(ShaderError::IncludeCycle {
+                file: "loop2.wgsl".to_owned(),
+                line: 2,
+                cycle: "loop.wgsl -> loop2.wgsl -> loop.wgsl".to_owned(),
+            })
+        );
+        assert_eq!(
+            expand_from(FAKE, "missing.wgsl"),
+            Err(ShaderError::UnknownInclude {
+                file: "missing.wgsl".to_owned(),
+                line: 2,
+                target: "nope.wgsl".to_owned(),
+            })
+        );
+        let err = expand_from(FAKE, "bad.wgsl").expect_err("unknown directive");
+        assert_eq!(
+            err.to_string(),
+            "bad.wgsl:1: malformed directive `#define X 1`: expected `#include \"file.wgsl\"`"
+        );
+        assert_eq!(
+            expand_from(FAKE, "zzz.wgsl"),
+            Err(ShaderError::UnknownFile("zzz.wgsl".to_owned()))
+        );
+    }
+
+    #[test]
+    fn directive_syntax() {
+        assert_eq!(directive("fn main() {}"), Directive::None);
+        assert_eq!(directive("// #include \"a\""), Directive::None);
+        assert_eq!(
+            directive("#include \"a.wgsl\""),
+            Directive::Include("a.wgsl")
+        );
+        assert_eq!(
+            directive("#include   \"a.wgsl\"  "),
+            Directive::Include("a.wgsl")
+        );
+        assert_eq!(directive("#include a.wgsl"), Directive::Malformed);
+        assert_eq!(directive("#include \"\""), Directive::Malformed);
+        assert_eq!(directive("#include \"a.wgsl\" fn"), Directive::Malformed);
+        assert_eq!(directive("#includex \"a\""), Directive::Malformed);
+    }
+
+    #[test]
+    fn every_program_validates_with_naga() {
+        for program in ShaderProgram::ALL {
+            if let Err(err) = validate(program) {
+                panic!("program `{}`:\n{err}", program.name);
+            }
+        }
+    }
+
+    #[test]
+    fn every_embedded_file_belongs_to_a_program() {
+        let mut used = Vec::new();
+        for program in ShaderProgram::ALL {
+            let expanded = expand(program.file).expect("expands");
+            used.extend((1..).map_while(|line| expanded.origin(line).map(|(file, _)| file)));
+        }
+        for name in source_names() {
+            assert!(used.contains(&name), "`{name}` is not used by any program");
+            assert!(source(name).is_some());
+        }
+        assert_eq!(source_names().count(), SOURCES.len());
+    }
+
+    #[test]
+    fn missing_entry_points_are_reported() {
+        let program = ShaderProgram {
+            fragment: "fs_nope",
+            ..ShaderProgram::FORWARD_UNLIT
+        };
+        assert!(matches!(
+            validate(&program),
+            Err(ShaderError::MissingEntryPoint {
+                stage: "fragment",
+                ..
+            })
+        ));
+    }
+
+    /// Size in bytes of the WGSL struct `name`, computed by naga's layouter.
+    fn wgsl_struct_size(module: &naga::Module, name: &str) -> u32 {
+        let mut layouter = naga::proc::Layouter::default();
+        layouter.update(module.to_ctx()).expect("layout");
+        let (handle, _) = module
+            .types
+            .iter()
+            .find(|(_, ty)| ty.name.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("struct `{name}` not found"));
+        layouter[handle].size
+    }
+
+    /// Value of the WGSL `u32` constant `name`.
+    fn wgsl_u32_constant(module: &naga::Module, name: &str) -> u32 {
+        let (_, constant) = module
+            .constants
+            .iter()
+            .find(|(_, constant)| constant.name.as_deref() == Some(name))
+            .unwrap_or_else(|| panic!("constant `{name}` not found"));
+        match module.global_expressions[constant.init] {
+            naga::Expression::Literal(naga::Literal::U32(value)) => value,
+            ref other => panic!("constant `{name}` is not a u32 literal: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn uniform_structs_match_their_rust_mirrors() {
+        let (_, module) = parse_and_validate("forward.wgsl").expect("valid");
+        let rust = [
+            ("Frame", size_of::<FrameUniform>()),
+            ("Material", size_of::<MaterialUniform>()),
+        ];
+        for (name, size) in rust {
+            assert_eq!(
+                wgsl_struct_size(&module, name) as usize,
+                size,
+                "WGSL `{name}` and its Rust mirror differ in size"
+            );
+        }
+    }
+
+    #[test]
+    fn shared_constants_match_rust() {
+        let (_, module) = parse_and_validate("forward.wgsl").expect("valid");
+        for view in DebugView::ALL {
+            let name = format!("DEBUG_VIEW_{}", view.name().to_uppercase());
+            assert_eq!(
+                wgsl_u32_constant(&module, &name),
+                view.shader_value(),
+                "{name}"
+            );
+        }
+        for (model, name) in [
+            (MaterialModel::StandardPbr, "MATERIAL_MODEL_STANDARD_PBR"),
+            (MaterialModel::Unlit, "MATERIAL_MODEL_UNLIT"),
+        ] {
+            assert_eq!(
+                wgsl_u32_constant(&module, name),
+                model.shader_value(),
+                "{name}"
+            );
+        }
+    }
+}
