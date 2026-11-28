@@ -14,7 +14,7 @@ use std::path::PathBuf;
 use clap::Args;
 use ferro_assets::ImportProfile;
 use ferro_assets::pipeline::{
-    self, Blender, HdriImport, ImportConfig, ImportKind, ImportOptions, ImportReport,
+    self, Blender, CONFIG_FILE, HdriImport, ImportConfig, ImportKind, ImportOptions, ImportReport,
     MaterialImport, MaterialMaps, MeshTools, ModelImport,
 };
 use ferro_assets::{ContentRoot as AssetRoot, ImportSettings};
@@ -27,9 +27,6 @@ use crate::output::{self, Exit, Failure};
 
 use self::errors::import_failure;
 use self::source::Source;
-
-/// The import configuration of a content folder, at its root (ADR-0032).
-pub const CONFIG_FILE: &str = "import.ron";
 
 /// Arguments of `ferro import` (ADR-0131).
 #[derive(Debug, Args)]

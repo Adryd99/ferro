@@ -124,7 +124,7 @@ impl Format {
         if path_text.ends_with(COLLISION_SUFFIX) {
             return Some(Self::Collision);
         }
-        if path_text == crate::commands::import::CONFIG_FILE {
+        if path_text == ferro_assets::pipeline::CONFIG_FILE {
             return Some(Self::ImportConfig);
         }
         if path_text == "input/bindings.ron" {

@@ -45,8 +45,9 @@ pub use budget::{budget_checks, lod_warnings, texture_check, triangle_check};
 pub use collision::{COLLISION_SUFFIX, CollisionAsset, CollisionError, CollisionShape};
 pub use compress::{BcFormat, compress_levels};
 pub use config::{
-    BakeSettings, Budget, BudgetPatch, CleanupSettings, CollisionKind, DecompositionSettings,
-    DelightSettings, ImportConfig, PaletteColor, ProfilePatches, StylizeSettings, TriangleBudget,
+    BakeSettings, Budget, BudgetPatch, CONFIG_FILE, CleanupSettings, CollisionKind,
+    DecompositionSettings, DelightSettings, ImportConfig, PaletteColor, ProfilePatches,
+    StylizeSettings, TriangleBudget,
 };
 pub use error::ImportError;
 pub use hdri::{HdriImport, import_hdri};

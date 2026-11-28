@@ -3,11 +3,10 @@
 //! (`*.collision.ron`, as the physics reads them) and the import configuration (`import.ron`).
 
 use ferro_assets::ContentRoot as AssetRoot;
-use ferro_assets::pipeline::{ImportConfig, audit_manifest};
+use ferro_assets::pipeline::{CONFIG_FILE, ImportConfig, audit_manifest};
 use ferro_core::{AssetPath, ContentRoot, Diagnostic};
 use ferro_physics::CollisionShapes;
 
-use crate::commands::import::CONFIG_FILE;
 use crate::formats::Format;
 
 /// The checks of the asset formats, with the import configuration of the content folder read

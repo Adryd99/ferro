@@ -21,6 +21,9 @@ use crate::color::ColorSpace;
 use crate::meta::ImportProfile;
 use crate::root::ContentRoot;
 
+/// The import configuration of a content folder: this file at its root (ADR-0032, ADR-0131).
+pub const CONFIG_FILE: &str = "import.ron";
+
 /// Collision generated for a profile (design §7, ADR-0034).
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
