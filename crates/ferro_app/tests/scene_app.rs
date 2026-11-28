@@ -422,3 +422,20 @@ fn the_registry_lists_engine_and_game_types() {
         Ok("scenes/tower.ron".to_owned())
     );
 }
+
+#[test]
+fn builtin_scenes_keep_their_own_systems_without_the_gameplay() {
+    // The demo arena has its own private `Shot` event: the engine's gameplay (ADR-0121) is only
+    // in the apps of a `Game`.
+    let app = ferro_app::demo::arena::SCENE
+        .build(None)
+        .expect("the arena builds");
+    let systems: Vec<String> = app.systems().into_iter().map(|s| s.name).collect();
+    assert!(
+        systems.iter().all(|name| !name.starts_with("gameplay_")),
+        "{systems:?}"
+    );
+    let registry = app.world().registry();
+    assert!(!registry.contains("PoseHistory") && !registry.contains("Hitscan"));
+    assert!(registry.event_names().contains(&"Shot"), "the arena's own");
+}

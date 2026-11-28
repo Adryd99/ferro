@@ -43,7 +43,8 @@ registrazione nella stessa scena (di norma `ferro replay --hash-every 1` su un'a
 - Si legge prima del replay: righe che non sono `{"tick":N,"hash":"<16 cifre>"}`, tick non
   crescenti o un file senza hash sono errori `validation` con file e riga; un tick oltre la fine
   della registrazione pure (quegli hash non sono di un replay di questa registrazione). Un file
-  che manca è `not_found`.
+  che manca è `not_found`; una cartella (quella di un'esecuzione) è un errore `usage` che nomina
+  il suo `hashes.jsonl`.
 - Durante il replay, dopo ogni tick di cui il riferimento ha l'hash, si calcola l'hash dello stato
   e si confronta, qualunque sia `--hash-every` (che decide solo cosa scrive `hashes.jsonl`).
 - Tutti uguali: codice 0 e `data.check` con `reference`, `hashes`, `identical`, `first_tick` e
