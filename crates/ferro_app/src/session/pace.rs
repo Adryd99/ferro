@@ -37,7 +37,21 @@ impl FrameLimiter {
         self.next_frame(last_start)
             .map_or(Duration::ZERO, |next| next.saturating_sub(now))
     }
+
+    /// [`FrameLimiter::wait`], and after a frame the window could not present (`idle`: the
+    /// window is minimized or hidden) at least [`IDLE_FRAME_WAIT`] after that frame started,
+    /// so that the loop does not spin.
+    pub fn wait_after(&self, last_start: Option<Duration>, now: Duration, idle: bool) -> Duration {
+        let wait = self.wait(last_start, now);
+        match last_start {
+            Some(last) if idle => wait.max((last + IDLE_FRAME_WAIT).saturating_sub(now)),
+            _ => wait,
+        }
+    }
 }
+
+/// The shortest time between two frames while the window cannot present them.
+pub const IDLE_FRAME_WAIT: Duration = Duration::from_millis(20);
 
 /// The frame rate over the last second and the time of the last frame, from the start times of
 /// the presented frames.
@@ -121,6 +135,31 @@ mod tests {
             "a late frame starts at once"
         );
         assert_eq!(FrameLimiter::new(60).cap(), 60);
+    }
+
+    #[test]
+    fn a_window_that_cannot_present_waits_between_frames() {
+        let none = FrameLimiter::new(0);
+        let start = Duration::from_millis(100);
+        let now = start + Duration::from_millis(1);
+        assert_eq!(none.wait_after(Some(start), now, false), Duration::ZERO);
+        assert_eq!(
+            none.wait_after(Some(start), now, true),
+            Duration::from_millis(19),
+            "20 ms after the skipped frame"
+        );
+        assert_eq!(
+            none.wait_after(Some(start), start + Duration::from_millis(30), true),
+            Duration::ZERO,
+            "then it tries again"
+        );
+        assert_eq!(none.wait_after(None, now, true), Duration::ZERO);
+        let cap = FrameLimiter::new(10);
+        assert_eq!(
+            cap.wait_after(Some(start), now, true),
+            Duration::from_millis(99),
+            "the longer wait wins"
+        );
     }
 
     #[test]

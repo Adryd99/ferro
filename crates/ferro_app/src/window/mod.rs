@@ -104,6 +104,7 @@ pub fn run(session: Session, options: WindowOptions) -> WindowOutcome {
         clock: Instant::now(),
         warned_grab: false,
         warned_ui: false,
+        idle: false,
     };
     let looped = event_loop.run_app(&mut runner);
     let Runner {
@@ -136,6 +137,9 @@ struct Runner {
     clock: Instant,
     warned_grab: bool,
     warned_ui: bool,
+    /// The last frame could not be presented (minimized or occluded window): wait a little
+    /// before the next one instead of spinning.
+    idle: bool,
 }
 
 /// Everything that exists once the window is open.
@@ -319,12 +323,16 @@ impl Runner {
         }
         match result {
             Ok(Some(metrics)) => {
+                self.idle = false;
                 let timings = FrameTimings { extract, render };
                 if let Err(error) = self.session.presented(timings, Some(&metrics)) {
                     self.fail(event_loop, WindowError::Session(error));
                 }
             }
-            Ok(None) => self.session.skipped(),
+            Ok(None) => {
+                self.idle = true;
+                self.session.skipped();
+            }
             Err(RenderError::SurfaceLost) => {
                 tracing::warn!("the window surface was lost: creating a new one");
                 self.session.skipped();
@@ -444,10 +452,11 @@ impl ApplicationHandler for Runner {
         let Some(running) = self.running.as_ref() else {
             return;
         };
-        let wait = self
-            .session
-            .frame_limiter()
-            .wait(self.session.last_frame_start(), self.now());
+        let wait = self.session.frame_limiter().wait_after(
+            self.session.last_frame_start(),
+            self.now(),
+            self.idle,
+        );
         if wait.is_zero() {
             event_loop.set_control_flow(ControlFlow::Poll);
             running.window.request_redraw();

@@ -46,7 +46,7 @@ use ferro_ui::{DrawList, MenuAction, MenuEvent, MenuInput, MenuStack, Screen, Sc
 use thiserror::Error;
 
 pub use self::notice::{MAX_LINES, Notice, Notices};
-pub use self::pace::{FrameLimiter, FrameStats};
+pub use self::pace::{FrameLimiter, FrameStats, IDLE_FRAME_WAIT};
 pub use self::screens::{
     NOTICE_SCREEN, PAUSE, ScreenProblem, ScreenSource, Screens, menu_input, screen_path,
 };
