@@ -129,9 +129,12 @@ per `Event` come gli eventi del mondo.
   `scenarios/duel_aim.ron`, copiati sopra i contenuti del trainer). Il giocatore guarda la testa
   di `bot_1`, la segue mentre il bot sbuca e spara nello stesso tick, poi cammina verso di lui;
   la sua sessione rigiocata da `ferro sim --input` e da uno scenario con `Recording` dà gli
-  stessi `hashes.jsonl` byte per byte, e l'hash finale è fissato nel test, uguale su Windows e
-  Linux. Quando arrivano il prefab del giocatore e `scenes/fps_course.ron` (onda del gameplay)
-  il trainer riceve un esempio sulla sua scena.
+  stessi `hashes.jsonl` byte per byte, e l'hash finale (`183cb670757e14ff`) è fissato nel test
+  con quelli degli esempi del trainer dopo ADR-0140 (`bot_peeks_wide` `dfbcce020fb97505`,
+  `range_spawns` `1eaf13a87d78eae3`). Su Windows e su Linux (WSL, 2026-11-29) `report.json`,
+  `events.jsonl`, `hashes.jsonl`, gli snapshot e `session.input.ron` dei tre esempi sono
+  identici byte per byte. Quando arrivano il prefab del giocatore e `scenes/fps_course.ron`
+  (onda del gameplay) il trainer riceve un esempio sulla sua scena.
 - Test del runner in `crates/ferro_testkit/tests/runner_input.rs`: entità, figli, hitbox e
   bersagli in movimento, azioni tenute e rilasciate, campione della pressione, sessione
   rigiocata con gli stessi hash, due esecuzioni identiche, controlli prima di eseguire,
