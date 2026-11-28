@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M7 (fase 1: runtime)
+- Precisata da: [ADR-0132](0132-strumenti-dei-contenuti-condivisi.md) (la `ContentRoot` di `ferro_core` al posto di quella propria, `AssetError::Content`, `write_content`)
 
 ## Contesto
 

@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M8
+- Precisata da: [ADR-0132](0132-strumenti-dei-contenuti-condivisi.md) (file audio con la `ContentRoot` di `ferro_core`, posizioni con `RonSlice`, cartella `sounds/` elencata con `ContentRoot::list`)
 
 ## Contesto
 
