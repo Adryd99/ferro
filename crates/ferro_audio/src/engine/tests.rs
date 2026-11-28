@@ -874,6 +874,53 @@ fn boxed_engines_and_settings() {
 }
 
 #[test]
+fn new_settings_apply_from_the_next_play() {
+    let mut engine = engine(1);
+    engine.update(Tick(10));
+    let before = engine.play(STEP, PlayParams::default()).expect("play");
+    let slower = AudioSettings {
+        seed: 2,
+        tick_rate: TickRate::new(64).expect("valid rate"),
+    };
+    engine.set_settings(slower);
+    assert_eq!(*engine.settings(), slower);
+    engine.play(STEP, PlayParams::default()).expect("play");
+    let [first, second] = &played(engine.events())[..] else {
+        panic!("two plays: {:?}", engine.events());
+    };
+    // Half a second lasts 64 ticks at 128 Hz and 32 at 64 Hz; the first voice keeps its end.
+    assert_eq!(
+        (first.end_tick, second.end_tick),
+        (Some(Tick(74)), Some(Tick(42)))
+    );
+    assert_eq!(
+        engine.voice(before).and_then(|voice| voice.end_tick),
+        Some(Tick(74))
+    );
+    let seeded = |seed: u64| {
+        let mut alone = self::engine(seed);
+        alone.update(Tick(10));
+        alone.play(STEP, PlayParams::default()).expect("play");
+        alone.play(STEP, PlayParams::default()).expect("play");
+        played(alone.events())[1].volume
+    };
+    assert_eq!(
+        second.volume,
+        seeded(2),
+        "the second play draws with the new seed"
+    );
+    assert_ne!(seeded(1), seeded(2));
+}
+
+#[test]
+fn every_engine_has_its_own_instance_number() {
+    let first = AudioEngine::null(AudioSettings::default());
+    let second = AudioEngine::new(NullBackend::new(), AudioSettings::default());
+    assert_ne!(first.instance(), second.instance());
+    assert_eq!(first.instance(), first.instance());
+}
+
+#[test]
 fn engines_and_backends_can_live_in_shared_resources() {
     fn send_sync<T: Send + Sync>() {}
     send_sync::<AudioEngine>();

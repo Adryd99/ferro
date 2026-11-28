@@ -1,21 +1,21 @@
 //! The audio systems, in the order of [`SYSTEMS`](super::SYSTEMS) (ADR-0063). Each does
-//! nothing without an [`AudioEngine`] resource; none writes a registered component or resource.
-
-use std::collections::BTreeSet;
+//! nothing without an [`AudioEngine`] resource; none writes a registered component or resource
+//! and none sends an event.
 
 use ferro_core::{SimTime, Transform};
-use ferro_ecs::{Event, With, World};
+use ferro_ecs::{Event, With, Without, World};
 
 use super::components::{AudioEmitter, AudioListener};
+use super::log::{SoundLine, SoundLog};
 use super::requests::{PlaySound, StopSound};
 use super::state::{AudioState, EmitterNow};
-use crate::engine::{AudioEngine, PlayParams};
-use crate::event::{
-    BusVolumeChanged, EmitterId, SoundEvent, SoundHandle, SoundPlayed, SoundStopped,
-};
+use crate::engine::{AudioEngine, AudioSettings, PlayParams};
+use crate::event::EmitterId;
 
-/// `audio_begin_tick` (phase `Input`): starts the engine's tick with `SimTime.tick`, so plays
-/// are stamped with it, ended voices are released and playing 3D voices are re-spatialized.
+/// `audio_begin_tick` (phase `Input`): gives the engine the world's seed and tick rate
+/// ([`AudioSettings::for_world`]), so the audio seed is always the world seed (ADR-0063), then
+/// starts the engine's tick with `SimTime.tick`: plays are stamped with it, ended voices are
+/// released and playing 3D voices are re-spatialized.
 ///
 /// # Panics
 ///
@@ -25,30 +25,36 @@ pub fn begin_tick(world: &mut World) {
         return;
     };
     let tick = world.resource::<SimTime>().tick;
+    engine.set_settings(AudioSettings::for_world(world));
     engine.update(tick);
 }
 
-/// `audio_listener` (phase `PostUpdate`): the listener is the `Transform` of the first entity
-/// with an [`AudioListener`]; without one it stays where it was. A refused transform
-/// (non-finite) is reported once and ignored.
+/// `audio_listener` (phase `PostUpdate`): the listener is the `Transform` of the first entity,
+/// in entity order, with both an [`AudioListener`] and a `Transform`; without one it stays
+/// where it was. A refused transform (non-finite) and an `AudioListener` without `Transform`
+/// are reported once.
 pub fn update_listener(world: &mut World) {
     if !world.contains_resource::<AudioEngine>() {
         return;
     }
     ensure_state(world);
+    let unplaced = world
+        .query_filtered::<&AudioListener, Without<Transform>>()
+        .iter()
+        .next()
+        .map(|(entity, _)| entity);
     let mut listeners = world.query_filtered::<&Transform, With<AudioListener>>();
-    let Some((entity, transform)) = listeners.iter().next() else {
-        return;
-    };
     let mut engine = world.resource_mut::<AudioEngine>();
-    world
-        .resource_mut::<AudioState>()
-        .set_listener(&mut engine, entity, transform);
+    let mut state = world.resource_mut::<AudioState>();
+    state.unplaced_listener(engine.tick(), unplaced);
+    if let Some((entity, transform)) = listeners.iter().next() {
+        state.set_listener(&mut engine, entity, transform);
+    }
 }
 
 /// `audio_requests` (phase `PostUpdate`): runs the [`PlaySound`] and [`StopSound`] requests of
 /// the tick in the order they were sent. A refused play is a warning in the `tracing` log (once
-/// per sound id, then at debug level).
+/// per sound and cause until the sound plays, then at debug level).
 ///
 /// # Panics
 ///
@@ -56,24 +62,26 @@ pub fn update_listener(world: &mut World) {
 /// [`register`](super::register).
 pub fn process_requests(world: &mut World) {
     if !world.contains_resource::<AudioEngine>() {
+        if let Some(mut state) = world.get_resource_mut::<AudioState>() {
+            state.without_engine();
+        }
         return;
     }
     expect_registered::<PlaySound>(world);
     expect_registered::<StopSound>(world);
+    ensure_state(world);
     let plays = world.events::<PlaySound>().to_vec();
     let stops = world.events::<StopSound>().to_vec();
+    let mut engine = world.resource_mut::<AudioEngine>();
+    let mut state = world.resource_mut::<AudioState>();
+    state.begin_requests(&engine, plays.len(), stops.len());
     if plays.is_empty() && stops.is_empty() {
         return;
     }
-    ensure_state(world);
-    let order = request_order(world, plays.len(), stops.len());
-    let mut engine = world.resource_mut::<AudioEngine>();
-    let mut state = world.resource_mut::<AudioState>();
-    let emitter_voices = state.emitter_voices(&engine);
-    for request in order {
+    for request in request_order(world, plays.len(), stops.len()) {
         match request {
             Request::Play(index) => play(world, &mut engine, &mut state, &plays[index]),
-            Request::Stop(index) => stop(&mut engine, &stops[index], &emitter_voices),
+            Request::Stop(index) => state.stop(&mut engine, &stops[index]),
         }
     }
 }
@@ -100,32 +108,36 @@ pub fn update_emitters(world: &mut World) {
         .sync_emitters(&mut engine, &now);
 }
 
-/// `audio_log` (phase `PostUpdate`): sends the events the engine logged since the last call
-/// ([`SoundPlayed`], [`SoundStopped`], [`BusVolumeChanged`]) as ECS events, in their order, so
-/// that the app writes them to `out/events.jsonl` with their tick, entity and sequence number.
-///
-/// # Panics
-///
-/// If the world has an engine but the audio types were not registered with
-/// [`register`](super::register).
+/// `audio_log` (phase `PostUpdate`, last): moves the records the engine logged since the last
+/// call into the [`SoundLog`], in their order, with the emitter's name and as `seq` the number
+/// of world events sent so far. It sends no event: the app writes the lines with
+/// [`event_records`](super::event_records).
 pub fn log_sound_events(world: &mut World) {
-    let events = match world.get_resource_mut::<AudioEngine>() {
-        Some(mut engine) => engine.take_events(),
-        None => return,
-    };
-    if events.is_empty() {
-        return;
-    }
-    expect_registered::<SoundPlayed>(world);
-    expect_registered::<SoundStopped>(world);
-    expect_registered::<BusVolumeChanged>(world);
-    for event in events {
-        match event {
-            SoundEvent::SoundPlayed(event) => world.send_event(event),
-            SoundEvent::SoundStopped(event) => world.send_event(event),
-            SoundEvent::BusVolumeChanged(event) => world.send_event(event),
+    let Some(events) = world
+        .get_resource_mut::<AudioEngine>()
+        .map(|mut engine| engine.take_events())
+    else {
+        if let Some(mut log) = world.get_resource_mut::<SoundLog>() {
+            log.set(Vec::new());
         }
+        return;
+    };
+    let seq = world.event_seq();
+    let lines: Vec<SoundLine> = events
+        .into_iter()
+        .map(|event| SoundLine {
+            seq,
+            entity_name: event
+                .emitter()
+                .and_then(|emitter| world.name_of(emitter.entity()))
+                .map(str::to_owned),
+            event,
+        })
+        .collect();
+    if !world.contains_resource::<SoundLog>() {
+        world.insert_resource(SoundLog::default());
     }
+    world.resource_mut::<SoundLog>().set(lines);
 }
 
 /// Adds the bookkeeping of the audio systems if [`register`](super::register) did not.
@@ -210,28 +222,8 @@ fn play(world: &World, engine: &mut AudioEngine, state: &mut AudioState, request
         volume: request.volume,
         pitch: request.pitch,
     };
-    if let Err(err) = engine.play(&request.sound, params) {
-        state.refused_play(engine.tick(), request, &err);
-    }
-}
-
-/// Stops the voices of requests that match `request`, in play order; the voices of emitters
-/// (`emitter_voices`) are left alone.
-fn stop(engine: &mut AudioEngine, request: &StopSound, emitter_voices: &BTreeSet<SoundHandle>) {
-    let emitter = request.emitter.map(EmitterId::from);
-    let matching: Vec<SoundHandle> = engine
-        .voices()
-        .filter(|voice| {
-            !emitter_voices.contains(&voice.handle)
-                && emitter.is_none_or(|emitter| voice.emitter == Some(emitter))
-                && request
-                    .sound
-                    .as_deref()
-                    .is_none_or(|sound| voice.sound == sound)
-        })
-        .map(|voice| voice.handle)
-        .collect();
-    for handle in matching {
-        engine.stop(handle);
+    match engine.play(&request.sound, params) {
+        Ok(handle) => state.played(request, handle),
+        Err(err) => state.refused_play(engine.tick(), request, &err),
     }
 }

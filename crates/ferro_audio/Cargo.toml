@@ -19,12 +19,13 @@ ferro_ecs.workspace = true
 kira.workspace = true
 schemars.workspace = true
 serde.workspace = true
+# The data of the sound lines of the event log, written like the world's (ADR-0011, ADR-0063).
+serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 xxhash-rust.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]

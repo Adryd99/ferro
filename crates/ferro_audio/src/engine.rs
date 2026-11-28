@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use ferro_core::math::Vec3;
 use ferro_core::{AssetPath, Diagnostic, Tick, TickRate, Transform};
@@ -26,11 +27,15 @@ use crate::variation::{Variation, VariationKey, sound_key};
 /// Smallest gain or pan change worth sending to the backend when a voice is re-spatialized.
 const UPDATE_THRESHOLD: f32 = 1e-4;
 
+/// The [`AudioEngine::instance`] number of the next engine.
+static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
+
 /// Settings of an [`AudioEngine`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct AudioSettings {
-    /// Seed of every random variation; the integrator derives it from the world seed.
+    /// Seed of every random variation: in the ECS the world seed, which the audio systems give
+    /// the engine at every tick (`AudioSettings::for_world`, ADR-0063).
     pub seed: u64,
     /// Simulation tick rate, used to turn sound durations into ticks.
     pub tick_rate: TickRate,
@@ -150,6 +155,7 @@ struct Voice {
 /// same whatever the backend: the device only executes what the engine decided.
 pub struct AudioEngine<B: AudioBackend = Box<dyn AudioBackend>> {
     backend: B,
+    instance: u64,
     settings: AudioSettings,
     sounds: BTreeMap<String, LoadedSound>,
     durations: BTreeMap<AssetPath, f64>,
@@ -179,6 +185,7 @@ impl<B: AudioBackend> AudioEngine<B> {
     pub fn new(backend: B, settings: AudioSettings) -> Self {
         Self {
             backend,
+            instance: NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed),
             settings,
             sounds: BTreeMap::new(),
             durations: BTreeMap::new(),
@@ -498,9 +505,22 @@ impl<B: AudioBackend> AudioEngine<B> {
         self.tick
     }
 
-    /// The settings the engine was created with.
+    /// The current settings.
     pub fn settings(&self) -> &AudioSettings {
         &self.settings
+    }
+
+    /// Replaces the seed and the tick rate used from the next play on; playing voices keep
+    /// their end tick. In the ECS `audio_begin_tick` gives the engine the world's at every
+    /// tick (ADR-0063).
+    pub fn set_settings(&mut self, settings: AudioSettings) {
+        self.settings = settings;
+    }
+
+    /// A number that tells this engine apart from every other engine of the process, so that
+    /// the audio systems notice a replaced engine. Never logged and never part of a decision.
+    pub fn instance(&self) -> u64 {
+        self.instance
     }
 
     /// True while the sound plays (it was not stopped and its end tick is not reached).

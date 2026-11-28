@@ -8,20 +8,23 @@ use std::sync::{Arc, OnceLock};
 
 use ferro_core::math::Vec3;
 use ferro_core::{AssetPath, SimTime, TickRate, Transform, WorldRng};
-use ferro_ecs::{Despawned, Entity, Event as _, EventRecord, Name, Spawned, World};
+use ferro_ecs::{Despawned, Entity, EventRecord, Name, Spawned, World};
 use serde_json::{Value, json};
 
 use super::state::AudioState;
 use super::{
-    AudioEmitter, AudioListener, PlaySound, SYSTEMS, StopSound, process_requests, register,
+    AudioEmitter, AudioListener, PlaySound, SYSTEMS, SoundLog, StopSound, event_records,
+    process_requests, register,
 };
-use crate::{AudioEngine, AudioSettings, Bus, BusVolumeChanged, Clip, EmitterId, SoundDef};
-use crate::{SoundHandle, SoundLibrary, SoundPlayed, SoundStopped};
+use crate::{AudioEngine, AudioSettings, Bus, Clip, EmitterId, PlayParams, SoundDef};
+use crate::{SoundHandle, SoundLibrary};
 
 const SHOT: &str = "sounds/shot.ron";
 const HUM: &str = "sounds/hum.ron";
 const BEEP: &str = "sounds/beep.ron";
 const MUSIC: &str = "sounds/music.ron";
+/// Kinds of the sound lines of the event log.
+const SOUND_KINDS: [&str; 3] = ["SoundPlayed", "SoundStopped", "BusVolumeChanged"];
 
 /// The phases of `ferro_app` in execution order (ADR-0013); `Commands` is reserved.
 const APP_PHASES: [&str; 7] = [
@@ -110,18 +113,29 @@ impl Tester {
     }
 
     /// One tick: the audio systems of `Input`, `gameplay`, the audio systems of `PostUpdate`,
-    /// the commands, then `SimTime` advances. Returns the event records of the tick.
+    /// the commands, then `SimTime` advances. Returns the lines of the tick's event log.
     fn tick(&mut self, gameplay: impl FnOnce(&mut World)) -> Vec<EventRecord> {
+        self.tick_with(gameplay, |_| {})
+    }
+
+    /// Like [`Tester::tick`], with `late` run after the audio systems of `PostUpdate`, as a
+    /// game system added after them would.
+    fn tick_with(
+        &mut self,
+        gameplay: impl FnOnce(&mut World),
+        late: impl FnOnce(&mut World),
+    ) -> Vec<EventRecord> {
         let world = &mut self.world;
         world.clear_events_before(self.mark);
         run_phase(world, "Input");
         gameplay(world);
         run_phase(world, "PostUpdate");
+        late(world);
         let report = world.apply_commands();
         assert!(report.errors.is_empty(), "{:?}", report.errors);
         world.resource_mut::<SimTime>().advance();
         self.mark = world.event_seq();
-        world.event_records().expect("records")
+        event_records(world).expect("records")
     }
 
     /// Runs `ticks` ticks without gameplay.
@@ -148,19 +162,17 @@ fn run_phase(world: &mut World, phase: &str) {
     }
 }
 
-/// The sound events among `records`.
+/// The sound lines among `records`.
 fn sounds(records: &[EventRecord]) -> Vec<&EventRecord> {
     records
         .iter()
-        .filter(|record| {
-            [
-                SoundPlayed::NAME,
-                SoundStopped::NAME,
-                BusVolumeChanged::NAME,
-            ]
-            .contains(&record.kind)
-        })
+        .filter(|record| SOUND_KINDS.contains(&record.kind))
         .collect()
+}
+
+/// The kinds of `records`.
+fn kinds(records: &[EventRecord]) -> Vec<&'static str> {
+    records.iter().map(|record| record.kind).collect()
 }
 
 /// The kinds of the sound events among `records`.
@@ -264,7 +276,7 @@ fn systems_are_listed_in_execution_order_with_their_phases() {
 }
 
 #[test]
-fn register_adds_components_and_events_but_no_registered_resource() {
+fn register_adds_components_and_requests_but_no_registered_resource() {
     let mut world = World::new();
     register(&mut world).expect("register");
     register(&mut world).expect("twice changes nothing");
@@ -274,24 +286,16 @@ fn register_adds_components_and_events_but_no_registered_resource() {
     );
     assert_eq!(
         world.registry().event_names(),
-        [
-            "BusVolumeChanged",
-            "PlaySound",
-            "SoundPlayed",
-            "SoundStopped",
-            "StopSound"
-        ]
+        ["PlaySound", "StopSound"],
+        "the sound records are lines of the log, never world events"
     );
     assert!(
         world.registry().resource_names().is_empty(),
         "the audio state is never registered"
     );
-    assert!(world.contains_resource::<AudioState>());
-    let schema = world
-        .registry()
-        .event_schema("SoundPlayed")
-        .expect("schema");
-    assert!(schema.as_value()["properties"]["attenuation"].is_object());
+    assert!(world.contains_resource::<AudioState>() && world.contains_resource::<SoundLog>());
+    let schema = world.registry().event_schema("PlaySound").expect("schema");
+    assert!(schema.as_value()["properties"]["sound"].is_object());
 }
 
 #[test]
@@ -302,6 +306,57 @@ fn settings_come_from_the_world_seed_and_tick_rate() {
     world.insert_resource(SimTime::new(TickRate::new(64).expect("valid rate")));
     let settings = AudioSettings::for_world(&world);
     assert_eq!((settings.seed, settings.tick_rate.hz()), (99, 64));
+}
+
+#[test]
+fn the_engine_takes_the_world_seed_and_tick_rate_at_every_tick() {
+    let mut tester = Tester::new();
+    let other = AudioSettings {
+        seed: 1,
+        tick_rate: TickRate::new(64).expect("valid rate"),
+    };
+    tester
+        .world
+        .resource_mut::<AudioEngine>()
+        .set_settings(other);
+    tester.idle(1);
+    let settings = *tester.engine().settings();
+    assert_eq!((settings.seed, settings.tick_rate), (7, TickRate::DEFAULT));
+}
+
+#[test]
+fn sound_lines_take_no_sequence_number_and_come_before_later_events() {
+    let mut tester = Tester::new();
+    let drone = tester.spawn("drone", Vec3::new(0.0, 0.0, -5.0));
+    tester
+        .world
+        .insert(drone, AudioEmitter::new(HUM))
+        .expect("emitter");
+    // The first tick: the spawn (sent before it), a request, the two plays and the despawn
+    // that the commands apply after the audio systems.
+    let records = tester.tick(|world| {
+        world.send_event(PlaySound::new(SHOT));
+        world.commands().despawn(drone);
+    });
+    let seqs: Vec<(u64, &str)> = records
+        .iter()
+        .map(|record| (record.seq, record.kind))
+        .collect();
+    assert_eq!(
+        seqs,
+        [
+            (0, "Spawned"),
+            (1, "PlaySound"),
+            (2, "SoundPlayed"),
+            (2, "SoundPlayed"),
+            (2, "Despawned")
+        ]
+    );
+    assert_eq!(tester.world.event_seq(), 3, "only the world events count");
+    assert_eq!(records[3].entity_name.as_deref(), Some("drone"));
+    let lines = tester.world.resource::<SoundLog>().lines().to_vec();
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[1].to_record().expect("record"), records[3]);
 }
 
 #[test]
@@ -583,15 +638,67 @@ fn a_replaced_engine_restarts_the_emitters_without_touching_other_voices() {
     let mut engine = AudioEngine::null(AudioSettings::for_world(&tester.world));
     engine.load_clips(&library(), clips()).expect("load");
     tester.world.insert_resource(engine);
-    // In the new engine voice 1 is another entity's: it is not taken for the hum.
+    // In the new engine voices 1 and 2 are requests, one of the same entity and sound: neither
+    // is taken for the hum, which starts again.
     let other = tester.spawn("other", Vec3::ZERO);
-    let records = tester.tick(|world| world.send_event(PlaySound::new(HUM).with_emitter(other)));
+    let records = tester.tick(|world| {
+        world.send_event(PlaySound::new(HUM).with_emitter(drone));
+        world.send_event(PlaySound::new(HUM).with_emitter(other));
+    });
     assert_eq!(
         handles_and_names(&records),
-        [(1, Some("other")), (2, Some("drone"))]
+        [(1, Some("drone")), (2, Some("other")), (3, Some("drone"))]
+    );
+    // The requested voices stay where they started and stop on request; the emitter's follows
+    // the drone and plays on.
+    tester.tick(|world| {
+        let transform = world.get_mut::<Transform>(drone).expect("transform");
+        transform.translation = Vec3::X;
+    });
+    let positions: Vec<Option<Vec3>> = tester
+        .engine()
+        .voices()
+        .map(|voice| voice.position)
+        .collect();
+    assert_eq!(
+        positions,
+        [Some(Vec3::ZERO), Some(Vec3::ZERO), Some(Vec3::X)]
     );
     let records = tester.tick(|world| world.send_event(StopSound::all()));
-    assert_eq!(handles_and_names(&records), [(1, Some("other"))]);
+    assert_eq!(
+        handles_and_names(&records),
+        [(1, Some("drone")), (2, Some("other"))]
+    );
+    let playing: Vec<u64> = tester
+        .engine()
+        .voices()
+        .map(|voice| voice.handle.0)
+        .collect();
+    assert_eq!(playing, [3]);
+}
+
+#[test]
+fn stop_requests_leave_voices_played_directly_on_the_engine_alone() {
+    let mut tester = Tester::new();
+    tester.tick(|world| {
+        // A menu plays its music on the engine; gameplay requests the same music.
+        let mut engine = world.resource_mut::<AudioEngine>();
+        engine.play(MUSIC, PlayParams::default()).expect("music");
+        drop(engine);
+        world.send_event(PlaySound::new(MUSIC));
+    });
+    let records = tester.tick(|world| world.send_event(StopSound::all().with_sound(MUSIC)));
+    assert_eq!(
+        handles_and_names(&records),
+        [(2, None)],
+        "only the request's voice"
+    );
+    let playing: Vec<u64> = tester
+        .engine()
+        .voices()
+        .map(|voice| voice.handle.0)
+        .collect();
+    assert_eq!(playing, [1]);
 }
 
 #[test]
@@ -634,6 +741,63 @@ fn the_listener_is_the_first_marked_entity_and_stays_without_one() {
 }
 
 #[test]
+fn a_listener_without_transform_is_skipped_and_reported_once() {
+    let mut tester = Tester::new();
+    let camera = tester
+        .world
+        .spawn((Name::new("camera"), AudioListener {}))
+        .expect("spawn");
+    let player = tester.spawn("player", Vec3::new(5.0, 0.0, 0.0));
+    tester
+        .world
+        .insert(player, AudioListener {})
+        .expect("listener");
+    let count = warnings(|| tester.idle(3));
+    assert_eq!(count, 1, "reported once");
+    assert_eq!(
+        tester.engine().listener().translation,
+        Vec3::new(5.0, 0.0, 0.0)
+    );
+    // With a `Transform` the camera, first in entity order, is the listener.
+    let count = warnings(|| {
+        tester.tick(|world| {
+            let transform = Transform::from_translation(Vec3::new(0.0, 2.0, 0.0));
+            world.insert(camera, transform).expect("transform");
+        });
+    });
+    assert_eq!(count, 0);
+    assert_eq!(
+        tester.engine().listener().translation,
+        Vec3::new(0.0, 2.0, 0.0)
+    );
+}
+
+#[test]
+fn requests_sent_after_the_audio_systems_are_reported_once() {
+    let mut tester = Tester::new();
+    let late = |world: &mut World| world.send_event(PlaySound::new(SHOT));
+    let count = warnings(|| {
+        for _ in 0..2 {
+            let records = tester.tick_with(|_| {}, late);
+            assert_eq!(kinds(&records), ["PlaySound"], "logged, never played");
+        }
+    });
+    assert_eq!(count, 1, "the first tick with late requests only");
+    let count = warnings(|| {
+        let records = tester.tick(|world| world.send_event(PlaySound::new(SHOT)));
+        assert_eq!(kinds(&records), ["PlaySound", "SoundPlayed"]);
+    });
+    assert_eq!(count, 0, "requests on time are not late");
+
+    // Without an engine nothing plays anyway: nothing to report.
+    let mut silent = Tester::without_engine();
+    let count = warnings(|| {
+        silent.tick_with(|_| {}, |world| world.send_event(StopSound::all()));
+    });
+    assert_eq!(count, 0);
+}
+
+#[test]
 fn bus_volume_changes_are_logged_in_the_tick_after_the_change() {
     let mut tester = Tester::new();
     tester.idle(2);
@@ -672,11 +836,10 @@ fn without_an_engine_requests_are_logged_and_nothing_plays() {
         world.send_event(PlaySound::new(SHOT).with_emitter(bot));
         world.send_event(StopSound::all());
     });
-    let kinds: Vec<&str> = records.iter().map(|record| record.kind).collect();
     assert_eq!(
-        kinds,
+        kinds(&records),
         ["Spawned", "PlaySound", "StopSound"],
-        "no sound event"
+        "no sound line"
     );
 }
 
@@ -690,7 +853,7 @@ fn an_engine_without_the_audio_types_is_a_setup_error() {
 }
 
 #[test]
-fn refused_requests_are_reported_once_per_sound() {
+fn refused_requests_are_reported_once_per_sound_and_cause_until_it_plays() {
     let mut tester = Tester::new();
     let count = warnings(|| {
         for _ in 0..3 {
@@ -702,6 +865,20 @@ fn refused_requests_are_reported_once_per_sound() {
         }
     });
     assert_eq!(count, 2, "one warning per refused sound, not per request");
+    let refuse = |tester: &mut Tester, request: PlaySound| {
+        warnings(|| {
+            tester.tick(|world| world.send_event(request));
+        })
+    };
+    let low_pitch = PlaySound::new(SHOT).with_pitch(0.0);
+    assert_eq!(refuse(&mut tester, low_pitch.clone()), 1, "another cause");
+    assert_eq!(refuse(&mut tester, low_pitch.clone()), 0);
+    assert_eq!(refuse(&mut tester, PlaySound::new(SHOT)), 0, "it plays");
+    assert_eq!(
+        refuse(&mut tester, low_pitch),
+        1,
+        "refused again after playing"
+    );
 }
 
 #[test]

@@ -14,13 +14,15 @@
 //! - **ECS** (ADR-0063, [`ecs`]): the engine is a resource that is not registered; gameplay
 //!   sends [`PlaySound`] and [`StopSound`] events; [`AudioListener`] and [`AudioEmitter`]
 //!   components give the listener and the sounds that follow entities; the systems of
-//!   [`SYSTEMS`] run them and send the engine's records as registered events, so the app writes
-//!   them to `out/events.jsonl`. Audio never writes the simulated state.
+//!   [`SYSTEMS`] run them and keep the engine's records in the [`SoundLog`], which
+//!   [`event_records`] merges into the lines the app writes to `out/events.jsonl`. Audio never
+//!   writes the simulated state and never changes the state hash.
 //!
-//! Integration in an app: [`register`] the audio types, insert [`AudioEngine::null`] (headless)
-//! or `AudioEngine::new(device_or_null(), ..)` (windowed) with [`AudioSettings::for_world`],
-//! load `SoundLibrary::load_dir(content)` with [`AudioEngine::load`], and add every system of
-//! [`SYSTEMS`] after the game's own (see [`ecs`]). Without the ECS, call
+//! Integration in an app: load `SoundLibrary::load_dir(content)` into [`AudioEngine::null`]
+//! (headless) or `AudioEngine::new(device_or_null(), ..)` (windowed) with
+//! [`AudioEngine::load`] before building it, insert the engine, add [`register`] as a startup
+//! function and every system of [`SYSTEMS`] after the game's own, and write
+//! [`event_records`] after every tick (see [`ecs`]). Without the ECS, call
 //! [`AudioEngine::update`] at the start of every tick and write [`AudioEngine::take_events`]
 //! yourself, as below.
 //!
@@ -80,7 +82,10 @@ pub use clip::Clip;
 pub use definition::{
     AUDIO_EXTENSIONS, MAX_PITCH, MIN_PITCH, Rolloff, SoundDef, Spatial, ValueRange,
 };
-pub use ecs::{AudioEmitter, AudioListener, AudioSystem, PlaySound, SYSTEMS, StopSound, register};
+pub use ecs::{
+    AudioEmitter, AudioListener, AudioSystem, PlaySound, SYSTEMS, SoundLine, SoundLog, StopSound,
+    event_records, register,
+};
 pub use engine::{ActiveVoice, AudioEngine, AudioSettings, PlayParams};
 pub use error::AudioError;
 pub use event::{BusVolumeChanged, EmitterId, SoundEvent, SoundHandle, SoundPlayed, SoundStopped};

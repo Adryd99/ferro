@@ -1,44 +1,48 @@
 //! The audio engine in the ECS (ADR-0063): the [`AudioEngine`] resource, the listener and
-//! emitter components, the play and stop requests sent by gameplay, and the systems that run
-//! them and write every sound event to the shared event log.
+//! emitter components, the play and stop requests sent by gameplay, the systems that run them
+//! and the sound lines of the shared event log.
 //!
-//! Audio never writes the simulated state (ADR-0007): the engine and the bookkeeping of the
-//! emitters are resources that are not registered, the systems only read `SimTime`,
-//! `Transform`, [`AudioListener`], [`AudioEmitter`] and the requests, and send the engine's
-//! records ([`SoundPlayed`](crate::SoundPlayed), [`SoundStopped`](crate::SoundStopped),
-//! [`BusVolumeChanged`](crate::BusVolumeChanged)) as registered events. Like every event they
-//! take a world sequence number, which is part of the snapshot: the state hash is the same with
-//! a device or with the null backend, and changes only with what is heard.
+//! Audio never writes the simulated state (ADR-0007): the engine, the bookkeeping of the
+//! systems and the [`SoundLog`] are resources that are not registered; the systems only read
+//! `SimTime`, `WorldRng`, `Transform`, [`AudioListener`], [`AudioEmitter`] and the requests,
+//! and send no event. The engine's records ([`SoundPlayed`](crate::SoundPlayed),
+//! [`SoundStopped`](crate::SoundStopped), [`BusVolumeChanged`](crate::BusVolumeChanged))
+//! become lines of the event log through the [`SoundLog`] and [`event_records`] without taking
+//! a world sequence number: the state hash is the same with or without audio, with any
+//! backend, content, bus volume or engine (ADR-0011).
 //!
 //! # Wiring (in `ferro_app`)
 //!
 //! ```text
-//! builder.add_startup("audio", |world| {
-//!     ferro_audio::register(world)?;
-//!     let settings = AudioSettings::for_world(world);
-//!     // Headless: AudioEngine::null(settings); windowed: AudioEngine::new(device_or_null(), settings).
-//!     let mut engine = AudioEngine::null(settings);
-//!     engine.load(&library, content_root)?; // the game's SoundLibrary (an AudioError otherwise)
-//!     world.insert_resource(engine);
-//!     Ok(())
-//! });
+//! // Before `build()`: the engine with the game's sounds. Content problems are an
+//! // `AudioError` whose diagnostics name file, line and field: report them and exit.
+//! let library = SoundLibrary::load_dir(content_root)?;
+//! // Headless: AudioEngine::null(..); windowed: AudioEngine::new(device_or_null(), ..).
+//! let mut engine = AudioEngine::null(AudioSettings::default()); // seed: set every tick
+//! engine.load(&library, content_root)?;
+//! builder.insert_resource(engine);
+//! builder.add_startup("audio", ferro_audio::register);
 //! // After the game's own systems, in this order:
 //! for system in ferro_audio::SYSTEMS {
 //!     let phase = Phase::ALL.into_iter().find(|phase| phase.name() == system.phase);
 //!     builder.add_system(phase.expect("an app phase"), system.name, system.run);
+//! }
+//! // After every tick, `events.jsonl` gets the sound lines too:
+//! for record in ferro_audio::event_records(app.world())? {
+//!     files.event(&EventLine::new(tick, record))?; // instead of `World::event_records`
 //! }
 //! ```
 //!
 //! In a tick: `audio_begin_tick` (end of `Input`) starts the engine's tick; gameplay sends
 //! [`PlaySound`] and [`StopSound`]; then, last in `PostUpdate`, the listener follows its entity,
 //! the requests run in the order they were sent, the emitters follow theirs and the engine's
-//! events of the tick become ECS events, which the app writes to `out/events.jsonl`:
+//! records of the tick go to the [`SoundLog`], which [`event_records`] merges into the log:
 //!
 //! ```
 //! use std::collections::BTreeMap;
 //!
 //! use ferro_audio::{AudioEngine, AudioSettings, Clip, PlaySound, SYSTEMS, SoundDef};
-//! use ferro_audio::{SoundLibrary, SoundPlayed};
+//! use ferro_audio::{SoundEvent, SoundLibrary, SoundLog};
 //! use ferro_core::math::Vec3;
 //! use ferro_core::{AssetPath, SimTime, TickRate, Transform};
 //! use ferro_ecs::{Name, World};
@@ -53,7 +57,7 @@
 //! library.insert(AssetPath::parse("sounds/shot.ron")?, shot);
 //! let clip = Clip::from_mono(8000, &[0.0; 800]);
 //! let clips = BTreeMap::from([(AssetPath::parse("sounds/shot.wav")?, clip)]);
-//! let mut engine = AudioEngine::null(AudioSettings::for_world(&world));
+//! let mut engine = AudioEngine::null(AudioSettings::default());
 //! engine.load_clips(&library, clips)?;
 //! world.insert_resource(engine);
 //! let bot = Transform::from_translation(Vec3::new(3.0, 0.0, -4.0));
@@ -69,8 +73,11 @@
 //! world.send_event(PlaySound::new("sounds/shot.ron").with_emitter(bot)); // gameplay
 //! run(&mut world, "PostUpdate");
 //!
-//! assert_eq!(world.events::<SoundPlayed>()[0].distance, Some(5.0));
-//! let records = world.event_records()?; // what `events.jsonl` gets
+//! let line = world.resource::<SoundLog>().lines()[0].clone();
+//! let SoundEvent::SoundPlayed(played) = line.event else { unreachable!() };
+//! assert_eq!(played.distance, Some(5.0));
+//! assert_eq!(world.event_seq(), 1, "only the request took a sequence number");
+//! let records = ferro_audio::event_records(&world)?; // what `events.jsonl` gets
 //! let shot = &records[1];
 //! assert_eq!((shot.kind, shot.entity_name.as_deref()), ("SoundPlayed", Some("bot_1")));
 //! # Ok(())
@@ -78,6 +85,7 @@
 //! ```
 
 mod components;
+mod log;
 mod requests;
 mod state;
 mod systems;
@@ -86,13 +94,13 @@ use ferro_core::{SimTime, WorldRng};
 use ferro_ecs::{EcsError, Resource, World};
 
 pub use self::components::{AudioEmitter, AudioListener};
+pub use self::log::{SoundLine, SoundLog, event_records};
 pub use self::requests::{PlaySound, StopSound};
 use self::state::AudioState;
 pub use self::systems::{
     begin_tick, log_sound_events, process_requests, update_emitters, update_listener,
 };
 use crate::engine::{AudioEngine, AudioSettings};
-use crate::event::{BusVolumeChanged, SoundPlayed, SoundStopped};
 
 /// The engine with a boxed backend is the audio resource of a world. It is not registered: it
 /// is in no snapshot and no state hash. Only this type is a resource, so an engine on a
@@ -143,27 +151,28 @@ pub const SYSTEMS: [AudioSystem; 5] = [
     },
 ];
 
-/// Registers the audio components ([`AudioListener`], [`AudioEmitter`]), the requests
-/// ([`PlaySound`], [`StopSound`]) and the sound events of the log, and adds the (unregistered)
-/// bookkeeping of the audio systems. Has the signature of a startup function; calling it twice
-/// changes nothing.
+/// Registers the audio components ([`AudioListener`], [`AudioEmitter`]) and the requests
+/// ([`PlaySound`], [`StopSound`]), and adds the resources of the audio systems that are never
+/// registered (their bookkeeping and the [`SoundLog`]). Has the signature of a startup
+/// function; calling it twice changes nothing.
 pub fn register(world: &mut World) -> Result<(), EcsError> {
     world.register::<AudioListener>()?;
     world.register::<AudioEmitter>()?;
     world.register_event::<PlaySound>()?;
     world.register_event::<StopSound>()?;
-    world.register_event::<SoundPlayed>()?;
-    world.register_event::<SoundStopped>()?;
-    world.register_event::<BusVolumeChanged>()?;
     if !world.contains_resource::<AudioState>() {
         world.insert_resource(AudioState::default());
+    }
+    if !world.contains_resource::<SoundLog>() {
+        world.insert_resource(SoundLog::default());
     }
     Ok(())
 }
 
 impl AudioSettings {
     /// The settings of the audio engine of `world`: its tick rate (`SimTime`) and, as audio
-    /// seed, the world seed (`WorldRng`, ADR-0063); defaults for a missing resource.
+    /// seed, the world seed (`WorldRng`, ADR-0063); defaults for a missing resource. The audio
+    /// systems give them to the engine at every tick.
     pub fn for_world(world: &World) -> Self {
         let defaults = Self::default();
         Self {

@@ -4,16 +4,17 @@
 //! A small range: a bot strafes and shoots, the player walks, turns, steps and shoots, a target
 //! hums until it is removed. Its `events.jsonl` lines are identical on two runs and carry the
 //! same records as the engine used alone; a moving listener changes pan and attenuation; the
-//! registered components and resources are the same with and without the audio systems.
+//! simulated state and its hash are the same with and without the audio systems, and whatever
+//! happens to the engine (replaced, volumes changed, sounds missing).
 
 use std::collections::BTreeMap;
 
 use ferro_audio::{
-    AudioEmitter, AudioEngine, AudioListener, AudioSettings, Clip, EmitterId, NullBackend,
-    PlayParams, PlaySound, SYSTEMS, SoundDef, SoundEvent, SoundLibrary, register,
+    AudioEmitter, AudioEngine, AudioListener, AudioSettings, Bus, Clip, EmitterId, NullBackend,
+    PlayParams, PlaySound, SYSTEMS, SoundDef, SoundEvent, SoundLibrary, event_records, register,
 };
 use ferro_core::math::Vec3;
-use ferro_core::{AssetPath, Rng, SimTime, Tick, TickRate, Transform, WorldRng};
+use ferro_core::{AssetPath, Hash64, Rng, SimTime, Tick, TickRate, Transform, WorldRng};
 use ferro_ecs::{Component, Despawned, Entity, EventRecord, Name, Resource, Spawned, World};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -109,7 +110,8 @@ impl Run {
         }
     }
 
-    /// Runs one tick and returns its `events.jsonl` lines.
+    /// Runs one tick and returns its `events.jsonl` lines, written with
+    /// `ferro_audio::event_records` as ADR-0063 asks.
     fn tick(&mut self) -> Vec<EventLine> {
         let world = &mut self.world;
         world.clear_events_before(self.mark);
@@ -125,11 +127,16 @@ impl Run {
         let tick = world.resource::<SimTime>().tick.0;
         world.resource_mut::<SimTime>().advance();
         self.mark = world.event_seq();
-        let records = world.event_records().expect("serializable events");
+        let records = event_records(world).expect("serializable events");
         records
             .into_iter()
             .map(|record| EventLine::new(tick, record))
             .collect()
+    }
+
+    /// The state hash after the last tick.
+    fn hash(&self) -> Hash64 {
+        self.world.state_hash().expect("hash")
     }
 }
 
@@ -472,35 +479,32 @@ fn the_lines_carry_the_records_of_the_engine_used_alone() {
     }
 }
 
+/// The lines of `lines` that are not sounds.
+fn world_lines(lines: &[EventLine]) -> Vec<EventLine> {
+    lines
+        .iter()
+        .filter(|line| !line.is_sound())
+        .cloned()
+        .collect()
+}
+
 #[test]
-fn audio_never_changes_the_registered_state() {
+fn audio_never_changes_the_simulated_state() {
     let mut with_audio = range(true);
     let mut without = range(false);
-    let mut sound_lines = 0u64;
+    let mut sound_lines = 0;
     for _ in 0..TICKS {
         let audio_lines = with_audio.tick();
         let plain_lines = without.tick();
-        sound_lines += audio_lines.iter().filter(|line| line.is_sound()).count() as u64;
-        // The same events besides the sounds, in the same order (their `seq` shift).
-        let other = |lines: &[EventLine]| -> Vec<(u64, &'static str, Option<String>, Value)> {
-            lines
-                .iter()
-                .filter(|line| !line.is_sound())
-                .map(|line| (line.tick, line.kind, line.entity.clone(), line.data.clone()))
-                .collect()
-        };
-        assert_eq!(other(&audio_lines), other(&plain_lines));
-        assert!(plain_lines.iter().all(|line| !line.is_sound()));
-
-        let a = with_audio.world.snapshot().expect("snapshot");
-        let b = without.world.snapshot().expect("snapshot");
-        assert_eq!(a.entities, b.entities, "components");
-        assert_eq!(a.resources, b.resources, "registered resources");
-        assert_eq!(a.allocator, b.allocator, "entity allocator");
-        // Only the event counter differs: by the sound events, which took sequence numbers.
-        assert_eq!(a.next_event_seq - b.next_event_seq, sound_lines);
+        sound_lines += audio_lines.iter().filter(|line| line.is_sound()).count();
+        // The same world events, `seq` included: the sound lines take no sequence number.
+        assert_eq!(world_lines(&audio_lines), plain_lines);
+        // Components, registered resources, allocator and event counter: the whole snapshot.
+        let snapshot = with_audio.world.snapshot().expect("snapshot");
+        assert_eq!(snapshot, without.world.snapshot().expect("snapshot"));
+        assert_eq!(with_audio.hash(), without.hash());
     }
-    assert!(sound_lines > 0);
+    assert_eq!(sound_lines, 22);
     let snapshot = with_audio.world.snapshot().expect("snapshot");
     let resources: Vec<&str> = snapshot.resources.keys().map(String::as_str).collect();
     assert_eq!(
@@ -508,6 +512,65 @@ fn audio_never_changes_the_registered_state() {
         ["Shots", "SimTime", "WorldRng"],
         "no audio resource is registered"
     );
+}
+
+/// A fresh engine with the range's sounds, as a reloaded or restarted app would insert.
+fn fresh_engine(world: &World) -> AudioEngine {
+    let mut engine = AudioEngine::null(AudioSettings::for_world(world));
+    engine.load_clips(&library(), clips()).expect("load");
+    engine
+}
+
+#[test]
+fn equal_hashes_stay_equal_whatever_happens_to_the_engine() {
+    // Four runs with the same history up to tick 40, then: nothing; a fresh engine (a world
+    // reloaded from a snapshot, or another machine); the music bus at half volume from a menu
+    // between two ticks; an engine without sounds (content missing, e.g. no Git LFS).
+    let mut runs: Vec<Run> = (0..4).map(|_| range(true)).collect();
+    let mut lines: Vec<Vec<EventLine>> = vec![Vec::new(); runs.len()];
+    for tick in 0..TICKS {
+        if tick == 40 {
+            let world = &mut runs[1].world;
+            let engine = fresh_engine(world);
+            world.insert_resource(engine);
+            let mut engine = runs[2].world.resource_mut::<AudioEngine>();
+            engine.set_bus_volume(Bus::Music, 0.5).expect("volume");
+            drop(engine);
+            let world = &mut runs[3].world;
+            world.insert_resource(AudioEngine::null(AudioSettings::for_world(world)));
+        }
+        for (run, lines) in runs.iter_mut().zip(&mut lines) {
+            lines.extend(run.tick());
+        }
+        let hash = runs[0].hash();
+        for (index, run) in runs.iter().enumerate() {
+            assert_eq!(run.hash(), hash, "run {index} at tick {tick}");
+        }
+    }
+    // The world events are the same; what is heard is not.
+    for other in &lines[1..] {
+        assert_eq!(world_lines(other), world_lines(&lines[0]));
+        assert_ne!(other, &lines[0]);
+    }
+    let at_40 = |lines: &[EventLine]| -> Vec<(&str, Option<String>)> {
+        lines
+            .iter()
+            .filter(|line| line.tick == 40 && line.is_sound())
+            .map(|line| (line.kind, line.entity.clone()))
+            .collect()
+    };
+    assert!(at_40(&lines[0]).is_empty());
+    let restarted = [("SoundPlayed", Some("target".to_owned()))];
+    assert_eq!(
+        at_40(&lines[1]),
+        restarted,
+        "the new engine restarts the hum"
+    );
+    assert_eq!(at_40(&lines[2]), [("BusVolumeChanged", None)]);
+    let silent = lines[3]
+        .iter()
+        .filter(|line| line.tick >= 40 && line.is_sound());
+    assert_eq!(silent.count(), 0, "nothing plays without sounds");
 }
 
 #[test]

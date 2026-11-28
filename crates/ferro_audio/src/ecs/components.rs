@@ -5,8 +5,9 @@ use ferro_ecs::Component;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// Marks the entity whose `Transform` is the listener, usually the player's camera. With
-/// several, the first in entity order is used; with none, the listener stays where it was.
+/// Marks the entity whose `Transform` is the listener, usually the player's camera. The
+/// listener is the first entity in entity order with both this and a `Transform` (one without
+/// `Transform` is reported once); with none, the listener stays where it was.
 #[derive(
     Component, Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, Default, PartialEq, Eq,
 )]

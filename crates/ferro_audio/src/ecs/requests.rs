@@ -73,7 +73,8 @@ impl PlaySound {
 
 /// Asks the audio systems to stop the sounds started by [`PlaySound`] requests that match both
 /// filters; a filter left out matches everything, so [`StopSound::all`] stops every requested
-/// sound. Sounds of `AudioEmitter` components are not affected.
+/// sound. Sounds of `AudioEmitter` components and sounds played directly on the engine are not
+/// affected.
 #[derive(Event, Serialize, Deserialize, JsonSchema, Clone, Debug, Default, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct StopSound {
