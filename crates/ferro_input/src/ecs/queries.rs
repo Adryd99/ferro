@@ -30,17 +30,16 @@ pub fn controlled_entity(world: &World) -> Option<Entity> {
 ///
 /// If the `InputFrame` or `LookSettings` resources are missing (see [`crate::register`]).
 pub fn press_aims(world: &World, entity: Entity, action: &str) -> Vec<Aim> {
+    let Some(view) = world.get::<ViewAngles>(entity).map(|view| *view) else {
+        return Vec::new();
+    };
     if !world.contains::<InputControlled>(entity) {
         return Vec::new();
     }
-    let start = match world.get::<TickStartView>(entity) {
-        Some(start) => start.angles(),
-        // Before the first `input_look` the view has not turned yet.
-        None => match world.get::<ViewAngles>(entity) {
-            Some(view) => *view,
-            None => return Vec::new(),
-        },
-    };
+    // Before the first `input_look` the view has not turned yet: it is the tick's start.
+    let start = world
+        .get::<TickStartView>(entity)
+        .map_or(view, |start| start.angles());
     let frame = world.resource::<InputFrame>();
     let look = world.resource::<LookSettings>();
     frame
@@ -175,6 +174,8 @@ mod tests {
         );
         assert_eq!(press_aims(&world, player, "Jump").len(), 1);
         assert!(fire_aims(&world, bot).is_empty(), "not controlled");
+        world.remove::<ViewAngles>(player);
+        assert!(fire_aims(&world, player).is_empty(), "no view, no aim");
     }
 
     #[test]

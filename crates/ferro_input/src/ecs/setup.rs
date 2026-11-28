@@ -70,13 +70,7 @@ pub fn install_live(world: &mut World, bindings: Bindings, look: LookSettings) {
 /// [`InputSetupError::TickRateMismatch`] if the world does not run at the recording's tick
 /// rate, [`InputSetupError::MissingResource`] without `SimTime`. The world is unchanged then.
 pub fn install_replay(world: &mut World, recording: InputRecording) -> Result<(), InputSetupError> {
-    let rate = world
-        .get_resource::<SimTime>()
-        .map(|time| time.rate)
-        .ok_or(InputSetupError::MissingResource {
-            resource: "SimTime",
-            hint: "the app inserts it; a hand-built world needs SimTime::new(tick_rate)",
-        })?;
+    let rate = sim_time(world)?.rate;
     if rate != recording.tick_rate {
         return Err(InputSetupError::TickRateMismatch {
             recording: recording.tick_rate.hz(),
@@ -108,34 +102,38 @@ pub fn install_custom(
 /// [`InputSetupError::RecordingStartsLate`] after the first tick (recordings start at tick 0),
 /// [`InputSetupError::MissingResource`] without `SimTime`, `Bindings` or `LookSettings`.
 pub fn start_recording(world: &mut World) -> Result<(), InputSetupError> {
-    let time = world.get_resource::<SimTime>().map(|time| *time).ok_or(
-        InputSetupError::MissingResource {
-            resource: "SimTime",
-            hint: "the app inserts it; a hand-built world needs SimTime::new(tick_rate)",
-        },
-    )?;
+    let time = sim_time(world)?;
     if time.tick != Tick(0) {
         return Err(InputSetupError::RecordingStartsLate { tick: time.tick });
     }
-    let look = world
-        .get_resource::<LookSettings>()
-        .map(|look| *look)
-        .ok_or(InputSetupError::MissingResource {
-            resource: "LookSettings",
-            hint: "call ferro_input::register or install a source first",
-        })?;
+    let Some(look) = world.get_resource::<LookSettings>().map(|look| *look) else {
+        return Err(missing("LookSettings", NO_LOOK_SETTINGS));
+    };
     let recorder = {
-        let bindings =
-            world
-                .get_resource::<Bindings>()
-                .ok_or(InputSetupError::MissingResource {
-                    resource: "Bindings",
-                    hint: "install the live source with ferro_input::install_live first",
-                })?;
+        let Some(bindings) = world.get_resource::<Bindings>() else {
+            return Err(missing("Bindings", NO_BINDINGS));
+        };
         InputRecorder::new(time.rate, &bindings, look)
     };
     world.insert_resource(ActiveRecorder::new(recorder));
     Ok(())
+}
+
+/// How to provide each resource the setup functions need.
+const NO_SIM_TIME: &str = "the app inserts it; a hand-built world needs SimTime::new(tick_rate)";
+const NO_LOOK_SETTINGS: &str = "call ferro_input::register or install a source first";
+const NO_BINDINGS: &str = "install the live source with ferro_input::install_live first";
+
+/// The world's clock, which the app always inserts.
+fn sim_time(world: &World) -> Result<SimTime, InputSetupError> {
+    match world.get_resource::<SimTime>() {
+        Some(time) => Ok(*time),
+        None => Err(missing("SimTime", NO_SIM_TIME)),
+    }
+}
+
+fn missing(resource: &'static str, hint: &'static str) -> InputSetupError {
+    InputSetupError::MissingResource { resource, hint }
 }
 
 /// Ends the recording started with [`start_recording`]: removes the recorder and returns the
