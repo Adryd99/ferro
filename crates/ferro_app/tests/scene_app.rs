@@ -7,7 +7,7 @@ use ferro_app::{
 };
 use ferro_core::math::{Quat, Vec3};
 use ferro_core::{AssetPath, ContentRoot, Hash64, Transform, WorldRng};
-use ferro_ecs::{Component, Snapshot, World};
+use ferro_ecs::{Component, Resource, Snapshot, World};
 use ferro_scene::Attachment;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -203,6 +203,102 @@ fn a_restored_snapshot_continues_with_the_same_hash_at_every_tick() {
         let expected = hashes(&mut original, 200);
         let actual = hashes(&mut restored, 200);
         assert_eq!(actual, expected, "after {warmup} ticks");
+    }
+}
+
+/// Backend state the snapshot does not hold, like the physics world of ADR-0042: the sum of
+/// every `Charge`, built on first use and then kept up to date incrementally.
+#[derive(Resource, Debug)]
+struct ChargeTotal(u64);
+
+/// A level that grows by a step the backend decides.
+#[derive(Component, Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct Charge {
+    level: u64,
+}
+
+/// Builds the backend from the components alone (the restore hook).
+fn rebuild_total(world: &mut World) {
+    let total = world
+        .query::<&Charge>()
+        .iter()
+        .map(|(_, charge)| charge.level)
+        .sum();
+    world.insert_resource(ChargeTotal(total));
+}
+
+/// Grows every charge by a step read from the backend, then updates the backend.
+fn charge(world: &mut World) {
+    if world.get_resource::<ChargeTotal>().is_none() {
+        rebuild_total(world);
+    }
+    let step = 1 + world.resource::<ChargeTotal>().0 % 7;
+    let mut added = 0;
+    for (_, charge) in &mut world.query::<&mut Charge>() {
+        charge.level += step;
+        added += step;
+    }
+    world.resource_mut::<ChargeTotal>().0 += added;
+}
+
+fn charge_setup(builder: &mut AppBuilder) {
+    builder
+        .register::<Charge>()
+        .add_system(Phase::Gameplay, "charge", charge);
+}
+
+fn charge_setup_with_rebuild(builder: &mut AppBuilder) {
+    charge_setup(builder);
+    builder.add_restore("charge_total", rebuild_total);
+}
+
+const CHARGE_GAME: Game = Game {
+    name: "charge_game",
+    description: "charges grown by a backend outside the snapshot",
+    content_dir: "unused: the tests pass their own content root",
+    setup: charge_setup_with_rebuild,
+};
+
+const CHARGE_GAME_WITHOUT_REBUILD: Game = Game {
+    name: "charge_game_without_rebuild",
+    setup: charge_setup,
+    ..CHARGE_GAME
+};
+
+const CHARGE_SCENE: &str = r#"Scene(entities: [
+    (name: "a", components: { "Charge": (level: 1) }),
+    (name: "b", components: { "Charge": (level: 2) }),
+])
+"#;
+
+#[test]
+fn restore_hooks_rebuild_backend_state_so_every_tick_hash_matches() {
+    let dir = content();
+    std::fs::write(dir.path().join("scenes/charge.ron"), CHARGE_SCENE).expect("write");
+    let root = ContentRoot::new(dir.path());
+    let scene = AssetPath::parse("scenes/charge.ron").expect("valid path");
+    let mut original = CHARGE_GAME
+        .scene_app(&root, &scene, None)
+        .expect("valid")
+        .app;
+    assert_eq!(original.restore_hooks(), ["charge_total"]);
+    hashes(&mut original, 20);
+    let snapshot = original.world().snapshot().expect("snapshot");
+    let expected = hashes(&mut original, 100);
+    for (game, matches) in [(CHARGE_GAME, true), (CHARGE_GAME_WITHOUT_REBUILD, false)] {
+        let mut restored = game.scene_app(&root, &scene, None).expect("valid").app;
+        // Its backend now describes this app's own state at tick 3, not the snapshot's.
+        hashes(&mut restored, 3);
+        restored.restore(&snapshot).expect("restore");
+        assert_eq!(
+            restored.world().snapshot().expect("snapshot"),
+            snapshot,
+            "{}: the hook leaves the simulated state as restored",
+            game.name
+        );
+        let actual = hashes(&mut restored, 100);
+        assert_eq!(actual == expected, matches, "{}", game.name);
     }
 }
 
