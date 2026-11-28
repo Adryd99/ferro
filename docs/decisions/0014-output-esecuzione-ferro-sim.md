@@ -11,7 +11,9 @@ seed, durata, errori, file prodotti), il log degli eventi di gioco con tick ed e
 `events.jsonl` e le metriche per frame (tempi per sistema) in `metrics.jsonl`; ADR-0002 fissa
 `--out` (default `out/`) e il contratto della CLI. Il formato delle righe, quali file sono
 riproducibili byte per byte e come la CLI espone `ferro sim` vanno fissati prima che test kit,
-audio e scenari li leggano (ADR-0061 e ADR-0072 contano su `events.jsonl` con `tick` e `kind`).
+audio e scenari li leggano: ADR-0072 legge `events.jsonl` con `tick`, `kind` e i **nomi** delle
+entità in `entity` e `by` (`Event(kind: "Kill", by: "player")`), ADR-0061 vi aggiunge gli
+eventi sonori.
 
 ## Decisione
 
@@ -24,15 +26,23 @@ e numero di tick `events.jsonl` e `hashes.jsonl` sono identici byte per byte; `r
 **`events.jsonl`**: una riga per evento registrato (`register_event`), nell'ordine di invio:
 
 ```json
-{"tick":12,"seq":340,"kind":"Hit","entity":"3v0","name":"unit_3","data":{"target":"3v0","by":"7v1","amount":18}}
+{"tick":12,"seq":340,"kind":"Kill","entity":"unit_3","entity_id":"3v0","by":"unit_7","by_id":"7v1","data":{"by":"7v1","victim":"3v0"}}
 ```
 
-- `tick`: il tick in cui l'evento è stato inviato; `seq`: ordine di invio nel mondo, crescente
-  in tutto il file (non riparte a ogni tick);
-- `kind`: nome dell'evento (`Event::NAME`, ad esempio `Spawned`, `Despawned`, `Hit`);
-- `entity` e `name` (facoltativi): l'entità dell'evento (`#[event(entity)]`) e il suo nome al
-  momento dell'invio;
+- `tick`: il tick a cui l'evento appartiene, cioè quello in cui è stato inviato o, per un
+  evento inviato fra due tick (funzioni di avvio, strumenti), il successivo (ADR-0013);
+  `seq`: ordine di invio nel mondo, crescente in tutto il file (non riparte a ogni tick);
+- `kind`: nome dell'evento (`Event::NAME`, ad esempio `Spawned`, `Despawned`, `Kill`);
+- `entity` ed `entity_id` (facoltativi): **nome** al momento dell'invio e handle dell'entità
+  di cui parla l'evento (`#[event(entity)]`); senza nome c'è solo `entity_id`;
+- `by` e `by_id` (facoltativi): nome e handle dell'entità che ha causato l'evento
+  (`#[event(by)]`, es. chi spara);
 - `data`: l'evento in JSON, con le stesse regole dei valori dello snapshot (ADR-0011).
+
+`entity` e `by` portano nomi perché sono i riferimenti stabili di scene e scenari: un
+`Event(kind, entity, by)` di ADR-0072 li confronta direttamente con i nomi scritti nello
+scenario, e gli altri campi della riga (`seq`, `entity_id`, `by_id`, `data`) gli arrivano come
+campi liberi.
 
 **`hashes.jsonl`**: `{"tick":N,"hash":"<16 cifre esadecimali>"}` con l'hash dello stato al tick N
 (ADR-0013), per ogni tick con `(N + 1) % K == 0` quando c'è `--hash-every K`, e sempre per
@@ -57,7 +67,8 @@ registrati del tick, `systems` il tempo di ogni sistema eseguito, nell'ordine di
 - `entities` (vive alla fine), `events` (righe di `events.jsonl`);
 - `errors`: `{tick, kind, system?, message}` con `kind` `command` (comando fallito, l'esecuzione
   continua), `panic` (un sistema è andato in panic), `event_log` o `hash` (serializzazione
-  fallita); gli ultimi tre fermano l'esecuzione;
+  fallita), `unfinished` (chi usa `HeadlessRun` l'ha chiusa prima dell'ultimo tick); gli
+  ultimi quattro fermano l'esecuzione;
 - `systems`: per ogni sistema eseguito `{phase, name, total_ns, mean_ns, max_ns}`;
 - `files`: i file scritti, relativi alla cartella.
 
@@ -76,10 +87,23 @@ di errore `command` è il nome del comando.
 milestone successive aggiungono lì `inspect`, `validate`, `render`, ecc. Ogni comando ha i
 suoi test end-to-end in `crates/ferro_cli/tests/`.
 
+**Scene demo.** Le scene in codice dell'engine (`arena`, `empty`) servono a `ferro sim` e ai
+test di determinismo di `ferro_app` e della CLI, non sono codice di gioco (design §3): stanno
+nel modulo `ferro_app::demo`, nascosto dalla documentazione, e i loro componenti, risorse ed
+eventi (`Health`, `Weapon`, `Kill`, ...) sono privati, quindi nessun gioco li può riusare. Il
+modulo esporta solo le `BuiltinScene` e il seed della demo. Quando le scene da file (M2) e il
+trainer (M9) avranno scene vere, la demo potrà spostarsi in una crate di `games/`.
+
 ## Alternative considerate
 
 - Dati dell'evento appiattiti nella riga: un campo `name`, `tick` o `kind` dell'evento
   collide con i campi della riga.
+- `entity` come handle e il nome in `name` (prima versione di questo ADR): gli scenari, che
+  ragionano per nomi, non potevano confrontare `entity` né trovare chi ha causato l'evento.
+- Nomi e handle nello stesso campo (il nome se c'è, altrimenti l'handle): ambiguo da leggere
+  e da filtrare.
+- Demo in `ferro_cli` o in una crate di `games/`: la CLI è un binario (i test di `ferro_app`
+  non potrebbero usarla) e una crate nuova è prematura finché le scene sono in codice.
 - Metriche aggregate per secondo simulato: file più piccoli, ma il design chiede le metriche
   per frame (in headless, per tick).
 - Tempi in microsecondi decimali: arrotondamenti e cifre spurie; gli interi sono esatti.
@@ -92,5 +116,9 @@ suoi test end-to-end in `crates/ferro_cli/tests/`.
 - Due esecuzioni si confrontano con `cmp out1/hashes.jsonl out2/hashes.jsonl` (o
   `events.jsonl`); il test di determinismo della CLI fa proprio questo.
 - Altre fonti di eventi (audio, ADR-0061) scrivono nello stesso file con la stessa forma di
-  riga; l'integrazione ne decide `seq`.
-- Gli scenari (ADR-0072) leggono `tick`, `kind`, `entity`, `name` e `data`.
+  riga; l'integrazione ne decide `seq`. Per un suono l'emettitore diventa `entity_id` (handle)
+  ed `entity` (nome), non `entity` e `name` come dice la sezione "Log condiviso" di ADR-0061,
+  scritta sulla prima versione di questo ADR.
+- Gli scenari (ADR-0072) leggono `tick`, `kind`, `entity` e `by` (nomi) e trovano gli altri
+  campi della riga tra quelli liberi; un test di `ferro_app` analizza una riga con la stessa
+  struttura del record del test kit.

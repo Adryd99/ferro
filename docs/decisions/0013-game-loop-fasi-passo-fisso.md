@@ -20,8 +20,8 @@ sistema va in panic. ADR-0010 e ADR-0011 fissano già eventi, comandi, snapshot 
 
 **App e builder.** `App::builder()` raccoglie tutta la configurazione, poi `build()` crea
 l'app oppure restituisce **tutti** gli errori trovati (registrazioni con nomi duplicati,
-sistemi con nomi duplicati o non validi, sistemi nella fase riservata, errori delle funzioni
-di avvio), non solo il primo:
+sistemi con nomi duplicati, non validi o con il nome riservato `apply_commands`, sistemi nella
+fase riservata, errori delle funzioni di avvio), non solo il primo:
 
 - registrazione di componenti, risorse ed eventi (registro di reflection, ADR-0011) e
   inserimento di risorse;
@@ -45,10 +45,16 @@ aggiunti; nulla è dedotto e tutto è su un thread. `Commands` contiene solo il 
 `apply_commands` (nome riservato): aggiungere un sistema in quella fase è un errore di
 setup. `Extract` gira solo quando l'app disegna (`App::set_extract(true)`, da M3); `ferro sim`
 non lo esegue mai, e i sistemi di `Extract` non scrivono lo stato simulato (ADR-0007).
+L'app lo verifica dove può: un sistema di `Extract` che registra comandi o invia eventi
+(applicati al tick dopo o contati in `next_event_seq`, cambierebbero lo stato solo quando si
+disegna e la stessa partita con e senza finestra divergerebbe) manda in panic il tick con il
+nome del sistema; i comandi vengono prima scartati.
 
 **Ordine di un tick** (`App::tick`):
 
-1. `World::clear_events()`;
+1. `World::clear_events_before(s)` con `s` = `World::event_seq` alla fine del tick precedente
+   (0 per il tick 0): si perdono gli eventi di quel tick, restano quelli inviati dopo (fra i
+   due tick: funzioni di avvio, strumenti), che appartengono a questo tick;
 2. i sistemi di `Input`, `PreUpdate`, `Gameplay`, `Physics`, `PostUpdate`;
 3. `Commands`: `World::apply_commands()` in ordine di invio; gli errori dei comandi tornano nel
    rapporto del tick (finiscono in `run.json`, ADR-0014);
@@ -67,8 +73,8 @@ ricevuto i suoi componenti e `Despawned { entity }` subito prima di rimuoverla (
 ancora il nome), per ogni spawn e despawn, diretto o da comando, se quei tipi di evento sono
 nel mondo. L'app li registra: il log eventi elenca ogni spawn e despawn con tick, entità e
 nome (design §9). Poiché i comandi si applicano dopo i sistemi di gioco, gli eventi dei
-cambi fatti dai comandi li vedono solo `Extract` e il log; quelli delle funzioni di avvio si
-perdono all'inizio del tick 0.
+cambi fatti dai comandi li vedono solo `Extract` e il log; quelli delle funzioni di avvio
+appartengono al tick 0 (li vedono i suoi sistemi e il log li scrive con `tick: 0`).
 
 **Driver a passo fisso** (`FixedStep`, logica pura per il loop con finestra di M3): a ogni
 frame riceve il tempo reale trascorso (non legge orologi) e dice quanti tick eseguire.
@@ -79,11 +85,19 @@ tick rate, quindi niente deriva e test esatti. Al massimo `max_catch_up` tick pe
 tick precedente e quello corrente.
 
 **Runner headless** (`run_headless`): esattamente N tick alla massima velocità, senza
-`Extract`; hash dello stato ogni K tick (opzionale) e sempre alla fine; log eventi, metriche e
-`run.json` secondo ADR-0014. I tempi per sistema li misura l'app con `std::time::Instant`
-attorno a ogni sistema e vanno solo nelle metriche: non entrano mai nel mondo e i sistemi non
-li vedono. Un panic in un sistema viene intercettato (`catch_unwind`) e chiude l'esecuzione con
-tick, sistema e messaggio nel rapporto e in `run.json`; la CLI lo traduce nel codice 3.
+`Extract` (spento solo durante i tick: l'impostazione dell'app resta quella di prima); hash
+dello stato ogni K tick (opzionale) e sempre alla fine; log eventi, metriche e `run.json`
+secondo ADR-0014. I tempi per sistema li misura l'app con `std::time::Instant` attorno a ogni
+sistema e vanno solo nelle metriche: non entrano mai nel mondo e i sistemi non li vedono. Un
+panic in un sistema viene intercettato (`catch_unwind`) e chiude l'esecuzione con tick,
+sistema e messaggio nel rapporto e in `run.json`; la CLI lo traduce nel codice 3.
+
+`run_headless` è `HeadlessRun` portato fino in fondo: `HeadlessRun::new`, poi `step()` un tick
+alla volta (stessi file e stesso rapporto), poi `finish()`. Fra due passi chi lo usa accede
+all'app (`app_mut`): il runner degli scenari (ADR-0072) mette lì l'input del tick successivo e
+prende gli snapshot dei tick richiesti senza riscrivere log, hash e `run.json`. Il tempo
+passato fuori dai passi non entra in `duration_ms`; un `finish()` prima di tutti i tick
+registra l'errore `unfinished`.
 
 **Log.** Ogni tick gira dentro uno span `tracing` `tick` (livello info, campo `tick`) e ogni
 sistema dentro uno span `system` (livello debug, campi `tick` e `system`): con il livello di
@@ -105,6 +119,10 @@ quasi raddoppierebbe il tempo dei tick della demo.
   demo (7 sistemi), anche quando nessun sistema scrive log.
 - Ordine dei sistemi dedotto dalle dipendenze (come Bevy): vietato dal design.
 - Fermarsi al primo errore di setup: con più registrazioni sbagliate servirebbero più giri.
+- Comandi o eventi di `Extract` scartati con un errore nel `TickReport` invece del panic: il
+  gioco continuerebbe, ma l'errore di progetto si noterebbe solo leggendo i log.
+- Runner headless chiuso, senza passi: il runner degli scenari dovrebbe riscrivere log, hash,
+  metriche e `run.json`.
 
 ## Conseguenze
 
