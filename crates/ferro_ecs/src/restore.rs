@@ -507,6 +507,52 @@ mod tests {
         ));
     }
 
+    /// One tick of a toy simulation: random damage, spawns, despawns, events, time.
+    fn step(world: &mut World, tick: u64) {
+        let damage: i32 = world
+            .resource_mut::<WorldRng>()
+            .stream("damage")
+            .range(0..10);
+        for (_, health) in &mut world.query::<&mut Health>() {
+            health.current -= damage;
+        }
+        if tick.is_multiple_of(3) {
+            world
+                .spawn((Health::new(10), Position::new(tick as f32 * 0.1, 0.5)))
+                .expect("spawn");
+        }
+        let first = world.entities().next();
+        if tick.is_multiple_of(5)
+            && let Some(first) = first
+        {
+            world.despawn(first);
+        }
+        world.send_event(Ping(i32::try_from(tick).unwrap_or(i32::MAX)));
+        world.clear_events();
+        world.resource_mut::<SimTime>().advance();
+    }
+
+    #[test]
+    fn a_restored_world_continues_with_the_same_hashes_at_every_tick() {
+        let mut original = played();
+        for tick in 0..10 {
+            step(&mut original, tick);
+        }
+        let snapshot = original.snapshot().expect("snapshot");
+        let mut restored = registered();
+        restored.restore(&snapshot).expect("restore");
+        for tick in 10..60 {
+            step(&mut original, tick);
+            step(&mut restored, tick);
+            assert_eq!(
+                restored.state_hash().expect("hash"),
+                original.state_hash().expect("hash"),
+                "tick {tick}"
+            );
+        }
+        assert!(original.entity_count() > 3, "the run spawns and despawns");
+    }
+
     #[test]
     fn floats_survive_the_round_trip() {
         let mut world = registered();
