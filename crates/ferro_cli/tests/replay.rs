@@ -304,6 +304,27 @@ fn references_that_cannot_be_compared_exit_1_before_the_replay() {
     );
     assert_eq!(missing["kind"], "not_found");
 
+    // The folder of a run is not its hashes.
+    std::fs::create_dir_all(dir.join("run")).expect("a folder");
+    let folder = failure(
+        1,
+        &[
+            "replay",
+            SESSION,
+            "--scene",
+            COURSE,
+            "--check",
+            arg(&dir.join("run")),
+        ],
+    );
+    assert_eq!(folder["kind"], "usage");
+    assert!(
+        folder["message"]
+            .as_str()
+            .is_some_and(|m| m.ends_with("/hashes.jsonl`)")),
+        "{folder}"
+    );
+
     write(
         &dir,
         "broken.jsonl",

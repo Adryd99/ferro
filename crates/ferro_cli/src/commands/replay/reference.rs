@@ -25,10 +25,16 @@ impl Reference {
     ///
     /// # Errors
     ///
-    /// `not_found` for a missing file, `io` for an unreadable one, `validation` with one
-    /// diagnostic per bad line (file, line, expected, found), and for a file without hashes.
+    /// `not_found` for a missing file, `usage` for a folder, `io` for an unreadable file,
+    /// `validation` with one diagnostic per bad line (file, line, expected, found), and for a
+    /// file without hashes.
     pub fn read(path: &Path) -> Result<Self, Failure> {
         let file = path.display().to_string().replace('\\', "/");
+        if path.is_dir() {
+            return Err(Failure::usage(format!(
+                "`{file}` is a folder: give the hashes.jsonl of the run (`{file}/hashes.jsonl`)"
+            )));
+        }
         if !path.is_file() {
             return Err(Failure::not_found(format!(
                 "the hashes to check against, `{file}`, do not exist: give the hashes.jsonl of \
