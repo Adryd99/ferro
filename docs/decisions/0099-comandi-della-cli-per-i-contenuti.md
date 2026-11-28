@@ -85,7 +85,7 @@ e le cartelle indicati), in ordine di percorso:
 
 | File | Controllo |
 |------|-----------|
-| `Scene(...)`, `Prefab(...)`, `Material(...)` o un valore senza nome in `scenes/`, `prefabs/`, `materials/` | `ferro_scene` (`ContentKind::check`: riferimenti, prefab, override) |
+| `Scene(...)`, `Prefab(...)`, `Material(...)` ovunque; in `scenes/`, `prefabs/`, `materials/` ogni altro file, anche con un altro nome di struct (`Scen(...)`) o senza valore | `ferro_scene` (`ContentKind::check`: riferimenti, prefab, override); un nome sbagliato o un file vuoto è l'errore di RON nella sua posizione |
 | `input/bindings.ron` | `ferro_input::Bindings::from_ron` |
 | `*.input.ron` | `ferro_input::InputRecording::from_ron` |
 | `sounds/**/*.ron` | `ferro_audio::SoundLibrary::load_dir` e `AudioEngine::null(..).load` (anche i file audio) |
@@ -94,7 +94,11 @@ e le cartelle indicati), in ordine di percorso:
 
 Un altro file RON (per esempio `style/*.ron`, il cui formato è del renderer, M4) è un **warning**
 "not validated"; così un nome di file che non può essere un percorso di contenuto e un file non RON
-indicato a mano. Un percorso indicato che non esiste è un errore con il "did you mean". Le
+indicato a mano. Un file di `scenes/`, `prefabs/` o `materials/` invece si controlla sempre col
+formato della sua cartella: `validate` non può passare un file che `sim` non carica. Un percorso
+indicato che non esiste è un errore con il "did you mean". Un separatore finale non conta
+(`scenes/`, come lo completa la shell), e la cartella dei contenuti stessa (il suo percorso, o `.`
+dentro di essa) vale come nessun percorso: tutti i file. Le
 diagnostiche si ordinano per file, riga e colonna e quelle identiche (lo stesso prefab controllato da
 solo e attraverso la scena) compaiono una volta. Uscita umana: una riga `file:riga:colonna:
 severità: messaggio` per diagnostica e un riepilogo; su stdout se non ci sono errori, altrimenti

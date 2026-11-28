@@ -3,7 +3,8 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M2
-- Precisata da: [ADR-0097](0097-giochi-e-app-da-file-di-scena.md) (`App::restore`: tick rate, prossimo tick e seed)
+- Precisata da: [ADR-0097](0097-giochi-e-app-da-file-di-scena.md) (`App::restore`: tick rate,
+  prossimo tick, seed e hook di ripristino)
 
 ## Contesto
 
@@ -29,7 +30,8 @@ costruisce prima il mondo con gli stessi tipi registrati (in M2 l'app del gioco)
   un errore: va nel campo `name`.
 - **Risorse registrate**: quelle dello snapshot sostituiscono le attuali; quelle registrate ma
   assenti dallo snapshot si rimuovono. Le risorse **non registrate** (configurazione, cache,
-  backend) restano: non sono stato.
+  backend) restano: non sono stato. Quelle che derivano dai componenti si ricostruiscono negli
+  hook di ripristino dell'app (`AppBuilder::add_restore`, ADR-0097).
 - **Contatore degli eventi** = `next_event_seq`; le code degli eventi si svuotano (i tipi
   restano); il command buffer si svuota. Il ripristino **non invia** `Spawned`/`Despawned`: non
   è gameplay, e il contatore deve restare quello dello snapshot.
