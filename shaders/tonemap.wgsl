@@ -1,5 +1,6 @@
 // Post pass: exposure and tonemapping of the resolved HDR image into the sRGB output
-// (ADR-0024). Surface debug views skip the curve and store their values as they are.
+// (ADR-0024). Surface and diagnostic debug views skip the curve and store their values as they
+// are; the overdraw view maps its count to the count ramp.
 #include "common.wgsl"
 #include "fullscreen.wgsl"
 
@@ -82,6 +83,10 @@ fn fs_tonemap(in: FullscreenOutput) -> @location(0) vec4<f32> {
         case DEBUG_VIEW_ALBEDO: {
             // A color: stored sRGB-encoded like the final image.
             return vec4<f32>(clamp(hdr, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+        }
+        case DEBUG_VIEW_OVERDRAW: {
+            // The red channel counts the fragments of the pixel (ADR-0101).
+            return raw_output(count_ramp(hdr.r));
         }
         default: {
             return raw_output(hdr);

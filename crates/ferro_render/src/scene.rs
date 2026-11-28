@@ -2,13 +2,15 @@
 
 use ferro_core::Transform;
 use ferro_core::math::{Mat3, Mat4, Quat, Vec3, Vec4};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::RenderError;
 use crate::handle::{MaterialHandle, MeshHandle};
+use crate::lights::{Light, MAX_LIGHTS};
 
 /// Perspective camera: looks along -Z of its transform with +Y up; the scale is ignored.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Camera {
     /// Position and orientation in world space.
@@ -136,10 +138,11 @@ fn invalid(
 }
 
 /// The directional sun light.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Sun {
     /// Direction in which sunlight travels (from the sun towards the scene); need not be unit.
+    #[schemars(with = "[f32; 3]")]
     pub direction: Vec3,
     /// Linear RGB color.
     pub color: [f32; 3],
@@ -167,7 +170,7 @@ impl Sun {
 
 /// Uniform ambient light, the same radiance from every direction (ADR-0025): a placeholder
 /// until image-based lighting (M4).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Ambient {
     /// Linear RGB color.
@@ -189,7 +192,7 @@ impl Default for Ambient {
 /// Procedural sky drawn behind the geometry (ADR-0024): a gradient from the horizon to the
 /// zenith above the horizon, and to the ground color just below it. Equal colors give a
 /// uniform background.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Sky {
     /// Linear RGB radiance straight up.
@@ -231,19 +234,86 @@ impl Sky {
     }
 }
 
+/// Largest outline width of a [`Highlight`], in pixels.
+const MAX_OUTLINE_PX: f32 = 16.0;
+
+/// The "enemy highlight" of design §6, switched on per instance by the game (ADR-0101): a tint
+/// of the shaded color and an outline around the silhouette, both of `color`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Highlight {
+    /// Linear RGB radiance of the tint and the outline (HDR values allowed).
+    pub color: [f32; 3],
+    /// How far the shaded color moves towards `color`, 0 to 1 (0 = no tint).
+    pub tint: f32,
+    /// Width of the outline in pixels, 0 to 16 (0 = no outline).
+    pub outline_px: f32,
+}
+
+impl Default for Highlight {
+    /// A 2-pixel red outline without tint.
+    fn default() -> Self {
+        Self {
+            color: [1.0, 0.12, 0.08],
+            tint: 0.0,
+            outline_px: 2.0,
+        }
+    }
+}
+
+impl Highlight {
+    /// Fails with the offending field (prefixed by `field`, e.g. `instances[2].highlight`).
+    fn validate(&self, field: &str) -> Result<(), RenderError> {
+        check_color(&format!("{field}.color"), self.color)?;
+        if !(0.0..=1.0).contains(&self.tint) {
+            return Err(invalid(
+                format!("{field}.tint"),
+                "a value between 0 and 1",
+                self.tint,
+            ));
+        }
+        if !(0.0..=MAX_OUTLINE_PX).contains(&self.outline_px) {
+            return Err(invalid(
+                format!("{field}.outline_px"),
+                format!("pixels between 0 and {MAX_OUTLINE_PX}"),
+                self.outline_px,
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// One mesh drawn with one material at one place.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct RenderInstance {
     /// Mesh to draw.
     pub mesh: MeshHandle,
     /// Material to draw it with.
     pub material: MaterialHandle,
-    /// Local-to-world matrix (e.g. `Transform::matrix()` of the entity).
+    /// Local-to-world matrix (e.g. `Transform::matrix()` of the entity), 16 values column by
+    /// column.
+    #[schemars(with = "[f32; 16]")]
     pub transform: Mat4,
+    /// Optional tint and outline (none by default: no cartoon outline, design §6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub highlight: Option<Highlight>,
+}
+
+impl RenderInstance {
+    /// `mesh` drawn with `material` at `transform`, without highlight.
+    pub fn new(mesh: MeshHandle, material: MaterialHandle, transform: Mat4) -> Self {
+        Self {
+            mesh,
+            material,
+            transform,
+            highlight: None,
+        }
+    }
 }
 
 /// Everything the renderer draws in one frame, rebuilt by the extract step (design §4).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct RenderScene {
     /// Point of view.
@@ -254,6 +324,8 @@ pub struct RenderScene {
     pub ambient: Ambient,
     /// Background.
     pub sky: Sky,
+    /// Point and spot lights, at most [`MAX_LIGHTS`] (ADR-0100).
+    pub lights: Vec<Light>,
     /// Meshes to draw.
     pub instances: Vec<RenderInstance>,
 }
@@ -288,7 +360,7 @@ fn check_color(field: &str, color: [f32; 3]) -> Result<(), RenderError> {
 }
 
 impl RenderScene {
-    /// Checks camera, lights, sky and instance transforms (handles are checked by the
+    /// Checks camera, lights, sky, local lights and instances (handles are checked by the
     /// renderer); errors name the offending field.
     pub fn validate(&self) -> Result<(), RenderError> {
         self.camera.validate()?;
@@ -307,17 +379,27 @@ impl RenderScene {
         check_color("sky.horizon", self.sky.horizon)?;
         check_color("sky.ground", self.sky.ground)?;
         check_non_negative("sky.intensity", self.sky.intensity)?;
-        if let Some((index, instance)) = self
-            .instances
-            .iter()
-            .enumerate()
-            .find(|(_, instance)| !instance.transform.is_finite())
-        {
+        if self.lights.len() > MAX_LIGHTS {
             return Err(invalid(
-                format!("instances[{index}].transform"),
-                "a finite matrix",
-                format!("{:?}", instance.transform.to_cols_array()),
+                "lights",
+                format!("at most {MAX_LIGHTS} local lights (the clustered light budget, ADR-0100)"),
+                format!("{} lights", self.lights.len()),
             ));
+        }
+        for (index, light) in self.lights.iter().enumerate() {
+            light.validate(index)?;
+        }
+        for (index, instance) in self.instances.iter().enumerate() {
+            if !instance.transform.is_finite() {
+                return Err(invalid(
+                    format!("instances[{index}].transform"),
+                    "a finite matrix",
+                    format!("{:?}", instance.transform.to_cols_array()),
+                ));
+            }
+            if let Some(highlight) = &instance.highlight {
+                highlight.validate(&format!("instances[{index}].highlight"))?;
+            }
         }
         Ok(())
     }
@@ -328,9 +410,10 @@ mod tests {
     use ferro_core::Transform;
     use ferro_core::math::{Mat4, Quat, Vec3, Vec4};
 
-    use super::{Camera, RenderInstance, RenderScene, Sky, Sun};
+    use super::{Camera, Highlight, RenderInstance, RenderScene, Sky, Sun};
     use crate::error::RenderError;
     use crate::handle::{MaterialHandle, MeshHandle};
+    use crate::lights::{Light, MAX_LIGHTS, PointLight};
 
     fn project(camera: &Camera, point: Vec3) -> Vec3 {
         let clip = camera.view_projection(16.0 / 9.0) * point.extend(1.0);
@@ -463,11 +546,11 @@ mod tests {
         scene.sky.intensity = f32::NAN;
         assert_eq!(invalid_field(&scene), "sky.intensity");
         let mut scene = base;
-        scene.instances.push(RenderInstance {
-            mesh: MeshHandle::new(0),
-            material: MaterialHandle::new(0),
-            transform: Mat4::from_scale(Vec3::splat(f32::INFINITY)),
-        });
+        scene.instances.push(RenderInstance::new(
+            MeshHandle::new(0),
+            MaterialHandle::new(0),
+            Mat4::from_scale(Vec3::splat(f32::INFINITY)),
+        ));
         assert_eq!(invalid_field(&scene), "instances[0].transform");
         match scene.validate() {
             Err(err) => assert!(
@@ -519,12 +602,69 @@ mod tests {
 
     #[test]
     fn scene_round_trips_through_json() {
-        let scene = RenderScene::default();
+        let mut scene = RenderScene::default();
+        scene.lights.push(Light::Point(PointLight::default()));
+        let mut enemy =
+            RenderInstance::new(MeshHandle::new(1), MaterialHandle::new(2), Mat4::IDENTITY);
+        enemy.highlight = Some(Highlight {
+            tint: 0.3,
+            ..Highlight::default()
+        });
+        scene.instances = vec![
+            RenderInstance::new(MeshHandle::new(0), MaterialHandle::new(0), Mat4::IDENTITY),
+            enemy,
+        ];
         let json = serde_json::to_string(&scene).expect("json");
+        assert_eq!(
+            json.matches("highlight").count(),
+            1,
+            "absent highlights are omitted"
+        );
         let back: RenderScene = serde_json::from_str(&json).expect("parse");
         assert_eq!(back, scene);
-        // Scenes written before the sky existed still parse, with the default sky.
+        // Scenes written before the sky and the lights existed still parse, with defaults.
         let old: RenderScene = serde_json::from_str(r#"{"instances":[]}"#).expect("parse");
         assert_eq!(old.sky, Sky::default());
+        assert!(old.lights.is_empty());
+        let schema = serde_json::to_string(&schemars::schema_for!(RenderScene)).expect("schema");
+        assert!(schema.contains("outline_px") && schema.contains("outer_angle_degrees"));
+    }
+
+    #[test]
+    fn lights_and_highlights_are_validated() {
+        let mut scene = RenderScene::default();
+        scene.lights = vec![Light::Point(PointLight::default()); MAX_LIGHTS];
+        assert!(scene.validate().is_ok(), "the budget itself is allowed");
+        scene.lights.push(Light::Point(PointLight::default()));
+        let err = scene.validate().expect_err("over budget");
+        assert_eq!(
+            err.to_string(),
+            "render scene: field `lights`: expected at most 1024 local lights (the clustered \
+             light budget, ADR-0100), found 1025 lights"
+        );
+        scene.lights = vec![Light::Point(PointLight {
+            range: -1.0,
+            ..PointLight::default()
+        })];
+        assert_eq!(invalid_field(&scene), "lights[0].range");
+        scene.lights.clear();
+        let mut instance =
+            RenderInstance::new(MeshHandle::new(0), MaterialHandle::new(0), Mat4::IDENTITY);
+        instance.highlight = Some(Highlight {
+            outline_px: 20.0,
+            ..Highlight::default()
+        });
+        scene.instances.push(instance);
+        assert_eq!(invalid_field(&scene), "instances[0].highlight.outline_px");
+        scene.instances[0].highlight = Some(Highlight {
+            tint: 1.5,
+            ..Highlight::default()
+        });
+        assert_eq!(invalid_field(&scene), "instances[0].highlight.tint");
+        scene.instances[0].highlight = Some(Highlight {
+            color: [0.0, -1.0, 0.0],
+            ..Highlight::default()
+        });
+        assert_eq!(invalid_field(&scene), "instances[0].highlight.color[1]");
     }
 }

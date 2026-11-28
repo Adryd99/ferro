@@ -1,9 +1,9 @@
-//! Render targets: the multisampled HDR scene targets with their resolve, shared by captures
-//! and window frames (ADR-0024), and the capture output with the buffer it is read back through
-//! (rows padded to 256 bytes).
+//! Render targets: the multisampled HDR scene targets with their resolve and the single-sample
+//! depth prepass, shared by captures and window frames (ADR-0024, ADR-0028), and the capture
+//! output with the buffer it is read back through (rows padded to 256 bytes).
 
 use crate::error::RenderError;
-use crate::pipeline::{CAPTURE_FORMAT, DEPTH_FORMAT, HDR_FORMAT, MSAA_SAMPLES};
+use crate::pipeline::{CAPTURE_FORMAT, DEPTH_FORMAT, HDR_FORMAT, MSAA_SAMPLES, NORMALS_FORMAT};
 use crate::readback::{padded_bytes_per_row, unpad_rows};
 
 fn extent(width: u32, height: u32) -> wgpu::Extent3d {
@@ -12,6 +12,12 @@ fn extent(width: u32, height: u32) -> wgpu::Extent3d {
         height,
         depth_or_array_layers: 1,
     }
+}
+
+/// Bytes of a `width` x `height` texture of `format` with `samples` samples.
+fn texture_bytes(width: u32, height: u32, format: wgpu::TextureFormat, samples: u32) -> u64 {
+    let texel = u64::from(format.block_copy_size(None).unwrap_or(4));
+    u64::from(width) * u64::from(height) * texel * u64::from(samples)
 }
 
 fn texture(
@@ -34,8 +40,8 @@ fn texture(
     })
 }
 
-/// Scene targets of one size: multisampled HDR color and depth, and the resolved HDR image the
-/// tonemap pass reads.
+/// Scene targets of one size: multisampled HDR color and depth, the resolved HDR image the
+/// tonemap pass reads, and the depth prepass (depth and normals at one sample).
 #[derive(Debug)]
 pub(crate) struct SceneTargets {
     pub width: u32,
@@ -44,8 +50,15 @@ pub(crate) struct SceneTargets {
     pub color_view: wgpu::TextureView,
     /// Multisampled reverse-Z depth.
     pub depth_view: wgpu::TextureView,
-    /// Single-sample HDR color the sky pass resolves into.
+    /// Single-sample HDR color the transparent pass resolves into.
     pub resolve_view: wgpu::TextureView,
+    /// Depth of the prepass, one sample (read by SSAO and decals).
+    pub prepass_depth_view: wgpu::TextureView,
+    /// World-space normals of the prepass, one sample.
+    pub prepass_normals_view: wgpu::TextureView,
+    /// The prepass textures themselves (depth, normals), read back by the tests.
+    #[cfg(test)]
+    pub prepass_textures: (wgpu::Texture, wgpu::Texture),
     /// Group 1 of the tonemap pass: the resolved image.
     pub post_bind_group: wgpu::BindGroup,
 }
@@ -59,6 +72,7 @@ impl SceneTargets {
     ) -> Self {
         let size = (width, height);
         let attachment = wgpu::TextureUsages::RENDER_ATTACHMENT;
+        let sampled = attachment | wgpu::TextureUsages::TEXTURE_BINDING;
         let color = texture(
             device,
             "scene color (MSAA)",
@@ -81,7 +95,24 @@ impl SceneTargets {
             size,
             HDR_FORMAT,
             1,
-            attachment | wgpu::TextureUsages::TEXTURE_BINDING,
+            sampled,
+        );
+        let prepass_usage = sampled | wgpu::TextureUsages::COPY_SRC;
+        let prepass_depth = texture(
+            device,
+            "prepass depth",
+            size,
+            DEPTH_FORMAT,
+            1,
+            prepass_usage,
+        );
+        let prepass_normals = texture(
+            device,
+            "prepass normals",
+            size,
+            NORMALS_FORMAT,
+            1,
+            prepass_usage,
         );
         let resolve_view = resolve.create_view(&wgpu::TextureViewDescriptor::default());
         let post_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -92,14 +123,30 @@ impl SceneTargets {
                 resource: wgpu::BindingResource::TextureView(&resolve_view),
             }],
         });
+        let view =
+            |texture: &wgpu::Texture| texture.create_view(&wgpu::TextureViewDescriptor::default());
         Self {
             width,
             height,
-            color_view: color.create_view(&wgpu::TextureViewDescriptor::default()),
-            depth_view: depth.create_view(&wgpu::TextureViewDescriptor::default()),
+            color_view: view(&color),
+            depth_view: view(&depth),
             resolve_view,
+            prepass_depth_view: view(&prepass_depth),
+            prepass_normals_view: view(&prepass_normals),
+            #[cfg(test)]
+            prepass_textures: (prepass_depth, prepass_normals),
             post_bind_group,
         }
+    }
+
+    /// GPU memory of these targets in bytes.
+    pub(crate) fn bytes(&self) -> u64 {
+        let (w, h) = (self.width, self.height);
+        texture_bytes(w, h, HDR_FORMAT, MSAA_SAMPLES)
+            + texture_bytes(w, h, DEPTH_FORMAT, MSAA_SAMPLES)
+            + texture_bytes(w, h, HDR_FORMAT, 1)
+            + texture_bytes(w, h, DEPTH_FORMAT, 1)
+            + texture_bytes(w, h, NORMALS_FORMAT, 1)
     }
 }
 
@@ -150,6 +197,12 @@ impl CaptureTarget {
         (self.scene.width, self.scene.height)
     }
 
+    /// GPU memory of the scene targets and the output image, in bytes.
+    pub(crate) fn bytes(&self) -> u64 {
+        let (w, h) = self.size();
+        self.scene.bytes() + texture_bytes(w, h, CAPTURE_FORMAT, 1)
+    }
+
     /// Records the copy of the output image into the readback buffer.
     pub(crate) fn copy_to_readback(&self, encoder: &mut wgpu::CommandEncoder) {
         let (width, height) = self.size();
@@ -177,5 +230,17 @@ impl CaptureTarget {
             .map_err(|err| RenderError::Readback(format!("image: {err}")));
         self.readback.unmap();
         pixels
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::texture_bytes;
+    use crate::pipeline::{DEPTH_FORMAT, HDR_FORMAT};
+
+    #[test]
+    fn texture_bytes_count_texels_and_samples() {
+        assert_eq!(texture_bytes(10, 5, HDR_FORMAT, 1), 400);
+        assert_eq!(texture_bytes(10, 5, DEPTH_FORMAT, 4), 800);
     }
 }

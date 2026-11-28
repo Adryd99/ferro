@@ -1,63 +1,32 @@
-//! The renderer: owns GPU resources and turns a [`RenderScene`] into a frame (opaque, sky and
-//! tonemap passes, ADR-0024), captured offscreen (ADR-0020) or presented to a window
-//! (ADR-0026), optionally with the caller's overlay (the HUD) on top (ADR-0027).
-
-use std::collections::BTreeMap;
+//! The renderer: owns GPU resources and turns a [`RenderScene`] into a frame through the pass
+//! list of ADR-0028 (shadow, depth prepass, light culling, opaque, sky, transparent, tonemap),
+//! captured offscreen (ADR-0020) or presented to a window (ADR-0026), optionally with the
+//! caller's overlay (the HUD) on top (ADR-0027).
 
 use ferro_assets::{MeshData, TextureData, TextureFormat};
 
-use crate::capture::{Capture, CaptureInfo, FrameMetrics, Image, PassMetrics};
+use crate::capture::{Capture, CaptureInfo, FrameCounters, FrameMetrics, Image};
+use crate::cascades;
+use crate::culling::{Frustum, Sphere};
+use crate::draw::{self, FramePlan, PlannedInstance};
 use crate::error::RenderError;
-use crate::frame::{Batch, FramePlan, FrameUniform, PipelineKey, plan};
+use crate::frame::{FrameInputs, FrameUniform};
 use crate::gpu::{AdapterInfo, Gpu, catch_errors};
 use crate::handle::{MaterialHandle, MeshHandle, TextureHandle};
-use crate::material::{GpuMaterial, MaterialDesc, MaterialError, MaterialModel, TextureSlot};
+use crate::lights::FrameLights;
+use crate::material::{GpuMaterial, MaterialDesc, MaterialError, TextureSlot};
 use crate::mesh::{self, GpuMesh};
 use crate::overlay::FrameOutput;
-use crate::pipeline::{self, CAPTURE_FORMAT, DEPTH_CLEAR, Layouts};
+use crate::passes::{self, FRAME_PASSES, FrameContext, tonemap};
+use crate::pipeline::{CAPTURE_FORMAT, Layouts, Pipelines};
 use crate::readback::map_read;
+use crate::resources::FrameResources;
 use crate::scene::RenderScene;
 use crate::settings::RenderSettings;
-use crate::shader::{self, ShaderProgram};
 use crate::surface::WindowSurface;
 use crate::target::{CaptureTarget, SceneTargets};
 use crate::texture::{self, GpuTexture};
 use crate::timing::GpuTimer;
-
-/// Passes of a frame, in order (ADR-0024; M4 adds shadow, depth prepass, SSAO, transparent and
-/// the rest of the post chain).
-const PASSES: [&str; 3] = ["opaque", "sky", "tonemap"];
-/// Position of each pass in [`PASSES`], which is also its timestamp slot.
-const OPAQUE: usize = 0;
-const SKY: usize = 1;
-const TONEMAP: usize = 2;
-
-/// The shader program drawing `model`.
-fn program_for(model: MaterialModel) -> &'static ShaderProgram {
-    match model {
-        MaterialModel::StandardPbr => &ShaderProgram::FORWARD_STANDARD,
-        MaterialModel::Unlit => &ShaderProgram::FORWARD_UNLIT,
-    }
-}
-
-/// Counters of pass `index` before its GPU time is known.
-fn pass_counters(index: usize, draw_calls: u32, triangles: u64) -> PassMetrics {
-    PassMetrics {
-        name: PASSES[index].to_owned(),
-        draw_calls,
-        triangles,
-        gpu_ms: None,
-    }
-}
-
-/// The image a frame ends in: a capture texture or a window's surface texture.
-struct Output<'a> {
-    view: &'a wgpu::TextureView,
-    format: wgpu::TextureFormat,
-    size: (u32, u32),
-    /// The tonemap pipeline writing into `format`.
-    tonemap: &'a wgpu::RenderPipeline,
-}
 
 /// Textures bound to material slots left empty.
 #[derive(Debug)]
@@ -90,44 +59,10 @@ impl DefaultTextures {
     }
 }
 
-/// Pipelines of the frame passes.
-#[derive(Debug)]
-struct Pipelines {
-    /// One per (material model, mirrored) pair.
-    forward: BTreeMap<PipelineKey, wgpu::RenderPipeline>,
-    sky: wgpu::RenderPipeline,
-    tonemap_module: wgpu::ShaderModule,
-    /// Tonemap pipelines by output format, created on first use.
-    tonemap: Vec<(wgpu::TextureFormat, wgpu::RenderPipeline)>,
-}
-
-impl Pipelines {
-    fn new(device: &wgpu::Device, layouts: &Layouts) -> Result<Self, RenderError> {
-        let mut modules = BTreeMap::new();
-        let mut forward = BTreeMap::new();
-        for model in [MaterialModel::StandardPbr, MaterialModel::Unlit] {
-            let program = program_for(model);
-            if !modules.contains_key(program.file) {
-                modules.insert(program.file, shader::create_module(device, program.file)?);
-            }
-            let module = &modules[program.file];
-            for mirrored in [false, true] {
-                let pipeline =
-                    pipeline::forward_pipeline(device, layouts, module, program, mirrored);
-                forward.insert(PipelineKey { model, mirrored }, pipeline);
-            }
-        }
-        let sky_module = shader::create_module(device, ShaderProgram::SKY.file)?;
-        let tonemap_module = shader::create_module(device, ShaderProgram::TONEMAP.file)?;
-        let capture_tonemap =
-            pipeline::tonemap_pipeline(device, layouts, &tonemap_module, CAPTURE_FORMAT);
-        Ok(Self {
-            forward,
-            sky: pipeline::sky_pipeline(device, layouts, &sky_module),
-            tonemap_module,
-            tonemap: vec![(CAPTURE_FORMAT, capture_tonemap)],
-        })
-    }
+/// A frame ready to be recorded: its draw lists and counters.
+struct PreparedFrame {
+    plan: FramePlan,
+    visible_lights: u32,
 }
 
 /// Owns the GPU resources of a game and renders [`RenderScene`]s with them.
@@ -140,8 +75,11 @@ pub struct Renderer {
     defaults: DefaultTextures,
     frame_uniform: wgpu::Buffer,
     frame_bind_group: wgpu::BindGroup,
+    resources: FrameResources,
     meshes: Vec<GpuMesh>,
     textures: Vec<GpuTexture>,
+    /// GPU memory of the uploaded textures.
+    texture_bytes: u64,
     materials: Vec<GpuMaterial>,
     /// Reused between frames; taken out while a frame is being recorded.
     instance_buffer: Option<wgpu::Buffer>,
@@ -153,7 +91,8 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    /// Creates pipelines and default resources on `gpu`.
+    /// Creates the fixed pipelines and default resources on `gpu`; the mesh pipelines are
+    /// created by the first frame that draws with them (ADR-0028).
     pub fn new(gpu: Gpu) -> Result<Self, RenderError> {
         let device = gpu.device().clone();
         let queue = gpu.queue().clone();
@@ -187,7 +126,8 @@ impl Renderer {
                     resource: frame_uniform.as_entire_binding(),
                 }],
             });
-            let timer = GpuTimer::new(&device, &queue, PASSES.len() as u32);
+            let resources = FrameResources::new(&device, &queue, &layouts);
+            let timer = GpuTimer::new(&device, &queue, FRAME_PASSES.len() as u32);
             Ok(Self {
                 gpu,
                 layouts,
@@ -196,8 +136,10 @@ impl Renderer {
                 defaults,
                 frame_uniform,
                 frame_bind_group,
+                resources,
                 meshes: Vec::new(),
                 textures: Vec::new(),
+                texture_bytes: 0,
                 materials: Vec::new(),
                 instance_buffer: None,
                 capture_target: None,
@@ -222,8 +164,9 @@ impl Renderer {
     pub fn add_mesh(&mut self, label: &str, mesh: &MeshData) -> Result<MeshHandle, RenderError> {
         let handle = MeshHandle::new(next_index("mesh", self.meshes.len())?);
         let device = self.gpu.device();
+        let layout = &self.layouts.wireframe;
         let uploaded = catch_errors(device, "uploading a mesh", || {
-            mesh::upload(device, label, mesh)
+            mesh::upload(device, layout, label, mesh)
         })?
         .map_err(|source| RenderError::Mesh {
             label: label.to_owned(),
@@ -251,6 +194,8 @@ impl Renderer {
             source,
         })?;
         self.textures.push(uploaded);
+        let bytes: usize = texture.mips.iter().map(Vec::len).sum();
+        self.texture_bytes += bytes as u64;
         Ok(handle)
     }
 
@@ -379,7 +324,7 @@ impl Renderer {
         height: u32,
         overlay: impl FnOnce(FrameOutput<'_>),
     ) -> Result<Capture, RenderError> {
-        let frame = self.prepare(scene, settings, width, height)?;
+        let (frame, instances) = self.prepare(scene, settings, width, height)?;
         // Cached GPU objects are taken out while the frame is in flight; after an error they
         // are recreated by the next capture.
         let device = self.gpu.device().clone();
@@ -389,29 +334,22 @@ impl Renderer {
                 CaptureTarget::new(&device, &self.layouts.post, width, height)
             })?,
         };
-        let instances = self.upload_instances(&frame)?;
-        let tonemap_index = self.tonemap_pipeline(CAPTURE_FORMAT)?;
-        self.write_frame_uniform(scene, settings, width, height);
-
-        let output = Output {
+        let tonemap_index = self
+            .pipelines
+            .tonemap_index(&device, &self.layouts, CAPTURE_FORMAT)?;
+        let output = tonemap::Output {
             view: &target.output_view,
             format: CAPTURE_FORMAT,
             size: (width, height),
-            tonemap: &self.pipelines.tonemap[tonemap_index].1,
+            pipeline: self.pipelines.tonemap(tonemap_index),
         };
         let timer = self.timer.as_ref();
+        let ctx = self.context(&frame.plan, settings, &target.scene, &instances, timer);
         let (submission, mut passes) = catch_errors(&device, "rendering a frame", || {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("capture"),
             });
-            let passes = self.encode_frame(
-                &mut encoder,
-                &frame,
-                &target.scene,
-                &instances,
-                &output,
-                timer,
-            );
+            let passes = passes::encode_frame(&ctx, &mut encoder, &output);
             self.run_overlay(&mut encoder, &output, overlay);
             target.copy_to_readback(&mut encoder);
             if let Some(timer) = timer {
@@ -434,6 +372,7 @@ impl Renderer {
         for (pass, gpu_ms) in passes.iter_mut().zip(timings.into_iter().flatten()) {
             pass.gpu_ms = Some(gpu_ms);
         }
+        let counters = self.counters(&frame, target.bytes());
         self.capture_target = Some(target);
         self.instance_buffer = Some(instances);
 
@@ -449,7 +388,7 @@ impl Renderer {
                 settings: settings.clone(),
                 adapter: self.gpu.info().clone(),
                 gpu_features: self.gpu.features(),
-                metrics: FrameMetrics::from_passes(instance_count(&frame), passes),
+                metrics: FrameMetrics::from_passes(counters, passes),
             },
         })
     }
@@ -479,25 +418,24 @@ impl Renderer {
         settings: &RenderSettings,
         overlay: impl FnOnce(FrameOutput<'_>),
     ) -> Result<Option<FrameMetrics>, RenderError> {
-        let (width, height) = surface.size();
-        let frame = self.prepare(scene, settings, width, height)?;
-        let tonemap_index = self.tonemap_pipeline(surface.format())?;
         let device = self.gpu.device().clone();
+        let tonemap_index =
+            self.pipelines
+                .tonemap_index(&device, &self.layouts, surface.format())?;
         let Some(acquired) = surface.acquire(&device)? else {
             return Ok(None);
         };
         let size = acquired.texture.texture.size();
         let (width, height) = (size.width, size.height);
+        let (frame, instances) = self.prepare(scene, settings, width, height)?;
         let targets = match self.window_targets.take() {
             Some(targets) if (targets.width, targets.height) == (width, height) => targets,
             _ => catch_errors(&device, "creating the window targets", || {
                 SceneTargets::new(&device, &self.layouts.post, width, height)
             })?,
         };
-        let instances = self.upload_instances(&frame)?;
-        self.write_frame_uniform(scene, settings, width, height);
 
-        let tonemap = &self.pipelines.tonemap[tonemap_index].1;
+        let ctx = self.context(&frame.plan, settings, &targets, &instances, None);
         let passes = catch_errors(&device, "presenting a frame", || {
             let view = acquired
                 .texture
@@ -507,17 +445,16 @@ impl Renderer {
                     format: Some(surface.format()),
                     ..Default::default()
                 });
-            let output = Output {
+            let output = tonemap::Output {
                 view: &view,
                 format: surface.format(),
                 size: (width, height),
-                tonemap,
+                pipeline: self.pipelines.tonemap(tonemap_index),
             };
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("window frame"),
             });
-            let passes =
-                self.encode_frame(&mut encoder, &frame, &targets, &instances, &output, None);
+            let passes = passes::encode_frame(&ctx, &mut encoder, &output);
             self.run_overlay(&mut encoder, &output, overlay);
             self.gpu.queue().submit([encoder.finish()]);
             self.gpu.queue().present(acquired.texture);
@@ -526,22 +463,55 @@ impl Renderer {
         if acquired.suboptimal {
             surface.configure(&device)?;
         }
+        let counters = self.counters(&frame, targets.bytes());
         self.window_targets = Some(targets);
         self.instance_buffer = Some(instances);
-        Ok(Some(FrameMetrics::from_passes(
-            instance_count(&frame),
-            passes,
-        )))
+        Ok(Some(FrameMetrics::from_passes(counters, passes)))
     }
 
-    /// Validates the frame's input and plans its draw calls.
+    /// The passes' view of the renderer for one frame.
+    fn context<'a>(
+        &'a self,
+        plan: &'a FramePlan,
+        settings: &RenderSettings,
+        targets: &'a SceneTargets,
+        instances: &'a wgpu::Buffer,
+        timer: Option<&'a GpuTimer>,
+    ) -> FrameContext<'a> {
+        FrameContext {
+            plan,
+            view: settings.debug_view,
+            meshes: &self.meshes,
+            materials: &self.materials,
+            pipelines: &self.pipelines,
+            resources: &self.resources,
+            frame_group: &self.frame_bind_group,
+            instances,
+            targets,
+            timer,
+        }
+    }
+
+    /// Frame counters besides the passes', with `target_bytes` of scene and output targets.
+    fn counters(&self, frame: &PreparedFrame, target_bytes: u64) -> FrameCounters {
+        FrameCounters {
+            instances: frame.plan.drawn(),
+            culled_instances: frame.plan.culled,
+            visible_lights: frame.visible_lights,
+            texture_bytes: self.texture_bytes,
+            target_bytes: target_bytes + self.resources.shadow_map.bytes(),
+        }
+    }
+
+    /// Validates the frame's input, plans its draw lists (culling, cascades, lights), creates
+    /// the pipelines it needs and uploads its data. Returns the plan and the instance buffer.
     fn prepare(
-        &self,
+        &mut self,
         scene: &RenderScene,
         settings: &RenderSettings,
         width: u32,
         height: u32,
-    ) -> Result<FramePlan, RenderError> {
+    ) -> Result<(PreparedFrame, wgpu::Buffer), RenderError> {
         let max = self.gpu.device().limits().max_texture_dimension_2d;
         if width == 0 || height == 0 || width > max || height > max {
             return Err(RenderError::InvalidSize { width, height, max });
@@ -549,52 +519,78 @@ impl Renderer {
         scene.validate()?;
         settings.validate()?;
         self.check_handles(scene)?;
-        Ok(plan(&scene.instances, |material| {
-            self.materials[material.slot()].desc.model
-        }))
-    }
 
-    fn write_frame_uniform(
-        &self,
-        scene: &RenderScene,
-        settings: &RenderSettings,
-        width: u32,
-        height: u32,
-    ) {
-        self.gpu.queue().write_buffer(
+        let aspect = width as f32 / height as f32;
+        let info: Vec<PlannedInstance> = scene
+            .instances
+            .iter()
+            .map(|instance| PlannedInstance {
+                model: self.materials[instance.material.slot()].desc.model,
+                bounds: self.meshes[instance.mesh.slot()]
+                    .bounds
+                    .transformed(&instance.transform),
+            })
+            .collect();
+        let casters: Vec<Sphere> = info.iter().map(|instance| instance.bounds).collect();
+        let camera = &scene.camera;
+        let cascades = cascades::build(
+            camera,
+            aspect,
+            scene.sun.direction,
+            &settings.shadows,
+            &casters,
+        );
+        let frustum = Frustum::from_view_projection(&camera.view_projection(aspect));
+        let plan = draw::plan(
+            &scene.instances,
+            &info,
+            &frustum,
+            camera.transform.translation,
+            &cascades,
+        );
+        let lights = FrameLights::new(&scene.lights, &camera.view_matrix(), |bounds| {
+            frustum.intersects(bounds)
+        });
+
+        let device = self.gpu.device().clone();
+        for key in passes::required_pipelines(&plan, settings.debug_view) {
+            self.pipelines.ensure(&device, &self.layouts, key)?;
+        }
+        let (resolution, layers) = match u32::try_from(cascades.len()) {
+            Ok(layers) if layers > 0 => (settings.shadows.resolution, layers),
+            _ => (1, 1),
+        };
+        catch_errors(&device, "creating the shadow map", || {
+            self.resources
+                .ensure_shadow_map(&device, &self.layouts, resolution, layers);
+        })?;
+
+        let queue = self.gpu.queue();
+        self.resources.lights.write(queue, &lights);
+        let inputs = FrameInputs {
+            width,
+            height,
+            cascades: &cascades,
+            light_count: lights.count(),
+        };
+        queue.write_buffer(
             &self.frame_uniform,
             0,
-            bytemuck::bytes_of(&FrameUniform::new(scene, settings, width, height)),
+            bytemuck::bytes_of(&FrameUniform::new(scene, settings, inputs)),
         );
-    }
-
-    /// Index in `pipelines.tonemap` of the pipeline writing into `format`, created on first
-    /// use.
-    fn tonemap_pipeline(&mut self, format: wgpu::TextureFormat) -> Result<usize, RenderError> {
-        if let Some(index) = self
-            .pipelines
-            .tonemap
-            .iter()
-            .position(|(f, _)| *f == format)
-        {
-            return Ok(index);
-        }
-        let device = self.gpu.device();
-        let pipeline = catch_errors(device, "creating a tonemap pipeline", || {
-            pipeline::tonemap_pipeline(
-                device,
-                &self.layouts,
-                &self.pipelines.tonemap_module,
-                format,
-            )
-        })?;
-        self.pipelines.tonemap.push((format, pipeline));
-        Ok(self.pipelines.tonemap.len() - 1)
+        let instances = self.upload_instances(&plan)?;
+        Ok((
+            PreparedFrame {
+                plan,
+                visible_lights: lights.count(),
+            },
+            instances,
+        ))
     }
 
     /// Writes the frame's instance data into the (possibly grown) instance buffer.
-    fn upload_instances(&mut self, frame: &FramePlan) -> Result<wgpu::Buffer, RenderError> {
-        let bytes: &[u8] = bytemuck::cast_slice(&frame.instances);
+    fn upload_instances(&mut self, plan: &FramePlan) -> Result<wgpu::Buffer, RenderError> {
+        let bytes: &[u8] = bytemuck::cast_slice(&plan.instances);
         let needed = (bytes.len() as u64).max(wgpu::COPY_BUFFER_ALIGNMENT);
         let device = self.gpu.device();
         let cached = self
@@ -618,30 +614,12 @@ impl Renderer {
         Ok(buffer)
     }
 
-    /// Records the passes of one frame; the tonemap pass writes into `output`. Returns the
-    /// counters of each pass.
-    fn encode_frame(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        frame: &FramePlan,
-        targets: &SceneTargets,
-        instances: &wgpu::Buffer,
-        output: &Output<'_>,
-        timer: Option<&GpuTimer>,
-    ) -> Vec<PassMetrics> {
-        vec![
-            self.encode_opaque(encoder, frame, targets, instances, timer),
-            self.encode_sky(encoder, targets, timer),
-            self.encode_tonemap(encoder, targets, output, timer),
-        ]
-    }
-
     /// Hands the finished frame to the caller's `overlay`, right after the tonemap pass and
     /// before anything else is recorded (design §6, pass 9).
     fn run_overlay(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        output: &Output<'_>,
+        output: &tonemap::Output<'_>,
         overlay: impl FnOnce(FrameOutput<'_>),
     ) {
         overlay(FrameOutput {
@@ -652,130 +630,6 @@ impl Renderer {
             format: output.format,
             size: output.size,
         });
-    }
-
-    /// Opaque pass: clears the multisampled color and depth, then one draw call per batch.
-    fn encode_opaque(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        frame: &FramePlan,
-        targets: &SceneTargets,
-        instances: &wgpu::Buffer,
-        timer: Option<&GpuTimer>,
-    ) -> PassMetrics {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some(PASSES[OPAQUE]),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &targets.color_view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &targets.depth_view,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(DEPTH_CLEAR),
-                    store: wgpu::StoreOp::Store,
-                }),
-                stencil_ops: None,
-            }),
-            timestamp_writes: timer.and_then(|t| t.pass_writes(OPAQUE as u32)),
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        pass.set_bind_group(0, &self.frame_bind_group, &[]);
-        pass.set_vertex_buffer(1, instances.slice(..));
-        let (mut draw_calls, mut triangles) = (0, 0);
-        let mut bound: Option<&Batch> = None;
-        for batch in &frame.batches {
-            let mesh = &self.meshes[batch.mesh.slot()];
-            if bound.is_none_or(|b| b.pipeline != batch.pipeline) {
-                pass.set_pipeline(&self.pipelines.forward[&batch.pipeline]);
-            }
-            if bound.is_none_or(|b| b.material != batch.material) {
-                pass.set_bind_group(1, &self.materials[batch.material.slot()].bind_group, &[]);
-            }
-            if bound.is_none_or(|b| b.mesh != batch.mesh) {
-                pass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
-                pass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            }
-            bound = Some(batch);
-            pass.draw_indexed(0..mesh.index_count, 0, batch.instances.clone());
-            draw_calls += 1;
-            triangles += u64::from(mesh.triangle_count)
-                * u64::from(batch.instances.end - batch.instances.start);
-        }
-        pass_counters(OPAQUE, draw_calls, triangles)
-    }
-
-    /// Sky pass: fills the pixels without geometry and resolves the multisampled color.
-    fn encode_sky(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        targets: &SceneTargets,
-        timer: Option<&GpuTimer>,
-    ) -> PassMetrics {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some(PASSES[SKY]),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &targets.color_view,
-                depth_slice: None,
-                resolve_target: Some(&targets.resolve_view),
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Discard,
-                },
-            })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &targets.depth_view,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Load,
-                    store: wgpu::StoreOp::Discard,
-                }),
-                stencil_ops: None,
-            }),
-            timestamp_writes: timer.and_then(|t| t.pass_writes(SKY as u32)),
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        pass.set_pipeline(&self.pipelines.sky);
-        pass.set_bind_group(0, &self.frame_bind_group, &[]);
-        pass.draw(0..3, 0..1);
-        pass_counters(SKY, 1, 1)
-    }
-
-    /// Tonemap pass: exposure and curve from the resolved HDR image into the output.
-    fn encode_tonemap(
-        &self,
-        encoder: &mut wgpu::CommandEncoder,
-        targets: &SceneTargets,
-        output: &Output<'_>,
-        timer: Option<&GpuTimer>,
-    ) -> PassMetrics {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some(PASSES[TONEMAP]),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: output.view,
-                depth_slice: None,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: timer.and_then(|t| t.pass_writes(TONEMAP as u32)),
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        pass.set_pipeline(output.tonemap);
-        pass.set_bind_group(0, &self.frame_bind_group, &[]);
-        pass.set_bind_group(1, &targets.post_bind_group, &[]);
-        pass.draw(0..3, 0..1);
-        pass_counters(TONEMAP, 1, 1)
     }
 
     /// Fails if an instance references a mesh or material this renderer does not have.
@@ -799,11 +653,6 @@ impl Renderer {
     }
 }
 
-/// Number of mesh instances in `frame`.
-fn instance_count(frame: &FramePlan) -> u32 {
-    u32::try_from(frame.instances.len()).unwrap_or(u32::MAX)
-}
-
 /// Index of the next resource of `kind`, or an error past `u32::MAX` resources.
 fn next_index(kind: &'static str, count: usize) -> Result<u32, RenderError> {
     u32::try_from(count).map_err(|_| RenderError::TooManyResources {
@@ -814,12 +663,155 @@ fn next_index(kind: &'static str, count: usize) -> Result<u32, RenderError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{OPAQUE, PASSES, Renderer, SKY, TONEMAP, next_index, pass_counters, program_for};
+    use ferro_core::math::{Mat4, Vec3};
+
+    use super::{Renderer, next_index};
     use crate::capture::Capture;
     use crate::gpu::Gpu;
-    use crate::material::MaterialModel;
-    use crate::shader::ShaderProgram;
+    use crate::material::{MaterialDesc, MaterialModel};
+    use crate::readback::map_read;
+    use crate::scene::{Camera, RenderInstance, RenderScene};
+    use crate::settings::RenderSettings;
     use crate::surface::WindowSurface;
+    use crate::{procedural, test_support};
+
+    /// The texels of a single-sample `size` x `size` texture, `texel` bytes each, read back.
+    fn read_texture(
+        renderer: &Renderer,
+        texture: &wgpu::Texture,
+        size: u32,
+        texel: u32,
+        aspect: wgpu::TextureAspect,
+    ) -> Vec<u8> {
+        let (device, queue) = (renderer.gpu.device(), renderer.gpu.queue());
+        let row = (size * texel).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("test readback"),
+            size: u64::from(row * size),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row),
+                    rows_per_image: Some(size),
+                },
+            },
+            wgpu::Extent3d {
+                width: size,
+                height: size,
+                depth_or_array_layers: 1,
+            },
+        );
+        let submission = queue.submit([encoder.finish()]);
+        map_read(device, submission, &[("test readback", &buffer)]).expect("readback");
+        let data = buffer.get_mapped_range(..).expect("mapped");
+        let texels = data
+            .chunks_exact(row as usize)
+            .flat_map(|chunk| &chunk[..(size * texel) as usize])
+            .copied()
+            .collect();
+        drop(data);
+        buffer.unmap();
+        texels
+    }
+
+    /// An IEEE half-precision float as f32 (normal numbers and zero are enough here).
+    fn half(bits: u16) -> f32 {
+        let sign = if bits & 0x8000 != 0 { -1.0 } else { 1.0 };
+        let exponent = i32::from((bits >> 10) & 0x1f);
+        let mantissa = f32::from(bits & 0x3ff) / 1024.0;
+        if exponent == 0 {
+            sign * mantissa * 2f32.powi(-14)
+        } else {
+            sign * (1.0 + mantissa) * 2f32.powi(exponent - 15)
+        }
+    }
+
+    #[test]
+    fn depth_prepass_writes_depth_and_vertex_normals() {
+        let Some(gpu) = test_support::gpu() else {
+            return;
+        };
+        let mut renderer = Renderer::new(gpu).expect("renderer");
+        let cube = renderer
+            .add_mesh("test/cube", &procedural::cube(1.0))
+            .expect("mesh");
+        let solid = renderer
+            .add_material("test/solid", &MaterialDesc::default())
+            .expect("material");
+        let glass = renderer
+            .add_material(
+                "test/glass",
+                &MaterialDesc::solid(MaterialModel::Transparent, [0.5; 3]),
+            )
+            .expect("material");
+        let size = 64;
+        let mut scene = RenderScene {
+            camera: Camera::look_at(Vec3::new(0.0, 0.0, 3.0), Vec3::ZERO),
+            instances: vec![RenderInstance::new(cube, solid, Mat4::IDENTITY)],
+            ..RenderScene::default()
+        };
+        renderer
+            .capture(&scene, &RenderSettings::default(), size, size)
+            .expect("capture");
+        let target = renderer
+            .capture_target
+            .as_ref()
+            .expect("kept for the next capture");
+        let (depth, normals) = &target.scene.prepass_textures;
+        let normals = read_texture(&renderer, normals, size, 8, wgpu::TextureAspect::All);
+        let depth = read_texture(&renderer, depth, size, 4, wgpu::TextureAspect::DepthOnly);
+        let texel = |x: u32, y: u32| {
+            let i = ((y * size + x) * 8) as usize;
+            [0, 1, 2, 3].map(|c| {
+                half(u16::from_le_bytes([
+                    normals[i + c * 2],
+                    normals[i + c * 2 + 1],
+                ]))
+            })
+        };
+        let depth_at = |x: u32, y: u32| {
+            let i = ((y * size + x) * 4) as usize;
+            f32::from_le_bytes([depth[i], depth[i + 1], depth[i + 2], depth[i + 3]])
+        };
+        // The front face (+Z) at the center, nothing in the corner.
+        assert_eq!(texel(size / 2, size / 2), [0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(texel(1, 1), [0.0; 4]);
+        // Reverse-Z depth of the face 2.5 m away, and the far plane in the corner.
+        let clip = scene.camera.view_projection(1.0) * Vec3::new(0.0, 0.0, 0.5).extend(1.0);
+        let expected = clip.z / clip.w;
+        assert!(
+            (depth_at(size / 2, size / 2) - expected).abs() < 1e-5,
+            "{expected}"
+        );
+        assert_eq!(depth_at(1, 1), 0.0);
+
+        // Transparent surfaces stay out of the prepass.
+        scene.instances[0].material = glass;
+        renderer
+            .capture(&scene, &RenderSettings::default(), size, size)
+            .expect("capture");
+        let target = renderer.capture_target.as_ref().expect("kept");
+        let normals = read_texture(
+            &renderer,
+            &target.scene.prepass_textures.1,
+            size,
+            8,
+            wgpu::TextureAspect::All,
+        );
+        assert!(normals.iter().all(|&byte| byte == 0), "nothing drawn");
+    }
 
     fn assert_send<T: Send>() {}
 
@@ -832,22 +824,7 @@ mod tests {
     }
 
     #[test]
-    fn every_model_has_a_validated_program() {
-        for model in [MaterialModel::StandardPbr, MaterialModel::Unlit] {
-            assert!(ShaderProgram::ALL.contains(program_for(model)), "{model:?}");
-        }
-        assert_ne!(
-            program_for(MaterialModel::StandardPbr),
-            program_for(MaterialModel::Unlit)
-        );
+    fn resource_indices_are_counted() {
         assert_eq!(next_index("mesh", 3).ok(), Some(3));
-    }
-
-    #[test]
-    fn passes_run_in_the_order_of_adr_0024() {
-        assert_eq!(PASSES, ["opaque", "sky", "tonemap"]);
-        assert_eq!([OPAQUE, SKY, TONEMAP], [0, 1, 2]);
-        let pass = pass_counters(SKY, 1, 1);
-        assert_eq!((pass.name.as_str(), pass.gpu_ms), ("sky", None));
     }
 }

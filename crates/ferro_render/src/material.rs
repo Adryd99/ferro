@@ -9,7 +9,8 @@ use thiserror::Error;
 use crate::handle::TextureHandle;
 use crate::texture::TextureInfo;
 
-/// Shader model of a material (design §5; `Foliage`, `Transparent` and `Emissive` come later).
+/// Shader model of a material (design §5; ADR-0025, ADR-0101). The names are a contract: the
+/// content material of `ferro_scene` uses the same ones.
 #[derive(
     Debug,
     Clone,
@@ -25,21 +26,51 @@ use crate::texture::TextureInfo;
     JsonSchema,
 )]
 pub enum MaterialModel {
-    /// Cook-Torrance GGX metallic/roughness lit by the sun and the ambient light, with the
-    /// style parameters (ADR-0025).
+    /// Cook-Torrance GGX metallic/roughness lit by the sun (with shadows), the local lights and
+    /// the ambient light, with the style parameters (ADR-0025).
     #[default]
     StandardPbr,
     /// Albedo plus emission, no lighting.
     Unlit,
+    /// `StandardPbr` with an alpha test (`alpha_cutoff`) and no back-face culling: leaves,
+    /// grass, fences.
+    Foliage,
+    /// `StandardPbr` blended over the scene with `opacity`, sorted back to front; casts no
+    /// shadow.
+    Transparent,
+    /// A light-emitting surface: albedo times `emissive` (HDR), not lit; feeds the bloom.
+    Emissive,
 }
 
 impl MaterialModel {
+    /// Every model, in shader order.
+    pub const ALL: [Self; 5] = [
+        Self::StandardPbr,
+        Self::Unlit,
+        Self::Foliage,
+        Self::Transparent,
+        Self::Emissive,
+    ];
+
     /// Value of the WGSL constant `MATERIAL_MODEL_*`.
     pub(crate) fn shader_value(self) -> u32 {
         match self {
             Self::StandardPbr => 0,
             Self::Unlit => 1,
+            Self::Foliage => 2,
+            Self::Transparent => 3,
+            Self::Emissive => 4,
         }
+    }
+
+    /// Drawn in the transparent pass, blended and sorted (ADR-0101).
+    pub(crate) fn is_transparent(self) -> bool {
+        self == Self::Transparent
+    }
+
+    /// Discards fragments below the alpha cutoff and draws both faces (ADR-0101).
+    pub(crate) fn is_alpha_tested(self) -> bool {
+        self == Self::Foliage
     }
 }
 
@@ -72,7 +103,7 @@ impl Default for StyleParams {
 
 /// A material ready for [`crate::Renderer::add_material`]: the fields of the design §5
 /// material, with texture handles instead of asset paths. Colors are linear RGB.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct MaterialDesc {
     /// Shader model.
@@ -93,8 +124,13 @@ pub struct MaterialDesc {
     pub metallic_scale: f32,
     /// Texture coordinate scale (tiling).
     pub uv_scale: [f32; 2],
-    /// Emitted radiance, added after lighting.
+    /// Emitted radiance added after lighting; for `Emissive` the per-channel multiplier of the
+    /// albedo (HDR).
     pub emissive: [f32; 3],
+    /// `Foliage`: fragments whose albedo alpha is below this value are discarded (0 to 1).
+    pub alpha_cutoff: f32,
+    /// `Transparent`: multiplies the albedo alpha (0 invisible, 1 as the texture).
+    pub opacity: f32,
     /// Stylization parameters.
     pub style: StyleParams,
 }
@@ -112,6 +148,8 @@ impl Default for MaterialDesc {
             metallic_scale: 0.0,
             uv_scale: [1.0; 2],
             emissive: [0.0; 3],
+            alpha_cutoff: 0.5,
+            opacity: 1.0,
             style: StyleParams::default(),
         }
     }
@@ -148,12 +186,18 @@ impl MaterialDesc {
                 ));
             }
         }
-        if !(0.0..=1.0).contains(&self.style.wrap) {
-            return Err(MaterialError::new(
-                "style.wrap",
-                "a value between 0 and 1",
-                self.style.wrap.to_string(),
-            ));
+        for (field, value) in [
+            ("style.wrap", self.style.wrap),
+            ("alpha_cutoff", self.alpha_cutoff),
+            ("opacity", self.opacity),
+        ] {
+            if !(0.0..=1.0).contains(&value) {
+                return Err(MaterialError::new(
+                    field,
+                    "a value between 0 and 1",
+                    value.to_string(),
+                ));
+            }
         }
         if self.uv_scale.iter().any(|v| !v.is_finite() || *v == 0.0) {
             return Err(MaterialError::new(
@@ -264,7 +308,7 @@ impl MaterialUniform {
         let [er, eg, eb] = desc.emissive;
         let style = desc.style;
         Self {
-            albedo_tint: [r, g, b, 1.0],
+            albedo_tint: [r, g, b, desc.opacity],
             emissive: [er, eg, eb, 0.0],
             uv_normal: [
                 desc.uv_scale[0],
@@ -272,7 +316,12 @@ impl MaterialUniform {
                 desc.normal_strength,
                 0.0,
             ],
-            surface: [desc.roughness_scale, desc.metallic_scale, 0.0, 0.0],
+            surface: [
+                desc.roughness_scale,
+                desc.metallic_scale,
+                desc.alpha_cutoff,
+                0.0,
+            ],
             style: [
                 style.rim,
                 style.wrap,
@@ -471,9 +520,51 @@ mod tests {
         assert_eq!(uniform.albedo_tint, [0.1, 0.2, 0.3, 1.0]);
         assert_eq!(uniform.emissive, [4.0, 5.0, 6.0, 0.0]);
         assert_eq!(uniform.uv_normal, [2.0, 3.0, 0.6, 0.0]);
-        assert_eq!(uniform.surface, [0.8, 0.4, 0.0, 0.0]);
+        assert_eq!(uniform.surface, [0.8, 0.4, 0.5, 0.0]);
         assert_eq!(uniform.style, [0.15, 0.2, 0.6, 0.9]);
         assert_eq!(uniform.flags, [1, 1, 0, 0]);
+        let glass = MaterialUniform::new(&MaterialDesc {
+            model: MaterialModel::Transparent,
+            opacity: 0.25,
+            alpha_cutoff: 0.1,
+            ..MaterialDesc::default()
+        });
+        assert_eq!(glass.albedo_tint[3], 0.25, "opacity");
+        assert_eq!(glass.surface[2], 0.1, "alpha cutoff");
+        assert_eq!(glass.flags[0], 3);
+    }
+
+    #[test]
+    fn models_have_distinct_shader_values_and_passes() {
+        for (index, model) in MaterialModel::ALL.into_iter().enumerate() {
+            assert_eq!(model.shader_value() as usize, index, "{model:?}");
+        }
+        let transparent: Vec<_> = MaterialModel::ALL
+            .into_iter()
+            .filter(|m| m.is_transparent())
+            .collect();
+        assert_eq!(transparent, [MaterialModel::Transparent]);
+        assert!(MaterialModel::Foliage.is_alpha_tested());
+        assert!(!MaterialModel::StandardPbr.is_alpha_tested());
+    }
+
+    #[test]
+    fn alpha_fields_are_checked() {
+        let mut desc = MaterialDesc::solid(MaterialModel::Foliage, [0.3, 0.6, 0.2]);
+        assert_eq!(desc.validate(), Ok(()));
+        desc.alpha_cutoff = 1.5;
+        assert_eq!(desc.validate().map_err(|e| e.field), Err("alpha_cutoff"));
+        desc.alpha_cutoff = 0.4;
+        desc.opacity = -0.2;
+        let err = desc.validate().expect_err("negative opacity");
+        assert_eq!(
+            err.to_string(),
+            "field `opacity`: expected a value between 0 and 1, found -0.2"
+        );
+        let parsed: MaterialDesc =
+            serde_json::from_str(r#"{"model":"Transparent","opacity":0.3}"#).expect("parse");
+        assert_eq!(parsed.model, MaterialModel::Transparent);
+        assert_eq!((parsed.opacity, parsed.alpha_cutoff), (0.3, 0.5));
     }
 
     #[test]

@@ -6,6 +6,13 @@ use ferro_core::math::{Vec2, Vec3};
 use thiserror::Error;
 use wgpu::util::DeviceExt;
 
+use crate::culling::Sphere;
+
+/// Floats per interleaved vertex (WGSL `VERTEX_FLOATS`): the wireframe view reads vertex
+/// buffers as storage.
+pub(crate) const VERTEX_FLOATS: u32 = 12;
+const _: () = assert!(size_of::<Vertex>() == VERTEX_FLOATS as usize * 4);
+
 /// Interleaved vertex as stored on the GPU (48 bytes; WGSL `VertexInput`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
@@ -76,6 +83,10 @@ pub(crate) struct GpuMesh {
     pub index_buffer: wgpu::Buffer,
     pub index_count: u32,
     pub triangle_count: u32,
+    /// Bounding sphere in the mesh's own space (frustum culling, ADR-0101).
+    pub bounds: Sphere,
+    /// Group 1 of the wireframe view: the vertex and index buffers as storage.
+    pub wireframe_group: wgpu::BindGroup,
 }
 
 /// Tangents for `mesh`, one per position, in the convention of ADR-0021: `xyz` is the
@@ -202,14 +213,19 @@ fn check_finite(
     }
 }
 
-/// Uploads `mesh` into vertex and index buffers.
+/// Uploads `mesh` into vertex and index buffers, which the wireframe view also reads as storage
+/// through `wireframe_layout` (so neither may exceed the storage binding limit).
 pub(crate) fn upload(
     device: &wgpu::Device,
+    wireframe_layout: &wgpu::BindGroupLayout,
     label: &str,
     mesh: &MeshData,
 ) -> Result<GpuMesh, MeshUploadError> {
     let vertices = interleave(mesh)?;
-    let max = device.limits().max_buffer_size;
+    let limits = device.limits();
+    let max = limits
+        .max_buffer_size
+        .min(u64::from(limits.max_storage_buffer_binding_size));
     let vertex_bytes = bytemuck::cast_slice::<Vertex, u8>(&vertices);
     let index_bytes = bytemuck::cast_slice::<u32, u8>(&mesh.indices);
     for (buffer, bytes) in [("vertex", vertex_bytes.len()), ("index", index_bytes.len())] {
@@ -226,18 +242,35 @@ pub(crate) fn upload(
     let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some(label),
         contents: vertex_bytes,
-        usage: wgpu::BufferUsages::VERTEX,
+        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::STORAGE,
     });
     let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some(label),
         contents: index_bytes,
-        usage: wgpu::BufferUsages::INDEX,
+        usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::STORAGE,
     });
+    let wireframe_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some(label),
+        layout: wireframe_layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: vertex_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: index_buffer.as_entire_binding(),
+            },
+        ],
+    });
+    let bounds = Sphere::around(&mesh.positions).ok_or(MeshUploadError::Empty)?;
     Ok(GpuMesh {
         vertex_buffer,
         index_buffer,
         index_count,
         triangle_count: index_count / 3,
+        bounds,
+        wireframe_group,
     })
 }
 
@@ -246,7 +279,9 @@ mod tests {
     use ferro_assets::{MeshData, MeshError};
     use ferro_core::math::Vec3;
 
-    use super::{MeshUploadError, Vertex, generate_tangents, interleave, sanitize_tangent};
+    use super::{
+        MeshUploadError, VERTEX_FLOATS, Vertex, generate_tangents, interleave, sanitize_tangent,
+    };
 
     fn quad(uvs: Vec<[f32; 2]>) -> MeshData {
         // Square in the XY plane facing +Z: top-left, bottom-left, bottom-right, top-right.
@@ -272,6 +307,7 @@ mod tests {
     fn vertex_is_48_bytes() {
         assert_eq!(size_of::<Vertex>(), 48);
         assert_eq!(Vertex::layout().array_stride, 48);
+        assert_eq!(size_of::<Vertex>(), VERTEX_FLOATS as usize * 4);
     }
 
     #[test]

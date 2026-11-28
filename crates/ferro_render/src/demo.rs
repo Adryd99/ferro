@@ -96,18 +96,10 @@ pub fn build(renderer: &mut Renderer) -> Result<RenderScene, RenderError> {
             rotation: Quat::from_rotation_y(yaw_degrees.to_radians()),
             scale,
         };
-        RenderInstance {
-            mesh,
-            material,
-            transform: transform.matrix(),
-        }
+        RenderInstance::new(mesh, material, transform.matrix())
     };
     let instances = vec![
-        RenderInstance {
-            mesh: floor,
-            material: floor_material,
-            transform: Mat4::IDENTITY,
-        },
+        RenderInstance::new(floor, floor_material, Mat4::IDENTITY),
         place(
             cube,
             wall_material,

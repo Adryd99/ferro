@@ -44,6 +44,11 @@ ADR-0025.
   cascade. **PCF**: griglia 3×3 di campioni di confronto bilineari (2×2 in hardware) a distanza
   `softness` texel, pesi a tenda (1-2-1): bordo morbido largo circa `2·softness + 1` texel.
   Oltre `distance` niente ombra, con una dissolvenza nell'ultimo 10%.
+- **Ombra e `wrap`** (ADR-0025): nella fascia attorno al terminatore in cui il wrap porta luce
+  (`n·l` tra `-wrap` e `+wrap`) la mappa non distingue l'ombra propria della superficie da una
+  proiettata, e la spegnerebbe sempre. Lì la visibilità sfuma verso 1:
+  `v' = mix(1, v, saturate((n·l + wrap) / (2·wrap)))`; oltre `+wrap` vale l'ombra piena, sotto
+  `-wrap` il wrap è già zero. Con `wrap = 0` l'ombra è quella fisica.
 - **Stile** (design §2): il termine del sole (diffuso, speculare e la parte di sole del rim di
   ADR-0025) si moltiplica per `mix(1, color, intensity · (1 - v))`, dove `v` è la visibilità
   del PCF (1 = in luce). Default `color: (0, 0, 0), intensity: 1`: ombra fisica, l'ambiente
