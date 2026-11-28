@@ -1,0 +1,12 @@
+[package]
+name = "ferro_core"
+description = "Core types shared by every Ferro crate: math, time, ids, deterministic RNG and common errors."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

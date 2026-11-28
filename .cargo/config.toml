@@ -1,0 +1,6 @@
+[alias]
+# Same checks as CI (CLAUDE.md): `cargo lint` and `cargo lint-headless` must be clean.
+lint = "clippy --workspace --all-targets -- -D warnings"
+lint-headless = "clippy --workspace --all-targets --no-default-features -- -D warnings"
+# `cargo ferro <args>` runs the CLI from source, e.g. `cargo ferro --version --json`.
+ferro = "run -p ferro_cli --"

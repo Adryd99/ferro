@@ -1,0 +1,5 @@
+# Pinned toolchain (ADR-0003). Bump deliberately, never implicitly.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

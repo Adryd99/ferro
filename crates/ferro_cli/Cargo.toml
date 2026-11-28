@@ -1,0 +1,27 @@
+[package]
+name = "ferro_cli"
+description = "The `ferro` binary: the command-line interface (and editor) of the engine."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ferro"
+path = "src/main.rs"
+
+[features]
+default = ["window"]
+# Windowed runner (`ferro run`). Headless builds use `--no-default-features` (ADR-0001).
+# Forwards to `ferro_app/window` once the CLI depends on ferro_app (M1).
+window = []
+
+[dependencies]
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

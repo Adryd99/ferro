@@ -1,0 +1,12 @@
+[package]
+name = "ferro_audio"
+description = "3D audio with buses, a null backend for headless runs and a log of sound events."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

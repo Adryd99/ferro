@@ -1,0 +1,56 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "games/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace.dependencies]
+# Engine crates (layers: ADR-0005).
+ferro_core = { path = "crates/ferro_core" }
+ferro_ecs = { path = "crates/ferro_ecs" }
+ferro_scene = { path = "crates/ferro_scene" }
+ferro_assets = { path = "crates/ferro_assets" }
+ferro_physics = { path = "crates/ferro_physics" }
+ferro_render = { path = "crates/ferro_render" }
+ferro_audio = { path = "crates/ferro_audio" }
+ferro_input = { path = "crates/ferro_input" }
+ferro_ui = { path = "crates/ferro_ui" }
+ferro_app = { path = "crates/ferro_app", default-features = false }
+ferro_testkit = { path = "crates/ferro_testkit" }
+
+# External crates: versions checked on crates.io on 2026-11-28 (`cargo info <crate>`).
+# Never bump from memory: read the release notes and the docs of the new version first.
+anyhow = "1.0.105"
+clap = { version = "4.6.10", features = ["derive"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["fmt", "json", "env-filter"] }
+
+[workspace.lints.cargo]
+# Entries above are declared up front so parallel branches do not all edit this table
+# (ADR-0006). Set back to "warn" in M10, once every crate is in use.
+unused_workspace_dependencies = "allow"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+undocumented_unsafe_blocks = "deny"
+dbg_macro = "deny"
+todo = "warn"
+
+# The game must stay playable in debug builds: optimize our code a little and dependencies fully.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+debug = false

@@ -1,0 +1,12 @@
+[package]
+name = "ferro_scene"
+description = "RON scene and prefab format: loading, validation, hot reload and JSON Schema."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

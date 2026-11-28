@@ -1,0 +1,9 @@
+/target/
+# Run outputs (logs, snapshots, screenshots): `--out` defaults to `out/`.
+out/
+# Local-only settings.
+.claude/settings.local.json
+/.idea/
+/.vscode/
+Thumbs.db
+.DS_Store

@@ -1,0 +1,12 @@
+[package]
+name = "angle_trainer"
+description = "Angle trainer: the first game built on Ferro (milestone M9)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

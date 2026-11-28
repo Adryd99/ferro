@@ -1,0 +1,12 @@
+[package]
+name = "ferro_ecs"
+description = "Entity-component-system: entities, components, resources, events, queries, command buffers and the reflection registry."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

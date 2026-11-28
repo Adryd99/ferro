@@ -1,0 +1,12 @@
+[package]
+name = "ferro_physics"
+description = "Physics on top of rapier: bodies, colliders, character controller, raycasts and collision layers."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

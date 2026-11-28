@@ -1,0 +1,3 @@
+# `unwrap()` is forbidden outside tests (workspace lint `clippy::unwrap_used`).
+allow-unwrap-in-tests = true
+allow-dbg-in-tests = true

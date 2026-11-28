@@ -1,0 +1,17 @@
+[package]
+name = "ferro_app"
+description = "Game loop: fixed-tick simulation, system scheduling, windowed or headless runners."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+default = ["window"]
+# Windowed runner (winit). Headless builds use `--no-default-features` (ADR-0001).
+window = []
+
+[dependencies]
+
+[lints]
+workspace = true
