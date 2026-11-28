@@ -73,7 +73,9 @@ deve costare poche righe.
    visuale gira con i count grezzi del frame (`mouse`, ADR-0050: il controller legge `mouse`),
    che i binding consegnano uguali anche come azione `Look`; campioni sub-tick (`press.mouse`) e
    visuale a schermo (`pending_mouse_delta`) usano gli stessi count, quindi tick, render e mira
-   al clic coincidono sempre. Un delta non finito (sorgente esterna difettosa) non ruota.
+   al clic coincidono sempre. Un delta non finito (sorgente esterna difettosa) non ruota. Gli
+   stick del gamepad (`LookStick`) non ruotano la visuale in v1: servirebbe una velocità
+   angolare per la posizione dello stick, che il trainer non usa.
 
 `ferro_input` espone `SYSTEMS: &[(nome, fase, fn(&mut World))]` con la fase per nome
 (`"Input"`, come `Phase::name` di `ferro_app`) e `register(world) -> Result<(), EcsError>`, che
