@@ -3,7 +3,7 @@
 //! ADR-0031, ADR-0131).
 
 use clap::{Args, Subcommand};
-use ferro_assets::{ContentRoot as AssetRoot, LicenseEntry, LicenseReport, collect_licenses};
+use ferro_assets::{LicenseEntry, LicenseReport, collect_licenses};
 use ferro_core::Diagnostic;
 use serde::Serialize;
 
@@ -65,7 +65,7 @@ pub fn run(args: &AssetsArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
 fn licenses(global: &GlobalArgs) -> Result<Exit, Failure> {
     let project = Project::select(global)?;
     let content = project.content()?;
-    let report = collect_licenses(&AssetRoot::new(content.path())).map_err(|error| {
+    let report = collect_licenses(content).map_err(|error| {
         Failure::io(format!(
             "cannot list the manifests of `{}`: {error}",
             content.path().display()

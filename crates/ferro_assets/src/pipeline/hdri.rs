@@ -2,7 +2,7 @@
 //! an `Rgba16Float` KTX2 with a full mip chain (filtered in linear light), at most
 //! [`MAX_HDRI_WIDTH`] wide.
 
-use ferro_core::AssetPath;
+use ferro_core::{AssetPath, ContentRoot};
 
 use crate::color::ColorSpace;
 use crate::decode::{ImageFileFormat, decode_linear};
@@ -15,7 +15,6 @@ use crate::pipeline::outputs::{Outputs, check_request, commit};
 use crate::pipeline::report::{ImportReport, TextureReport, TextureRole};
 use crate::pipeline::source::{check_output, check_raw};
 use crate::raster::{HdrFormat, Mips};
-use crate::root::ContentRoot;
 
 /// Widest HDRI the import writes; wider panoramas are filtered down (aspect kept).
 pub const MAX_HDRI_WIDTH: u32 = 4096;

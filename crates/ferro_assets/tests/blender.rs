@@ -19,7 +19,7 @@ use ferro_assets::pipeline::{
 };
 use ferro_assets::{
     AssetMeta, ContentRoot, ImportProfile, ImportSettings, Mesh, MeshData, Rgba8Image,
-    TextureFormat, load_gltf_file, read_ktx2, write_glb,
+    TextureFormat, load_gltf_file, read_ktx2, write_content, write_glb,
 };
 use ferro_core::AssetPath;
 
@@ -41,7 +41,8 @@ fn asset(text: &str) -> AssetPath {
 fn content(dir: &Path, rings: u32, segments: u32, texture: u32) -> ContentRoot {
     let root = ContentRoot::new(dir.join("content"));
     let model = textured_model(bumpy_sphere(rings, segments), texture, 0.5);
-    root.write(
+    write_content(
+        &root,
         &asset("raw/props/ball.glb"),
         &write_glb(&model).expect("glb"),
     )
@@ -256,7 +257,8 @@ fn materials_without_uvs_are_not_baked() {
     let root = ContentRoot::new(dir.path().join("content"));
     let source = asset("raw/props/spheres.glb");
     // Material 0 and the primitives without material have UVs, material 1 has none.
-    root.write(
+    write_content(
+        &root,
         &source,
         &write_glb(&common::three_spheres(true, false)).expect("glb"),
     )
@@ -332,7 +334,8 @@ fn real_import_end_to_end() {
     let root = ContentRoot::new(dir.join("content"));
     let started = std::time::Instant::now();
     let model = textured_model(bumpy_sphere(400, 640), 2048, 0.5);
-    root.write(
+    write_content(
+        &root,
         &asset("raw/props/ball.glb"),
         &write_glb(&model).expect("glb"),
     )
@@ -370,7 +373,8 @@ fn real_import_end_to_end() {
         let image = map.to_rgba8(ferro_assets::ColorSpace::Linear);
         std::fs::write(looks.join(format!("{name}.png")), common::png(&image)).expect("png");
     }
-    let output = load_gltf_file(&root.resolve(&report.outputs[0].path)).expect("output glb");
+    let output = load_gltf_file(&root.resolve(&report.outputs[0].path).expect("written"))
+        .expect("output glb");
     let albedo = decoded(&root, &report.textures[0].path);
     for (name, side) in [("render_front", false), ("render_side", true)] {
         let image = render(&output.meshes[0], &albedo, side, 512);

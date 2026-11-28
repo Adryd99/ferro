@@ -2,7 +2,7 @@
 //! of an ambientCG or Poly Haven set become albedo, normal and ORM KTX2 files, optionally
 //! stylized (`--stylize`). The albedo is the manifest source, the other maps its inputs.
 
-use ferro_core::AssetPath;
+use ferro_core::{AssetPath, ContentRoot};
 
 use crate::color::ColorSpace;
 use crate::decode::{ImageFileFormat, decode_rgba8};
@@ -22,7 +22,6 @@ use crate::pipeline::source::check_raw;
 use crate::pipeline::stylize::{stylize_albedo, stylize_normals};
 use crate::pipeline::texel::nearest_power_of_two;
 use crate::raster::{LinearImage, Rgba8Image};
-use crate::root::ContentRoot;
 
 /// How a normal map encodes +Y.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -407,10 +406,10 @@ pub fn import_material(
 
 #[cfg(test)]
 mod tests {
-    use ferro_core::AssetPath;
+    use ferro_core::{AssetPath, ContentRoot};
 
     use super::{MaterialMaps, NormalConvention, split_role};
-    use crate::root::ContentRoot;
+    use crate::content::write_content;
 
     fn asset(text: &str) -> AssetPath {
         AssetPath::parse(text).expect("valid")
@@ -446,8 +445,7 @@ mod tests {
             "rock_rough_2k.png",
             "other_ao_1k.png",
         ] {
-            root.write(&asset(&format!("raw/materials/{name}")), b"x")
-                .expect("write");
+            write_content(&root, &asset(&format!("raw/materials/{name}")), b"x").expect("write");
         }
         let maps = MaterialMaps::discover(&root, &asset("raw/materials/rock_diff_1k.jpg"))
             .expect("discover");

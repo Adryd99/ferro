@@ -5,12 +5,11 @@
 use std::fs;
 use std::path::Path;
 
-use ferro_core::AssetPath;
+use ferro_core::{AssetPath, ContentError, ContentRoot};
 
-use crate::error::AssetError;
+use crate::content::write_content;
 use crate::meta::ImportProfile;
 use crate::pipeline::error::ImportError;
-use crate::root::ContentRoot;
 use crate::uri::{Uri, parse_uri};
 
 /// Folder of raw sources inside the content folder.
@@ -191,12 +190,12 @@ pub fn stage_source(
                     ),
                 ));
             }
-            Err(AssetError::NotFound { .. }) => pending.push((asset, data)),
+            Err(ContentError::NotFound { .. }) => pending.push((asset, data)),
             Err(error) => return Err(error.into()),
         }
     }
     for (asset, data) in &pending {
-        root.write(asset, data)?;
+        write_content(root, asset, data)?;
     }
     Ok(StagedSource {
         source: target,
@@ -244,13 +243,13 @@ fn external_uris(bytes: &[u8]) -> Result<Vec<String>, String> {
 
 #[cfg(test)]
 mod tests {
-    use ferro_core::AssetPath;
+    use ferro_core::{AssetPath, ContentRoot};
 
     use super::{
         ImportKind, category_folder, check_output, default_output, output_base, stage_source,
     };
+    use crate::content::write_content;
     use crate::meta::ImportProfile;
-    use crate::root::ContentRoot;
 
     fn asset(text: &str) -> AssetPath {
         AssetPath::parse(text).expect("valid")
@@ -332,7 +331,12 @@ mod tests {
             [1, 2, 3, 4]
         );
         // A file already under raw/ stays where it is.
-        let again = stage_source(&root, &root.resolve(&staged.source), "other").expect("stage");
+        let again = stage_source(
+            &root,
+            &root.resolve(&staged.source).expect("staged"),
+            "other",
+        )
+        .expect("stage");
         assert_eq!(again.source, staged.source);
         assert!(again.resources.is_empty());
     }
@@ -364,11 +368,34 @@ mod tests {
     }
 
     #[test]
+    fn a_raw_name_taken_with_other_letter_case_is_an_error_everywhere() {
+        let outside = tempfile::tempdir().expect("temp dir");
+        let content = tempfile::tempdir().expect("temp dir");
+        let root = ContentRoot::new(content.path());
+        write_content(&root, &asset("raw/props/Model.glb"), b"first model").expect("write");
+        let download = outside.path().join("model.glb");
+        std::fs::write(&download, b"another model").expect("write");
+        // Windows would overwrite `Model.glb`, Linux would add a second file: both refused.
+        let error = stage_source(&root, &download, "props").expect_err("other letter case");
+        assert!(error.is_user_error(), "{error}");
+        let diagnostic = &error.diagnostics()[0];
+        assert_eq!(diagnostic.file.as_deref(), Some("raw/props/model.glb"));
+        assert_eq!(
+            diagnostic.expected.as_deref(),
+            Some("`raw/props/Model.glb`")
+        );
+        assert_eq!(
+            root.read(&asset("raw/props/Model.glb")).expect("read"),
+            b"first model".as_slice()
+        );
+    }
+
+    #[test]
     fn raw_files_are_recognized_however_their_path_is_spelled() {
         let content = tempfile::tempdir().expect("temp dir");
         let root = ContentRoot::new(content.path());
         let source = asset("raw/props/crate.glb");
-        root.write(&source, b"crate").expect("write");
+        write_content(&root, &source, b"crate").expect("write");
         let detour = content
             .path()
             .join("raw")
@@ -376,7 +403,8 @@ mod tests {
             .join("..")
             .join("props")
             .join("crate.glb");
-        let canonical = std::fs::canonicalize(root.resolve(&source)).expect("canonical");
+        let canonical =
+            std::fs::canonicalize(root.resolve(&source).expect("written")).expect("canonical");
         for file in [detour, canonical] {
             let staged = stage_source(&root, &file, "characters").expect("stage");
             assert_eq!(staged.source, source, "{}", file.display());

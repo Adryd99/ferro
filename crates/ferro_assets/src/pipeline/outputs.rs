@@ -4,14 +4,14 @@
 //! the same asset no longer produces. An import that fails before the commit leaves the content
 //! folder as it was, including the files and manifest of an earlier import.
 
-use ferro_core::{AssetPath, Diagnostic};
+use ferro_core::{AssetPath, ContentRoot, Diagnostic};
 
+use crate::content::write_content;
 use crate::hash::ContentHash;
 use crate::meta::{
     AssetMeta, ImportSettings, InputFile, License, OutputFile, manifest_path, validate_request,
 };
 use crate::pipeline::error::ImportError;
-use crate::root::ContentRoot;
 
 /// The files of an import, in write order, held in memory until [`commit`].
 #[derive(Debug, Default)]
@@ -91,9 +91,9 @@ pub(crate) fn commit(
         .map_err(|diagnostic| ImportError::internal("manifest", diagnostic.message))?;
     let previous = AssetMeta::load(root, &manifest).ok();
     for (path, bytes) in &outputs.files {
-        root.write(path, bytes)?;
+        write_content(root, path, bytes)?;
     }
-    root.write(&manifest, text.as_bytes())?;
+    write_content(root, &manifest, text.as_bytes())?;
     let removed = remove_stale(root, previous.as_ref(), &meta.outputs);
     Ok(Committed {
         manifest,
@@ -117,7 +117,9 @@ fn remove_stale(
         let kept = outputs.iter().any(|output| output.path == old.path);
         if !kept
             && old.path.path().starts_with("processed/")
-            && std::fs::remove_file(root.resolve(&old.path)).is_ok()
+            && root
+                .resolve(&old.path)
+                .is_ok_and(|file| std::fs::remove_file(file).is_ok())
         {
             removed.push(old.path.clone());
         }
@@ -127,12 +129,12 @@ fn remove_stale(
 
 #[cfg(test)]
 mod tests {
-    use ferro_core::AssetPath;
+    use ferro_core::{AssetPath, ContentRoot};
 
     use super::{Outputs, check_request, commit};
+    use crate::content::write_content;
     use crate::meta::{AssetMeta, ImportSettings, OutputFile, manifest_path};
     use crate::pipeline::error::ImportError;
-    use crate::root::ContentRoot;
 
     fn asset(text: &str) -> AssetPath {
         AssetPath::parse(text).expect("valid")
@@ -167,8 +169,7 @@ mod tests {
         assert_eq!(saved.verify(&root, "m").len(), 1, "only the missing source");
 
         // An earlier manifest that lists a file outside processed/: never deleted.
-        root.write(&asset("raw/a_extra.bin"), b"raw")
-            .expect("write");
+        write_content(&root, &asset("raw/a_extra.bin"), b"raw").expect("write");
         let mut previous = saved.clone();
         previous.outputs.push(OutputFile {
             path: asset("raw/a_extra.bin"),

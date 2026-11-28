@@ -5,8 +5,9 @@
 
 use std::collections::BTreeMap;
 
-use ferro_core::{AssetPath, Diagnostic};
+use ferro_core::{AssetPath, ContentRoot, Diagnostic};
 
+use crate::content::write_content;
 use crate::gltf_read::load_gltf;
 use crate::gltf_write::write_glb;
 use crate::hash::ContentHash;
@@ -31,7 +32,6 @@ use crate::pipeline::report::{
 };
 use crate::pipeline::source::{check_output, check_raw, output_base};
 use crate::pipeline::textures::{material_textures, plan_materials};
-use crate::root::ContentRoot;
 use crate::uri::join_relative;
 
 /// A model import request.
@@ -462,7 +462,7 @@ fn render_preview(
     };
     match renderer
         .render(root, &request)
-        .and_then(|png| root.write(&path, &png).map_err(|error| error.to_string()))
+        .and_then(|png| write_content(root, &path, &png).map_err(|error| error.to_string()))
     {
         Ok(()) => Some(path),
         Err(reason) => {

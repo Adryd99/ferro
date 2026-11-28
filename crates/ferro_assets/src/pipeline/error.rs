@@ -1,6 +1,6 @@
 //! Why an import failed, with what to do about it.
 
-use ferro_core::Diagnostic;
+use ferro_core::{ContentError, Diagnostic};
 use thiserror::Error;
 
 use crate::error::AssetError;
@@ -63,6 +63,13 @@ pub enum ImportError {
         /// The operating system error.
         error: std::io::Error,
     },
+}
+
+impl From<ContentError> for ImportError {
+    /// A file of the content folder that cannot be read: an [`ImportError::Asset`].
+    fn from(error: ContentError) -> Self {
+        Self::Asset(AssetError::Content(error))
+    }
 }
 
 fn summary(diagnostics: &[Diagnostic]) -> String {

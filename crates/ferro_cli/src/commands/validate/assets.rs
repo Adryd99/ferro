@@ -2,7 +2,6 @@
 //! structure, hashes of the files and the budget of their profile), collision files
 //! (`*.collision.ron`, as the physics reads them) and the import configuration (`import.ron`).
 
-use ferro_assets::ContentRoot as AssetRoot;
 use ferro_assets::pipeline::{CONFIG_FILE, ImportConfig, audit_manifest};
 use ferro_core::{AssetPath, ContentRoot, Diagnostic};
 use ferro_physics::CollisionShapes;
@@ -13,7 +12,6 @@ use crate::formats::Format;
 /// once, when the first manifest needs its budgets.
 pub struct AssetChecks<'a> {
     content: &'a ContentRoot,
-    assets: AssetRoot,
     /// `None` until read; then the configuration, or `None` inside when `import.ron` has
     /// problems (its own diagnostics say why, and budgets are not checked).
     config: Option<Option<ImportConfig>>,
@@ -24,7 +22,6 @@ impl<'a> AssetChecks<'a> {
     pub fn new(content: &'a ContentRoot) -> Self {
         Self {
             content,
-            assets: AssetRoot::new(content.path()),
             config: None,
         }
     }
@@ -44,7 +41,7 @@ impl<'a> AssetChecks<'a> {
         match format {
             Format::AssetMeta => {
                 let config = self.config().cloned();
-                audit_manifest(&self.assets, file, text, config.as_ref())
+                audit_manifest(self.content, file, text, config.as_ref())
             }
             Format::Collision => match CollisionShapes::from_ron(text, name) {
                 Ok(shapes) => shapes.warnings().to_vec(),

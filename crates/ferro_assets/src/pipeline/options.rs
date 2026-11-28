@@ -3,14 +3,13 @@
 
 use std::path::Path;
 
-use ferro_core::AssetPath;
+use ferro_core::{AssetPath, ContentRoot};
 
 use crate::meta::InputFile;
 use crate::pipeline::blender::Blender;
 use crate::pipeline::config::ImportConfig;
 use crate::pipeline::error::ImportError;
 use crate::pipeline::preview::PreviewRenderer;
-use crate::root::ContentRoot;
 
 /// Which tools clean, decimate and bake meshes (ADR-0032).
 #[derive(Debug, Clone, PartialEq, Eq)]

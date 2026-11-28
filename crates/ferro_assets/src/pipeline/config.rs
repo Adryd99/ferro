@@ -13,13 +13,12 @@
 use std::fmt;
 use std::str::FromStr;
 
-use ferro_core::{AssetPath, Diagnostic, RonSlice};
+use ferro_core::{AssetPath, ContentRoot, Diagnostic, RonSlice};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::color::ColorSpace;
 use crate::meta::ImportProfile;
-use crate::root::ContentRoot;
 
 /// The import configuration of a content folder: this file at its root (ADR-0032, ADR-0131).
 pub const CONFIG_FILE: &str = "import.ron";

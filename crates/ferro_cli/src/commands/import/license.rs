@@ -2,8 +2,8 @@
 //! others come from the manifest of the previous import of the same source into the same
 //! output, so that a re-import does not need the license again.
 
-use ferro_assets::{AssetMeta, ContentRoot as AssetRoot, License, manifest_path};
-use ferro_core::AssetPath;
+use ferro_assets::{AssetMeta, License, manifest_path};
+use ferro_core::{AssetPath, ContentRoot};
 
 use super::ImportArgs;
 use crate::output::Failure;
@@ -11,7 +11,7 @@ use crate::output::Failure;
 /// The license for importing `source` into the output whose main file is `primary`.
 pub fn resolve(
     args: &ImportArgs,
-    root: &AssetRoot,
+    root: &ContentRoot,
     primary: &AssetPath,
     source: &AssetPath,
 ) -> Result<License, Failure> {

@@ -2,7 +2,7 @@
 //! structure, the files it lists (hashes) and the budget of its profile under the current import
 //! configuration, every problem placed at its field in the manifest.
 
-use ferro_core::{AssetPath, Diagnostic, RonSlice};
+use ferro_core::{AssetPath, ContentRoot, Diagnostic, RonSlice};
 
 use crate::gltf_read::load_gltf;
 use crate::ktx::read_ktx2;
@@ -10,7 +10,6 @@ use crate::meta::{AssetMeta, ImportProfile, TextureRole};
 use crate::pipeline::budget::{lod_warnings, texture_check, triangle_check};
 use crate::pipeline::config::ImportConfig;
 use crate::pipeline::report::BudgetCheck;
-use crate::root::ContentRoot;
 
 /// Every problem of the manifest `manifest`, whose text is `text`: parse errors, its structure
 /// ([`AssetMeta::validate`]), the files it lists ([`AssetMeta::verify`]: missing or changed
@@ -215,14 +214,14 @@ fn over_budget(
 
 #[cfg(test)]
 mod tests {
-    use ferro_core::AssetPath;
+    use ferro_core::{AssetPath, ContentRoot};
 
     use super::audit_manifest;
+    use crate::content::write_content;
     use crate::hash::ContentHash;
     use crate::meta::{AssetMeta, ImportSettings, License, MaterialTexture, OutputFile};
     use crate::meta::{ImportProfile, TextureRole};
     use crate::pipeline::config::{ImportConfig, TriangleBudget};
-    use crate::root::ContentRoot;
     use crate::texture::{TextureData, TextureFormat};
 
     fn asset(text: &str) -> AssetPath {
@@ -246,7 +245,7 @@ mod tests {
     /// A processed model of a quad (2 triangles) with a 64 px albedo, and its manifest text.
     fn imported(root: &ContentRoot, profile: Option<ImportProfile>) -> (AssetPath, String) {
         let source = asset("raw/props/quad.glb");
-        root.write(&source, b"raw").expect("write");
+        write_content(root, &source, b"raw").expect("write");
         let glb = asset("processed/props/quad.glb");
         let mut model = crate::model::Model::default();
         let mut data = crate::geometry::tests::quad();
@@ -259,10 +258,10 @@ mod tests {
             }],
         });
         let glb_bytes = crate::gltf_write::write_glb(&model).expect("glb");
-        root.write(&glb, &glb_bytes).expect("write");
+        write_content(root, &glb, &glb_bytes).expect("write");
         let albedo = asset("processed/props/quad_albedo.ktx2");
         let albedo_bytes = ktx2(64);
-        root.write(&albedo, &albedo_bytes).expect("write");
+        write_content(root, &albedo, &albedo_bytes).expect("write");
         let meta = AssetMeta {
             source,
             source_hash: ContentHash::of(b"raw"),
@@ -297,7 +296,7 @@ mod tests {
         };
         let manifest = asset("processed/props/quad.glb.meta.ron");
         let text = meta.to_ron().expect("ron");
-        root.write(&manifest, text.as_bytes()).expect("write");
+        write_content(root, &manifest, text.as_bytes()).expect("write");
         (manifest, text)
     }
 
@@ -381,8 +380,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let root = ContentRoot::new(dir.path());
         let (manifest, text) = imported(&root, Some(ImportProfile::Prop));
-        root.write(&asset("processed/props/quad.glb"), b"not a model")
-            .expect("write");
+        write_content(&root, &asset("processed/props/quad.glb"), b"not a model").expect("write");
         let found = audit_manifest(&root, &manifest, &text, Some(&ImportConfig::default()));
         let fields: Vec<Option<&str>> = found.iter().map(|d| d.field.as_deref()).collect();
         assert_eq!(

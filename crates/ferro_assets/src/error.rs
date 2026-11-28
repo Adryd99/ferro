@@ -3,7 +3,7 @@
 use std::io;
 use std::path::PathBuf;
 
-use ferro_core::Diagnostic;
+use ferro_core::{ContentError, Diagnostic};
 use thiserror::Error;
 
 use crate::decode::DecodeError;
@@ -15,36 +15,14 @@ use crate::model::SelectError;
 /// print them with `{}`; the inner errors stay available as fields.
 #[derive(Debug, Error)]
 pub enum AssetError {
-    /// The file does not exist.
-    #[error(
-        "asset `{path}` not found (looked for `{}`){}",
-        .file.display(),
-        did_you_mean(.suggestion.as_deref())
-    )]
-    NotFound {
-        /// The asset path as requested.
-        path: String,
-        /// Where it was looked for.
-        file: PathBuf,
-        /// The asset path with the casing found on disk, if such a file exists.
-        suggestion: Option<String>,
-    },
-    /// The path names an existing file only when case is ignored (accepted by Windows,
-    /// rejected by Linux).
-    #[error(
-        "asset path `{path}` differs in case from the file on disk `{actual}`; asset paths are \
-         case-sensitive"
-    )]
-    CaseMismatch {
-        /// The asset path as requested.
-        path: String,
-        /// The same path with the casing on disk.
-        actual: String,
-    },
-    /// An I/O operation failed.
+    /// The file cannot be read from the content folder: missing (with a "did you mean"), with
+    /// another letter case on disk, a folder, not UTF-8 or unreadable (ADR-0093, ADR-0132).
+    #[error(transparent)]
+    Content(#[from] ContentError),
+    /// Writing into the content folder failed ([`write_content`](crate::write_content)).
     #[error("cannot {action} `{}`: {error}", .file.display())]
     Io {
-        /// `read`, `write`, `list`, ...
+        /// `write` or `create folder`.
         action: &'static str,
         /// File or folder involved.
         file: PathBuf,
@@ -104,12 +82,6 @@ pub enum AssetError {
         /// What is wrong with it.
         error: Ktx2Error,
     },
-    /// A text asset is not valid UTF-8.
-    #[error("asset `{path}` is not valid UTF-8 text")]
-    NotUtf8 {
-        /// The asset path.
-        path: String,
-    },
     /// Data could not be serialized for writing.
     #[error("cannot serialize `{path}`: {message}")]
     Serialize {
@@ -120,25 +92,17 @@ pub enum AssetError {
     },
 }
 
-fn did_you_mean(suggestion: Option<&str>) -> String {
-    suggestion
-        .map(|s| format!("; did you mean `{s}`?"))
-        .unwrap_or_default()
-}
-
 impl AssetError {
     /// The asset path this error is about, when it has one.
     pub fn asset(&self) -> Option<&str> {
         match self {
-            Self::NotFound { path, .. }
-            | Self::CaseMismatch { path, .. }
-            | Self::UnsupportedType { path, .. }
+            Self::Content(error) => Some(error.path()),
+            Self::UnsupportedType { path, .. }
             | Self::UnexpectedLabel { path, .. }
             | Self::Gltf { path, .. }
             | Self::Select { path, .. }
             | Self::Image { path, .. }
             | Self::Ktx2 { path, .. }
-            | Self::NotUtf8 { path }
             | Self::Serialize { path, .. } => Some(path),
             Self::Io { .. } => None,
         }
@@ -147,22 +111,15 @@ impl AssetError {
     /// The error as a validation [`Diagnostic`] (broken references are validation errors,
     /// design §5).
     pub fn to_diagnostic(&self) -> Diagnostic {
+        if let Self::Content(error) = self {
+            return error.to_diagnostic();
+        }
         let diagnostic = Diagnostic::error(self.to_string());
         let diagnostic = match self.asset() {
             Some(path) => diagnostic.in_file(path),
             None => diagnostic,
         };
         match self {
-            Self::NotFound {
-                suggestion: Some(suggestion),
-                path,
-                ..
-            } => diagnostic
-                .expected(format!("`{suggestion}`"))
-                .found(format!("`{path}`")),
-            Self::CaseMismatch { path, actual } => diagnostic
-                .expected(format!("`{actual}`"))
-                .found(format!("`{path}`")),
             Self::UnsupportedType {
                 found, expected, ..
             } => diagnostic
@@ -175,21 +132,40 @@ impl AssetError {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use ferro_core::ContentError;
 
     use super::AssetError;
 
     #[test]
-    fn not_found_suggests_the_right_case() {
-        let error = AssetError::NotFound {
+    fn content_errors_keep_the_rules_of_the_content_folder() {
+        let error = AssetError::from(ContentError::WrongCase {
             path: "models/bot.glb".to_owned(),
-            file: PathBuf::from("content/models/bot.glb"),
-            suggestion: Some("Models/Bot.glb".to_owned()),
-        };
+            actual: "Models/Bot.glb".to_owned(),
+        });
         let text = error.to_string();
-        assert!(text.contains("did you mean `Models/Bot.glb`?"), "{text}");
+        assert!(
+            text.contains("differs in letter case from `Models/Bot.glb`"),
+            "{text}"
+        );
+        assert_eq!(error.asset(), Some("models/bot.glb"));
         let diagnostic = error.to_diagnostic();
         assert_eq!(diagnostic.file.as_deref(), Some("models/bot.glb"));
         assert_eq!(diagnostic.expected.as_deref(), Some("`Models/Bot.glb`"));
+        assert_eq!(diagnostic.found.as_deref(), Some("`models/bot.glb`"));
+
+        let missing = AssetError::from(ContentError::NotFound {
+            path: "textures/wal.png".to_owned(),
+            suggestion: Some("textures/wall.png".to_owned()),
+        });
+        assert!(
+            missing
+                .to_string()
+                .ends_with("did you mean `textures/wall.png`?"),
+            "{missing}"
+        );
+        assert_eq!(
+            missing.to_diagnostic().expected.as_deref(),
+            Some("an existing file, e.g. `textures/wall.png`")
+        );
     }
 }

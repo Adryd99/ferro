@@ -8,9 +8,9 @@ use std::sync::Arc;
 use common::{pattern, png, sample_model, split_glb};
 use ferro_assets::{
     AssetDb, AssetError, ColorSpace, ContentRoot, HdrFormat, LinearImage, Mips, Rgba8Image,
-    SelectError, TextureFormat, write_glb, write_ktx2,
+    SelectError, TextureFormat, write_content, write_glb, write_ktx2,
 };
-use ferro_core::AssetPath;
+use ferro_core::{AssetPath, ContentError};
 use image::ImageEncoder as _;
 use serde_json::json;
 
@@ -24,35 +24,35 @@ fn content() -> (tempfile::TempDir, AssetDb) {
     let dir = tempfile::tempdir().expect("temp dir");
     let root = ContentRoot::new(dir.path());
     let glb = write_glb(&sample_model()).expect("write glb");
-    root.write(&asset("models/bot.glb"), &glb).expect("write");
+    write_content(&root, &asset("models/bot.glb"), &glb).expect("write");
 
     let (mut json, bin) = split_glb(&glb);
     json["buffers"][0]["uri"] = json!("crate.bin");
     json["images"][0] = json!({"uri": "../textures/albedo.png", "name": "albedo"});
-    root.write(
+    write_content(
+        &root,
         &asset("models/crate.gltf"),
         &serde_json::to_vec(&json).expect("json"),
     )
     .expect("write");
-    root.write(&asset("models/crate.bin"), &bin).expect("write");
-    root.write(
+    write_content(&root, &asset("models/crate.bin"), &bin).expect("write");
+    write_content(
+        &root,
         &asset("textures/albedo.png"),
         &png(&sample_model().images[0].image),
     )
     .expect("write");
 
     let checker = pattern(16, 8);
-    root.write(&asset("textures/checker.png"), &png(&checker))
-        .expect("write");
+    write_content(&root, &asset("textures/checker.png"), &png(&checker)).expect("write");
     let ktx2 = write_ktx2(&checker.to_texture(ColorSpace::Srgb, Mips::Full)).expect("ktx2");
-    root.write(&asset("textures/checker.ktx2"), &ktx2)
-        .expect("write");
+    write_content(&root, &asset("textures/checker.ktx2"), &ktx2).expect("write");
 
     let mut hdr = Vec::new();
     image::codecs::hdr::HdrEncoder::new(&mut hdr)
         .encode(&[image::Rgb([4.0f32, 2.0, 1.0]); 8], 4, 2)
         .expect("hdr");
-    root.write(&asset("hdri/sky.hdr"), &hdr).expect("write");
+    write_content(&root, &asset("hdri/sky.hdr"), &hdr).expect("write");
 
     let mut exr = std::io::Cursor::new(Vec::new());
     let rgba: Vec<u8> = [0.5f32, 1.0, 2.0, 1.0]
@@ -63,8 +63,7 @@ fn content() -> (tempfile::TempDir, AssetDb) {
     image::codecs::openexr::OpenExrEncoder::new(&mut exr)
         .write_image(&rgba, 2, 2, image::ExtendedColorType::Rgba32F)
         .expect("exr");
-    root.write(&asset("hdri/sky.exr"), exr.get_ref())
-        .expect("write");
+    write_content(&root, &asset("hdri/sky.exr"), exr.get_ref()).expect("write");
     (dir, AssetDb::new(root))
 }
 
@@ -111,7 +110,8 @@ fn gltf_with_external_files_resolves_inside_the_content_folder() {
         serde_json::from_slice(&root.read(&asset("models/crate.gltf")).expect("read"))
             .expect("json");
     json["images"][0]["uri"] = json!("../../outside.png");
-    root.write(
+    write_content(
+        &root,
         &asset("models/escape.gltf"),
         &serde_json::to_vec(&json).expect("json"),
     )
@@ -139,7 +139,7 @@ fn invalidation_drops_dependents_and_reloads_new_content() {
     assert!(db.invalidate(&asset("textures/unknown.png")).is_empty());
 
     let red = Rgba8Image::filled(8, 4, [255, 0, 0, 255]).expect("valid");
-    db.root().write(&albedo, &png(&red)).expect("rewrite");
+    write_content(db.root(), &albedo, &png(&red)).expect("rewrite");
     let after = db.model(&asset("models/crate.gltf")).expect("reload");
     assert_ne!(after.images[0], before.images[0]);
     assert_eq!(after.images[0].image, red);
@@ -217,16 +217,17 @@ fn texture_errors_are_actionable() {
     let diagnostic = error.to_diagnostic();
     assert_eq!(diagnostic.file.as_deref(), Some("textures/missing.png"));
 
-    db.root()
-        .write(&asset("textures/broken.ktx2"), b"definitely not ktx2")
-        .expect("write");
+    write_content(
+        db.root(),
+        &asset("textures/broken.ktx2"),
+        b"definitely not ktx2",
+    )
+    .expect("write");
     assert!(matches!(
         db.texture(&asset("textures/broken.ktx2"), ColorSpace::Srgb),
         Err(AssetError::Ktx2 { .. })
     ));
-    db.root()
-        .write(&asset("textures/broken.png"), b"nope")
-        .expect("write");
+    write_content(db.root(), &asset("textures/broken.png"), b"nope").expect("write");
     assert!(matches!(
         db.texture(&asset("textures/broken.png"), ColorSpace::Srgb),
         Err(AssetError::Image { .. })
@@ -235,7 +236,7 @@ fn texture_errors_are_actionable() {
     assert!(
         matches!(
             case,
-            Err(AssetError::CaseMismatch { .. } | AssetError::NotFound { .. })
+            Err(AssetError::Content(ContentError::WrongCase { .. }))
         ),
         "{case:?}"
     );

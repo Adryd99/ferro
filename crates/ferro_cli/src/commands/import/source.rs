@@ -5,9 +5,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use ferro_assets::ImportProfile;
 use ferro_assets::pipeline::{self, ImportError, ImportKind, MaterialMaps};
-use ferro_assets::{AssetError, ContentRoot as AssetRoot, ImportProfile};
-use ferro_core::{AssetPath, ContentRoot};
+use ferro_core::{AssetPath, ContentError, ContentRoot};
 
 use crate::output::Failure;
 
@@ -90,7 +90,7 @@ impl Source {
     /// other maps of a material set) and returns what is now there; nothing for a file of the
     /// content folder. A raw file with the same name and other bytes is an error, and then
     /// nothing is copied.
-    pub fn stage(&self, root: &AssetRoot) -> Result<Vec<AssetPath>, ImportError> {
+    pub fn stage(&self, root: &ContentRoot) -> Result<Vec<AssetPath>, ImportError> {
         match self {
             Self::Content(_) => Ok(Vec::new()),
             Self::Outside {
@@ -127,7 +127,7 @@ fn file_name(file: &Path) -> Result<&str, String> {
 /// material import finds them) into `raw/<folder>/`: every target is checked first, so a name
 /// taken by another file copies nothing.
 fn stage_material(
-    root: &AssetRoot,
+    root: &ContentRoot,
     file: &Path,
     folder: &str,
 ) -> Result<Vec<AssetPath>, ImportError> {
@@ -139,7 +139,7 @@ fn stage_material(
     let dir = file.parent().unwrap_or_else(|| Path::new(""));
     let name = file_name(file).map_err(source_error)?;
     let albedo = AssetPath::parse(name).map_err(|error| source_error(error.to_string()))?;
-    let maps = MaterialMaps::discover(&AssetRoot::new(dir), &albedo)?;
+    let maps = MaterialMaps::discover(&ContentRoot::new(dir), &albedo)?;
     let files: Vec<PathBuf> = std::iter::once(&albedo)
         .chain(maps.others())
         .map(|map| dir.join(map.path()))
@@ -162,7 +162,7 @@ fn stage_material(
                      rename the files of the set, or delete the old ones if nothing uses them"
                 )));
             }
-            Ok(_) | Err(AssetError::NotFound { .. }) => {}
+            Ok(_) | Err(ContentError::NotFound { .. }) => {}
             Err(error) => return Err(error.into()),
         }
     }

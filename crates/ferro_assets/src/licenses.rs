@@ -3,12 +3,11 @@
 
 use std::collections::BTreeMap;
 
-use ferro_core::{AssetPath, Diagnostic};
+use ferro_core::{AssetPath, ContentRoot, Diagnostic};
 use serde::Serialize;
 
 use crate::error::AssetError;
 use crate::meta::{AssetMeta, License, MANIFEST_SUFFIX};
-use crate::root::ContentRoot;
 
 /// One imported asset and its license.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -44,17 +43,21 @@ impl LicenseReport {
     }
 }
 
-/// Reads every `*.meta.ron` under `root`, in path order. A broken manifest becomes a
-/// diagnostic and the others are still listed; only failing to list the folder is an error.
+/// Reads every `*.meta.ron` under `root`, in path order (hidden entries skipped, as
+/// [`ContentRoot::list`] does). A broken manifest becomes a diagnostic and the others are still
+/// listed; only failing to list the folder is an error.
 pub fn collect_licenses(root: &ContentRoot) -> Result<LicenseReport, AssetError> {
-    let listing = root.walk_files()?;
+    let listing = root.list(None, Some("ron"))?;
     let mut report = LicenseReport::default();
     for skipped in &listing.skipped {
-        if skipped.to_string_lossy().ends_with(MANIFEST_SUFFIX) {
-            report.diagnostics.push(Diagnostic::warning(format!(
-                "`{}` is not a valid asset path (`#`, `\\` or non-UTF-8 name); it is ignored",
-                skipped.display()
-            )));
+        if skipped.ends_with(MANIFEST_SUFFIX) {
+            report.diagnostics.push(
+                Diagnostic::warning(
+                    "the name of this manifest cannot be an asset path (`#`, `\\` or not \
+                     UTF-8); it is ignored",
+                )
+                .in_file(skipped.clone()),
+            );
         }
     }
     for manifest in listing
@@ -79,12 +82,12 @@ pub fn collect_licenses(root: &ContentRoot) -> Result<LicenseReport, AssetError>
 
 #[cfg(test)]
 mod tests {
-    use ferro_core::AssetPath;
+    use ferro_core::{AssetPath, ContentRoot};
 
     use super::collect_licenses;
+    use crate::content::write_content;
     use crate::hash::ContentHash;
     use crate::meta::{AssetMeta, ImportSettings, License, OutputFile, manifest_path};
-    use crate::root::ContentRoot;
 
     fn meta(source: &str, output: &str, license: &str, author: &str) -> AssetMeta {
         AssetMeta {
@@ -126,13 +129,22 @@ mod tests {
             meta.save(&root, &manifest).expect("save");
         }
         let broken = AssetPath::parse("processed/zz.glb.meta.ron").expect("valid");
-        root.write(&broken, b"AssetMeta(source: 42)")
-            .expect("write");
-        root.write(
+        write_content(&root, &broken, b"AssetMeta(source: 42)").expect("write");
+        write_content(
+            &root,
             &AssetPath::parse("processed/notes.ron").expect("valid"),
             b"()",
         )
         .expect("write");
+        // Hidden folders are not content (`ContentRoot::list`); a name with `#` is a warning.
+        write_content(
+            &root,
+            &AssetPath::parse(".backup/processed/b.glb.meta.ron").expect("valid"),
+            b"AssetMeta(source: 42)",
+        )
+        .expect("write");
+        std::fs::write(dir.path().join("processed").join("odd#.glb.meta.ron"), b"x")
+            .expect("write");
 
         let report = collect_licenses(&root).expect("collect");
         let manifests: Vec<String> = report
@@ -156,11 +168,13 @@ mod tests {
         assert_eq!(
             files,
             [
+                Some("processed/odd#.glb.meta.ron"),
                 Some("processed/c.ktx2.meta.ron"),
                 Some("processed/zz.glb.meta.ron")
             ],
-            "empty author, then the unparsable manifest"
+            "the name that cannot be a path, the empty author, then the unparsable manifest"
         );
+        assert!(!report.diagnostics[0].is_error(), "a warning");
         let groups = report.by_license();
         assert_eq!(
             groups.keys().copied().collect::<Vec<_>>(),

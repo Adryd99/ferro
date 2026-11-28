@@ -22,13 +22,13 @@ use std::collections::BTreeSet;
 use std::fmt;
 use std::str::FromStr;
 
-use ferro_core::{AssetPath, Diagnostic, RonSlice, to_ron};
+use ferro_core::{AssetPath, ContentRoot, Diagnostic, RonSlice, to_ron};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::content::write_content;
 use crate::error::AssetError;
 use crate::hash::ContentHash;
-use crate::root::ContentRoot;
 
 /// Suffix of manifest files.
 pub const MANIFEST_SUFFIX: &str = ".meta.ron";
@@ -367,7 +367,7 @@ impl AssetMeta {
             path: manifest.to_string(),
             message: diagnostic.message,
         })?;
-        root.write(manifest, text.as_bytes())
+        write_content(root, manifest, text.as_bytes())
     }
 
     /// Structural checks that need no files; `file` is the manifest's path for diagnostics.
@@ -534,14 +534,14 @@ impl AssetMeta {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use ferro_core::AssetPath;
+    use ferro_core::{AssetPath, ContentRoot};
 
     use super::{
         AssetMeta, ImportProfile, ImportSettings, InputFile, License, MaterialTexture, OutputFile,
         TextureRole, manifest_path, validate_request,
     };
+    use crate::content::write_content;
     use crate::hash::ContentHash;
-    use crate::root::ContentRoot;
 
     fn asset(text: &str) -> AssetPath {
         AssetPath::parse(text).expect("valid asset path")
@@ -734,11 +734,9 @@ pub(crate) mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let root = ContentRoot::new(dir.path());
         let mut meta = sample();
-        root.write(&meta.source, b"raw crate").expect("write");
-        root.write(&meta.outputs[0].path, b"crate glb")
-            .expect("write");
-        root.write(&meta.outputs[1].path, b"crate albedo")
-            .expect("write");
+        write_content(&root, &meta.source, b"raw crate").expect("write");
+        write_content(&root, &meta.outputs[0].path, b"crate glb").expect("write");
+        write_content(&root, &meta.outputs[1].path, b"crate albedo").expect("write");
         assert_eq!(meta.verify(&root, "m"), vec![]);
 
         let manifest = manifest_path(&meta.outputs[0].path);
@@ -746,9 +744,8 @@ pub(crate) mod tests {
         meta.save(&root, &manifest).expect("save");
         assert_eq!(AssetMeta::load(&root, &manifest).expect("load"), meta);
 
-        root.write(&meta.source, b"raw crate v2").expect("write");
-        root.write(&meta.outputs[1].path, b"edited by hand")
-            .expect("write");
+        write_content(&root, &meta.source, b"raw crate v2").expect("write");
+        write_content(&root, &meta.outputs[1].path, b"edited by hand").expect("write");
         meta.outputs[0].path = AssetPath::parse("processed/props/gone.glb").expect("valid");
         let problems = meta.verify(&root, "m");
         let summary: Vec<(bool, Option<String>)> = problems
@@ -762,6 +759,12 @@ pub(crate) mod tests {
                 (true, Some("outputs[0].path".to_owned())),
                 (true, Some("outputs[1].hash".to_owned())),
             ]
+        );
+        assert_eq!(
+            problems[1].message,
+            "an imported file is missing: `processed/props/gone.glb` does not exist in the \
+             content folder",
+            "relative to the content folder, the same on every machine"
         );
     }
 
@@ -784,11 +787,9 @@ pub(crate) mod tests {
         assert_eq!(AssetMeta::from_ron(&text, "m").expect("parse"), meta);
         assert_eq!(meta.validate("m"), vec![]);
 
-        root.write(&meta.source, b"raw crate").expect("write");
-        root.write(&meta.outputs[0].path, b"crate glb")
-            .expect("write");
-        root.write(&meta.outputs[1].path, b"crate albedo")
-            .expect("write");
+        write_content(&root, &meta.source, b"raw crate").expect("write");
+        write_content(&root, &meta.outputs[0].path, b"crate glb").expect("write");
+        write_content(&root, &meta.outputs[1].path, b"crate albedo").expect("write");
         let fields = |meta: &AssetMeta| -> Vec<(bool, Option<String>)> {
             meta.verify(&root, "m")
                 .into_iter()
@@ -796,9 +797,9 @@ pub(crate) mod tests {
                 .collect()
         };
         assert_eq!(fields(&meta), [(false, Some("inputs[0].path".to_owned()))]);
-        root.write(&config, b"config").expect("write");
+        write_content(&root, &config, b"config").expect("write");
         assert_eq!(fields(&meta), []);
-        root.write(&config, b"config v2").expect("write");
+        write_content(&root, &config, b"config v2").expect("write");
         assert_eq!(fields(&meta), [(false, Some("inputs[0].hash".to_owned()))]);
 
         meta.inputs.push(meta.inputs[0].clone());

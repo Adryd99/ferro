@@ -12,13 +12,12 @@ mod source;
 use std::path::PathBuf;
 
 use clap::Args;
-use ferro_assets::ImportProfile;
 use ferro_assets::pipeline::{
     self, Blender, CONFIG_FILE, HdriImport, ImportConfig, ImportKind, ImportOptions, ImportReport,
     MaterialImport, MaterialMaps, MeshTools, ModelImport,
 };
-use ferro_assets::{ContentRoot as AssetRoot, ImportSettings};
-use ferro_core::{AssetPath, Diagnostic};
+use ferro_assets::{ImportProfile, ImportSettings};
+use ferro_core::{AssetPath, ContentRoot, Diagnostic};
 use serde::Serialize;
 
 use crate::cli::GlobalArgs;
@@ -138,16 +137,13 @@ pub fn run(args: &ImportArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
         ))
     })?;
     check_options(kind, args)?;
-    // The pipeline's content folder (`ferro_assets` keeps its own `ContentRoot` until the
-    // consolidation of ADR-0093).
-    let root = AssetRoot::new(content.path());
     let source = Source::locate(content, &args.file, kind, args.profile)?;
     let raw = source.content_path()?;
 
     let config_file = AssetPath::parse(CONFIG_FILE)
         .map_err(|error| Failure::internal(format!("the configuration path: {error}")))?;
     let (config, config_file) = if content.exists(&config_file) {
-        let config = ImportConfig::load(&root, &config_file).map_err(|diagnostics| {
+        let config = ImportConfig::load(content, &config_file).map_err(|diagnostics| {
             Failure::validation(
                 format!("the import configuration `{CONFIG_FILE}` is invalid"),
                 diagnostics,
@@ -158,7 +154,7 @@ pub fn run(args: &ImportArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
         (ImportConfig::default(), None)
     };
 
-    let plan = Plan::new(kind, args, &raw, &root)?;
+    let plan = Plan::new(kind, args, &raw, content)?;
     let tools = match (kind, args.no_blender) {
         (ImportKind::Model, false) => MeshTools::Blender(Blender::locate().map_err(|error| {
             Failure::tool(format!(
@@ -167,7 +163,7 @@ pub fn run(args: &ImportArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
         })?),
         _ => MeshTools::Builtin,
     };
-    let staged = source.stage(&root).map_err(import_failure)?;
+    let staged = source.stage(content).map_err(import_failure)?;
 
     let work = args.out.join("import").join(&plan.name);
     let mut options = ImportOptions::new(&config, &tools, &work);
@@ -175,7 +171,9 @@ pub fn run(args: &ImportArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
     if let Some(threads) = args.threads {
         options.threads = usize::from(threads);
     }
-    let report = plan.import(&root, &raw, &options).map_err(import_failure)?;
+    let report = plan
+        .import(content, &raw, &options)
+        .map_err(import_failure)?;
 
     let data = ImportOutput {
         kind: kind_name(kind),
@@ -258,7 +256,7 @@ impl Plan {
         kind: ImportKind,
         args: &ImportArgs,
         raw: &AssetPath,
-        root: &AssetRoot,
+        root: &ContentRoot,
     ) -> Result<Self, Failure> {
         let output = match &args.output {
             Some(text) => AssetPath::parse(text)
@@ -299,7 +297,7 @@ impl Plan {
     /// Runs the import of `raw`, now in the content folder.
     fn import(
         self,
-        root: &AssetRoot,
+        root: &ContentRoot,
         raw: &AssetPath,
         options: &ImportOptions<'_>,
     ) -> Result<ImportReport, pipeline::ImportError> {

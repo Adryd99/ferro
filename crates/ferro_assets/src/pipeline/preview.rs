@@ -3,11 +3,10 @@
 //! [`PreviewRenderer`]; the pipeline asks it for a PNG and writes it to
 //! `processed/previews/`. Previews depend on GPU and driver, so they are not manifest outputs.
 
-use ferro_core::AssetPath;
+use ferro_core::{AssetPath, ContentRoot};
 use serde::Serialize;
 
 use crate::pipeline::report::TextureRole;
-use crate::root::ContentRoot;
 
 /// One view of the contact sheet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
