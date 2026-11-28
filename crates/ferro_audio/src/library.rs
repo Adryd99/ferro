@@ -1,15 +1,13 @@
 //! The sound events a game declares in `content/sounds/**/*.ron` (ADR-0060).
 
 use std::collections::BTreeMap;
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
-use ferro_core::{AssetPath, Diagnostic};
+use ferro_core::{AssetPath, ContentError, ContentRoot, Diagnostic, RonSlice};
 
 use crate::definition::SoundDef;
 use crate::error::AudioError;
-use crate::locate;
 
 /// Sound events by id, in id order. The id of a sound is the content path of its definition
 /// file (`sounds/rifle_shot.ron`), the same string prefabs and gameplay code use to play it.
@@ -40,19 +38,17 @@ impl SoundLibrary {
         Self::default()
     }
 
-    /// Reads and validates every `*.ron` file under `<content_root>/sounds`, in path order.
-    /// All problems of all files are reported together; a missing folder is an empty library.
+    /// Reads and validates every `*.ron` file under `<content_root>/sounds`, in path order
+    /// ([`ContentRoot::list`]: exact letter case, hidden entries skipped). All problems of all
+    /// files are reported together; a missing folder is an empty library.
     pub fn load_dir(content_root: &Path) -> Result<Self, AudioError> {
-        let mut files = Vec::new();
+        let root = ContentRoot::new(content_root);
         let mut diagnostics = Vec::new();
-        let dir = content_root.join(Self::DIR);
-        if dir.is_dir() {
-            collect_ron_files(&dir, Self::DIR, &mut files, &mut diagnostics);
-        }
+        let files = definition_files(&root, &mut diagnostics);
         let mut library = Self::new();
-        for (id, path) in files {
+        for id in files {
             let file = id.to_string();
-            let text = match fs::read_to_string(&path) {
+            let text = match root.read_to_string(&id) {
                 Ok(text) => text,
                 Err(err) => {
                     diagnostics.push(
@@ -98,15 +94,15 @@ impl SoundLibrary {
             .map(|(id, entry)| (id.as_str(), &entry.def))
     }
 
-    /// `problem` about the sound `id`, in the file `id` and, when its text is known and the
-    /// field of `problem` is found in it, at the field's line and column.
+    /// `problem` about the sound `id`, in the file `id` and, when its text is known, at the
+    /// line and column of its field.
     pub(crate) fn place(&self, id: &str, problem: Diagnostic) -> Diagnostic {
         match self
             .sounds
             .get(id)
             .and_then(|entry| entry.source.as_deref())
         {
-            Some(text) => locate::place(problem, text, id),
+            Some(text) => place(&RonSlice::document(id, text), problem),
             None => problem.in_file(id),
         }
     }
@@ -122,56 +118,40 @@ impl SoundLibrary {
     }
 }
 
-/// Appends the `*.ron` files below `dir` (whose content path is `prefix`), sorted by name at
-/// every level so that the result and the diagnostics never depend on the file system.
-fn collect_ron_files(
-    dir: &Path,
-    prefix: &str,
-    files: &mut Vec<(AssetPath, PathBuf)>,
-    diagnostics: &mut Vec<Diagnostic>,
-) {
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(err) => {
-            diagnostics
-                .push(Diagnostic::error(format!("cannot list the folder: {err}")).in_file(prefix));
-            return;
-        }
-    };
-    let mut named = Vec::new();
-    for entry in entries {
-        match entry {
-            Ok(entry) => named.push((entry.file_name(), entry)),
-            Err(err) => diagnostics
-                .push(Diagnostic::error(format!("cannot list the folder: {err}")).in_file(prefix)),
-        }
+/// `problem` in the file of `document`, at the line and column of its field (a field left to
+/// its default points at the struct that holds it, ADR-0093).
+pub(crate) fn place(document: &RonSlice<'_>, problem: Diagnostic) -> Diagnostic {
+    match problem.field.clone() {
+        Some(field) => document.place(problem, &field),
+        None => problem.in_file(document.file()),
     }
-    named.sort_by(|a, b| a.0.cmp(&b.0));
-    for (name, entry) in named {
-        let content_path = format!("{prefix}/{}", name.to_string_lossy());
-        let Some(name) = name.to_str() else {
-            diagnostics.push(
-                Diagnostic::error("file name is not valid UTF-8").in_file(content_path.clone()),
-            );
-            continue;
-        };
-        let is_dir = entry.file_type().is_ok_and(|kind| kind.is_dir());
-        if is_dir {
-            collect_ron_files(&entry.path(), &content_path, files, diagnostics);
-            continue;
+}
+
+/// The `*.ron` files under `sounds/`, sorted by path so that the result and the diagnostics never
+/// depend on the file system. A missing folder has none; a `.ron` file whose name cannot be a
+/// sound id, and a folder that cannot be listed or is spelled with another letter case, are
+/// problems in `diagnostics`.
+fn definition_files(root: &ContentRoot, diagnostics: &mut Vec<Diagnostic>) -> Vec<AssetPath> {
+    let folder = AssetPath::parse(SoundLibrary::DIR).expect("`sounds` is a valid asset path");
+    match root.list(Some(&folder), Some("ron")) {
+        Ok(listing) => {
+            for name in listing.skipped {
+                if name.to_ascii_lowercase().ends_with(".ron") {
+                    diagnostics.push(
+                        Diagnostic::error(
+                            "the file name cannot be a sound id (it is not UTF-8, or has `#` or \
+                             `\\`)",
+                        )
+                        .in_file(name),
+                    );
+                }
+            }
+            listing.files
         }
-        let is_ron = Path::new(name)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("ron"));
-        if !is_ron {
-            continue;
-        }
-        match AssetPath::parse(&content_path) {
-            Ok(id) => files.push((id, entry.path())),
-            Err(err) => diagnostics.push(
-                Diagnostic::error(format!("the file name cannot be a sound id: {err}"))
-                    .in_file(content_path),
-            ),
+        Err(ContentError::NotFound { .. }) => Vec::new(),
+        Err(error) => {
+            diagnostics.push(error.to_diagnostic());
+            Vec::new()
         }
     }
 }
@@ -233,6 +213,45 @@ mod tests {
             .collect();
         assert_eq!(files, ["sounds/a.ron", "sounds/a.ron", "sounds/b.ron"]);
         assert_eq!(err.diagnostics()[2].line, Some(2));
+    }
+
+    #[test]
+    fn the_listing_follows_the_rules_of_the_content_folder() {
+        let root = tempfile::tempdir().expect("temp dir");
+        // Hidden entries are not content: this file would be an error otherwise.
+        write(root.path(), "sounds/.backup/old.ron", "not even RON");
+        write(
+            root.path(),
+            "sounds/odd#name.ron",
+            r#"(files: ["sounds/a.wav"])"#,
+        );
+        write(root.path(), "sounds/ok.ron", r#"(files: ["sounds/a.wav"])"#);
+        let err = SoundLibrary::load_dir(root.path()).expect_err("a name that is no id");
+        let [problem] = err.diagnostics() else {
+            panic!("one problem expected: {err:?}");
+        };
+        assert_eq!(problem.file.as_deref(), Some("sounds/odd#name.ron"));
+        assert!(
+            problem.message.contains("cannot be a sound id"),
+            "{problem}"
+        );
+
+        let other = tempfile::tempdir().expect("temp dir");
+        write(
+            other.path(),
+            "Sounds/shot.ron",
+            r#"(files: ["sounds/a.wav"])"#,
+        );
+        let err = SoundLibrary::load_dir(other.path()).expect_err("another letter case");
+        let [problem] = err.diagnostics() else {
+            panic!("one problem expected: {err:?}");
+        };
+        assert!(
+            problem
+                .message
+                .contains("differs in letter case from `Sounds`"),
+            "the same error on Windows and Linux: {problem}"
+        );
     }
 
     #[test]
