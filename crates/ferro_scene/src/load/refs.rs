@@ -8,6 +8,7 @@ use serde_json::Value;
 use super::Loader;
 use super::entity::Scope;
 use super::written::Written;
+use crate::limits::component_issues;
 use crate::material::Material;
 use crate::mesh::MeshRenderer;
 use crate::scene_data::Dependency;
@@ -40,7 +41,7 @@ impl Loader<'_> {
 
     /// Checks what a component value read from `slice` refers to (asset paths found through
     /// its schema, ADR-0093) and the engine's own rules for it (one mesh source and a valid
-    /// material for `MeshRenderer`).
+    /// material for `MeshRenderer`, the ranges of cameras and lights).
     pub(super) fn check_value(
         &mut self,
         component: &str,
@@ -69,6 +70,24 @@ impl Loader<'_> {
         }
         if component == MeshRenderer::NAME {
             self.mesh_source(value, &written);
+        }
+        self.ranges(component, value, &written, scope);
+    }
+
+    /// Reports the fields of a camera or light outside their limits (ADR-0110), at the field;
+    /// in an override only the fields it writes (the others are checked where they come from).
+    fn ranges(&mut self, component: &str, value: &Value, written: &Written<'_>, scope: Scope) {
+        for issue in component_issues(component, value).unwrap_or_default() {
+            if scope == Scope::Written && !written.has(issue.field) {
+                continue;
+            }
+            let diagnostic = Diagnostic::error(format!(
+                "`{component}` field `{}` is out of range",
+                issue.field
+            ))
+            .expected(issue.expected)
+            .found(issue.found);
+            self.push(written.at_value(diagnostic, issue.field));
         }
     }
 

@@ -1,0 +1,106 @@
+//! Cameras and lights in scene files (ADR-0110): they load with their defaults, and values
+//! outside their limits are reported at the field, in the file where they are written.
+
+mod common;
+
+use common::{Content, asset, at, listing, world};
+use ferro_scene::{Camera, PointLight, SpotLight, load_scene};
+
+#[test]
+fn cameras_and_lights_load_with_their_defaults() {
+    let content = Content::new();
+    content.file(
+        "scenes/lit.ron",
+        r#"Scene(
+    entities: [
+        (name: "cam", components: { "Camera": (primary: true) },
+         transform: (pos: (0, 1.6, 5))),
+        (name: "lamp", components: { "PointLight": (intensity: 20) }),
+        (name: "spot", components: { "SpotLight": () }, transform: (pitch_deg: -90)),
+    ],
+)
+"#,
+    );
+    let mut world = world();
+    let scene = load_scene(&content.root(), world.registry(), &asset("scenes/lit.ron"))
+        .unwrap_or_else(|error| panic!("{}", listing(&error.diagnostics)));
+    scene.spawn(&mut world).expect("spawn");
+    let cam = world.find_by_name("cam").expect("camera");
+    let camera = *world.get::<Camera>(cam).expect("a camera");
+    assert!(camera.primary);
+    assert_eq!(camera.fov_y_degrees, Camera::default().fov_y_degrees);
+    let lamp = world.find_by_name("lamp").expect("lamp");
+    assert_eq!(
+        *world.get::<PointLight>(lamp).expect("a light"),
+        PointLight {
+            intensity: 20.0,
+            ..PointLight::default()
+        }
+    );
+    let spot = world.find_by_name("spot").expect("spot");
+    assert_eq!(
+        *world.get::<SpotLight>(spot).expect("a spot"),
+        SpotLight::default()
+    );
+}
+
+#[test]
+fn out_of_range_values_are_reported_where_they_are_written() {
+    let content = Content::new();
+    content
+        .file(
+            "prefabs/lamp.ron",
+            "Prefab(\n    components: { \"PointLight\": (range: 0) },\n)\n",
+        )
+        .file(
+            "scenes/bad.ron",
+            r#"Scene(
+    entities: [
+        (name: "cam", components: { "Camera": (fov_y_degrees: 200, near: 0.1, far: 0.05) }),
+        (name: "lamp", prefab: "prefabs/lamp.ron", overrides: { "PointLight": (intensity: -1) }),
+        (name: "spot", components: { "SpotLight": (outer_angle_degrees: 95) }),
+    ],
+)
+"#,
+        );
+    let world = world();
+    let error = load_scene(&content.root(), world.registry(), &asset("scenes/bad.ron"))
+        .expect_err("out of range");
+    let diagnostics = &error.diagnostics;
+    assert_eq!(diagnostics.len(), 5, "{}", listing(diagnostics));
+
+    let fov = at(diagnostics, "scenes/bad.ron", 3, 63);
+    assert_eq!(
+        fov.message,
+        "`Camera` field `fov_y_degrees` is out of range"
+    );
+    assert_eq!(
+        fov.field.as_deref(),
+        Some("entities[0].components.Camera.fov_y_degrees")
+    );
+    assert_eq!(
+        fov.expected.as_deref(),
+        Some("degrees between 0 and 180 (exclusive)")
+    );
+    assert_eq!(fov.found.as_deref(), Some("200"));
+    let far = at(diagnostics, "scenes/bad.ron", 3, 84);
+    assert_eq!(
+        far.field.as_deref(),
+        Some("entities[0].components.Camera.far")
+    );
+
+    // The prefab's own value is reported once, in the prefab; the override only for the
+    // field it writes.
+    let range = at(diagnostics, "prefabs/lamp.ron", 2, 41);
+    assert_eq!(range.field.as_deref(), Some("components.PointLight.range"));
+    let intensity = at(diagnostics, "scenes/bad.ron", 4, 91);
+    assert_eq!(
+        intensity.field.as_deref(),
+        Some("entities[1].overrides.PointLight.intensity")
+    );
+    let outer = at(diagnostics, "scenes/bad.ron", 5, 73);
+    assert_eq!(
+        outer.field.as_deref(),
+        Some("entities[2].components.SpotLight.outer_angle_degrees")
+    );
+}

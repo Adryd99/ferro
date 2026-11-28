@@ -70,10 +70,20 @@ fn range_a_is_the_design_scene_built_from_primitives() {
             "bot_1/body",
             "bot_1/head",
             "bot_1/weapon",
-            "player_spawn"
+            "player_spawn",
+            "cam_player_start",
+            "cam_overview"
         ]
     );
     assert_eq!(scene.seed, Some(42));
+    let start = scene
+        .entity("cam_player_start")
+        .expect("the player's camera");
+    assert_eq!(
+        start.components["Camera"]["primary"],
+        serde_json::json!(true),
+        "the default camera of shots and of the window (ADR-0110)"
+    );
     let bot = scene.entity("bot_1").expect("bot");
     assert_eq!(
         bot.components["BotBrain"],

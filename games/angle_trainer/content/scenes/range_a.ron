@@ -15,5 +15,12 @@ Scene(
          overrides: { "BotBrain": (reaction_ms: 220, peek: Wide) }),
         (name: "player_spawn", components: { "SpawnPoint": () },
          transform: (pos: (0, 0, -6))),
+        // Cameras for screenshots and the window (ADR-0110). The default one is the view from
+        // the player's start at eye height, turned towards the bot; the overview sees the whole
+        // floor from above its (-10, -10) corner, looking at the middle of the range.
+        (name: "cam_player_start", components: { "Camera": (primary: true) },
+         transform: (pos: (0, 1.6, -6), yaw_deg: -141.3, pitch_deg: -3)),
+        (name: "cam_overview", components: { "Camera": () },
+         transform: (pos: (-16, 15, -16), yaw_deg: -135, pitch_deg: -30)),
     ],
 )

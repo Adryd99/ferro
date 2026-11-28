@@ -110,7 +110,7 @@ fn the_bot_peeks_and_its_children_follow() {
 /// The state hash of the range after 1000 ticks. Windows and Linux must agree on it (M2
 /// report); it changes whenever the range's content or the trainer's systems change, and is
 /// then updated after running this test on both systems.
-const RANGE_A_HASH_1000: &str = "3e58cd53b94a881b";
+const RANGE_A_HASH_1000: &str = "80914ed966c6a3d4";
 
 #[test]
 fn range_a_has_the_same_hash_on_every_platform() {
