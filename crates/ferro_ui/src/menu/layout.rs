@@ -5,9 +5,10 @@
 //! (centered for buttons), the value at the right, and slider bars just left of the value.
 
 use super::{Menu, MenuItem, MenuState};
+use crate::color::Color;
 use crate::format::MISSING_VALUE;
 use crate::layout::{Frame, LayoutContext, PixelRect, ScreenSize};
-use crate::model::{Anchor, Node, TextSource};
+use crate::model::{Anchor, BarDirection, Node, TextSource};
 
 /// Horizontal padding between the row edges and its texts, in reference pixels.
 pub(crate) const ROW_PADDING: f32 = 24.0;
@@ -44,16 +45,8 @@ impl Menu {
             .iter()
             .zip(&rows)
             .map(|(item, row)| match item {
-                MenuItem::Slider { key, min, max, .. } => {
-                    let Node::Bar {
-                        anchor,
-                        offset,
-                        size,
-                        ..
-                    } = slider_bar(self, item.id(), key, *min, *max)
-                    else {
-                        return None;
-                    };
+                MenuItem::Slider { .. } => {
+                    let (anchor, offset, size) = slider_bar_box(self);
                     Some(
                         Frame::from_rect(*row)
                             .place(anchor, offset, size, scale)
@@ -85,16 +78,26 @@ fn row_rects(menu: &Menu, size: ScreenSize, scale: f32) -> Vec<PixelRect> {
         .collect()
 }
 
+/// Anchor, offset and size (reference pixels) of a slider bar inside its row.
+fn slider_bar_box(menu: &Menu) -> (Anchor, [f32; 2], [f32; 2]) {
+    (
+        Anchor::Right,
+        [-(ROW_PADDING + VALUE_WIDTH), 0.0],
+        [menu.item_size[0] * BAR_WIDTH_FRACTION, BAR_HEIGHT],
+    )
+}
+
 fn slider_bar(menu: &Menu, id: &str, key: &str, min: f64, max: f64) -> Node {
+    let (anchor, offset, size) = slider_bar_box(menu);
     Node::Bar {
         id: Some(id.to_owned()),
-        anchor: Anchor::Right,
-        offset: [-(ROW_PADDING + VALUE_WIDTH), 0.0],
-        size: [menu.item_size[0] * BAR_WIDTH_FRACTION, BAR_HEIGHT],
+        anchor,
+        offset,
+        size,
         value: key.to_owned(),
         min: min as f32,
         max: max as f32,
-        direction: crate::model::BarDirection::LeftToRight,
+        direction: BarDirection::LeftToRight,
         fill: menu.style.bar_fill,
         background: menu.style.bar_background,
         visible: None,
@@ -108,7 +111,7 @@ fn text_node(
     text: TextSource,
     size: f32,
     bold: bool,
-    color: crate::color::Color,
+    color: Color,
 ) -> Node {
     Node::Text {
         id: Some(id.to_owned()),

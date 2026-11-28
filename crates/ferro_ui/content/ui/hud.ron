@@ -2,13 +2,13 @@
 // Sizes are reference pixels of a 1920x1080 screen (ADR-0080); bound keys are provided by the game.
 Screen(
     nodes: [
-        // Top left: session stats on a translucent panel.
-        Rect(id: "stats_panel", anchor: TopLeft, offset: (24, 24), size: (336, 116), color: "#0B0F14B8"),
+        // Top left: session stats on a translucent panel, wide enough for wide system fonts.
+        Rect(id: "stats_panel", anchor: TopLeft, offset: (24, 24), size: (392, 116), color: "#0B0F14B8"),
         Text(id: "accuracy_label", anchor: TopLeft, offset: (44, 38), text: Literal("ACCURACY"), font_size: 18, color: "#9AA4AF"),
         Text(id: "accuracy", anchor: TopLeft, offset: (44, 62), text: Bind(key: "stats.accuracy", format: "{:.0}%"),
              font_size: 44, bold: true, shadow: "#00000099"),
-        Text(id: "reaction_label", anchor: TopLeft, offset: (196, 38), text: Literal("REACTION"), font_size: 18, color: "#9AA4AF"),
-        Text(id: "reaction", anchor: TopLeft, offset: (196, 62), text: Bind(key: "stats.reaction_ms", format: "{:.0} ms"),
+        Text(id: "reaction_label", anchor: TopLeft, offset: (212, 38), text: Literal("REACTION"), font_size: 18, color: "#9AA4AF"),
+        Text(id: "reaction", anchor: TopLeft, offset: (212, 62), text: Bind(key: "stats.reaction_ms", format: "{:.0} ms"),
              font_size: 44, bold: true, shadow: "#00000099"),
 
         // Top center: time left in the session.
