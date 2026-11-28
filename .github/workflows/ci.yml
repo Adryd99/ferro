@@ -77,12 +77,15 @@ jobs:
           git lfs install --local
           git lfs pull
 
-      - name: System packages (build-time headers)
+      - name: System packages (build-time headers, lavapipe, a font)
         # libasound2-dev: kira/cpal (feature audio-device, default). libudev-dev: gilrs
         # (feature gamepad, optional). winit (wayland-dlopen) needs nothing at build time.
+        # mesa-vulkan-drivers + fonts-dejavu-core: the non-golden GPU and text tests run on
+        # the runner's lavapipe instead of skipping (goldens use the pinned job below).
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libudev-dev
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libasound2-dev libudev-dev mesa-vulkan-drivers fonts-dejavu-core
 
       - name: Rust toolchain (from rust-toolchain.toml)
         run: |
@@ -108,6 +111,15 @@ jobs:
 
       - name: test (non-graphical)
         run: cargo test --workspace --locked ${{ matrix.features }}
+        env:
+          VK_DRIVER_FILES: /usr/share/vulkan/icd.d/lvp_icd.json
+          WGPU_BACKEND: vulkan
+
+      - name: gamepad feature (ferro_input)
+        if: matrix.variant == 'window'
+        run: |
+          cargo clippy -p ferro_input --all-targets --locked --features gamepad -- -D warnings
+          cargo test -p ferro_input --locked --features gamepad
 
       - name: ferro --version
         run: cargo run --locked -p ferro_cli ${{ matrix.features }} -- --version --json
@@ -164,6 +176,12 @@ jobs:
       - name: test (non-graphical)
         run: cargo test --workspace --locked ${{ matrix.features }}
 
+      - name: gamepad feature (ferro_input)
+        if: matrix.variant == 'window'
+        run: |
+          cargo clippy -p ferro_input --all-targets --locked --features gamepad -- -D warnings
+          cargo test -p ferro_input --locked --features gamepad
+
       - name: ferro --version
         run: cargo run --locked -p ferro_cli ${{ matrix.features }} -- --version --json
 
@@ -198,6 +216,8 @@ jobs:
       GALLIUM_OVERRIDE_CPU_CAPS: avx
       LP_NATIVE_VECTOR_WIDTH: "256"
       FERRO_GOLDEN_BLESS: ${{ inputs.bless && '1' || '0' }}
+      # A misdetected environment must fail the job, not skip every golden (ADR-0070).
+      FERRO_GOLDEN_REQUIRE: "1"
     steps:
       - name: Pinned system packages (Ubuntu snapshot)
         run: |
@@ -213,7 +233,7 @@ jobs:
           apt-get install -y --no-install-recommends \
             git git-lfs curl zstd build-essential pkg-config \
             libasound2-dev libudev-dev \
-            libvulkan1 "mesa-vulkan-drivers=${MESA_VERSION}" vulkan-tools
+            libvulkan1 "mesa-vulkan-drivers=${MESA_VERSION}" vulkan-tools fonts-dejavu-core
           dpkg-query -W -f='${Package} ${Version}\n' mesa-vulkan-drivers libvulkan1 'libllvm*'
           test -f "$VK_DRIVER_FILES"
           # Steps run as root on a runner-owned workspace (actions/checkout#1169).

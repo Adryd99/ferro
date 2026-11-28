@@ -47,3 +47,14 @@ Cosa cambia per il codice, i test, la CI e il lavoro dell'agente.
 | [0012](0012-rng-deterministico.md) | RNG deterministico e sotto-stream per sistema | Accettata |
 | [0013](0013-game-loop-fasi-passo-fisso.md) | Game loop: app, fasi, ordine del tick, passo fisso e runner headless | Accettata |
 | [0014](0014-output-esecuzione-ferro-sim.md) | Output di un'esecuzione e comando `ferro sim` | Accettata |
+| [0040](0040-fisica-api.md) | API di `ferro_physics`: corpi per id, query deterministiche, hitbox fuori da rapier | Accettata |
+| [0041](0041-modello-di-movimento.md) | Modello di movimento del giocatore e valori di default | Accettata |
+| [0050](0050-input-binding-e-frame.md) | Input: binding, eventi grezzi, frame di input e visuale | Accettata |
+| [0051](0051-registrazioni-input.md) | Registrazioni di input (`*.input.ron`), replay e input scriptato | Accettata |
+| [0060](0060-eventi-sonori-ron.md) | Eventi sonori in RON: formato, unità di volume e validazione | Accettata |
+| [0061](0061-audio-deterministico.md) | Audio deterministico: variazioni con xxh3 e log degli eventi per tick | Accettata |
+| [0062](0062-spazializzazione-e-backend-audio.md) | Spazializzazione calcolata da Ferro, backend kira e nullo | Accettata |
+| [0070](0070-confronto-golden.md) | Confronto delle golden, ambiente canonico e file di output | Accettata |
+| [0071](0071-espressioni-di-asserzione.md) | Espressioni di asserzione degli scenari | Accettata |
+| [0072](0072-formato-scenari.md) | Formato degli scenari, semantica dei tick e report | Accettata |
+| [0080](0080-hud-e-menu.md) | HUD e menu (`ferro_ui`): formato RON, layout, binding, mirino, rendering | Accettata |

@@ -22,6 +22,11 @@ toglierla a tutti) ed è un anti-pattern documentato.
   tutti i comandi non interattivi funzionano uguale.
 - Le crate che le definiscono (`ferro_app`, `ferro_input`, `ferro_audio`, ...) le espongono con
   lo stesso nome; `ferro_cli` le inoltra.
+- Nella tabella `[workspace.dependencies]` ogni crate dell'engine ha `default-features = false`:
+  chi dipende da una crate con feature dichiara le proprie e le inoltra (per esempio
+  `audio-device = ["ferro_audio/audio-device"]` tra i default di `ferro_app`). Altrimenti una
+  dipendenza interna riattiverebbe la feature anche con `--no-default-features` (unificazione
+  delle feature di Cargo).
 - Comandi: `cargo lint` / `cargo test --workspace` (finestra) e `cargo lint-headless` /
   `cargo test --workspace --no-default-features` (headless). La CI esegue entrambe.
 

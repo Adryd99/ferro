@@ -30,7 +30,11 @@ pub fn from_ron<T: DeserializeOwned>(text: &str, file: &str) -> Result<T, Diagno
 /// Serializes `value` as pretty RON, with struct names (`Scene(...)`) as in the design's
 /// examples and four-space indentation.
 pub fn to_ron<T: Serialize>(value: &T) -> Result<String, Diagnostic> {
-    let config = PrettyConfig::new().struct_names(true).indentor("    ");
+    // ron defaults to CRLF on Windows; content files are LF everywhere (CLAUDE.md).
+    let config = PrettyConfig::new()
+        .struct_names(true)
+        .indentor("    ")
+        .new_line("\n");
     options()
         .to_string_pretty(value, config)
         .map_err(|err| Diagnostic::error(format!("cannot write RON: {err}")))

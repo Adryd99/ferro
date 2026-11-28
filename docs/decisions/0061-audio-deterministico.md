@@ -47,9 +47,9 @@ audio, che non è deterministico e non esiste nel backend nullo.
   `generation << 32 | index` (`EmitterId::from_entity`, `index()`, `generation()`): le entità di
   generazione 0 hanno per id il loro indice e l'integratore ritrova l'entità senza tabelle.
 - **Log condiviso**: nel `out/events.jsonl` dell'ECS (ADR-0014, righe
-  `{tick, seq, kind, entity, name, data}`) un `SoundEvent` diventa una riga con `kind` =
-  `SoundEvent::name()` (`SoundPlayed`, `SoundStopped`, `BusVolumeChanged`), `entity` e `name`
-  dall'emettitore (`SoundEvent::emitter()`, solo per `sound_played`; uno stop rimanda al suo play
+  `{tick, seq, kind, entity?, entity_id?, by?, by_id?, data}`) un `SoundEvent` diventa una riga
+  con `kind` = `SoundEvent::name()` (`SoundPlayed`, `SoundStopped`, `BusVolumeChanged`),
+  `entity` (nome) ed `entity_id` (handle) dall'emettitore (`SoundEvent::emitter()`, solo per `sound_played`; uno stop rimanda al suo play
   con `handle`) e `data` = il record interno (`SoundPlayed`, ...) senza `kind`; `tick` resta
   anche in `data`. Il formato autonomo con `kind` in snake_case resta per test e strumenti
   senza ECS.

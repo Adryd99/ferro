@@ -10,18 +10,18 @@ publish = false
 
 [workspace.dependencies]
 # Engine crates (layers: ADR-0005).
-ferro_core = { path = "crates/ferro_core" }
-ferro_ecs = { path = "crates/ferro_ecs" }
-ferro_scene = { path = "crates/ferro_scene" }
-ferro_assets = { path = "crates/ferro_assets" }
-ferro_physics = { path = "crates/ferro_physics" }
-ferro_render = { path = "crates/ferro_render" }
-ferro_audio = { path = "crates/ferro_audio" }
-ferro_input = { path = "crates/ferro_input" }
-ferro_ui = { path = "crates/ferro_ui" }
+ferro_core = { path = "crates/ferro_core", default-features = false }
+ferro_ecs = { path = "crates/ferro_ecs", default-features = false }
+ferro_scene = { path = "crates/ferro_scene", default-features = false }
+ferro_assets = { path = "crates/ferro_assets", default-features = false }
+ferro_physics = { path = "crates/ferro_physics", default-features = false }
+ferro_render = { path = "crates/ferro_render", default-features = false }
+ferro_audio = { path = "crates/ferro_audio", default-features = false }
+ferro_input = { path = "crates/ferro_input", default-features = false }
+ferro_ui = { path = "crates/ferro_ui", default-features = false }
 ferro_app = { path = "crates/ferro_app", default-features = false }
-ferro_testkit = { path = "crates/ferro_testkit" }
-ferro_macros = { path = "crates/ferro_macros" }
+ferro_testkit = { path = "crates/ferro_testkit", default-features = false }
+ferro_macros = { path = "crates/ferro_macros", default-features = false }
 
 # External crates: versions and compatibility verified on 2026-11-28 (`cargo info`, a probe
 # workspace that built and ran every crate together). Never bump from memory: read the release

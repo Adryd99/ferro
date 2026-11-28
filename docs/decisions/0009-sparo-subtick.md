@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M0 (vale da M6)
+- Precisata da: [ADR-0050](0050-input-binding-e-frame.md) (tick mostrato di un clic: `ticks_behind` e `alpha`)
 
 ## Contesto
 

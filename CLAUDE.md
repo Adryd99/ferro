@@ -29,6 +29,7 @@ grafico, tutto si crea, si modifica e si verifica da file di testo e dalla CLI `
 | Lint, variante headless | `cargo lint-headless` |
 | Test | `cargo test --workspace` e `cargo test --workspace --no-default-features` |
 | CLI da sorgente | `cargo ferro <argomenti>`, es. `cargo ferro --version --json` |
+| Gamepad (feature opzionale) | `cargo clippy -p ferro_input --all-targets --features gamepad -- -D warnings` e `cargo test -p ferro_input --features gamepad` |
 
 Un cambiamento è pronto solo con tutti e cinque i controlli verdi (gli stessi della CI).
 
@@ -74,7 +75,8 @@ Un cambiamento è pronto solo con tutti e cinque i controlli verdi (gli stessi d
 - Strati delle crate (ADR-0005): si dipende solo da strati inferiori; il test `layering` lo
   verifica.
 - Feature additive (ADR-0001): `window` e `audio-device` attive di default, `gamepad`
-  opzionale; la variante headless è `--no-default-features`.
+  opzionale; la variante headless è `--no-default-features`. Nella tabella del workspace le
+  crate dell'engine hanno `default-features = false`: chi le usa inoltra le feature.
 - Contratto della CLI (ADR-0002): su stdout solo il risultato (un documento JSON con
   `--json`), log su stderr, codici di uscita 0/1/2/3.
 - Profilo dev: `opt-level = 1` per il nostro codice, `3` per le dipendenze.
@@ -114,4 +116,8 @@ piattaforma.
   WGPU_ADAPTER_NAME=llvmpipe GALLIUM_OVERRIDE_CPU_CAPS=avx LP_NATIVE_VECTOR_WIDTH=256`.
 - `ferro golden --update` (o `FERRO_GOLDEN_BLESS=1`) solo dopo aver aperto e controllato le
   nuove immagini.
+- `FERRO_GOLDEN_REQUIRE=1` fa fallire un golden saltato (attivo nella CI);
+  `FERRO_GOLDEN_FORCE=1` confronta anche fuori dall'ambiente canonico, segnalando le differenze
+  (ADR-0070). Output in `target/golden-output/<scena>/<camera>_<tick>.png` con `.json`,
+  `.diff.png`, `.expected.png` e `.compare.png`.
 - Lo sparo usa la mira al momento del clic (campione sub-tick, ADR-0009).
