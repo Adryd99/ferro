@@ -435,6 +435,62 @@ fn camera_and_content_problems_are_user_errors() {
 }
 
 #[test]
+fn the_human_output_lists_the_images() {
+    let dir = temp_dir("ferro_render", "text");
+    // With --json first: it says whether this machine has a GPU at all.
+    let shot = [
+        "shot",
+        "scenes/range_a.ron",
+        "--width",
+        "64",
+        "--height",
+        "36",
+    ];
+    let mut line = shot.to_vec();
+    line.extend(["--out", arg(&dir)]);
+    if render_ok(&line).is_none() {
+        return;
+    }
+    let out = ferro(&line);
+    assert_eq!(code(&out), Some(0), "{}", stderr(&out));
+    let text = stdout(&out);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 4, "{text}");
+    assert!(
+        lines[0].starts_with("scenes/range_a.ron: 0 ticks at 128 Hz, seed 42, final hash "),
+        "{text}"
+    );
+    assert!(lines[1].starts_with("rendered on "), "{text}");
+    assert!(
+        lines[2]
+            .ends_with("cam_player_start_loaded.png (after loading, cam_player_start, lit, 64x36)"),
+        "{text}"
+    );
+    assert_eq!(lines[3], format!("run files in {}", dir.display()));
+
+    let out = ferro(&[
+        "sheet",
+        "scenes/range_a.ron",
+        "--views",
+        "lit,albedo",
+        "--width",
+        "32",
+        "--height",
+        "18",
+        "--out",
+        arg(&dir),
+    ]);
+    assert_eq!(code(&out), Some(0), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(
+        text.contains(
+            "sheet_loaded.png (2 x 2: cameras cam_player_start, cam_overview, views lit, albedo)"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
 fn a_missing_adapter_is_gpu_unavailable_with_exit_code_3() {
     let dir = temp_dir("ferro_render", "no_gpu");
     let out = Command::new(env!("CARGO_BIN_EXE_ferro"))

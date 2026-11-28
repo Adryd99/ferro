@@ -7,11 +7,9 @@ use clap::Args;
 use ferro_app::render::{CameraChoice, DEFAULT_SIZE, ShotSpec, View};
 
 use crate::cli::GlobalArgs;
-use crate::commands::render::{capture_one, human_summary};
-use crate::games::Project;
-use crate::offscreen::{self, AdapterLine, RenderOutput, ShotTicks, Warnings};
-use crate::output::{self, Exit, Failure};
-use crate::scenes;
+use crate::commands::render::{Shots, shoot};
+use crate::offscreen::ShotTicks;
+use crate::output::{Exit, Failure};
 use crate::set::Assignment;
 
 /// Arguments of `ferro shot`.
@@ -71,55 +69,19 @@ pub(crate) fn ticks_for(tick: Option<u64>) -> Result<u64, Failure> {
 
 /// Captures the shot and prints the summary.
 pub fn run(args: &ShotArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
-    let ticks = ticks_for(args.tick)?;
-    let project = Project::select(global)?;
-    let mut loaded = scenes::load_with(&project, &args.scene, args.seed, &args.set)?;
-    let mut offscreen = offscreen::open(&project)?;
-    let spec = ShotSpec {
-        camera: CameraChoice::from_name(args.camera.as_deref()),
-        view: args.view,
-        width: args.width,
-        height: args.height,
+    let shots = Shots {
+        spec: ShotSpec {
+            camera: CameraChoice::from_name(args.camera.as_deref()),
+            view: args.view,
+            width: args.width,
+            height: args.height,
+        },
+        ticks: ticks_for(args.tick)?,
+        at: ShotTicks::from([args.tick]),
+        hash_every: None,
+        out: &args.out,
     };
-    let at = ShotTicks::from([args.tick]);
-    let scene = loaded.id.clone();
-    let mut warnings = Warnings::default();
-    let mut shots = Vec::new();
-    let report = offscreen::simulate(&mut loaded, &args.out, ticks, None, &at, {
-        let offscreen = &mut offscreen;
-        let shots = &mut shots;
-        move |world, tick| {
-            let (files, line) = capture_one(
-                offscreen,
-                world,
-                &spec,
-                &scene,
-                tick,
-                &args.out,
-                &mut warnings,
-            )?;
-            shots.push(line);
-            Ok(files)
-        }
-    })?;
-    let summary = RenderOutput {
-        scene: &report.scene,
-        seed: report.seed,
-        tick_rate: report.tick_rate.hz(),
-        ticks: report.completed_ticks,
-        final_hash: report.final_hash,
-        duration_ms: report.duration_ms,
-        out_dir: args.out.display().to_string(),
-        files: &report.files,
-        adapter: AdapterLine::of(&offscreen),
-        shots: &shots,
-    };
-    if global.json {
-        output::print_success("shot", &summary)?;
-    } else {
-        output::print_text(&human_summary(&summary, &args.out))?;
-    }
-    Ok(Exit::Ok)
+    shoot("shot", global, (&args.scene, args.seed, &args.set), &shots)
 }
 
 #[cfg(test)]

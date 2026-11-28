@@ -88,7 +88,7 @@ fn ticks_to_run(shots: &[u64], ticks: Option<u64>) -> Result<u64, Failure> {
 }
 
 /// Captures one shot of `world` and writes it; returns the files and the line of the output.
-pub(crate) fn capture_one(
+fn capture_one(
     offscreen: &mut Offscreen,
     world: &World,
     spec: &ShotSpec,
@@ -123,39 +123,54 @@ pub(crate) fn capture_one(
     Ok((vec![png, json], line))
 }
 
-/// Runs the scene, captures the shots and prints the summary.
-pub fn run(args: &RenderArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
-    let ticks = ticks_to_run(&args.shot, args.ticks)?;
+/// What `ferro render` and `ferro shot` capture.
+pub(crate) struct Shots<'a> {
+    /// The camera, view and size of every image.
+    pub(crate) spec: ShotSpec,
+    /// Ticks to run.
+    pub(crate) ticks: u64,
+    /// When to capture.
+    pub(crate) at: ShotTicks,
+    /// Hash interval of `hashes.jsonl`.
+    pub(crate) hash_every: Option<u64>,
+    /// The output directory.
+    pub(crate) out: &'a Path,
+}
+
+/// Loads `scene`, opens the GPU, runs the scene capturing `shots` and prints the summary of
+/// `command`.
+pub(crate) fn shoot(
+    command: &str,
+    global: &GlobalArgs,
+    (scene, seed, set): (&str, Option<u64>, &[Assignment]),
+    shots: &Shots<'_>,
+) -> Result<Exit, Failure> {
     let project = Project::select(global)?;
-    let mut loaded = scenes::load_with(&project, &args.scene, args.seed, &args.set)?;
+    let mut loaded = scenes::load_with(&project, scene, seed, set)?;
     let mut offscreen = offscreen::open(&project)?;
-    let spec = ShotSpec {
-        camera: CameraChoice::from_name(args.camera.as_deref()),
-        view: args.view,
-        width: args.width,
-        height: args.height,
-    };
-    let at: ShotTicks = args.shot.iter().map(|tick| Some(*tick)).collect();
-    let scene = loaded.id.clone();
+    let id = loaded.id.clone();
     let mut warnings = Warnings::default();
-    let mut shots = Vec::new();
-    let report = offscreen::simulate(&mut loaded, &args.out, ticks, args.hash_every, &at, {
-        let offscreen = &mut offscreen;
-        let shots = &mut shots;
-        move |world, tick| {
+    let mut lines = Vec::new();
+    let report = offscreen::simulate(
+        &mut loaded,
+        shots.out,
+        shots.ticks,
+        shots.hash_every,
+        &shots.at,
+        |world, tick| {
             let (files, line) = capture_one(
-                offscreen,
+                &mut offscreen,
                 world,
-                &spec,
-                &scene,
+                &shots.spec,
+                &id,
                 tick,
-                &args.out,
+                shots.out,
                 &mut warnings,
             )?;
-            shots.push(line);
+            lines.push(line);
             Ok(files)
-        }
-    })?;
+        },
+    )?;
     let summary = RenderOutput {
         scene: &report.scene,
         seed: report.seed,
@@ -163,21 +178,43 @@ pub fn run(args: &RenderArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
         ticks: report.completed_ticks,
         final_hash: report.final_hash,
         duration_ms: report.duration_ms,
-        out_dir: args.out.display().to_string(),
+        out_dir: shots.out.display().to_string(),
         files: &report.files,
         adapter: AdapterLine::of(&offscreen),
-        shots: &shots,
+        shots: &lines,
     };
     if global.json {
-        output::print_success("render", &summary)?;
+        output::print_success(command, &summary)?;
     } else {
-        output::print_text(&human_summary(&summary, &args.out))?;
+        output::print_text(&human_summary(&summary, shots.out))?;
     }
     Ok(Exit::Ok)
 }
 
+/// Runs the scene, captures the shots and prints the summary.
+pub fn run(args: &RenderArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
+    let shots = Shots {
+        spec: ShotSpec {
+            camera: CameraChoice::from_name(args.camera.as_deref()),
+            view: args.view,
+            width: args.width,
+            height: args.height,
+        },
+        ticks: ticks_to_run(&args.shot, args.ticks)?,
+        at: args.shot.iter().map(|tick| Some(*tick)).collect(),
+        hash_every: args.hash_every,
+        out: &args.out,
+    };
+    shoot(
+        "render",
+        global,
+        (&args.scene, args.seed, &args.set),
+        &shots,
+    )
+}
+
 /// The text printed without `--json`.
-pub(crate) fn human_summary(summary: &RenderOutput<'_, &Vec<ShotLine>>, out: &Path) -> String {
+fn human_summary(summary: &RenderOutput<'_, &Vec<ShotLine>>, out: &Path) -> String {
     let hash = summary
         .final_hash
         .map_or_else(|| "none".to_owned(), |hash| hash.to_string());

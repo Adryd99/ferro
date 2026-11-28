@@ -126,7 +126,8 @@ fn the_broken_examples_give_the_expected_diagnostics() {
              prefabs/loop_b.ron -> prefabs/loop_a.ron)",
             "scenes/broken.ron:5:24: error: unknown component `BotBrian`; did you mean \
              `BotBrain`? (field `entities[0].components.BotBrian`, expected one of `BotBrain`, \
-             `Health`, `MeshRenderer`, `PeekMotion`, `SpawnPoint`, found `BotBrian`)",
+             `Camera`, `Health`, `MeshRenderer`, `PeekMotion`, `PointLight`, `SpawnPoint`, \
+             `SpotLight`, found `BotBrian`)",
             "scenes/broken.ron:6:54: error: `BotBrain` has no field `peak`; available: \
              `peek`, `reaction_ms`; did you mean `peek`? (field \
              `entities[0].overrides.BotBrain.peak`, expected one of `peek`, `reaction_ms`, \
