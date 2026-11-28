@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M6
+- Precisata da: [ADR-0121](0121-controller-fps-da-file-di-scena.md) (collegamento in ogni app di gioco, occhio del controller FPS, hitbox dei bot del trainer)
 
 ## Contesto
 

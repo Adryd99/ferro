@@ -120,11 +120,14 @@ fn scene_apps_spawn_the_scene_with_its_seed_unless_one_is_given() {
     assert_eq!(
         systems,
         [
+            "gameplay_record_poses",
             "input_read",
             "input_record",
             "input_look",
             "input_bridge",
             "audio_begin_tick",
+            "gameplay_eye_pitch",
+            "gameplay_fire_hitscan",
             "spin",
             "wander",
             "physics_sync",
@@ -140,7 +143,7 @@ fn scene_apps_spawn_the_scene_with_its_seed_unless_one_is_given() {
             "physics_debug_draw"
         ],
         "propagation is the first PostUpdate system, the engine's subsystems around the game's \
-         systems (ADR-0140)"
+         systems (ADR-0140), the gameplay first in its phases (ADR-0121)"
     );
     assert_eq!(built.scene.path, scene());
     assert!(world.registry().resource_names().contains(&"Environment"));
@@ -304,7 +307,10 @@ fn restore_hooks_rebuild_backend_state_so_every_tick_hash_matches() {
         .app;
     // The engine's physics hook comes first: the subsystems are added before the game's setup
     // (ADR-0140).
-    assert_eq!(original.restore_hooks(), ["physics_rebuild", "charge_total"]);
+    assert_eq!(
+        original.restore_hooks(),
+        ["physics_rebuild", "charge_total"]
+    );
     hashes(&mut original, 20);
     let snapshot = original.world().snapshot().expect("snapshot");
     let expected = hashes(&mut original, 100);
@@ -383,8 +389,11 @@ fn the_registry_lists_engine_and_game_types() {
         "AudioEmitter",
         "CharacterController",
         "Collider",
+        "Eye",
+        "Hitscan",
         "InputControlled",
         "MeshRenderer",
+        "PoseHistory",
         "Spin",
         "Transform",
         "ViewAngles",
@@ -406,7 +415,7 @@ fn the_registry_lists_engine_and_game_types() {
     );
     assert_eq!(
         registry.event_names(),
-        ["Despawned", "PlaySound", "Spawned", "StopSound"]
+        ["Despawned", "PlaySound", "Shot", "Spawned", "StopSound"]
     );
     assert_eq!(
         SceneId::parse("scenes/tower.ron").map(|id| id.to_string()),

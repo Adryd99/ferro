@@ -5,8 +5,9 @@
 //! # What a game's app gets
 //!
 //! [`crate::Game::builder`] is `App::builder()`, the scene content
-//! ([`crate::add_scene_content`]), [`add_subsystems`], the game's own setup, then
-//! [`add_audio_systems`]. [`crate::Game::scene_app_with`] builds an app from a scene file with
+//! ([`crate::add_scene_content`]), the engine's gameplay ([`crate::gameplay::add_gameplay`],
+//! ADR-0121), [`add_subsystems`], the game's own setup, then [`add_audio_systems`].
+//! [`crate::Game::scene_app_with`] builds an app from a scene file with
 //! [`EngineOptions`]: the input source of every tick ([`EngineInput`]) and where sounds go
 //! ([`AudioOutput`]); [`crate::Game::scene_app`] uses the defaults (no input, null audio).
 //!
@@ -24,12 +25,13 @@
 //! # Order of the systems
 //!
 //! Inside a phase systems run in the order they were added (ADR-0013). The engine's systems are
-//! added before the game's setup, the audio systems after it:
+//! added before the game's setup, the gameplay systems first of all (ADR-0121), the audio
+//! systems after the setup:
 //!
 //! | Phase | Order |
 //! |-------|-------|
-//! | `Input` | `input_read`, `input_record`, `input_look`, [`INPUT_BRIDGE`], the game's, `audio_begin_tick` |
-//! | `PreUpdate`, `Gameplay` | the game's: they see the tick's frame, view and `MoveIntent` and may change it before the physics |
+//! | `Input` | `gameplay_record_poses`, `input_read`, `input_record`, `input_look`, [`INPUT_BRIDGE`], the game's, `audio_begin_tick` |
+//! | `PreUpdate`, `Gameplay` | `gameplay_eye_pitch` and `gameplay_fire_hitscan` first, then the game's: they see the tick's frame, view and `MoveIntent` and may change it before the physics |
 //! | `Physics` | `physics_sync`, `physics_characters`, `physics_step`, `physics_write_back`, the game's |
 //! | `PostUpdate` | `propagate_transforms`, the game's, `audio_listener`, `audio_requests`, `audio_emitters`, `audio_log` |
 //! | `Extract` | `physics_debug_draw`, the game's |
@@ -54,7 +56,15 @@
 //!     .collect();
 //! assert_eq!(
 //!     input,
-//!     ["input_read", "input_record", "input_look", "input_bridge", "aim_assist", "audio_begin_tick"]
+//!     [
+//!         "gameplay_record_poses",
+//!         "input_read",
+//!         "input_record",
+//!         "input_look",
+//!         "input_bridge",
+//!         "aim_assist",
+//!         "audio_begin_tick"
+//!     ]
 //! );
 //! # Ok::<(), ferro_app::BuildError>(())
 //! ```

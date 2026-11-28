@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M5, M6, M8 (collegamento in `ferro_app`)
+- Precisata da: [ADR-0121](0121-controller-fps-da-file-di-scena.md) (il gameplay prima dei sottosistemi: `gameplay_record_poses` primo in `Input`, `gameplay_eye_pitch` primo in `PreUpdate`, `gameplay_fire_hitscan` primo in `Gameplay`)
 
 ## Contesto
 
