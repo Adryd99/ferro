@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M5, M6, M8 (collegamento in `ferro_app`)
+- Precisata da: [ADR-0121](0121-controller-fps-da-file-di-scena.md) (il gameplay prima dei sottosistemi: `gameplay_record_poses` primo in `Input`, `gameplay_eye_pitch` primo in `PreUpdate`, `gameplay_fire_hitscan` primo in `Gameplay`)
 
 ## Contesto
 
@@ -212,7 +213,8 @@ Quello di `scenes/range_a.ron` dopo 1000 tick passa da `3e58cd53b94a881b` a `cd0
   ripristino al tick 100 e di uno snapshot preso subito dopo il caricamento identici tick per
   tick, con un sistema `Gameplay` che interroga il mondo fisico; personaggio guidato da un replay
   letto da file e ripristinato con un raggio sul suo corpo; personaggio che perde la visuale e si
-  ferma; ordine di tutti i sistemi con un sistema del gioco in ogni fase; riga sonora con il suo
+  ferma; ordine di tutti i sistemi, con quelli del gameplay di ADR-0121 e un sistema del gioco in
+  ogni fase; riga sonora con il suo
   `seq` in `events.jsonl`; `DebugLines` che non cresce; binding del gioco per replay, `Custom` e
   `Live` e file di binding rotto; snapshot senza `LookSettings` o con `LookSettings` che non sono
   quelle del replay), nel modulo del ponte (intento a riposo senza visuale), in

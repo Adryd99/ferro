@@ -9,6 +9,7 @@ use tracing_subscriber::filter::LevelFilter;
 use crate::commands::diff::DiffArgs;
 use crate::commands::inspect::InspectArgs;
 use crate::commands::query::QueryArgs;
+use crate::commands::replay::ReplayArgs;
 use crate::commands::schema::SchemaArgs;
 use crate::commands::sim::SimArgs;
 use crate::commands::validate::ValidateArgs;
@@ -54,6 +55,8 @@ pub enum Command {
     Query(QueryArgs),
     /// Show the differences between two state snapshots.
     Diff(DiffArgs),
+    /// Replay an input recording headless in a scene; --check compares every state hash.
+    Replay(ReplayArgs),
 }
 
 impl Command {
@@ -66,6 +69,7 @@ impl Command {
             Self::Inspect(_) => "inspect",
             Self::Query(_) => "query",
             Self::Diff(_) => "diff",
+            Self::Replay(_) => "replay",
         }
     }
 }
@@ -256,5 +260,47 @@ mod tests {
             Some("diff")
         );
         assert!(parse(&["diff", "a.json"]).is_err(), "two snapshots");
+    }
+
+    #[test]
+    fn replay_arguments_parse() {
+        let cli = Cli::try_parse_from([
+            "ferro",
+            "replay",
+            "recordings/a.input.ron",
+            "--scene",
+            "scenes/fps_course.ron",
+            "--check",
+            "ref/hashes.jsonl",
+            "--seed",
+            "3",
+            "--hash-every",
+            "1",
+        ])
+        .expect("valid command line");
+        let Some(Command::Replay(args)) = cli.command else {
+            panic!("expected replay");
+        };
+        assert_eq!(args.recording, "recordings/a.input.ron");
+        assert_eq!(args.scene, "scenes/fps_course.ron");
+        assert_eq!(args.check.as_deref(), Some("ref/hashes.jsonl"));
+        assert_eq!((args.seed, args.hash_every), (Some(3), Some(1)));
+        assert_eq!(args.out, PathBuf::from("out"));
+        assert!(
+            Cli::try_parse_from(["ferro", "replay", "a.input.ron"]).is_err(),
+            "--scene is required"
+        );
+        assert!(
+            Cli::try_parse_from([
+                "ferro",
+                "replay",
+                "a.input.ron",
+                "--scene",
+                "s.ron",
+                "--hash-every",
+                "0"
+            ])
+            .is_err()
+        );
     }
 }

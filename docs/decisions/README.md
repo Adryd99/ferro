@@ -93,4 +93,7 @@ Cosa cambia per il codice, i test, la CI e il lavoro dell'agente.
 | [0104](0104-post-processing.md) | Post-processing — bloom dual filter, LUT 3D, vignetta e sharpening | Accettata |
 | [0105](0105-file-di-stile.md) | File di stile — formato `Style(...)` e conversione in `RenderSettings` | Accettata |
 | [0106](0106-scena-di-riferimento-e-golden.md) | Scena di riferimento dello stile, golden del renderer e validazione del look | Accettata |
+| [0120](0120-sparo-hitscan-sub-tick.md) | Sparo hitscan sub-tick — storia delle pose, valutazione del colpo, evento `Shot` | Accettata |
+| [0121](0121-controller-fps-da-file-di-scena.md) | Controller FPS da file di scena — gameplay in ogni app di gioco, occhio con il pitch, giocatore e percorso del trainer | Accettata |
+| [0122](0122-ferro-replay.md) | `ferro replay` — replay headless di una registrazione e confronto degli hash tick per tick | Accettata |
 | [0140](0140-sottosistemi-nelle-app-dei-giochi.md) | Fisica, input e audio nelle app dei giochi — ordine dei sistemi, ponte input-fisica, `ferro sim --input` | Accettata |

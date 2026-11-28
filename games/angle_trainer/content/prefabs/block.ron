@@ -1,0 +1,12 @@
+// prefabs/block.ron: a box of level geometry (floor, wall, ledge, cover), a 1 m cube until the
+// blockout pieces are imported (M7). The physics has no scale (ADR-0040), so a scene gives a
+// block its size twice: as the transform's scale (what is drawn) and as the collider's half
+// extents (what stops the player and the shots). A 10 x 3 x 1 m wall:
+//   transform: (pos: (0, 1.5, -14.5), scale: (10, 3, 1)),
+//   overrides: { "Collider": (shape: Box(half_extents: (5, 1.5, 0.5))) }
+Prefab(
+    components: {
+        "MeshRenderer": (primitive: Cube, material: "materials/concrete_wall.ron"),
+        "Collider": (shape: Box(half_extents: (0.5, 0.5, 0.5))),
+    },
+)

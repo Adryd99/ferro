@@ -4,6 +4,7 @@
 - Data: 2026-11-28
 - Milestone: M6
 - Precisata da: [ADR-0052](0052-input-nell-ecs.md) (frame, visuale e mira nell'ECS: `TickStartView`, azioni lette dagli helper)
+- Precisata da: [ADR-0120](0120-sparo-hitscan-sub-tick.md) (la storia delle pose dei bersagli e lo sparo alle pose mostrate)
 
 ## Contesto
 
