@@ -114,7 +114,7 @@ pub fn run(args: &SimArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
 }
 
 /// The final hash of a completed run, or the internal failure that stopped it.
-fn completed_hash(report: &RunReport, out: &Path) -> Result<Hash64, Failure> {
+pub(crate) fn completed_hash(report: &RunReport, out: &Path) -> Result<Hash64, Failure> {
     if let Some(failure) = report.failure() {
         let tick = failure
             .tick
@@ -168,7 +168,7 @@ fn human_summary(summary: &SimOutput<'_>) -> String {
 }
 
 /// The command line for `run.json`, starting with `ferro` whatever the binary path.
-fn command_line() -> Vec<String> {
+pub(crate) fn command_line() -> Vec<String> {
     std::iter::once("ferro".to_owned())
         .chain(
             std::env::args_os()

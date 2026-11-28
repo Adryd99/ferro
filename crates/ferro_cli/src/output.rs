@@ -7,7 +7,7 @@
 //! errors; a failed check may add its result as `data`.
 //!
 //! Failure kinds: `usage` (1), `not_found` (1), `io` (1), `validation` (1), `test_failed` (2),
-//! `internal` (3).
+//! `internal` (3), `gpu_unavailable` (3: no usable GPU adapter for a render, ADR-0111).
 
 use std::ffi::OsString;
 use std::io::Write as _;
@@ -96,6 +96,12 @@ impl Failure {
     /// A problem inside Ferro.
     pub fn internal(message: impl Into<String>) -> Self {
         Self::new(Exit::Internal, "internal", message)
+    }
+
+    /// No GPU adapter can render on this machine (ADR-0023, ADR-0111): the message lists the
+    /// adapters found and what to install or set.
+    pub fn gpu_unavailable(message: impl Into<String>) -> Self {
+        Self::new(Exit::Internal, "gpu_unavailable", message)
     }
 }
 

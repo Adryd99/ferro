@@ -4,7 +4,10 @@
 pub mod diff;
 pub mod inspect;
 pub mod query;
+pub mod render;
 pub mod schema;
+pub mod sheet;
+pub mod shot;
 pub mod sim;
 pub mod validate;
 
@@ -20,5 +23,8 @@ pub fn run(command: &Command, global: &GlobalArgs) -> Result<Exit, Failure> {
         Command::Inspect(args) => inspect::run(args, global),
         Command::Query(args) => query::run(args, global),
         Command::Diff(args) => diff::run(args, global),
+        Command::Render(args) => render::run(args, global),
+        Command::Shot(args) => shot::run(args, global),
+        Command::Sheet(args) => sheet::run(args, global),
     }
 }

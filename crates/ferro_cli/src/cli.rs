@@ -9,7 +9,10 @@ use tracing_subscriber::filter::LevelFilter;
 use crate::commands::diff::DiffArgs;
 use crate::commands::inspect::InspectArgs;
 use crate::commands::query::QueryArgs;
+use crate::commands::render::RenderArgs;
 use crate::commands::schema::SchemaArgs;
+use crate::commands::sheet::SheetArgs;
+use crate::commands::shot::ShotArgs;
 use crate::commands::sim::SimArgs;
 use crate::commands::validate::ValidateArgs;
 
@@ -54,6 +57,12 @@ pub enum Command {
     Query(QueryArgs),
     /// Show the differences between two state snapshots.
     Diff(DiffArgs),
+    /// Run a scene headless with offscreen rendering: a PNG at each tick of --shot.
+    Render(RenderArgs),
+    /// One screenshot of a scene, from a camera, optionally with a debug view.
+    Shot(ShotArgs),
+    /// A contact sheet of several cameras and views of a scene in one PNG.
+    Sheet(SheetArgs),
 }
 
 impl Command {
@@ -66,6 +75,9 @@ impl Command {
             Self::Inspect(_) => "inspect",
             Self::Query(_) => "query",
             Self::Diff(_) => "diff",
+            Self::Render(_) => "render",
+            Self::Shot(_) => "shot",
+            Self::Sheet(_) => "sheet",
         }
     }
 }
@@ -247,5 +259,51 @@ mod tests {
             Some("diff")
         );
         assert!(parse(&["diff", "a.json"]).is_err(), "two snapshots");
+    }
+
+    #[test]
+    fn the_render_commands_parse_with_their_defaults() {
+        let cli = Cli::try_parse_from([
+            "ferro",
+            "render",
+            "scenes/range_a.ron",
+            "--shot",
+            "0,64,127",
+            "--view",
+            "albedo",
+        ])
+        .expect("valid command line");
+        let Some(Command::Render(args)) = cli.command else {
+            panic!("expected render");
+        };
+        assert_eq!(args.shot, [0, 64, 127]);
+        assert_eq!(args.view.name(), "albedo");
+        assert_eq!((args.width, args.height), (960, 540), "the golden size");
+        assert_eq!(args.camera, None);
+
+        let cli = Cli::try_parse_from(["ferro", "shot", "s.ron", "--camera", "cam", "--tick", "3"])
+            .expect("valid command line");
+        let Some(Command::Shot(args)) = cli.command else {
+            panic!("expected shot");
+        };
+        assert_eq!(
+            (args.camera.as_deref(), args.tick, args.view.name()),
+            (Some("cam"), Some(3), "lit")
+        );
+
+        let cli = Cli::try_parse_from(["ferro", "sheet", "s.ron", "--views", "lit,normals"])
+            .expect("valid command line");
+        let Some(Command::Sheet(args)) = cli.command else {
+            panic!("expected sheet");
+        };
+        assert!(args.cameras.is_empty(), "every camera by default");
+        let views: Vec<&str> = args.views.iter().map(|view| view.name()).collect();
+        assert_eq!(views, ["lit", "normals"]);
+        assert_eq!((args.width, args.height), (480, 270));
+        assert!(
+            Cli::try_parse_from(["ferro", "shot", "s.ron", "--width", "0"]).is_err(),
+            "sizes start at 1"
+        );
+        assert!(Cli::try_parse_from(["ferro", "sheet", "s.ron", "--views", "lit,shiny"]).is_err());
     }
 }

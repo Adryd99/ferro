@@ -26,6 +26,8 @@ ferro_audio.workspace = true
 ferro_core.workspace = true
 ferro_ecs.workspace = true
 ferro_input.workspace = true
+# Offscreen rendering of `ferro render`, `shot` and `sheet` (adapter choice, views; ADR-0111).
+ferro_render.workspace = true
 ferro_scene.workspace = true
 ferro_testkit.workspace = true
 ferro_ui.workspace = true
