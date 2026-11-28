@@ -287,6 +287,33 @@ fn characters_keep_their_facing_and_can_be_teleported() {
 }
 
 #[test]
+fn crouch_is_carried_but_has_no_effect_yet() {
+    // The v1 movement model has no crouch (ADR-0042): the same run with and without it.
+    let run = |crouch: bool| {
+        let mut sim = Sim::new();
+        floor(&mut sim.world);
+        let player = character(
+            &mut sim.world,
+            "player",
+            Vec3::ZERO,
+            CollisionLayers::player(),
+        );
+        let intent = MoveIntent {
+            forward: 1.0,
+            crouch,
+            ..MoveIntent::default()
+        };
+        (0..64)
+            .map(|_| {
+                sim.tick(|world| set_intent(world, player, intent));
+                sim.position("player")
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(run(true), run(false));
+}
+
+#[test]
 fn characters_need_an_intent_to_move() {
     let mut sim = Sim::new();
     let statue = sim

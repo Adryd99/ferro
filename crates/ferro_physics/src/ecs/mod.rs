@@ -113,12 +113,12 @@ pub struct PhysicsSystem {
 ///    [`PhysicsDebug`] asks for them; only when the app renders.
 pub const SYSTEMS: [PhysicsSystem; 5] = [
     PhysicsSystem {
-        name: "physics_sync",
+        name: sync::SYNC,
         phase: PHYSICS_PHASE,
         run: sync_bodies,
     },
     PhysicsSystem {
-        name: "physics_characters",
+        name: characters::CHARACTERS,
         phase: PHYSICS_PHASE,
         run: move_characters,
     },

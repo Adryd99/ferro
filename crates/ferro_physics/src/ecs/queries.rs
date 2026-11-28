@@ -1,8 +1,9 @@
 //! Gameplay queries through the [`PhysicsWorld`] resource, with entities in the results
 //! (ADR-0042). They see the world of the last step and never change it (ADR-0040).
 //!
-//! Every function takes `&World`, so a system can call it next to its own queries; without the
-//! resource nothing is hit. Exclude the shooter or the querying character with
+//! Every function takes `&World`, so a system can call it next to its own queries (the hitscans
+//! read `Hitboxes` and `Transform`: no `&mut` query of those may be alive meanwhile, ADR-0010);
+//! without the resource no collider is hit. Exclude the shooter or the querying character with
 //! [`QueryFilter::excluding_entity`].
 
 use std::cell::Ref;

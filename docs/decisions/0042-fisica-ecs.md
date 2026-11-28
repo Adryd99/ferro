@@ -13,9 +13,9 @@ seguito dalla copia delle trasformazioni nell'ECS e, come DoD di M5 (§11), lo s
 giocatore cammina, salta, si ferma contro un muro" e il test di determinismo con la fisica.
 Restano da decidere: quali componenti esistono e quando un'entità diventa un corpo o un
 personaggio; dove stanno i parametri e l'intento di movimento; come si riconosce un cambiamento
-(l'ECS non ha change detection); cosa succede al mondo di rapier, che non è stato hashato, quando
-un mondo si ricarica da uno snapshot (M2); dove gira il disegno di debug; come il gameplay
-interroga la fisica per entità.
+(l'ECS non ha change detection); cosa succede al mondo di rapier, che non fa parte dello stato
+hashato, quando un mondo si ricarica da uno snapshot (M2); dove gira il disegno di debug; come il
+gameplay interroga la fisica per entità.
 
 ## Decisione
 
@@ -58,10 +58,11 @@ slot.
 
 **`PhysicsWorld` è una risorsa non registrata.** È stato derivato: si ricostruisce dai
 componenti e non entra mai negli snapshot né negli hash. Oltre al mondo di rapier contiene la
-memoria della sincronizzazione (per ogni corpo i componenti applicati, i layer, la posa scritta
-per ultima e la velocità) e i problemi aperti; un `PhysicsWorld` nuovo, o la sua assenza, non ha
-memoria, e la sincronizzazione ricrea tutti i corpi. I corpi di questa risorsa appartengono alla
-sincronizzazione: il gameplay li legge con le query e li cambia attraverso i componenti.
+memoria della sincronizzazione (per ogni corpo i componenti applicati, i layer, la posa applicata
+o riscritta per ultima e la velocità) e i problemi aperti; un `PhysicsWorld` nuovo, o la sua
+assenza, non ha memoria, e la sincronizzazione ricrea tutti i corpi. I corpi di questa risorsa
+appartengono alla sincronizzazione: il gameplay li legge con le query e li cambia attraverso i
+componenti.
 
 **Sistemi** (`ferro_physics::ecs::SYSTEMS`: nome, fase di `ferro_app` per nome e
 `fn(&mut World)`), in quest'ordine:
