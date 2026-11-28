@@ -51,7 +51,8 @@ impl LookSettings {
     }
 
     /// True if both settings turn the view identically for any mouse motion: the same `f32`
-    /// degrees per count, inversion and applied pitch limit.
+    /// degrees per count, inversion and applied pitch limit. Settings that rotate alike can
+    /// still be different values of the simulated state, with different state hashes (ADR-0052).
     pub fn rotates_like(&self, other: &LookSettings) -> bool {
         self.sensitivity.degrees_per_count() == other.sensitivity.degrees_per_count()
             && self.invert_y == other.invert_y

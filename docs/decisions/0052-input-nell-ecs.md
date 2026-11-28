@@ -110,10 +110,10 @@ registra i tipi della tabella e inserisce, se mancano, il frame vuoto del tick 0
   perché da quel tick il replay non riprodurrebbe più la sessione:
   - un frame fuori ordine (registratore inserito a metà, sistemi eseguiti due volte nello
     stesso tick, snapshot ricaricato durante la registrazione);
-  - `LookSettings` non identiche bit per bit a quelle dell'header: sono stato hashato, quindi
-    anche un valore che ruota allo stesso modo (`rotates_like`), come `max_pitch: -89` invece
-    di 89 o il preset Valorant 0,4 riapplicato dal menu (0,07 × 0,4 in `f64`, che non è
-    0,028), darebbe al replay, che usa l'header, hash diversi da quel tick;
+  - `LookSettings` non identiche bit per bit a quelle dell'header: fanno parte dello stato
+    hashato, quindi anche un valore che ruota allo stesso modo (`rotates_like`), come
+    `max_pitch: -89` invece di 89 o il preset Valorant 0,4 riapplicato dal menu (0,07 × 0,4 in
+    `f64`, che non è 0,028), darebbe al replay, che usa l'header, hash diversi da quel tick;
   - un frame che nessuna registrazione può contenere (i controlli di lettura di ADR-0051 sul
     frame da solo), per esempio con binding cambiati a metà sessione che legano il mouse a
     un'altra azione.

@@ -668,4 +668,36 @@ mod tests {
         assert_eq!(errors[0].line, None);
         assert_eq!(errors[0].file.as_deref(), Some("<code>"));
     }
+
+    #[test]
+    fn a_frame_alone_gets_the_checks_of_a_recording() {
+        let mut recording =
+            InputRecording::new(TickRate::DEFAULT, &fixtures::bindings(), fixtures::look());
+        let mut frame = crate::frame::InputFrame::empty(ferro_core::Tick(2));
+        frame.axes.insert("MoveForward".into(), 2.0);
+        frame.mouse = [1.0, 0.0];
+        frame.presses.push(crate::frame::Press {
+            ticks_behind: 9,
+            ..crate::frame::Press::new("Fire")
+        });
+        let alone = super::frame_alone(&frame, 0, Some("Look"));
+        assert_eq!(alone, recording.next_frame_problems(&frame));
+        recording.frames.push(frame);
+        recording.ticks = 3;
+        let whole = recording.validate("a.ron").expect_err("invalid");
+        let alone: Vec<ferro_core::Diagnostic> = alone
+            .into_iter()
+            .map(|diagnostic| diagnostic.in_file("a.ron"))
+            .collect();
+        assert_eq!(alone, whole);
+        let fields: Vec<Option<&str>> = alone.iter().map(|d| d.field.as_deref()).collect();
+        assert_eq!(
+            fields,
+            [
+                Some("frames[0].axes.MoveForward"),
+                Some("frames[0].axes2.Look"),
+                Some("frames[0].presses[0].ticks_behind"),
+            ]
+        );
+    }
 }
