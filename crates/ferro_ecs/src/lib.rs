@@ -31,6 +31,17 @@
 //! assert_eq!(world.get_json(bot, "Health")?, serde_json::json!({"current": 50}));
 //! # Ok::<(), ferro_ecs::EcsError>(())
 //! ```
+//!
+//! # One tick
+//!
+//! The app drives every tick the same way (ADR-0010, ADR-0011):
+//!
+//! 1. [`World::clear_events`]: events of the previous tick are dropped;
+//! 2. the systems of each phase, in declared order (`fn(&mut World)`), using queries,
+//!    resources, events and [`World::commands`];
+//! 3. [`World::apply_commands`] in the `Commands` phase, in submission order;
+//! 4. [`World::event_records`] for the event log and [`World::state_hash`] for determinism;
+//! 5. advance the `ferro_core::SimTime` resource.
 
 // The derives refer to `::ferro_ecs`; this makes them usable inside this crate too.
 extern crate self as ferro_ecs;

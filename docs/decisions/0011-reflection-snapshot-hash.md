@@ -25,8 +25,10 @@ né nello snapshot né nell'hash (ADR-0007).
 **API per nome.** `insert_json`, `get_json`, `remove_by_name`, `has_component`,
 `set_field(entity, "Health.current", valore)` (percorso con campi separati da `.` e indici
 numerici o `[n]` per gli array: legge il JSON del componente, sostituisce il campo, lo
-deserializza di nuovo), `resource_json`/`insert_resource_json`, e nel registro `names()`,
-`schema(nome)` e gli equivalenti per risorse ed eventi. Gli errori (`EcsError`) nominano il
+deserializza di nuovo; un campo opzionale assente nel JSON è accettato se sopravvive al
+giro, altrimenti è un nome sconosciuto), `resource_json`/`insert_resource_json`/
+`set_resource_field`, e nel registro `names()`, `schema(nome)` e gli equivalenti per risorse
+ed eventi. Gli errori (`EcsError`) nominano il
 componente, il campo (percorso trovato con `serde_path_to_error`), il tipo atteso (messaggio
 di serde) e, per nomi o campi sconosciuti, l'elenco di quelli validi; diventano
 `Diagnostic` con `field`, `expected` e `found`.
