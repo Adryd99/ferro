@@ -1,10 +1,20 @@
 // prefabs/bot.ron: a training bot (design §5, §12). Body and head are primitives until the
 // bot model is imported (M7); the head is where the design puts the head hitbox (radius 0.14
-// at 1.62 m), so scenarios can aim at `<bot>/head`.
+// at 1.62 m), so scenarios can aim at `<bot>/head`. The hitboxes (design §5, §8) are fixed to
+// the bot's transform (ADR-0007) and match what is drawn: head, torso and legs, with the damage
+// multipliers of a tactical shooter.
 Prefab(
     components: {
         "Health": (max: 150),
         "BotBrain": (reaction_ms: 250, peek: Jiggle),
+        "Hitboxes": (parts: [
+            (name: "head", shape: Sphere(radius: 0.14),
+             offset: (translation: (0, 1.62, 0)), damage_multiplier: 4.0),
+            (name: "body", shape: Box(half_extents: (0.22, 0.4, 0.15)),
+             offset: (translation: (0, 1.15, 0)), damage_multiplier: 1.0),
+            (name: "legs", shape: Box(half_extents: (0.2, 0.375, 0.13)),
+             offset: (translation: (0, 0.375, 0)), damage_multiplier: 0.75),
+        ]),
     },
     children: [
         (name: "body", transform: (pos: (0, 0.75, 0), scale: (0.44, 1.5, 0.3)),

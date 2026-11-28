@@ -105,10 +105,13 @@ impl Game {
         )
     }
 
-    /// A builder with the engine's content ([`add_scene_content`]) and then the game's setup.
+    /// A builder with the engine's content ([`add_scene_content`]) and gameplay
+    /// ([`crate::gameplay::add_gameplay`]: shots, pose history, the eye of the FPS controller,
+    /// with the physics and input types they read, ADR-0121), then the game's setup.
     pub fn builder(&self) -> AppBuilder {
         let mut builder = App::builder();
         add_scene_content(&mut builder);
+        crate::gameplay::add_gameplay(&mut builder);
         (self.setup)(&mut builder);
         builder
     }

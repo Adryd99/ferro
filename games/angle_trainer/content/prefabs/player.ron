@@ -1,0 +1,44 @@
+// prefabs/player.ron: the player's FPS controller (design §8, §12; ADR-0041, ADR-0042, ADR-0121).
+//
+// - The body is a physics character: its capsule is the CharacterController (radius 0.3 m,
+//   1.8 m tall, feet at the origin), which collides with the level; a Collider on a character
+//   would be ignored (ADR-0042). It moves with the Quake/Source model of ADR-0041, whose values
+//   are all written below so that the feel can be tuned here.
+// - The input turns its view (ViewAngles: yaw and pitch in degrees, yaw 0 looks along -Z); the
+//   body takes the yaw, the eye the pitch. A scene sets the starting facing with an override of
+//   ViewAngles, not with the transform's yaw_deg, which the view replaces at the first tick.
+// - Every press of Fire is a hitscan shot from the eye along the view at the click (ADR-0009,
+//   ADR-0120); damage and rate of fire are the trainer's rules (M9).
+// - The eye is the child `eye` at the weapon's eye height (1.62 m, the bots' head height):
+//   where shots start and where the camera goes (it gets the renderer's Camera component).
+Prefab(
+    components: {
+        "CharacterController": (
+            radius: 0.3,
+            height: 1.8,
+            step_height: 0.35,
+            max_slope_degrees: 45.0,
+            snap_to_ground: 0.35,
+            skin: 0.01,
+        ),
+        "MovementParams": (
+            run_speed: 6.75,
+            walk_speed: 3.51,
+            ground_acceleration: 5.5,
+            friction: 5.2,
+            stop_speed: 2.16,
+            air_acceleration: 12.0,
+            air_speed_cap: 0.81,
+            jump_velocity: 5.75,
+            gravity: 15.24,
+            counter_strafe_stop: true,
+        ),
+        "CollisionLayers": (membership: [Player], filter: [World, Trigger, Debris]),
+        "InputControlled": (),
+        "ViewAngles": (yaw: 0.0, pitch: 0.0),
+        "Hitscan": (range_m: 200.0, fire_action: "Fire", eye_height: 1.62),
+    },
+    children: [
+        (name: "eye", transform: (pos: (0, 1.62, 0)), components: { "Eye": () }),
+    ],
+)
