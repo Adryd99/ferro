@@ -119,8 +119,28 @@ fn scene_apps_spawn_the_scene_with_its_seed_unless_one_is_given() {
     let systems: Vec<String> = app.systems().into_iter().map(|s| s.name).collect();
     assert_eq!(
         systems,
-        ["spin", "wander", PROPAGATE_TRANSFORMS, "apply_commands"],
-        "propagation is the first PostUpdate system"
+        [
+            "input_read",
+            "input_record",
+            "input_look",
+            "input_bridge",
+            "audio_begin_tick",
+            "spin",
+            "wander",
+            "physics_sync",
+            "physics_characters",
+            "physics_step",
+            "physics_write_back",
+            PROPAGATE_TRANSFORMS,
+            "audio_listener",
+            "audio_requests",
+            "audio_emitters",
+            "audio_log",
+            "apply_commands",
+            "physics_debug_draw"
+        ],
+        "propagation is the first PostUpdate system, the engine's subsystems around the game's \
+         systems (ADR-0140)"
     );
     assert_eq!(built.scene.path, scene());
     assert!(world.registry().resource_names().contains(&"Environment"));
@@ -356,14 +376,36 @@ fn restore_rejects_foreign_snapshots_and_changes_nothing() {
 #[test]
 fn the_registry_lists_engine_and_game_types() {
     let registry = GAME.registry();
-    for component in ["Attachment", "MeshRenderer", "Spin", "Transform", "Wander"] {
+    for component in [
+        "Attachment",
+        "AudioEmitter",
+        "CharacterController",
+        "Collider",
+        "InputControlled",
+        "MeshRenderer",
+        "Spin",
+        "Transform",
+        "ViewAngles",
+        "Wander",
+    ] {
         assert!(registry.contains(component), "{component}");
     }
     assert_eq!(
         registry.resource_names(),
-        ["Environment", "SimTime", "Style", "WorldRng"]
+        [
+            "Environment",
+            "InputFrame",
+            "LookSettings",
+            "PhysicsConfig",
+            "SimTime",
+            "Style",
+            "WorldRng"
+        ]
     );
-    assert_eq!(registry.event_names(), ["Despawned", "Spawned"]);
+    assert_eq!(
+        registry.event_names(),
+        ["Despawned", "PlaySound", "Spawned", "StopSound"]
+    );
     assert_eq!(
         SceneId::parse("scenes/tower.ron").map(|id| id.to_string()),
         Ok("scenes/tower.ron".to_owned())

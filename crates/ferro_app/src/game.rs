@@ -10,6 +10,7 @@ use thiserror::Error;
 
 use crate::app::App;
 use crate::builder::{AppBuilder, BuildError};
+use crate::engine::{self, EngineError, EngineOptions, InputSetup};
 use crate::phase::Phase;
 use crate::scene::BUILTIN_PREFIX;
 
@@ -78,10 +79,14 @@ pub enum SceneAppError {
     /// The app setup failed (the game's registrations or systems, or spawning the scene).
     #[error(transparent)]
     Build(BuildError),
+    /// The engine's subsystems could not be set up from the content: sounds, bindings, or the
+    /// recording to replay (ADR-0140).
+    #[error(transparent)]
+    Engine(EngineError),
 }
 
 impl SceneAppError {
-    /// The problems as diagnostics: every load problem, or one per setup error.
+    /// The problems as diagnostics: every load or content problem, or one per setup error.
     pub fn diagnostics(&self) -> Vec<Diagnostic> {
         match self {
             Self::Load(error) => error.diagnostics.clone(),
@@ -90,6 +95,7 @@ impl SceneAppError {
                 .iter()
                 .map(|error| Diagnostic::error(error.to_string()))
                 .collect(),
+            Self::Engine(error) => error.diagnostics(),
         }
     }
 }
@@ -105,14 +111,18 @@ impl Game {
         )
     }
 
-    /// A builder with the engine's content ([`add_scene_content`]) and gameplay
-    /// ([`crate::gameplay::add_gameplay`]: shots, pose history, the eye of the FPS controller,
-    /// with the physics and input types they read, ADR-0121), then the game's setup.
+    /// A builder with the engine's content ([`add_scene_content`]), gameplay
+    /// ([`crate::gameplay::add_gameplay`]) and subsystems ([`engine::add_subsystems`]), then
+    /// the game's setup, then the audio systems ([`engine::add_audio_systems`]): the order of
+    /// the systems of ADR-0140 with the gameplay systems first in their phases (ADR-0121). It
+    /// has no audio engine and no input source yet ([`Game::scene_app_with`] adds them).
     pub fn builder(&self) -> AppBuilder {
         let mut builder = App::builder();
         add_scene_content(&mut builder);
         crate::gameplay::add_gameplay(&mut builder);
+        engine::add_subsystems(&mut builder);
         (self.setup)(&mut builder);
+        engine::add_audio_systems(&mut builder);
         builder
     }
 
@@ -133,12 +143,27 @@ impl Game {
     /// Builds an app of the game from the scene file `scene` under `root` (ADR-0097): the
     /// scene is loaded and checked first (every problem at once), then the seed is the one of
     /// the game's setup, replaced by the scene's, replaced by `seed` (`--seed`), and a startup
-    /// function `scene` spawns the entities and resources.
+    /// function `scene` spawns the entities and resources. No input source, sounds on the null
+    /// backend: [`Game::scene_app_with`] with the default [`EngineOptions`].
     pub fn scene_app(
         &self,
         root: &ContentRoot,
         scene: &AssetPath,
         seed: Option<u64>,
+    ) -> Result<SceneApp, SceneAppError> {
+        self.scene_app_with(root, scene, seed, EngineOptions::default())
+    }
+
+    /// [`Game::scene_app`] with the engine's subsystems set up by `options` (ADR-0140): the
+    /// audio engine is loaded from `root` before the app is built; the input source is checked
+    /// before (a replay against the game's bindings, which also gives the app the recording's
+    /// tick rate) and installed after the startup functions, so a replay's look settings win.
+    pub fn scene_app_with(
+        &self,
+        root: &ContentRoot,
+        scene: &AssetPath,
+        seed: Option<u64>,
+        options: EngineOptions,
     ) -> Result<SceneApp, SceneAppError> {
         let mut builder = self.builder();
         let data = ferro_scene::load_scene(root, builder.registry(), scene)
@@ -149,9 +174,18 @@ impl Game {
         if let Some(seed) = seed {
             builder.seed(seed);
         }
+        let input = InputSetup::prepare(options.input, root).map_err(SceneAppError::Engine)?;
+        if let Some(rate) = input.tick_rate() {
+            builder.tick_rate(rate);
+        }
+        let audio = engine::load_audio(root, options.audio).map_err(SceneAppError::Engine)?;
+        builder.insert_resource(audio);
         let spawn = data.clone();
         builder.add_startup("scene", move |world| spawn.spawn(world).map(drop));
-        let app = builder.build().map_err(SceneAppError::Build)?;
+        let mut app = builder.build().map_err(SceneAppError::Build)?;
+        input
+            .install(app.world_mut())
+            .map_err(SceneAppError::Engine)?;
         Ok(SceneApp { app, scene: data })
     }
 }

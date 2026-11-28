@@ -152,7 +152,7 @@ mod tests {
         assert_eq!(args.scene, "builtin:arena");
         assert_eq!(
             (args.ticks, args.seed, args.hash_every),
-            (10, Some(7), Some(2))
+            (Some(10), Some(7), Some(2))
         );
         assert_eq!(args.out, std::path::PathBuf::from("out"));
         assert!(
@@ -162,6 +162,15 @@ mod tests {
         assert!(
             Cli::try_parse_from(["ferro", "sim", "x"]).is_err(),
             "--ticks is required"
+        );
+        let cli = Cli::try_parse_from(["ferro", "sim", "x", "--input", "a.input.ron"])
+            .expect("--ticks is optional with --input");
+        let Some(Command::Sim(args)) = cli.command else {
+            panic!("expected sim");
+        };
+        assert_eq!(
+            (args.ticks, args.input.as_deref()),
+            (None, Some("a.input.ron"))
         );
     }
 

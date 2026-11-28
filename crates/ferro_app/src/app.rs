@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use ferro_core::{Diagnostic, SimTime, Tick, TickRate, WorldRng};
+use ferro_core::{DebugLines, Diagnostic, SimTime, Tick, TickRate, WorldRng};
 use ferro_ecs::{CommandReport, Resource, Snapshot, SnapshotError, World};
 use thiserror::Error;
 
@@ -187,9 +187,10 @@ impl App {
     /// Replaces the simulated state with `snapshot` (ADR-0092, ADR-0097): the world is
     /// restored, the next tick is the snapshot's `SimTime.tick` (the state at tick N continues
     /// with tick N + 1) and the seed is the snapshot's; then the restore hooks
-    /// ([`AppBuilder::add_restore`]) rebuild, in order, the state the snapshot does not hold.
-    /// The snapshot must come from an app with the same registrations and tick rate; on error
-    /// nothing changes.
+    /// ([`AppBuilder::add_restore`]) rebuild, in order, the state the snapshot does not hold
+    /// (the engine's subsystems register one for the physics world, ADR-0140). The snapshot
+    /// must come from an app with the same registrations and tick rate; on error nothing
+    /// changes.
     ///
     /// # Panics
     ///
@@ -262,8 +263,9 @@ impl App {
     }
 
     /// Runs one tick: drops the events of the previous tick (those sent since, e.g. by tools,
-    /// belong to this one), runs the phases in order (`apply_commands` in `Commands`,
-    /// `Extract` only if enabled) and advances `SimTime`.
+    /// belong to this one) and empties `DebugLines`, whose producers only append (ADR-0042),
+    /// runs the phases in order (`apply_commands` in `Commands`, `Extract` only if enabled)
+    /// and advances `SimTime`.
     ///
     /// # Panics
     ///
@@ -295,6 +297,9 @@ impl App {
         let tick_span = tracing::info_span!("tick", tick = tick.0);
         let _in_tick = tick_span.enter();
         self.world.clear_events_before(self.events_mark);
+        if let Some(mut lines) = self.world.get_resource_mut::<DebugLines>() {
+            lines.clear();
+        }
         let mut commands = CommandReport::default();
         for (index, entry) in self.schedule.entries_mut().iter_mut().enumerate() {
             let extract = entry.info.phase == Phase::Extract;
@@ -370,7 +375,8 @@ impl std::fmt::Debug for App {
 mod tests {
     use std::sync::{Arc, Mutex};
 
-    use ferro_core::{SimTime, Tick};
+    use ferro_core::math::Vec3;
+    use ferro_core::{DebugLines, SimTime, Tick};
     use ferro_ecs::{Component, Event, Name, Spawned, World};
     use schemars::JsonSchema;
     use serde::{Deserialize, Serialize};
@@ -648,6 +654,31 @@ mod tests {
             (Phase::PostUpdate, "broken")
         );
         assert_eq!(app.current_tick(), Tick(1), "the tick did not complete");
+    }
+
+    #[test]
+    fn debug_lines_hold_the_lines_of_the_last_tick_only() {
+        let mut builder = App::builder();
+        builder.insert_resource(DebugLines::default()).add_system(
+            Phase::Extract,
+            "draw",
+            |world| {
+                let tick = world.resource::<SimTime>().tick.0 as f32;
+                world.resource_mut::<DebugLines>().line(
+                    Vec3::ZERO,
+                    Vec3::new(tick, 0.0, 0.0),
+                    [1.0; 4],
+                );
+            },
+        );
+        let mut app = builder.build().expect("build");
+        app.set_extract(true);
+        for _ in 0..5 {
+            app.tick();
+        }
+        let lines = app.world().resource::<DebugLines>().lines().to_vec();
+        assert_eq!(lines.len(), 1, "emptied at the start of every tick");
+        assert_eq!(lines[0].end.x, 4.0, "the line of the last tick");
     }
 
     #[test]
