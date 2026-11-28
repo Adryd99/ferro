@@ -1,1 +1,30 @@
 //! Testing toolkit: scenarios, assertions, golden images and determinism checks.
+//!
+//! Layer 6 of the engine (ADR-0005); any crate may use it as a dev-dependency. The building
+//! blocks here need no running app:
+//!
+//! - [`compare`]: perceptual image comparison (CIE76 ΔE) with a diff image;
+//! - [`golden`]: golden-image layout, environment gate, bless and reports (ADR-0008, ADR-0070);
+//! - [`expr`]: assertion expressions over JSON component data (ADR-0071);
+//! - [`scenario`]: the scenario format and the evaluation of its expectations (ADR-0072);
+//! - [`determinism`]: comparison of per-tick state hashes of two runs;
+//! - [`sheet`]: labeled contact sheets drawn with a built-in bitmap font;
+//! - [`image_io`]: PNG reading and writing with the path in every error.
+
+pub mod compare;
+pub mod determinism;
+pub mod expr;
+pub mod golden;
+pub mod image_io;
+pub mod scenario;
+pub mod sheet;
+
+/// The RGBA8 image type used throughout the kit (re-exported from `image`).
+pub use image::{Rgba, RgbaImage};
+
+pub use compare::{ImageComparison, ImageTolerance, compare_images};
+pub use determinism::{DeterminismReport, compare_hashes};
+pub use expr::Expr;
+pub use golden::{GoldenContext, GoldenId, GoldenReport, GoldenSettings, GoldenStatus};
+pub use scenario::{RunRecord, Scenario, ScenarioReport, evaluate};
+pub use sheet::{SheetCell, SheetOptions, contact_sheet};
