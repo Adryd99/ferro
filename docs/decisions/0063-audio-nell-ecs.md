@@ -1,4 +1,4 @@
-# ADR-0063: Audio nell'ECS — motore come risorsa, richieste, ascoltatore, emettitori ed eventi nel log
+# ADR-0063: Audio nell'ECS — risorsa, richieste, ascoltatore, emettitori ed eventi nel log
 
 - Stato: Accettata
 - Data: 2026-11-28

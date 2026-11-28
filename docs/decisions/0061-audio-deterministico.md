@@ -37,10 +37,11 @@ audio, che non è deterministico e non esiste nel backend nullo.
   backend nullo. Eventi JSON con `kind`: `sound_played` (tick, handle, sound, file, emitter,
   position, distance, bus, volume, pitch, pan, attenuation, looping, end_tick), `sound_stopped`
   (solo gli stop espliciti: tick, handle, sound, emitter della voce se c'è),
-  `bus_volume_changed`. `take_events()` li consegna per `out/events.jsonl`. Il backend nullo (`NullBackend::new`) registra a sua volta ogni evento
-  ricevuto e lo stato delle voci attive (stessi valori), per verificare il contratto tra motore e
-  backend; dietro `AudioEngine::null` e `device_or_null` c'è `NullBackend::without_log`, che
-  tiene solo le voci attive e non accumula una seconda copia del log in un'esecuzione lunga.
+  `bus_volume_changed`. `take_events()` li consegna per `out/events.jsonl`. Il backend nullo
+  (`NullBackend::new`) registra a sua volta ogni evento ricevuto e lo stato delle voci attive
+  (stessi valori), per verificare il contratto tra motore e backend; dietro `AudioEngine::null`
+  e `device_or_null` c'è `NullBackend::without_log`, che tiene solo le voci attive e non
+  accumula una seconda copia del log in un'esecuzione lunga.
 - I ricalcoli 3D delle voci attive non sono eventi (sarebbero uno per voce per tick). Gli errori
   del dispositivo vanno nel log `tracing` e nel contatore `backend_errors`, mai nel gameplay né
   nel log eventi: sia le richieste rifiutate (limite di suoni di un bus) sia gli errori che
