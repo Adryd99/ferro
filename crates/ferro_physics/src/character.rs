@@ -191,8 +191,8 @@ const STEP_PROBE: f32 = 0.05;
 const GROUND_LIFT: f32 = 0.05;
 /// A support this far below the resting position still counts as standing on it (meters).
 const GROUND_TOLERANCE: f32 = 0.05;
-/// The ground snap lifts the capsule by at most this much per tick (meters): enough to undo a
-/// shape-cast error, never enough to creep up a wall the cast grazed.
+/// The ground snap lifts the capsule off walkable ground (and only off it) by at most this much
+/// per tick, in meters: enough to undo a shape-cast error, never enough to climb anything.
 const MAX_SNAP_RISE: f32 = 1.0e-3;
 /// A vertical cast stopped by a surface whose normal is this close to perpendicular to it (the
 /// `|cos|` between normal and direction, about 3°) only grazed a wall the capsule rests

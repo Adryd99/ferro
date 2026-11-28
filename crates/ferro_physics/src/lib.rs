@@ -10,6 +10,8 @@
 //! - **World** ([`PhysicsWorld`]): every body carries an opaque `u64` user id; the simulation
 //!   advances only in [`PhysicsWorld::step`], single-threaded with rapier's
 //!   `enhanced-determinism`, and everything that lists bodies does so in ascending id order.
+//!   [`PhysicsWorld::write_back`] copies a body's pose into its entity's transform (only the
+//!   translation of a character: its facing is gameplay state).
 //! - **Queries**: raycast, raycast_all, shapecast, overlap and hitscan with layer filters, an
 //!   optional excluded id and results that never depend on insertion history.
 //! - **Movement** ([`movement`]): the Quake/Source model as pure functions, fed to
