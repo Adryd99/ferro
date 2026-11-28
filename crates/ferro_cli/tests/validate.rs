@@ -88,7 +88,7 @@ fn the_trainer_content_is_valid() {
     assert_eq!(data["warnings"], 1, "{data}");
     assert_eq!(
         (data["validated"].as_u64(), data["not_validated"].as_u64()),
-        (Some(7), Some(1))
+        (Some(10), Some(1))
     );
     let lines = diagnostic_lines(&data["diagnostics"]);
     assert_eq!(lines.len(), 1);
@@ -97,6 +97,7 @@ fn the_trainer_content_is_valid() {
         "{lines:?}"
     );
     assert!(formats(&data).contains(&("scenes/range_a.ron".to_owned(), "scene".into())));
+    assert!(formats(&data).contains(&("ui/hud.ron".to_owned(), "screen".into())));
 
     let out = ferro(&["validate"]);
     assert_eq!(code(&out), Some(0), "{}", stderr(&out));
@@ -108,8 +109,8 @@ fn the_trainer_content_is_valid() {
     assert!(
         text.lines()
             .last()
-            .is_some_and(|l| l.starts_with("checked 8 files in ")
-                && l.ends_with(": 7 validated, 1 not validated; no errors, 1 warning")),
+            .is_some_and(|l| l.starts_with("checked 11 files in ")
+                && l.ends_with(": 10 validated, 1 not validated; no errors, 1 warning")),
         "{text}"
     );
 }
@@ -139,7 +140,10 @@ fn every_format_is_validated() {
         assert_eq!(format_of(file), format, "{file}");
     }
     assert_eq!(format_of("style/default.ron"), Value::Null);
-    assert_eq!(data["validated"], 12);
+    assert_eq!(
+        data["validated"], 14,
+        "the trainer's three UI screens included"
+    );
 }
 
 #[test]
@@ -464,7 +468,7 @@ fn folder_arguments_may_end_with_a_separator_or_be_the_content_folder() {
     let all = data_of(&["validate", "--content", arg(&dir)]);
     let itself = data_of(&["validate", "--content", arg(&dir), arg(&dir)]);
     assert_eq!(formats(&itself), formats(&all));
-    assert_eq!(itself["validated"], 7);
+    assert_eq!(itself["validated"], 10, "with the three UI screens");
     let out = Command::new(env!("CARGO_BIN_EXE_ferro"))
         .args(["validate", "--content", ".", ".", "--json"])
         .current_dir(&dir)

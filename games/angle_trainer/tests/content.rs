@@ -32,9 +32,14 @@ fn every_content_file_is_valid() {
                 assert!(problems.is_empty(), "{file}:\n{}", listing(&problems));
                 checked.push(format!("{}:{file}", kind.name()));
             }
+            // UI screens and input recordings have their own formats, which `ferro validate`
+            // checks (`crates/ferro_cli/tests/validate.rs`).
             None => assert!(
-                file.path().starts_with("style/"),
-                "{file} is neither a scene, a prefab, a material nor a style file"
+                ["style/", "ui/", "recordings/"]
+                    .iter()
+                    .any(|folder| file.path().starts_with(folder)),
+                "{file} is neither a scene, a prefab, a material, a style file, a UI screen nor \
+                 a recording"
             ),
         }
     }
@@ -98,7 +103,8 @@ fn range_a_is_the_design_scene_built_from_primitives() {
         head.world.translation
     );
     assert_eq!(scene.materials.len(), 3);
-    // Every file in content/ is used by the range.
+    // Every file in content/ is used by the range, except what the window runner reads (the UI
+    // screens) and the recordings of sessions.
     let used: Vec<String> = scene.dependencies.keys().map(ToString::to_string).collect();
     let all: Vec<String> = root
         .list(None, None)
@@ -106,6 +112,7 @@ fn range_a_is_the_design_scene_built_from_primitives() {
         .files
         .iter()
         .map(ToString::to_string)
+        .filter(|file| !file.starts_with("ui/") && !file.starts_with("recordings/"))
         .collect();
     assert_eq!(used, all);
 }
