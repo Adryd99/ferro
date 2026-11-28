@@ -15,6 +15,36 @@
 //! - **Movement** ([`movement`]): the Quake/Source model as pure functions, fed to
 //!   [`PhysicsWorld::move_character`].
 //! - **Debug**: collider and hitbox wireframes into [`ferro_core::DebugLines`].
+//!
+//! One second of a player running forward, as the game loop will drive it:
+//!
+//! ```
+//! use ferro_core::math::Vec3;
+//! use ferro_physics::{
+//!     CharacterController, Collider, ColliderShape, CollisionLayers, MoveInput, MoveState,
+//!     MovementParams, PhysicsWorld, Pose, RigidBody, movement,
+//! };
+//!
+//! let mut world = PhysicsWorld::default();
+//! let floor = Collider::new(ColliderShape::Box { half_extents: Vec3::new(10.0, 0.5, 10.0) });
+//! let below = Pose::from_translation(Vec3::new(0.0, -0.5, 0.0));
+//! world.add_body(1, below, &RigidBody::fixed(), &[floor], CollisionLayers::world())?;
+//! let controller = CharacterController::default();
+//! world.add_character(2, Vec3::ZERO, &controller, CollisionLayers::player())?;
+//!
+//! let (params, dt) = (MovementParams::default(), 1.0 / 128.0);
+//! let mut state = MoveState::default();
+//! let input = MoveInput { forward: 1.0, ..MoveInput::default() };
+//! for _ in 0..128 {
+//!     let planned = movement::plan_velocity(state, &input, 0.0, &params, dt);
+//!     let moved = world.move_character(2, planned * dt, dt)?;
+//!     state = movement::resolve_move(planned, planned * dt, &moved, dt);
+//!     world.step(dt)?;
+//! }
+//! let feet = world.pose(2).map(|pose| pose.translation);
+//! assert!(feet.is_some_and(|feet| feet.z < -4.0 && feet.y.abs() < 1e-3));
+//! # Ok::<(), ferro_physics::PhysicsError>(())
+//! ```
 
 pub mod body;
 pub mod character;

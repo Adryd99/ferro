@@ -124,7 +124,8 @@ pub struct HitboxHit {
 /// Casts `ray` against the hitboxes of `targets` and returns the closest hit within
 /// `max_distance`, skipping target `exclude` (the shooter). Ties are broken by smaller id, then
 /// by part order, so the result never depends on the order of `targets` for distinct ids.
-/// Invalid hitbox shapes, a zero or non-finite direction and a negative distance never hit.
+/// Invalid hitbox shapes or target poses, a zero or non-finite direction and a negative
+/// distance never hit.
 pub fn hitscan(
     ray: Ray,
     max_distance: f32,
