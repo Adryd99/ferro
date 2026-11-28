@@ -5,6 +5,7 @@
 - Milestone: M2 (usata da `ferro run`, M3)
 - Precisata da: [ADR-0110](0110-camera-luci-ed-estrazione.md) (ricarica nel renderer: `reload` e
   `world_rebuilt` dell'estrazione)
+- Precisata da: [ADR-0112](0112-runner-con-finestra.md) (ricarica in `ferro run`: schermate della UI, avvisi a schermo, nessuna ricostruzione mentre si registra)
 
 ## Contesto
 

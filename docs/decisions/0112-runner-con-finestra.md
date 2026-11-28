@@ -136,14 +136,17 @@ chiede il frame successivo subito o, con il frame cap, aspetta (`WaitUntil`, con
 timer del sistema). Il cursore si cattura (`Locked`, altrimenti `Confined`) e si nasconde solo
 mentre si gioca con la finestra a fuoco; il mouse raw (`DeviceEvent::MouseMotion`) passa solo
 allora. `SurfaceLost`: prima si rilascia la superficie vecchia, poi se ne crea una nuova, come per
-un cambio di vsync. `--frames N` chiude dopo N frame presentati.
+un cambio di vsync. Dopo un frame che la finestra non può presentare (minimizzata o nascosta) il
+loop aspetta 20 ms prima del successivo invece di girare a vuoto. `--frames N` chiude dopo N frame
+presentati.
 
 **CLI.** `ferro run <scena> [--camera N] [--seed S] [--set ...] [--out DIR] [--hash-every K]
 [--record FILE] [--ticks N] [--frames N] [--size WxH] [--fullscreen] [--no-vsync] [--frame-cap
 FPS] [--sensitivity V] [--fov G] [--volume P] [--no-reload]` e `ferro record <scena> [--out FILE]
 [--run-out DIR] ...` con le stesse opzioni. Senza la feature `window`: errore `usage` (ADR-0001).
 Problemi della scena → `validation`, camera sconosciuta → `not_found`, prima di aprire la
-finestra. Con `--json`: scena, seed, tick rate, tick, frame presentati e saltati, hash finale,
+finestra. `ferro render`, `ferro shot` e `ferro sheet` accettano `--input <registrazione>`
+come `ferro sim` (ADR-0140): l.immagine mostra lo stato del replay. Con `--json`: scena, seed, tick rate, tick, frame presentati e saltati, hash finale,
 durata, file, adapter, registrazione (file, tick, problema) e ricariche.
 
 ## Alternative considerate

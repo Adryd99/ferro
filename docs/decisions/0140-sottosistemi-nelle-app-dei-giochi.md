@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M5, M6, M8 (collegamento in `ferro_app`)
+- Precisata da: [ADR-0112](0112-runner-con-finestra.md) (`ferro record` salva in `recordings/` della cartella dei contenuti; `--input` anche per `ferro render`, `shot` e `sheet`)
 
 ## Contesto
 

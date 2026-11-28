@@ -9,6 +9,7 @@
   `snapshot.json`)
 - Precisata da: [ADR-0111](0111-comandi-di-render-offscreen.md) (`run.json` elenca anche le immagini
   scritte da `ferro render`, `ferro shot` e `ferro sheet`)
+- Precisata da: [ADR-0112](0112-runner-con-finestra.md) (le stesse righe in una partita con finestra, più una riga per frame in `metrics.jsonl`)
 
 ## Contesto
 

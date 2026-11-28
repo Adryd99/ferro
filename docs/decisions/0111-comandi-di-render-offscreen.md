@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M3
+- Precisata da: [ADR-0112](0112-runner-con-finestra.md) (`--input <registrazione>` come in `ferro sim`)
 
 ## Contesto
 
