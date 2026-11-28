@@ -30,9 +30,11 @@ nomi dei file, il comportamento del bless, i controlli esatti sull'adapter e com
   dei pixel diversi, tolleranza ed esito.
 - **File**: riferimento in `content/golden/<scena>/<camera>_<tick>.png`, con `<scena>` = nome
   del file della scena senza estensione e nomi fatti solo di `[A-Za-z0-9_-]`. In
-  `target/golden-output/<scena>/`: `<camera>_<tick>.png` (render) e `<camera>_<tick>.json`
-  (report) sempre; in caso di fallimento anche `.diff.png`, `.expected.png` e `.compare.png`
-  (riferimento, render e differenza affiancati con etichette, da aprire in una sola lettura).
+  `target/golden-output/<scena>/`, a ogni confronto eseguito: `<camera>_<tick>.png` (render) e
+  `<camera>_<tick>.json` (report); se i pixel differiscono anche `.diff.png`, `.expected.png`
+  e `.compare.png` (riferimento, render e differenza affiancati con etichette, da aprire in una
+  sola lettura). Questi tre file di un'esecuzione precedente vengono cancellati all'inizio del
+  confronto, così non si guarda mai una differenza vecchia. Un golden saltato non scrive nulla.
   La cartella `target` è l'antenato dell'eseguibile (test o CLI) che contiene `CACHEDIR.TAG`,
   quindi rispetta `CARGO_TARGET_DIR`; altrimenti `CARGO_TARGET_DIR`, altrimenti `./target`.
 - **Bless** (`FERRO_GOLDEN_BLESS=1`): scrive il riferimento solo se manca o se i pixel

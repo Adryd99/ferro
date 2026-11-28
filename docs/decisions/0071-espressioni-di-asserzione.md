@@ -41,7 +41,8 @@ arrivano dal dump JSON del registro di reflection: `Transform` è serializzato c
   un indice). `&&`, `||` e `!` vogliono booleani e cortocircuitano; un controllo deve
   produrre un booleano.
 - **Errori**: colonna 1-based (in caratteri) nell'espressione, cosa ci si aspettava e cosa si è
-  trovato (`column 16: expected a number or a path after <, found end of input`). Anche gli
+  trovato (per `Health.current <`: ``column 17: expected a number or a path after `<`, found
+  end of input``). Anche gli
   errori di valutazione portano la colonna della sottoespressione; componente, campo o indice
   mancante elencano i nomi disponibili. Un dato mancante è un errore, mai `false`:
   `ferro query` può trattarlo come "non corrisponde" con `EvalError::is_missing`.
