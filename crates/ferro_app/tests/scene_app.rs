@@ -304,7 +304,10 @@ fn restore_hooks_rebuild_backend_state_so_every_tick_hash_matches() {
         .app;
     // The engine's physics hook comes first: the subsystems are added before the game's setup
     // (ADR-0140).
-    assert_eq!(original.restore_hooks(), ["physics_rebuild", "charge_total"]);
+    assert_eq!(
+        original.restore_hooks(),
+        ["physics_rebuild", "charge_total"]
+    );
     hashes(&mut original, 20);
     let snapshot = original.world().snapshot().expect("snapshot");
     let expected = hashes(&mut original, 100);
