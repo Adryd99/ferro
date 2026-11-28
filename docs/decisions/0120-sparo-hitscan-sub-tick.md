@@ -161,8 +161,13 @@ registra i tipi e aggiunge i sistemi: va chiamata prima che altri sistemi entrin
   `eye_height`. In un'app appena costruita il mondo fisico ha i corpi solo dal `physics_sync` del
   tick 0, dopo `Gameplay`: uno sparo nel tick 0 non vede i muri, a meno che l'app non chiami
   `ferro_physics::ecs::rebuild` dopo aver creato la scena.
-- Test in `crates/ferro_app` (unitari e `tests/gameplay_*.rs`, mondi costruiti con le funzioni di
-  registrazione dei sottosistemi): un bot che attraversa la visuale colpito alla testa dove lo
-  schermo la mostrava e non dove sta al tick, un muro che blocca, il più vicino di due bersagli in
-  fila, il tiratore che non colpisce sé stesso, lo stesso risultato dopo un ripristino da snapshot
-  (hash identici tick per tick) e l'impronta degli spari di una sessione uguale su Windows e Linux.
+- Test in `crates/ferro_app` (unitari e `tests/gameplay_*.rs`, app costruite con le funzioni di
+  registrazione e i sistemi dei sottosistemi): un bot che attraversa la visuale colpito alla testa
+  dove lo schermo la mostrava e non dove sta al tick, anche con un frame di due tick prima; un muro
+  che blocca, e non più dal tick dopo il suo despawn; il più vicino di due bersagli in fila; il
+  tiratore che non colpisce sé stesso; ogni sparo, anche mancato, in `events.jsonl` con i nomi;
+  spari e hash identici tick per tick in due esecuzioni e dopo un ripristino da snapshot (anche
+  per i clic che mostravano tick precedenti allo snapshot). L'impronta degli spari di una sessione
+  di 120 tick (bot che scorre e ruota, bot personaggio della fisica, muro, movimento del mouse,
+  frame vecchi da uno a tre tick) è fissata nel test: `993d9072e1074f3f`, con hash finale dello
+  stato `3b02f30229dfc5db`, uguali su Windows e in WSL (Ubuntu 24.04).
