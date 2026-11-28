@@ -78,8 +78,12 @@ gioco (se la scrittura fallisce si cancella la cartella appena creata) e per ult
 della CLI, ognuno per intero. `--dry-run` fa gli stessi controlli, elenca file e modifiche e non
 scrive nulla. Uscita umana: i file creati, le righe aggiunte e i passi successivi (ricompilare
 `ferro`, che collega i giochi a tempo di compilazione e aggiunge la crate a `Cargo.lock`; con più
-giochi `--game` diventa obbligatoria, ADR-0099); con `--json` `data` ha `name`, `dir`, `files`,
-`edits` (file, riga, testo) e `dry_run`.
+giochi `--game` diventa obbligatoria, ADR-0099); con `--json` `data` ha `name`, `workspace` (la
+cartella), `dir` (`games/<nome>`), `files` (relativi al workspace, nell'ordine di creazione),
+`edits` (`file`, `line` 1-based, `text` come scritto) e `dry_run`.
+
+**Ordine dei controlli**: workspace, nome, `members`, cartella esistente, marcatori dei due file,
+manifesto modificato; il primo che fallisce decide l'errore e nulla viene scritto.
 
 ## Alternative considerate
 
@@ -99,6 +103,11 @@ giochi `--game` diventa obbligatoria, ADR-0099); con `--json` `data` ha `name`, 
 - `crates/ferro_cli/Cargo.toml` e `src/games.rs` hanno i marcatori; `GAMES` diventa una slice.
 - I test di `ferro new` lavorano su una copia temporanea dei file che il comando modifica e non
   creano mai giochi nel repository; il sorgente di `src/lib.rs` generato si compila anche dentro i
-  test della CLI (un modulo che lo include), così un cambio di `Game` rompe subito il modello.
+  test della CLI (un modulo che lo include), così un cambio di `Game` rompe subito il modello, e
+  la scena vuota generata si carica e gira. I test non compilano il crate generato (servirebbe un
+  workspace intero): il flusso completo (creazione, `cargo test -p <gioco>`, clippy con e senza
+  feature di default, `ferro --game <gioco> validate|sim|scenario`, `ferro validate` senza
+  `--game` che chiede di sceglierlo) è stato verificato a mano il 2026-11-28 e va ripetuto quando
+  cambia il modello.
 - Con un secondo gioco collegato ogni comando che usa i contenuti chiede `--game`, anche i test
   della CLI scritti con il solo trainer (ADR-0099): chi aggiunge il secondo gioco li aggiorna.

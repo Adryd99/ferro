@@ -5,7 +5,7 @@
 //! ```no_run
 //! # fn game() -> ferro_app::Game { unimplemented!() }
 //! let game = game();
-//! let run = ferro_testkit::runner::run_file(&game, "scenarios/bot_peeks.ron")?;
+//! let run = ferro_testkit::runner::run_file(&game, "scenarios/bot_peeks_wide.ron")?;
 //! run.result.report.assert_passed();
 //! # Ok::<(), ferro_testkit::runner::RunnerError>(())
 //! ```
@@ -49,7 +49,7 @@ pub const SHOTS_UNAVAILABLE: &str =
 /// What a run is called and where it writes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunnerOptions {
-    /// The scenario file in reports and diagnostics (`scenarios/bot_peeks.ron`).
+    /// The scenario file in reports and diagnostics (`scenarios/bot_peeks_wide.ron`).
     pub file: String,
     /// Directory for the run files and [`REPORT_JSON`]; `None` writes nothing.
     pub out_dir: Option<PathBuf>,
@@ -172,7 +172,7 @@ fn first_message(diagnostics: &[Diagnostic]) -> String {
     }
 }
 
-/// Reads the scenario `file` (a content path such as `scenarios/bot_peeks.ron`) from the
+/// Reads the scenario `file` (a content path such as `scenarios/bot_peeks_wide.ron`) from the
 /// game's content folder and runs it without writing files: what a game's own `cargo test`
 /// calls.
 pub fn run_file(game: &Game, file: &str) -> Result<ScenarioRun, RunnerError> {

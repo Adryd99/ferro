@@ -439,6 +439,47 @@ fn scenarios_with_input_are_errors_of_the_runner_until_input_is_wired() {
 }
 
 #[test]
+fn screenshots_are_reported_as_skipped_never_as_taken() {
+    let with_shots = SPAWNS.replace("run_ticks: 10,", "run_ticks: 10,\n    shots: [5, 9],");
+    let content = content_with("shots", &[("scenarios/shots.ron", &with_shots)]);
+    let out = out_dir("shots");
+    let args = [
+        "scenario",
+        "scenarios/shots.ron",
+        "--content",
+        arg(&content),
+        "--out",
+        arg(&out),
+    ];
+    let data = success(args[0], &args[1..]);
+    let entry = &data["scenarios"][0];
+    assert_eq!(
+        entry["outcome"], "passed",
+        "a skipped screenshot is not a failure"
+    );
+    let shots = &entry["report"]["shots"];
+    assert_eq!(shots[0]["tick"], 5);
+    assert_eq!(shots[0]["status"], "skipped");
+    assert_eq!(shots[0]["reason"], ferro_testkit::runner::SHOTS_UNAVAILABLE);
+    assert!(shots[0].get("path").is_none(), "{shots}");
+    assert_eq!(data["summary"]["shots_skipped"], 2);
+    let run = ferro(&args);
+    assert_eq!(code(&run), Some(0));
+    let text = stdout(&run);
+    assert!(
+        text.contains(&format!(
+            "\n  screenshot at tick 9 skipped: {}\n",
+            ferro_testkit::runner::SHOTS_UNAVAILABLE
+        )),
+        "{text}"
+    );
+    assert!(
+        text.trim_end().ends_with("; 2 screenshots skipped"),
+        "{text}"
+    );
+}
+
+#[test]
 fn all_runs_every_scenario_in_path_order() {
     let content = content_with(
         "order",

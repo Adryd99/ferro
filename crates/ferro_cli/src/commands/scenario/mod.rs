@@ -26,7 +26,7 @@ use select::{Selected, Selection};
 /// Arguments of `ferro scenario`.
 #[derive(Debug, Args)]
 pub struct ScenarioArgs {
-    /// Scenario to run: a content path (`scenarios/bot_peeks.ron`) or a file on disk.
+    /// Scenario to run: a content path (`scenarios/bot_peeks_wide.ron`) or a file on disk.
     #[arg(
         value_name = "FILE",
         required_unless_present = "all",

@@ -33,7 +33,7 @@ pub struct Selection {
     pub warnings: Vec<Diagnostic>,
 }
 
-/// The scenario `arg`: a content path (`scenarios/bot_peeks.ron`) if the file exists in the
+/// The scenario `arg`: a content path (`scenarios/bot_peeks_wide.ron`) if the file exists in the
 /// content folder, otherwise a file on disk, inside the content folder or not. A missing file
 /// is `not_found`, with the "did you mean" of the content folder.
 pub fn one(project: &Project, arg: &str) -> Result<Selection, Failure> {

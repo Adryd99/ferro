@@ -58,7 +58,9 @@ in `main`, quali file scrive, come `ferro scenario` sceglie e riporta più scena
   formato di `ferro inspect --out`, che `ferro diff` e `ferro sim --from` accettano) e
   `report.json` (`ScenarioResult`: file, scena, seed, `run_ticks`, tick completati, hash finale,
   esito e report). All'inizio si cancellano i `snapshot_<n>.json` e il `report.json` di
-  un'esecuzione precedente, così la cartella mostra solo l'ultima.
+  un'esecuzione precedente, così la cartella mostra solo l'ultima. `files` di `run.json` elenca
+  i file di `HeadlessRun` (scritto prima degli altri); `ScenarioRun::files` e l'uscita di
+  `ferro scenario` li elencano tutti, in ordine di nome.
 - **Determinismo**: due esecuzioni dello stesso scenario con la stessa build danno lo stesso
   `ScenarioResult` e gli stessi `events.jsonl`, `hashes.jsonl`, snapshot e `report.json` byte per
   byte; `run.json` e `metrics.jsonl` contengono tempi reali (ADR-0014). Il report non contiene
@@ -68,7 +70,7 @@ in `main`, quali file scrive, come `ferro scenario` sceglie e riporta più scena
 
 **`ferro scenario <file> | --all [--out DIR]`**:
 
-- `<file>` è un percorso di contenuto (`scenarios/bot_peeks.ron`) se esiste nella cartella dei
+- `<file>` è un percorso di contenuto (`scenarios/bot_peeks_wide.ron`) se esiste nella cartella dei
   contenuti, altrimenti un percorso del file system, anche fuori dalla cartella (uno scenario
   scritto al volo usa comunque scene e prefab del gioco); un file che non esiste è `not_found`
   con il "did you mean". `--all` prende ogni `.ron` sotto `scenarios/`, ricorsivamente, in ordine
@@ -83,10 +85,15 @@ in `main`, quali file scrive, come `ferro scenario` sceglie e riporta più scena
 - **Uscita umana** (stdout): per scenario una riga `PASSED|FAILED|ERROR <file> (scene <scena>,
   seed <s>, <n> ticks)`, poi per aspettativa `[i] passed|failed|error[ (fonte)] <aspettativa
   come scritta>` con il messaggio (tick e valori trovati), per quelle non superate anche
-  `actual:`, poi l'esecuzione fermata, gli screenshot e la cartella; infine una riga di
-  riepilogo. **`--json`**: `data` ha `scenarios` (per ognuno nome, file, cartella, file scritti e
-  i campi di `ScenarioResult`; uno scenario che non ha potuto girare ha `outcome: error`,
-  `error_source: runner` e `message`), `summary` e `diagnostics` (gli avvisi).
+  `actual:` e lo screenshot, poi l'esecuzione fermata, gli screenshot e la cartella; uno
+  scenario che non ha girato è una riga `ERROR <file>: not run: <motivo>`; infine una riga di
+  riepilogo (`2 scenarios: 2 passed, 0 failed, 0 errors; 15 expectations: ...`, più gli
+  screenshot saltati). **`--json`**: `data` ha `content` (la cartella), `scenarios`, `summary`
+  (scenari e aspettative per esito, `shots_skipped`) e `diagnostics` (gli avvisi). Uno scenario
+  eseguito è `{name, out_dir, files, ...}` con, allo stesso livello, i campi di `report.json`
+  (`file`, `scene`, `seed`, `run_ticks`, `completed_ticks`, `final_hash`, `outcome`, `report`);
+  uno che non ha potuto girare è `{name, file, outcome: "error", error_source: "runner",
+  message}` e non ha cartella.
 - **Codici di uscita** su tutti gli scenari, nell'ordine di ADR-0072: 1 (`validation`) se
   un'aspettativa è un `error` dello scenario, con una diagnostica per ognuna (file, campo
   `expect[i].check` o `expect[i].within_ticks`, posizione); 2 (`test_failed`) se un'aspettativa è
@@ -120,5 +127,10 @@ in `main`, quali file scrive, come `ferro scenario` sceglie e riporta più scena
   più hitbox) e sostituisce la lettura degli eventi con `ferro_app::event_lines`.
 - Gli screenshot degli scenari, `ferro golden` e `ferro bench` arrivano con la cattura offscreen
   in `main`: allora `shots` diventa `taken` con il percorso relativo alla cartella dello scenario.
-- Gli scenari d'esempio del trainer stanno in `games/angle_trainer/content/scenarios/` e sono
-  test end-to-end della CLI; il loro report è lo stesso su Windows e Linux.
+- Gli scenari d'esempio del trainer stanno in `games/angle_trainer/content/scenarios/`
+  (`bot_peeks_wide.ron`: il movimento provvisorio di `bot_peek` di `bot_1` con `At` a tick noti;
+  `range_spawns.ron`: gli `Spawned` della scena, gli override e `NoErrors`) e sono test
+  end-to-end della CLI (`crates/ferro_cli/tests/scenario.rs`, che fissa anche l'hash del loro
+  stato finale); il loro report è lo stesso su Windows e Linux. Il test dei contenuti del
+  trainer salta `scenarios/`, che controlla `ferro validate`. Chi cambia `bot_peek` o la scena
+  aggiorna i tick e gli hash degli esempi.
