@@ -45,15 +45,24 @@ Bindings(
   - `Button` ← tasti, pulsanti del mouse, rotella, pulsanti del gamepad;
   - `Axis1` ← tasti e pulsanti (valgono `scale`, default 1, finché sono premuti) e assi del
     gamepad (`valore × scale`); la somma è limitata a [-1, 1];
-  - `Axis2` ← `MouseMotion` (delta del tick in count, senza scala) oppure `GamepadStick`
-    (posizione in [-1, 1]²), mai mescolati nella stessa azione perché le unità sono diverse.
+  - `Axis2` ← `MouseMotion` (delta del tick in count, senza scala: un **evento** del tick come
+    `mouse`, non uno stato) oppure `GamepadStick` (posizione a fine tick, uno **stato**; la
+    somma di più stick è limitata a [-1, 1] componente per componente), mai mescolati nella
+    stessa azione perché unità e semantica sono diverse.
   - `scale` vale solo per `Axis1` e deve essere finito e diverso da zero.
 - La validazione restituisce **tutti** gli errori come `ferro_core::Diagnostic` (file, riga,
   colonna, campo, atteso, trovato, con un suggerimento quando c'è un nome vicino): tasto
   sconosciuto, azione sconosciuta o dichiarata due volte, nome di azione non valido
   (`[A-Za-z_][A-Za-z0-9_]*`), binding duplicato, ingresso incompatibile con il tipo, `scale` non
-  valido. **Ogni ingresso pilota al massimo un'azione**: lo stesso ingresso in due binding è un
-  "binding duplicato" anche se le azioni sono diverse.
+  valido (indicato sulla riga del suo binding, anche dopo un `scale: None` esplicito). **Ogni
+  ingresso pilota al massimo un'azione**: lo stesso ingresso in due binding è un "binding
+  duplicato" anche se le azioni sono diverse, e uno `GamepadStick` conta come i suoi due
+  `GamepadAxis` (`GamepadStick(Left)` e `GamepadAxis(LeftStickX)` sono un duplicato). Quindi
+  `MouseMotion` pilota al più un'azione (`Bindings::mouse_motion_action`).
+- Errori di sintassi: vengono da `ron` con riga e colonna; il campo (`bindings[3].input`) si
+  ricava dall'ultimo campo scritto prima dell'errore. Un nome di tasto senza virgolette
+  (`Key(KeyW)`) dà "atteso un nome di tasto tra virgolette, es. `Key("KeyW")`". Un BOM UTF-8
+  iniziale (PowerShell 5.1) si ignora.
 - Forma canonica: azioni ordinate per nome, binding ordinati per (azione, ingresso). L'ordine nel
   file non cambia né il comportamento (somme in ordine canonico) né l'**hash dei binding**:
   xxh3-64 di un testo canonico scritto a mano (un'azione o un binding per riga), indipendente dalla
@@ -92,12 +101,23 @@ Bindings(
 - `InputFrame` (uno per tick) contiene:
   - `presses`: ogni pressione di un'azione `Button`, in ordine cronologico, con il **campione
     sub-tick** di ADR-0009: `at`, `mouse` (delta raw accumulato nel tick fino alla pressione) e
-    `alpha` (fattore di interpolazione del frame mostrato in quel momento, impostato dal loop con
-    `set_render_alpha`; default 1, cioè l'ultimo tick mostrato per intero);
+    il **frame mostrato** in quel momento, `ticks_behind` e `alpha`: per una pressione nel tick
+    T lo schermo mostrava il mondo interpolato con `alpha` dallo stato dopo il tick
+    T − `ticks_behind` − 1 a quello dopo il tick T − `ticks_behind` (`Press::shown_tick`).
+    Di solito `ticks_behind` vale 1; vale 2 o più quando il clic arriva dopo la fine del tick
+    aperto ma prima del frame successivo, cosa normale con più tick per frame (ADR-0013): a
+    128 Hz e 240 fps circa un clic su quattro. Default 1 e 1 (il tick precedente mostrato per
+    intero), omessi nel file;
   - `released` e `held`: insiemi ordinati di azioni `Button` rilasciate nel tick e premute a fine
     tick. Pressione e rilascio nello stesso tick compaiono entrambi (`held` non la contiene);
-  - `axes` (`Axis1`) e `axes2` (`Axis2`): mappe ordinate con i soli valori diversi da zero;
+  - `axes` (`Axis1`) e `axes2` (`Axis2`): mappe ordinate con i soli valori diversi da zero; in
+    `axes2` l'azione legata a `MouseMotion` (`Look`) vale il delta del tick, uguale a `mouse`;
   - `mouse`: delta raw totale del tick in count.
+- Il loop dichiara il frame mostrato con `set_shown(next_tick, alpha)` subito dopo averlo
+  presentato: `next_tick` è il prossimo tick da simulare quando il frame è stato disegnato (il
+  numero di tick fatti, `SimTime.tick` di ADR-0013), così il frame interpolava tra gli stati
+  dopo i tick `next_tick − 2` e `next_tick − 1`. A fine tick l'accumulatore calcola
+  `ticks_behind = T + 1 − next_tick` (almeno 1); `alpha` è limitato a [0, 1], NaN vale 1.
 - Il campione sub-tick c'è per **ogni** pressione di un'azione `Button`, non solo per `Fire`:
   l'engine non ha nomi speciali e il gioco legge le pressioni di `Fire`. `pressed` è l'insieme
   ordinato delle azioni in `presses`.
@@ -106,8 +126,14 @@ Bindings(
 
 - La sensibilità è in gradi per count (`f32`); preset Valorant (0,07 × sens) e CS2 (0,022 × sens);
   conversione con cm/360 a un DPI dato: `cm = 360 × 2,54 / (gradi_per_count × dpi)`. I calcoli di
-  conversione sono in `f64`. In RON: `Valorant(0.4)`, `Cs2(1.2)`, `DegreesPerCount(0.028)`,
-  `CmPer360(cm: 40.8, dpi: 800)`.
+  conversione sono in `f64`. In RON, come impostazione importata: `Valorant(0.4)`, `Cs2(1.2)`,
+  `DegreesPerCount(0.028)`, `CmPer360(cm: 40.8, dpi: 800)`.
+- `LookSettings` (sensibilità, `invert_y`, `max_pitch`) è configurazione della simulazione:
+  serializzabile con schema JSON (`(sensitivity: 0.028, invert_y: false, max_pitch: 89.0)`, la
+  sensibilità come numero di gradi per count in `f64`, controllato in lettura), quindi
+  registrabile come risorsa nello stato hashato (ADR-0011) e scritta nelle registrazioni
+  (ADR-0051). Due impostazioni sono equivalenti (`rotates_like`) se hanno gli stessi gradi per
+  count in `f32`, la stessa inversione e lo stesso limite di pitch applicato.
 - `ViewAngles { yaw, pitch }` in gradi: yaw positivo = rotazione a sinistra (come
   `Transform::from_yaw_degrees`), pitch positivo = in alto. Mouse a destra fa diminuire lo yaw,
   mouse in giù fa diminuire il pitch (salvo `invert_y`); pitch limitato a ±89° di default; yaw
@@ -122,7 +148,9 @@ Bindings(
 - Binding annidati nelle azioni: un errore in meno ("azione sconosciuta") ma remap meno leggibili e
   nessuna lista unica degli ingressi usati; scartata.
 - Tasti come enum RON (`Key(KeyW)`): il primo errore ferma il parsing e l'elenco "atteso"
-  conterrebbe 194 nomi; scartata a favore di stringhe convalidate dopo il parsing.
+  conterrebbe 194 nomi; scartata a favore di stringhe convalidate dopo il parsing. Accettare
+  entrambe le forme non si può con `ron` 0.12 (un identificatore nudo arriva come valore unit,
+  senza il nome): `Key(KeyW)` dà un errore che chiede le virgolette.
 - Stesso ingresso su più azioni (con un avviso): utile per i menu, ma in un FPS è quasi sempre un
   conflitto; si potrà riaprire con un nuovo ADR.
 - Campione sub-tick solo per `Fire` (nome cablato o flag nei binding): più casi speciali senza
@@ -130,11 +158,21 @@ Bindings(
 - Tasti verso `Axis2` (con una direzione per binding): non serve al trainer, bastano due `Axis1`
   (`MoveForward`, `MoveRight`).
 - Timestamp assoluti (µs) nell'accumulatore: `ferro_input` dovrebbe conoscere l'orologio del loop.
+- Solo `alpha` nel campione (prima versione): ambiguo con più tick per frame, lo stesso alpha
+  indica coppie di tick diverse e le hitbox risulterebbero sfasate di un tick (7,8 ms di moto
+  del bersaglio); scartato in revisione.
+- Tick mostrato assoluto nella pressione: sempre scritto nel file, senza un default omettibile, e
+  senza un valore per il mondo prima del tick 0; `ticks_behind` relativo è 1 quasi sempre.
+- Stick sommati senza limite: due stick sulla stessa azione uscirebbero da [-1, 1]²; vietarli
+  sarebbe più restrittivo della regola di `Axis1`, che somma e limita.
 
 ## Conseguenze
 
-- `ferro_app` calcola `at` per ogni evento, chiama `set_render_alpha` dopo aver presentato un frame
-  e `finish_tick` a ogni tick; passa mouse e tastiera solo con la finestra a fuoco e il cursore
-  catturato.
-- Il controller FPS (fase successiva di M6) legge `presses` di `Fire`, `mouse` e `axes`, e usa
-  `ViewAngles::rotated` sia nel tick sia a render.
+- `ferro_app` calcola `at` per ogni evento, chiama `set_shown(SimTime.tick, alpha)` dopo aver
+  presentato un frame e `finish_tick` a ogni tick; passa mouse e tastiera solo con la finestra a
+  fuoco e il cursore catturato.
+- Il controller FPS (fase successiva di M6) legge `presses` di `Fire`, `mouse` e `axes`, usa
+  `ViewAngles::rotated` sia nel tick sia a render, e prova le hitbox nelle posizioni interpolate
+  con `alpha` tra gli stati dopo i tick T − `ticks_behind` − 1 e T − `ticks_behind`: tiene una
+  breve storia delle posizioni dei bersagli. Questo precisa il "fattore alpha mostrato" di
+  ADR-0009.
