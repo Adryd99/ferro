@@ -1,0 +1,17 @@
+// scenarios/range_spawns.ron: loading the range spawns every entity of scenes/range_a.ron, the
+// children of the bot prefab included, in tick 0 (ADR-0013), with the overrides of the scene,
+// and the first second of play logs no errors.
+Scenario(
+    scene: "scenes/range_a.ron",
+    seed: 1,
+    run_ticks: 128,
+    expect: [
+        Event(kind: "Spawned", entity: "floor", within_ticks: (0, 0)),
+        Event(kind: "Spawned", entity: "bot_1", within_ticks: (0, 0)),
+        Event(kind: "Spawned", entity: "bot_1/head", within_ticks: (0, 0)),
+        Event(kind: "Spawned", entity: "player_spawn", within_ticks: (0, 0)),
+        At(tick: 0, entity: "bot_1", check: "Health.max == 150 && Health.current == null && BotBrain.peek == 'Wide' && BotBrain.reaction_ms == 220"),
+        At(tick: 0, entity: "player_spawn", check: "Transform.translation.z == -6"),
+        NoErrors,
+    ],
+)

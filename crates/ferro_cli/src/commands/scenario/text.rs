@@ -4,13 +4,21 @@
 
 use ferro_testkit::scenario::{Outcome, ShotStatus};
 
-use super::report::{Entry, Summary};
+use super::report::{Entry, Ran, Summary};
 
 /// The whole text: the warnings, every scenario, the summary.
 pub fn render(warnings: &[String], entries: &[Entry], summary: &Summary) -> String {
     let mut lines: Vec<String> = warnings.to_vec();
     for entry in entries {
-        scenario(entry, &mut lines);
+        match entry {
+            Entry::Ran(ran) => scenario(ran, &mut lines),
+            Entry::NotRun(not_run) => lines.push(format!(
+                "{} {}: not run: {}",
+                not_run.outcome.label(),
+                not_run.file,
+                not_run.message
+            )),
+        }
     }
     if entries.is_empty() {
         lines.push("no scenarios to run".to_owned());
@@ -19,20 +27,16 @@ pub fn render(warnings: &[String], entries: &[Entry], summary: &Summary) -> Stri
     lines.join("\n")
 }
 
-/// The lines of one scenario.
-fn scenario(entry: &Entry, lines: &mut Vec<String>) {
-    let label = entry.outcome.label();
-    let Some(result) = &entry.result else {
-        let message = entry
-            .error
-            .as_ref()
-            .map_or("it did not run", |error| error.message.as_str());
-        lines.push(format!("{label} {}: {message}", entry.file));
-        return;
-    };
+/// The lines of a scenario that ran.
+fn scenario(ran: &Ran, lines: &mut Vec<String>) {
+    let result = &ran.result;
     lines.push(format!(
-        "{label} {} (scene {}, seed {}, {} ticks)",
-        entry.file, result.scene, result.seed, result.run_ticks
+        "{} {} (scene {}, seed {}, {} ticks)",
+        result.outcome.label(),
+        result.file,
+        result.scene,
+        result.seed,
+        result.run_ticks
     ));
     let report = &result.report;
     for e in &report.expectations {
@@ -45,12 +49,18 @@ fn scenario(entry: &Entry, lines: &mut Vec<String>) {
             .error_source
             .map(|source| format!(" ({})", source.as_str()))
             .unwrap_or_default();
-        lines.push(format!("  [{}] {outcome}{source} {}", e.index, e.expectation));
+        lines.push(format!(
+            "  [{}] {outcome}{source} {}",
+            e.index, e.expectation
+        ));
         lines.push(format!("      {}", e.message));
-        if e.outcome != Outcome::Passed
-            && let Some(actual) = &e.actual
-        {
-            lines.push(format!("      actual: {actual}"));
+        if e.outcome != Outcome::Passed {
+            if let Some(actual) = &e.actual {
+                lines.push(format!("      actual: {actual}"));
+            }
+            if let Some(shot) = &e.screenshot {
+                lines.push(format!("      screenshot: {}", shot.display()));
+            }
         }
     }
     if report.expectations.is_empty() {
@@ -63,20 +73,18 @@ fn scenario(entry: &Entry, lines: &mut Vec<String>) {
         lines.push(format!("  the run stopped{at}: {}", stop.message));
     }
     for shot in &report.shots {
-        match (shot.status, &shot.path, &shot.reason) {
-            (ShotStatus::Taken, Some(path), _) => lines.push(format!(
+        match (shot.status, &shot.path) {
+            (ShotStatus::Taken, Some(path)) => lines.push(format!(
                 "  screenshot at tick {}: {}",
                 shot.tick,
                 path.display()
             )),
-            (_, _, reason) => lines.push(format!(
+            _ => lines.push(format!(
                 "  screenshot at tick {} skipped: {}",
                 shot.tick,
-                reason.as_deref().unwrap_or("not taken")
+                shot.reason.as_deref().unwrap_or("not taken")
             )),
         }
     }
-    if let Some(dir) = &entry.out_dir {
-        lines.push(format!("  output in {dir}"));
-    }
+    lines.push(format!("  output in {}", ran.out_dir));
 }

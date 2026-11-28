@@ -4,88 +4,107 @@
 
 use ferro_core::Diagnostic;
 use ferro_testkit::ScenarioResult;
-use ferro_testkit::scenario::{
-    ErrorSource, Expectation, Outcome, OutcomeCounts, ScenarioOutcome,
-};
+use ferro_testkit::scenario::{ErrorSource, Expectation, Outcome, OutcomeCounts, ScenarioOutcome};
 use serde::Serialize;
 
 use super::select::Selected;
 use crate::commands::validate::scenario::at_field;
 use crate::output::{self, Failure};
 
-/// A scenario that could not run, with who has to fix it.
+/// One scenario in the output: what its run produced, or why it did not run.
 #[derive(Debug, Clone, Serialize)]
-pub struct NotRun {
-    /// `runner`: the runner cannot run it (input in this stage, a failed build).
-    pub source: ErrorSource,
-    /// What went wrong.
-    pub message: String,
+#[serde(untagged)]
+pub enum Entry {
+    /// The scenario ran.
+    Ran(Box<Ran>),
+    /// The runner could not run it.
+    NotRun(NotRun),
 }
 
-/// One scenario in the output.
+/// A scenario that ran: its folder, the files written there and the fields of its
+/// `report.json` (file, scene, seed, ticks, final hash, outcome, report).
 #[derive(Debug, Clone, Serialize)]
-pub struct Entry {
+pub struct Ran {
     /// The folder of its output under `<out>/scenarios/`.
     pub name: String,
-    /// The scenario file.
-    pub file: String,
-    /// Passed, failed or error.
-    pub outcome: ScenarioOutcome,
-    /// Its output folder, when files were written.
-    pub out_dir: Option<String>,
+    /// Its output folder.
+    pub out_dir: String,
     /// Files written there, sorted.
     pub files: Vec<String>,
-    /// The result of the run (`report.json`), when it ran.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub result: Option<ScenarioResult>,
-    /// Why it did not run.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub error: Option<NotRun>,
+    /// The result of the run, as in `report.json`.
+    #[serde(flatten)]
+    pub result: ScenarioResult,
     /// The text of the file, for the positions of the diagnostics.
     #[serde(skip)]
     pub text: String,
 }
 
+/// A scenario the runner refused or could not finish: an error of the runner (exit code 3).
+#[derive(Debug, Clone, Serialize)]
+pub struct NotRun {
+    /// The folder its output would have had under `<out>/scenarios/`.
+    pub name: String,
+    /// The scenario file.
+    pub file: String,
+    /// Always `error`.
+    pub outcome: ScenarioOutcome,
+    /// Always `runner`: the runner has to change, not the scenario.
+    pub error_source: ErrorSource,
+    /// What went wrong.
+    pub message: String,
+}
+
 impl Entry {
     /// The entry of a scenario that ran.
-    pub fn ran(selected: &Selected, out_dir: String, files: Vec<String>, result: ScenarioResult) -> Self {
-        Self {
+    pub fn ran(
+        selected: &Selected,
+        out_dir: String,
+        files: Vec<String>,
+        result: ScenarioResult,
+    ) -> Self {
+        Self::Ran(Box::new(Ran {
             name: selected.name.clone(),
-            file: selected.file.clone(),
-            outcome: result.outcome,
-            out_dir: Some(out_dir),
+            out_dir,
             files,
-            result: Some(result),
-            error: None,
+            result,
             text: selected.text.clone(),
-        }
+        }))
     }
 
     /// The entry of a scenario the runner could not run.
     pub fn not_run(selected: &Selected, message: String) -> Self {
-        Self {
+        Self::NotRun(NotRun {
             name: selected.name.clone(),
             file: selected.file.clone(),
             outcome: ScenarioOutcome::Error,
-            out_dir: None,
-            files: Vec::new(),
-            result: None,
-            error: Some(NotRun {
-                source: ErrorSource::Runner,
-                message,
-            }),
-            text: selected.text.clone(),
+            error_source: ErrorSource::Runner,
+            message,
+        })
+    }
+
+    /// The scenario file.
+    pub fn file(&self) -> &str {
+        match self {
+            Self::Ran(ran) => &ran.result.file,
+            Self::NotRun(not_run) => &not_run.file,
         }
     }
 
-    /// Whether the runner left something it could not do (the scenario did not run, or an
-    /// expectation could not be checked by its fault).
+    /// Passed, failed or error.
+    pub fn outcome(&self) -> ScenarioOutcome {
+        match self {
+            Self::Ran(ran) => ran.result.outcome,
+            Self::NotRun(not_run) => not_run.outcome,
+        }
+    }
+
+    /// Whether the runner left something it could not do: the scenario did not run, or an
+    /// expectation could not be checked by its fault.
     fn has_runner_error(&self) -> bool {
-        self.error.is_some()
-            || self
-                .result
-                .as_ref()
-                .is_some_and(|result| result.report.has_error_from(ErrorSource::Runner))
+        match self {
+            Self::Ran(ran) => ran.result.report.has_error_from(ErrorSource::Runner),
+            Self::NotRun(_) => true,
+        }
     }
 }
 
@@ -100,7 +119,7 @@ pub struct Summary {
     pub failed: usize,
     /// Scenarios with errors only, or that did not run.
     pub errors: usize,
-    /// Outcomes of every expectation.
+    /// Outcomes of every expectation of the scenarios that ran.
     pub expectations: OutcomeCounts,
     /// Screenshots that were skipped.
     pub shots_skipped: usize,
@@ -114,17 +133,17 @@ impl Summary {
             ..Self::default()
         };
         for entry in entries {
-            match entry.outcome {
+            match entry.outcome() {
                 ScenarioOutcome::Passed => summary.passed += 1,
                 ScenarioOutcome::Failed => summary.failed += 1,
                 ScenarioOutcome::Error => summary.errors += 1,
             }
-            if let Some(result) = &entry.result {
-                let counts = result.report.counts;
-                summary.expectations.passed += counts.passed;
-                summary.expectations.failed += counts.failed;
-                summary.expectations.errors += counts.errors;
-                summary.shots_skipped += result.report.skipped_shots();
+            if let Entry::Ran(ran) = entry {
+                let report = &ran.result.report;
+                summary.expectations.passed += report.counts.passed;
+                summary.expectations.failed += report.counts.failed;
+                summary.expectations.errors += report.counts.errors;
+                summary.shots_skipped += report.skipped_shots();
             }
         }
         summary
@@ -170,16 +189,15 @@ pub fn verdict<T: Serialize>(entries: &[Entry], data: &T) -> Result<Option<Failu
     let mistakes = scenario_mistakes(entries);
     let failed: Vec<&Entry> = entries
         .iter()
-        .filter(|entry| entry.outcome == ScenarioOutcome::Failed)
+        .filter(|entry| entry.outcome() == ScenarioOutcome::Failed)
         .collect();
     let runner: Vec<&Entry> = entries.iter().filter(|e| e.has_runner_error()).collect();
-    let mut failure = if !mistakes.is_empty() {
-        let errors = mistakes.len();
+    let mut failure = if let Some(first) = mistakes.first() {
         Failure::validation(
             format!(
                 "{} cannot be checked because the scenario is wrong; the first: {}",
-                count(errors, "expectation"),
-                mistakes[0].message
+                count(mistakes.len(), "expectation"),
+                first.message
             ),
             mistakes,
         )
@@ -189,7 +207,7 @@ pub fn verdict<T: Serialize>(entries: &[Entry], data: &T) -> Result<Option<Failu
                 "{} of {} failed; the first: {}: {}",
                 count(failed.len(), "scenario"),
                 entries.len(),
-                first.file,
+                first.file(),
                 first_problem(first)
             ),
             None,
@@ -198,7 +216,7 @@ pub fn verdict<T: Serialize>(entries: &[Entry], data: &T) -> Result<Option<Failu
         Failure::internal(format!(
             "the scenario runner could not do its part in {}; the first: {}: {}",
             count(runner.len(), "scenario"),
-            first.file,
+            first.file(),
             first_problem(first)
         ))
     } else {
@@ -213,61 +231,56 @@ pub fn verdict<T: Serialize>(entries: &[Entry], data: &T) -> Result<Option<Failu
 fn scenario_mistakes(entries: &[Entry]) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     for entry in entries {
-        let Some(result) = &entry.result else {
+        let Entry::Ran(ran) = entry else {
             continue;
         };
-        for expectation in &result.report.expectations {
+        for expectation in &ran.result.report.expectations {
             if expectation.error_source != Some(ErrorSource::Scenario) {
                 continue;
             }
             let field = match expectation.expectation {
-                Expectation::At { .. } => "check",
-                Expectation::Event { .. } => "within_ticks",
-                Expectation::NoErrors => "",
-            };
-            let path = if field.is_empty() {
-                format!("expect[{}]", expectation.index)
-            } else {
-                format!("expect[{}].{field}", expectation.index)
+                Expectation::At { .. } => format!("expect[{}].check", expectation.index),
+                Expectation::Event { .. } => {
+                    format!("expect[{}].within_ticks", expectation.index)
+                }
+                Expectation::NoErrors => format!("expect[{}]", expectation.index),
             };
             let diagnostic = Diagnostic::error(expectation.message.clone())
                 .expected("an expectation that can be checked")
                 .found(expectation.expectation.to_string());
-            diagnostics.push(at_field(&entry.file, &entry.text, diagnostic, &path));
+            diagnostics.push(at_field(&ran.result.file, &ran.text, diagnostic, &field));
         }
     }
     diagnostics
 }
 
-/// What went wrong first in `entry`: the stop, the first expectation that did not pass, or
-/// why it did not run.
+/// What went wrong first in `entry`: the first failed expectation, the stop, the first
+/// expectation that could not be checked, or why it did not run.
 fn first_problem(entry: &Entry) -> String {
-    if let Some(error) = &entry.error {
-        return error.message.clone();
-    }
-    let Some(result) = &entry.result else {
-        return "no result".to_owned();
+    let ran = match entry {
+        Entry::Ran(ran) => ran,
+        Entry::NotRun(not_run) => return not_run.message.clone(),
     };
-    let report = &result.report;
-    let expectation = report
+    let report = &ran.result.report;
+    let failed = report
         .expectations
         .iter()
-        .find(|e| e.outcome == Outcome::Failed)
-        .or_else(|| report.failures().next());
-    match (expectation, &report.stopped) {
-        (Some(e), _) => format!("[{}] {}", e.index, e.message),
-        (None, Some(stop)) => match stop.tick {
+        .find(|e| e.outcome == Outcome::Failed);
+    match (failed, &report.stopped, report.failures().next()) {
+        (Some(e), _, _) | (None, None, Some(e)) => format!("[{}] {}", e.index, e.message),
+        (None, Some(stop), _) => match stop.tick {
             Some(tick) => format!("the run stopped at tick {tick}: {}", stop.message),
             None => format!("the run stopped: {}", stop.message),
         },
-        (None, None) => "no problem found".to_owned(),
+        (None, None, None) => "no problem found".to_owned(),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Summary, count};
     use ferro_testkit::scenario::OutcomeCounts;
+
+    use super::{Summary, count};
 
     #[test]
     fn the_summary_line_counts_scenarios_expectations_and_skipped_screenshots() {
@@ -289,5 +302,11 @@ mod tests {
              0 errors; 1 screenshot skipped"
         );
         assert_eq!(count(1, "error"), "1 error");
+        let none = Summary::default();
+        assert_eq!(
+            none.line(),
+            "0 scenarios: 0 passed, 0 failed, 0 errors; 0 expectations: 0 passed, 0 failed, \
+             0 errors"
+        );
     }
 }

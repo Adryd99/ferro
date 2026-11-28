@@ -27,7 +27,11 @@ use select::{Selected, Selection};
 #[derive(Debug, Args)]
 pub struct ScenarioArgs {
     /// Scenario to run: a content path (`scenarios/bot_peeks.ron`) or a file on disk.
-    #[arg(value_name = "FILE", required_unless_present = "all", conflicts_with = "all")]
+    #[arg(
+        value_name = "FILE",
+        required_unless_present = "all",
+        conflicts_with = "all"
+    )]
     pub file: Option<String>,
 
     /// Run every scenario under `scenarios/` of the content folder, in path order.
@@ -75,7 +79,12 @@ pub fn run(args: &ScenarioArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
         };
         tracing::info!(scenario = %selected.file, "running scenario");
         let entry = match runner::run(&project.game, &root, &scenario, &options) {
-            Ok(run) => Entry::ran(selected, out_dir.display().to_string(), run.files, run.result),
+            Ok(run) => Entry::ran(
+                selected,
+                out_dir.display().to_string(),
+                run.files,
+                run.result,
+            ),
             Err(error) => not_run(selected, error)?,
         };
         entries.push(entry);

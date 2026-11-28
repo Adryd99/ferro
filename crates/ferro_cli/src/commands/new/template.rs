@@ -160,7 +160,10 @@ mod tests {
     fn every_file_has_the_name_and_every_folder_exists() {
         let made = files("demo_game");
         let paths: Vec<&str> = made.iter().map(|f| f.path.as_str()).collect();
-        assert_eq!(&paths[..4], ["Cargo.toml", "CLAUDE.md", "src/lib.rs", "tests/smoke.rs"]);
+        assert_eq!(
+            &paths[..4],
+            ["Cargo.toml", "CLAUDE.md", "src/lib.rs", "tests/smoke.rs"]
+        );
         for folder in CONTENT_FOLDERS {
             assert!(
                 paths
@@ -173,7 +176,11 @@ mod tests {
         assert!(!paths.contains(&"content/scenes/.gitkeep"));
         for file in &made {
             assert!(!file.text.contains("__GAME__"), "{}", file.path);
-            assert!(!file.text.contains('\r'), "{} has LF line endings", file.path);
+            assert!(
+                !file.text.contains('\r'),
+                "{} has LF line endings",
+                file.path
+            );
         }
         let lib = &made[2].text;
         assert!(lib.contains("name: \"demo_game\","), "{lib}");

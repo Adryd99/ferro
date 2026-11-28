@@ -71,12 +71,15 @@ impl Insertion {
             ));
         }
         let entries = &lines[first + 1..last];
-        if let Some(index) = entries.iter().position(|line| line.trim() == self.line) {
+        if let Some(index) = entries
+            .iter()
+            .position(|line| entry_name(line) == Some(name))
+        {
             return Err(self.problem(
                 Some(first + 1 + index),
                 format!("the game `{name}` is already registered"),
                 "a game that is not linked yet".to_owned(),
-                format!("`{}`", self.line),
+                format!("`{}`", entries[index].trim()),
             ));
         }
         let after = entries
@@ -171,19 +174,20 @@ mod tests {
         assert_eq!(edited.line_number, 5);
         assert_eq!(
             edited.text,
-            MANIFEST.replace(
-                "zeta =",
-                "demo = { path = \"../../games/demo\" }\nzeta ="
-            )
+            MANIFEST.replace("zeta =", "demo = { path = \"../../games/demo\" }\nzeta =")
         );
         let first = manifest(line("aardvark"))
             .apply(MANIFEST, "aardvark")
             .expect("inserted");
         assert_eq!(first.line_number, 4, "before angle_trainer");
-        let last = manifest(line("zz")).apply(MANIFEST, "zz").expect("inserted");
+        let last = manifest(line("zz"))
+            .apply(MANIFEST, "zz")
+            .expect("inserted");
         assert_eq!(last.line_number, 6, "before the end marker");
         // A prefix sorts first: `angle` before `angle_trainer`.
-        let prefix = manifest(line("angle")).apply(MANIFEST, "angle").expect("ok");
+        let prefix = manifest(line("angle"))
+            .apply(MANIFEST, "angle")
+            .expect("ok");
         assert_eq!(prefix.line_number, 4);
     }
 
@@ -198,7 +202,10 @@ mod tests {
         );
         let crlf = GAMES.replace('\n', "\r\n");
         let edited = games("demo").apply(&crlf, "demo").expect("inserted");
-        assert_eq!(edited.text, edited.text.replace("\r\n", "\n").replace('\n', "\r\n"));
+        assert_eq!(
+            edited.text,
+            edited.text.replace("\r\n", "\n").replace('\n', "\r\n")
+        );
         assert!(edited.text.contains("    demo::GAME,\r\n"));
     }
 
@@ -211,18 +218,38 @@ mod tests {
             missing.message,
             "the marker line `// ferro-new: games begin` is missing"
         );
-        assert_eq!(missing.file.as_deref(), Some("crates/ferro_cli/src/games.rs"));
+        assert_eq!(
+            missing.file.as_deref(),
+            Some("crates/ferro_cli/src/games.rs")
+        );
         let doubled = format!("{GAMES}// ferro-new: games end\n");
         let error = games("demo").apply(&doubled, "demo").expect_err("two ends");
         assert_eq!(error.line, Some(6));
-        assert!(error.message.contains("appears 2 times"), "{}", error.message);
+        assert!(
+            error.message.contains("appears 2 times"),
+            "{}",
+            error.message
+        );
         let swapped = "// ferro-new: games end\n// ferro-new: games begin\n";
         let error = games("demo").apply(swapped, "demo").expect_err("swapped");
         assert!(error.message.contains("comes before"), "{}", error.message);
         let known = games("angle_trainer")
             .apply(GAMES, "angle_trainer")
             .expect_err("already there");
-        assert_eq!(known.message, "the game `angle_trainer` is already registered");
+        assert_eq!(
+            known.message,
+            "the game `angle_trainer` is already registered"
+        );
         assert_eq!(known.line, Some(3));
+        // Written in another way, the game is still known.
+        let other = "# ferro-new: games begin\nzeta = { path = \"../zeta\", features = [] }\n\
+                     # ferro-new: games end\n";
+        let line = "zeta = { path = \"../../games/zeta\" }".to_owned();
+        let known = manifest(line).apply(other, "zeta").expect_err("known");
+        assert_eq!(known.line, Some(2));
+        assert_eq!(
+            known.found.as_deref(),
+            Some("`zeta = { path = \"../zeta\", features = [] }`")
+        );
     }
 }

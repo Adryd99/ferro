@@ -65,6 +65,7 @@ pub fn run(args: &NewArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
     let workspace = Workspace::find(&cwd)?;
     let name = args.name.as_str();
     name::check(name, &workspace.taken).map_err(Failure::usage)?;
+    workspace.check_builds(name)?;
     let dir_name = format!("games/{name}");
     let dir = workspace.root.join("games").join(name);
     if dir.exists() {
@@ -134,7 +135,10 @@ pub fn run(args: &NewArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
 /// The `validation` failure for a file of the CLI whose markers do not allow the edit.
 fn marker_failure(file: &str, diagnostic: ferro_core::Diagnostic) -> Failure {
     Failure::validation(
-        format!("cannot register the game in `{file}`: {}", diagnostic.message),
+        format!(
+            "cannot register the game in `{file}`: {}",
+            diagnostic.message
+        ),
         vec![diagnostic],
     )
 }

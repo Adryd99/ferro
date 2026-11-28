@@ -32,9 +32,10 @@ fn every_content_file_is_valid() {
                 assert!(problems.is_empty(), "{file}:\n{}", listing(&problems));
                 checked.push(format!("{}:{file}", kind.name()));
             }
+            // Scenarios are checked by `ferro validate` and run by the CLI's tests (ADR-0160).
             None => assert!(
-                file.path().starts_with("style/"),
-                "{file} is neither a scene, a prefab, a material nor a style file"
+                file.path().starts_with("style/") || file.path().starts_with("scenarios/"),
+                "{file} is neither a scene, a prefab, a material, a style file nor a scenario"
             ),
         }
     }
@@ -88,7 +89,7 @@ fn range_a_is_the_design_scene_built_from_primitives() {
         head.world.translation
     );
     assert_eq!(scene.materials.len(), 3);
-    // Every file in content/ is used by the range.
+    // Every file in content/ is used by the range, but the scenarios that run it.
     let used: Vec<String> = scene.dependencies.keys().map(ToString::to_string).collect();
     let all: Vec<String> = root
         .list(None, None)
@@ -96,6 +97,7 @@ fn range_a_is_the_design_scene_built_from_primitives() {
         .files
         .iter()
         .map(ToString::to_string)
+        .filter(|file| !file.starts_with("scenarios/"))
         .collect();
     assert_eq!(used, all);
 }

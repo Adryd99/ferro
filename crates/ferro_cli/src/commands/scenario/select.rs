@@ -60,12 +60,12 @@ pub fn one(project: &Project, arg: &str) -> Result<Selection, Failure> {
             root.path().display()
         )));
     }
-    let text = std::fs::read_to_string(file).map_err(|error| {
-        Failure::io(format!("cannot read the scenario `{arg}`: {error}"))
-    })?;
-    let name = file
-        .file_stem()
-        .map_or_else(|| arg.to_owned(), |stem| stem.to_string_lossy().into_owned());
+    let text = std::fs::read_to_string(file)
+        .map_err(|error| Failure::io(format!("cannot read the scenario `{arg}`: {error}")))?;
+    let name = file.file_stem().map_or_else(
+        || arg.to_owned(),
+        |stem| stem.to_string_lossy().into_owned(),
+    );
     Ok(Selection {
         scenarios: vec![Selected {
             file: arg.replace('\\', "/"),
@@ -143,9 +143,8 @@ mod tests {
 
     #[test]
     fn names_are_the_path_under_scenarios_without_the_extension() {
-        let name = |file: &str| {
-            content_file(&AssetPath::parse(file).expect("a path"), String::new()).name
-        };
+        let name =
+            |file: &str| content_file(&AssetPath::parse(file).expect("a path"), String::new()).name;
         assert_eq!(name("scenarios/bot_peeks.ron"), "bot_peeks");
         assert_eq!(name("scenarios/sub/peek.ron"), "sub/peek");
         assert_eq!(name("tests/other.ron"), "tests/other");

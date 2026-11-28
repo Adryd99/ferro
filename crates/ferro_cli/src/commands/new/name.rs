@@ -52,13 +52,17 @@ pub fn check(name: &str, taken: &BTreeSet<String>) -> Result<(), String> {
         ));
     }
     if KEYWORDS.contains(&name) {
-        return Err(format!("`{name}` is a Rust keyword and cannot name a crate"));
+        return Err(format!(
+            "`{name}` is a Rust keyword and cannot name a crate"
+        ));
     }
     if CARGO_RESERVED.contains(&name) {
         return Err(format!("`{name}` is a name Cargo reserves"));
     }
     if WINDOWS_RESERVED.contains(&name) || windows_numbered_device(name) {
-        return Err(format!("`{name}` is a device name Windows reserves for files"));
+        return Err(format!(
+            "`{name}` is a device name Windows reserves for files"
+        ));
     }
     if name == "ferro" || name.starts_with("ferro_") {
         return Err(format!(

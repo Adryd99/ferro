@@ -1,0 +1,22 @@
+// scenarios/bot_peeks_wide.ron: bot_1 of the range waits behind cover, then makes the wide
+// peek of its override in scenes/range_a.ron (1.5 m to its right at 4 m/s, 1/32 m per tick at
+// 128 Hz) and comes back: the provisional `bot_peek` motion. With seed 7 the random extra of
+// the first pause makes it wait until tick 31 (ADR-0072: the state at tick N is the world
+// after tick N).
+Scenario(
+    scene: "scenes/range_a.ron",
+    seed: 7,
+    run_ticks: 160,
+    expect: [
+        At(tick: 0, entity: "bot_1", check: "PeekMotion.phase == 'Waiting' && PeekMotion.wait_ticks == 31"),
+        At(tick: 31, entity: "bot_1", check: "PeekMotion.phase == 'Waiting' && Transform.translation.x > 7.999"),
+        At(tick: 32, entity: "bot_1", check: "PeekMotion.phase == 'Out' && PeekMotion.offset == 0"),
+        // Facing -Z after `yaw_deg: 180`, its right is -X.
+        At(tick: 40, entity: "bot_1", check: "PeekMotion.offset == 0.25 && Transform.translation.x > 7.749 && Transform.translation.x < 7.751"),
+        At(tick: 80, entity: "bot_1", check: "PeekMotion.phase == 'Back' && PeekMotion.offset == 1.5"),
+        // The head follows its parent, in world space.
+        At(tick: 80, entity: "bot_1/head", check: "Transform.translation.x > 6.499 && Transform.translation.x < 6.501 && Transform.translation.y > 1.619 && Transform.translation.y < 1.621"),
+        At(tick: 128, entity: "bot_1", check: "PeekMotion.phase == 'Waiting' && PeekMotion.wait_ticks > 0 && PeekMotion.offset == 0"),
+        NoErrors,
+    ],
+)
