@@ -375,6 +375,19 @@ fn a_bad_environment_does_not_hide_the_other_problems() {
     assert_eq!(some.diagnostics.len(), 1, "{}", listing(&some.diagnostics));
     let probes = at(&some.diagnostics, "scenes/some.ron", 2, 43);
     assert_eq!(probes.field.as_deref(), Some("environment.probes"));
+    // Without the engine's registrations a written environment is an unknown resource.
+    let bare = ferro_ecs::World::new();
+    let unregistered = load_scene(&content.root(), bare.registry(), &asset("scenes/some.ron"))
+        .expect_err("Environment is not registered");
+    let unknown = at(&unregistered.diagnostics, "scenes/some.ron", 2, 23);
+    assert!(
+        unknown
+            .message
+            .starts_with("unknown resource `Environment`; registered: "),
+        "{}",
+        unknown.message
+    );
+    assert_eq!(unknown.field.as_deref(), Some("environment"));
 }
 
 #[test]
