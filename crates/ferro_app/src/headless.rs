@@ -17,7 +17,8 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::app::{App, TickProfile};
-use crate::output::{self, EventLine, MetricsLine, OutputError, RunFiles, TickHash, nanos};
+use crate::engine::event_lines;
+use crate::output::{self, MetricsLine, OutputError, RunFiles, TickHash, nanos};
 use crate::phase::Phase;
 use crate::schedule::SystemInfo;
 
@@ -350,15 +351,16 @@ impl<'a> HeadlessRun<'a> {
             });
         }
 
-        let records = match self.app.world().event_records() {
-            Ok(records) => records,
+        // The world's events and the sound lines of the tick (ADR-0063, ADR-0140).
+        let lines = match event_lines(self.app.world(), tick) {
+            Ok(lines) => lines,
             Err(error) => return Ok(self.stop(issue(tick, IssueKind::EventLog, &error))),
         };
-        let events = records.len() as u64;
+        let events = lines.len() as u64;
         self.report.events += events;
         if let Some(files) = self.files.as_mut() {
-            for record in records {
-                files.event(&EventLine::new(tick, record))?;
+            for line in &lines {
+                files.event(line)?;
             }
         }
 

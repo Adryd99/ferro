@@ -84,3 +84,4 @@ Cosa cambia per il codice, i test, la CI e il lavoro dell'agente.
 | [0097](0097-giochi-e-app-da-file-di-scena.md) | Giochi e app costruite da file di scena | Accettata |
 | [0098](0098-ricarica-a-caldo-dei-contenuti.md) | Ricarica a caldo dei contenuti | Accettata |
 | [0099](0099-comandi-della-cli-per-i-contenuti.md) | Comandi della CLI per scene e contenuti (M2) | Accettata |
+| [0140](0140-sottosistemi-nelle-app-dei-giochi.md) | Fisica, input e audio nelle app dei giochi — ordine dei sistemi, ponte input-fisica, `ferro sim --input` | Accettata |

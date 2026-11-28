@@ -6,7 +6,7 @@ use std::fmt;
 
 use ferro_core::field_path;
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 use crate::component::Component;
@@ -35,7 +35,8 @@ pub enum ChangeScope {
 }
 
 /// One difference: where, and the value on each side (`None`: absent on that side; a JSON
-/// `null` is a value).
+/// `null` is a value). In JSON an absent side has no key, and `"before": null` reads back as
+/// `Some(Value::Null)`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct Change {
     /// What the change is about.
@@ -46,11 +47,25 @@ pub struct Change {
     /// empty for a whole entity or the event counter.
     pub path: String,
     /// The value in the first snapshot.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
     pub before: Option<Value>,
     /// The value in the second snapshot.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
     pub after: Option<Value>,
+}
+
+/// Reads a side of a [`Change`] that is written: any value, `null` included (an absent key is
+/// `None` through `#[serde(default)]`).
+fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(deserializer).map(Some)
 }
 
 impl Change {
@@ -437,6 +452,28 @@ mod tests {
         );
         let back: SnapshotDiff = serde_json::from_value(json).expect("parse back");
         assert_eq!(back, diff);
+        // `null` is a value, an absent side has no key: both read back as they were.
+        let mut c = a.clone();
+        c.resources.insert("Extra".to_owned(), json!({"x": null}));
+        let mut d = c.clone();
+        d.resources.insert("Extra".to_owned(), json!({"x": 0}));
+        let nulls = SnapshotDiff {
+            changes: [c.diff(&d).changes, d.diff(&c).changes, a.diff(&c).changes].concat(),
+        };
+        let json = serde_json::to_value(&nulls).expect("json");
+        assert_eq!(
+            json["changes"],
+            json!([
+                {"scope": "resource", "path": "Extra.x", "before": null, "after": 0},
+                {"scope": "resource", "path": "Extra.x", "before": 0, "after": null},
+                {"scope": "resource", "path": "Extra", "after": {"x": null}},
+            ])
+        );
+        let back: SnapshotDiff = serde_json::from_str(&json.to_string()).expect("parse back");
+        assert_eq!(back, nulls);
+        assert!(!back.changes[0].is_added(), "a null before is not absent");
+        assert!(!back.changes[1].is_removed(), "a null after is not absent");
+        assert!(back.changes[2].is_added());
         let allocator = Change {
             scope: ChangeScope::Allocator,
             path: "slots".to_owned(),

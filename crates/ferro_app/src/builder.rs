@@ -15,11 +15,15 @@ use thiserror::Error;
 
 use crate::app::App;
 use crate::fixed_step::FixedStep;
-use crate::phase::Phase;
+use crate::phase::{Phase, UnknownPhase};
 use crate::schedule::{APPLY_COMMANDS, BoxedSystem, Schedule, SystemInfo, is_valid_name};
 
 /// A function run once by [`AppBuilder::build`], before tick 0, to create the initial state.
 type StartupFn = Box<dyn FnOnce(&mut World) -> Result<(), EcsError> + Send>;
+
+/// A function run by [`App::restore`] after the world is restored: it rebuilds state the
+/// snapshot does not hold (a physics backend, caches) from the restored components.
+pub(crate) type RestoreFn = Box<dyn FnMut(&mut World) + Send>;
 
 /// One problem found while building an app.
 #[derive(Debug, Clone, PartialEq, Error)]
@@ -56,6 +60,29 @@ pub enum SetupError {
     ReservedPhase {
         /// The system.
         name: String,
+    },
+    /// A restore hook name breaks the naming rule.
+    #[error(
+        "invalid restore hook name `{name}`: use letters, digits and `_`, not starting with a \
+         digit"
+    )]
+    InvalidRestoreName {
+        /// The rejected name.
+        name: String,
+    },
+    /// Two restore hooks share a name.
+    #[error("restore hook name `{name}` is used twice; restore hook names must be unique")]
+    DuplicateRestore {
+        /// The repeated name.
+        name: String,
+    },
+    /// A subsystem's list names its system's phase with a name that is not a phase.
+    #[error("system `{name}`: {error}")]
+    UnknownPhase {
+        /// The system.
+        name: String,
+        /// The phase name it gave.
+        error: UnknownPhase,
     },
     /// The maximum number of catch-up ticks per frame is zero.
     #[error("max catch-up ticks must be at least 1, found 0")]
@@ -106,6 +133,7 @@ pub struct AppBuilder {
     world: World,
     systems: Vec<(SystemInfo, BoxedSystem)>,
     startup: Vec<(String, StartupFn)>,
+    restore: Vec<(String, RestoreFn)>,
     tick_rate: TickRate,
     seed: u64,
     max_catch_up: u32,
@@ -124,6 +152,7 @@ impl AppBuilder {
             world,
             systems: Vec::new(),
             startup: Vec::new(),
+            restore: Vec::new(),
             tick_rate: TickRate::DEFAULT,
             seed: 0,
             max_catch_up: FixedStep::DEFAULT_MAX_CATCH_UP,
@@ -222,6 +251,27 @@ impl AppBuilder {
         self
     }
 
+    /// Adds a system whose phase is given by its name, as the system lists of the subsystem
+    /// crates give it (they do not know [`Phase`], ADR-0005); an unknown name is a setup error
+    /// reported by [`AppBuilder::build`].
+    pub(crate) fn add_system_in(
+        &mut self,
+        phase: &str,
+        name: &str,
+        system: fn(&mut World),
+    ) -> &mut Self {
+        match Phase::from_name(phase) {
+            Ok(phase) => self.add_system(phase, name, system),
+            Err(error) => {
+                self.errors.push(SetupError::UnknownPhase {
+                    name: name.to_owned(),
+                    error,
+                });
+                self
+            }
+        }
+    }
+
     /// Adds a function that creates part of the initial state; startup functions run once,
     /// in order, when the app is built (commands they record are applied right after each).
     pub fn add_startup(
@@ -233,13 +283,28 @@ impl AppBuilder {
         self
     }
 
-    /// Builds the app: registers and inserts `SimTime` and `WorldRng`, checks the systems,
-    /// runs the startup functions. Fails with every problem found.
+    /// Adds a restore hook: a function that [`App::restore`] runs after the world is restored
+    /// from a snapshot, before the next tick, to rebuild state the snapshot does not hold from
+    /// the restored components (ADR-0097): a physics backend (`ferro_physics::ecs::rebuild`),
+    /// caches. Hooks run in the order they are added and must not change the simulated state
+    /// (registered components and resources, events, commands).
+    pub fn add_restore(
+        &mut self,
+        name: impl Into<String>,
+        hook: impl FnMut(&mut World) + Send + 'static,
+    ) -> &mut Self {
+        self.restore.push((name.into(), Box::new(hook)));
+        self
+    }
+
+    /// Builds the app: registers and inserts `SimTime` and `WorldRng`, checks the systems and
+    /// the restore hooks, runs the startup functions. Fails with every problem found.
     pub fn build(self) -> Result<App, BuildError> {
         let Self {
             mut world,
             systems,
             startup,
+            restore,
             tick_rate,
             seed,
             max_catch_up,
@@ -255,6 +320,7 @@ impl AppBuilder {
             errors.push(SetupError::InvalidCatchUp);
         }
         check_systems(&systems, &mut errors);
+        check_restore_hooks(&restore, &mut errors);
         // Startup code may rely on the registrations: skip it when those already failed.
         if errors.is_empty() {
             run_startup(&mut world, startup, &mut errors);
@@ -262,9 +328,12 @@ impl AppBuilder {
         if !errors.is_empty() {
             return Err(BuildError { errors });
         }
+        // Derived state (the physics world) from the initial components, as after a restore.
+        crate::engine::rebuild_derived_state(&mut world);
         Ok(App::new(
             world,
             Schedule::new(systems),
+            restore,
             seed,
             FixedStep::new(tick_rate, max_catch_up),
         ))
@@ -282,10 +351,12 @@ impl fmt::Debug for AppBuilder {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let systems: Vec<&SystemInfo> = self.systems.iter().map(|(info, _)| info).collect();
         let startup: Vec<&str> = self.startup.iter().map(|(name, _)| name.as_str()).collect();
+        let restore: Vec<&str> = self.restore.iter().map(|(name, _)| name.as_str()).collect();
         f.debug_struct("AppBuilder")
             .field("world", &self.world)
             .field("systems", &systems)
             .field("startup", &startup)
+            .field("restore", &restore)
             .field("tick_rate", &self.tick_rate)
             .field("seed", &self.seed)
             .field("max_catch_up", &self.max_catch_up)
@@ -324,6 +395,18 @@ fn check_systems(systems: &[(SystemInfo, BoxedSystem)], errors: &mut Vec<SetupEr
             errors.push(SetupError::ReservedPhase {
                 name: name.to_owned(),
             });
+        }
+    }
+}
+
+/// Checks the names of the restore hooks: valid and unique.
+fn check_restore_hooks(hooks: &[(String, RestoreFn)], errors: &mut Vec<SetupError>) {
+    let mut seen = BTreeSet::new();
+    for (name, _) in hooks {
+        if !is_valid_name(name) {
+            errors.push(SetupError::InvalidRestoreName { name: name.clone() });
+        } else if !seen.insert(name.as_str()) {
+            errors.push(SetupError::DuplicateRestore { name: name.clone() });
         }
     }
 }
@@ -487,6 +570,39 @@ mod tests {
             ),
             "{error}"
         );
+    }
+
+    #[test]
+    fn restore_hook_names_are_checked() {
+        let mut builder = App::builder();
+        builder
+            .add_restore("rebuild", |_| {})
+            .add_restore("rebuild", |_| {})
+            .add_restore("2fast", |_| {})
+            .add_system(Phase::Gameplay, "rebuild", |_| {});
+        let error = builder.build().expect_err("bad restore hooks");
+        assert_eq!(
+            error.errors,
+            [
+                SetupError::DuplicateRestore {
+                    name: "rebuild".to_owned()
+                },
+                SetupError::InvalidRestoreName {
+                    name: "2fast".to_owned()
+                }
+            ],
+            "a system may share a hook's name"
+        );
+        assert_eq!(
+            error.errors[0].to_string(),
+            "restore hook name `rebuild` is used twice; restore hook names must be unique"
+        );
+        let mut builder = App::builder();
+        builder
+            .add_restore("first", |_| {})
+            .add_restore("second", |_| {});
+        let app = builder.build().expect("valid hooks");
+        assert_eq!(app.restore_hooks(), ["first", "second"]);
     }
 
     #[test]

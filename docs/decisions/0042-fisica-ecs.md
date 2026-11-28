@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M5
+- Precisata da: [ADR-0140](0140-sottosistemi-nelle-app-dei-giochi.md) (collegamento in `ferro_app`: registrazione prima del caricamento della scena, ponte dell'input, `rebuild` anche dopo le funzioni di avvio)
 
 ## Contesto
 

@@ -1,8 +1,9 @@
 //! The shapes of scene and prefab files (ADR-0094), for parsing and for their JSON Schemas.
 //!
-//! Component values, overrides, transforms and child entities are read on their own after the
-//! document parses (so that one bad value does not hide the others): here they are
-//! `IgnoredAny`, and `#[schemars(with = ...)]` gives the schema of what they really hold.
+//! The environment, component values, overrides, transforms and child entities are read on
+//! their own after the document parses (so that one bad value does not hide the others): here
+//! they are `IgnoredAny`, and `#[schemars(with = ...)]` gives the schema of what they really
+//! hold.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -28,7 +29,12 @@ pub(crate) struct SceneFile {
     pub(crate) style: Option<AssetPath>,
     /// Sky, sun, ambient light and light probes.
     #[serde(default)]
-    pub(crate) environment: Option<Environment>,
+    #[schemars(with = "Option<Environment>")]
+    #[allow(
+        dead_code,
+        reason = "read through the source map, so that its errors do not hide the others"
+    )]
+    pub(crate) environment: Option<IgnoredAny>,
     /// The entities, spawned in this order (each followed by its children).
     #[serde(default)]
     #[schemars(with = "Vec<EntityFile>")]

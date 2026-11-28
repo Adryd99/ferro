@@ -4,6 +4,7 @@
 mod common;
 
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use common::{
     arg, code, copy_dir, diagnostic_lines, failure, ferro, stderr, stdout, success, temp_dir,
@@ -159,10 +160,14 @@ fn the_broken_examples_of_the_trainer_give_every_problem_at_its_position() {
              prefabs/loop_b.ron -> prefabs/loop_a.ron (field `children[0].prefab`, expected a \
              prefab that does not contain itself, found prefabs/loop_a.ron -> \
              prefabs/loop_b.ron -> prefabs/loop_a.ron)",
+            // The trainer's components and those of the engine's subsystems (ADR-0140).
             "scenes/broken.ron:5:24: error: unknown component `BotBrian`; did you mean \
-             `BotBrain`? (field `entities[0].components.BotBrian`, expected one of `BotBrain`, \
-             `Camera`, `Health`, `MeshRenderer`, `PeekMotion`, `PointLight`, `SpawnPoint`, \
-             `SpotLight`, found `BotBrian`)",
+             `BotBrain`? (field `entities[0].components.BotBrian`, expected one of \
+             `AudioEmitter`, `AudioListener`, `BodyVelocity`, `BotBrain`, `Camera`, \
+             `CharacterController`, `Collider`, `CollisionLayers`, `Health`, `Hitboxes`, \
+             `InputControlled`, `MeshRenderer`, `MoveIntent`, `MoveState`, `MovementParams`, \
+             `PeekMotion`, `PointLight`, `RigidBody`, `SpawnPoint`, `SpotLight`, \
+             `TickStartView`, `ViewAngles`, found `BotBrian`)",
             "scenes/broken.ron:6:54: error: `BotBrain` has no field `peak`; available: \
              `peek`, `reaction_ms`; did you mean `peek`? (field \
              `entities[0].overrides.BotBrain.peak`, expected one of `peek`, `reaction_ms`, \
@@ -390,6 +395,96 @@ fn given_paths_files_and_folders_are_checked_alone() {
 /// `data` of a successful `ferro <args> --json`.
 fn data_of(args: &[&str]) -> Value {
     success(args[0], &args[1..])
+}
+
+#[test]
+fn files_of_the_content_folders_are_validated_even_with_a_wrong_root() {
+    let dir = temp_dir("ferro_validate", "wrong_roots");
+    copy_dir(&trainer_content(), &dir);
+    write(
+        &dir,
+        "scenes/typo.ron",
+        "Scen(seed: 1, entities: [(name: \"a\")])\n",
+    );
+    write(&dir, "scenes/empty.ron", "// nothing yet\n");
+    write(&dir, "prefabs/p.ron", "Prefb(components: {})\n");
+    write(&dir, "materials/typo_mat.ron", "Materal(model: Unlit)\n");
+    let error = failure(1, &["validate", "--content", arg(&dir)]);
+    let lines = diagnostic_lines(&error["diagnostics"]);
+    let errors: Vec<&String> = lines.iter().filter(|l| l.contains(": error: ")).collect();
+    assert_eq!(errors.len(), 4, "{lines:#?}");
+    for (line, prefix, expected) in [
+        (
+            errors[0],
+            "materials/typo_mat.ron:1:1: error: ",
+            "`Material`",
+        ),
+        (errors[1], "prefabs/p.ron:1:1: error: ", "`Prefab`"),
+        (errors[2], "scenes/empty.ron:2:1: error: ", ""),
+        (errors[3], "scenes/typo.ron:1:1: error: ", "`Scene`"),
+    ] {
+        assert!(line.starts_with(prefix), "{line}");
+        assert!(line.contains(expected), "{line}");
+    }
+    // `ferro sim` fails on the same files at the same positions.
+    for (scene, error) in [
+        ("scenes/typo.ron", errors[3]),
+        ("scenes/empty.ron", errors[2]),
+    ] {
+        let sim = failure(1, &["sim", scene, "--ticks", "1", "--content", arg(&dir)]);
+        assert_eq!(
+            diagnostic_lines(&sim["diagnostics"]),
+            std::slice::from_ref(error)
+        );
+    }
+    // A file outside the three folders with an unknown root is still only a warning.
+    let data = success("validate", &["--content", arg(&dir), "style/default.ron"]);
+    assert_eq!(
+        (data["errors"].as_u64(), data["warnings"].as_u64()),
+        (Some(0), Some(1))
+    );
+}
+
+#[test]
+fn folder_arguments_may_end_with_a_separator_or_be_the_content_folder() {
+    let dir = temp_dir("ferro_validate", "folder_args");
+    copy_dir(&trainer_content(), &dir);
+    let scenes = data_of(&["validate", "--content", arg(&dir), "scenes/", "prefabs\\"]);
+    let checked: Vec<String> = formats(&scenes).into_iter().map(|(file, _)| file).collect();
+    assert_eq!(
+        checked,
+        [
+            "prefabs/bot.ron",
+            "prefabs/floor_tile.ron",
+            "prefabs/rifle.ron",
+            "scenes/range_a.ron"
+        ]
+    );
+    // The content folder itself, as a path or as `.` inside it, is every file.
+    let all = data_of(&["validate", "--content", arg(&dir)]);
+    let itself = data_of(&["validate", "--content", arg(&dir), arg(&dir)]);
+    assert_eq!(formats(&itself), formats(&all));
+    assert_eq!(itself["validated"], 7);
+    let out = Command::new(env!("CARGO_BIN_EXE_ferro"))
+        .args(["validate", "--content", ".", ".", "--json"])
+        .current_dir(&dir)
+        .output()
+        .expect("the ferro binary should start");
+    assert_eq!(code(&out), Some(0), "{}", stderr(&out));
+    let doc: Value = serde_json::from_str(&stdout(&out)).expect("one JSON document");
+    assert_eq!(formats(&doc["data"]), formats(&all));
+    // Not a scene: the folder is a usage error for `sim`.
+    let error = failure(
+        1,
+        &["sim", "--ticks", "1", "--content", arg(&dir), arg(&dir)],
+    );
+    assert_eq!(error["kind"], "usage");
+    assert!(
+        error["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("is the content folder itself")),
+        "{error}"
+    );
 }
 
 #[test]

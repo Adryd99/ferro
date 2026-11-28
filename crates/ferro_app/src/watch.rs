@@ -171,11 +171,11 @@ pub struct ReloadPlan {
 }
 
 impl ReloadPlan {
-    /// Sorts `changes` by what they reload, given the scene's `dependencies`.
+    /// Sorts `changes` by what they reload, given the `dependencies` of the scene as it was
+    /// last loaded (`SceneData::dependencies`).
     pub fn new(changes: &[AssetPath], dependencies: &BTreeMap<AssetPath, Dependency>) -> Self {
         let mut plan = Self::default();
-        let unique: BTreeSet<AssetPath> = changes.iter().map(AssetPath::without_label).collect();
-        for change in unique {
+        for change in unique(changes) {
             match dependencies.get(&change) {
                 Some(kind) if kind.rebuilds_world() => plan.world.push(change),
                 Some(_) => plan.renderer.push(change),
@@ -183,6 +183,16 @@ impl ReloadPlan {
             }
         }
         plan
+    }
+
+    /// The plan when the last load of the scene failed (ADR-0098): there are no valid
+    /// dependencies (a `LoadError` has none), so every change may be the fix and loads the
+    /// scene again (all in `world`).
+    pub fn after_failed_load(changes: &[AssetPath]) -> Self {
+        Self {
+            world: unique(changes).into_iter().collect(),
+            ..Self::default()
+        }
     }
 
     /// Whether the world must be rebuilt from the scene.
@@ -194,6 +204,11 @@ impl ReloadPlan {
     pub fn is_empty(&self) -> bool {
         self.world.is_empty() && self.renderer.is_empty()
     }
+}
+
+/// `changes` without `#label`, sorted and without duplicates.
+fn unique(changes: &[AssetPath]) -> BTreeSet<AssetPath> {
+    changes.iter().map(AssetPath::without_label).collect()
 }
 
 #[cfg(test)]
@@ -242,5 +257,31 @@ mod tests {
         assert_eq!(rebuild.renderer, [path("style/default.ron")]);
         let nothing = ReloadPlan::new(&[path("notes.ron")], &dependencies);
         assert!(nothing.is_empty());
+    }
+
+    #[test]
+    fn after_a_failed_load_every_change_loads_the_scene_again() {
+        let changes = [
+            path("prefabs/bot.ron"),
+            path("materials/bot_red.ron"),
+            path("models/bot.glb#mesh0"),
+            path("notes.ron"),
+            path("prefabs/bot.ron"),
+        ];
+        let plan = ReloadPlan::after_failed_load(&changes);
+        assert!(plan.rebuilds_world());
+        assert_eq!(
+            plan.world,
+            [
+                path("materials/bot_red.ron"),
+                path("models/bot.glb"),
+                path("notes.ron"),
+                path("prefabs/bot.ron")
+            ]
+        );
+        assert!(plan.renderer.is_empty() && plan.unused.is_empty());
+        // With the empty dependencies a failed load leaves, `new` would ignore them all.
+        assert!(ReloadPlan::new(&changes, &BTreeMap::new()).is_empty());
+        assert!(ReloadPlan::after_failed_load(&[]).is_empty());
     }
 }
