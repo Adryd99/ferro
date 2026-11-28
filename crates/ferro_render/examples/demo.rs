@@ -14,13 +14,15 @@
 //! base settings. The default output folder is `target/demo`. Logs (including wgpu's and the
 //! Vulkan validation layer's) go to stderr, filtered by `RUST_LOG` (default `warn`).
 
+#[path = "support/look.rs"]
+mod look;
+
 use std::error::Error;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
-use ferro_render::{
-    AdapterRequest, DebugView, Gpu, Lut3d, RenderSettings, Renderer, Style, Tonemapper, demo,
-};
+use ferro_render::{AdapterRequest, DebugView, Gpu, RenderSettings, Renderer, Tonemapper, demo};
+use look::{init_logging, parse_size};
 
 const USAGE: &str = "usage: demo [OUTPUT_DIR] [--software] [--size WxH] [--style FILE] \
                      [--exposure EV] [--tonemapper none|agx|aces_fitted]";
@@ -33,11 +35,6 @@ struct Options {
     style: Option<PathBuf>,
     exposure_ev: Option<f32>,
     tonemapper: Option<Tonemapper>,
-}
-
-fn parse_size(text: &str) -> Option<(u32, u32)> {
-    let (width, height) = text.split_once('x')?;
-    Some((width.parse().ok()?, height.parse().ok()?))
 }
 
 fn options() -> Result<Option<Options>, Box<dyn Error>> {
@@ -86,28 +83,7 @@ fn base_settings(
     options: &Options,
     renderer: &mut Renderer,
 ) -> Result<RenderSettings, Box<dyn Error>> {
-    let mut base = RenderSettings::default();
-    if let Some(path) = &options.style {
-        let file = path.display().to_string();
-        let text = std::fs::read_to_string(path).map_err(|err| format!("{file}: {err}"))?;
-        let style = Style::parse(&text, &file).map_err(|diagnostic| diagnostic.to_string())?;
-        let lut = match &style.lut {
-            Some(lut_path) => {
-                let content = path
-                    .parent()
-                    .and_then(Path::parent)
-                    .unwrap_or(Path::new("."));
-                let lut_file = content.join(lut_path.path());
-                let name = lut_file.display().to_string();
-                let text =
-                    std::fs::read_to_string(&lut_file).map_err(|err| format!("{name}: {err}"))?;
-                let lut = Lut3d::parse_cube(&text, &name).map_err(|d| d.to_string())?;
-                Some(renderer.add_lut(&name, &lut)?)
-            }
-            None => None,
-        };
-        base = style.apply(base, lut);
-    }
+    let mut base = look::base_settings(options.style.as_deref(), renderer)?;
     if let Some(exposure_ev) = options.exposure_ev {
         base.exposure_ev = exposure_ev;
     }
@@ -119,12 +95,7 @@ fn base_settings(
 }
 
 fn main() -> ExitCode {
-    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"));
-    tracing_subscriber::fmt()
-        .with_env_filter(filter)
-        .with_writer(std::io::stderr)
-        .init();
+    init_logging();
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {

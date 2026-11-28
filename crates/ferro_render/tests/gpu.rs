@@ -1,5 +1,5 @@
 //! GPU tests of the M3 renderer features: small offscreen frames checked by pixel properties
-//! (not golden images, see `ferro_testkit`). Without a usable adapter every test writes
+//! (the golden images are in `golden.rs`). Without a usable adapter every test writes
 //! `skipped ...` on the process stderr and passes; with `FERRO_GPU_REQUIRE=1` it fails instead
 //! (ADR-0023).
 
@@ -1516,39 +1516,5 @@ fn forced_software_adapter_is_a_cpu_adapter() {
         }
         Err(err) if err.is_no_adapter() => no_adapter(&err),
         Err(err) => panic!("software adapter setup failed: {err}"),
-    }
-}
-
-#[test]
-#[ignore = "golden output for ferro_testkit: run with `cargo test -- --ignored golden`"]
-fn golden_demo_scene_960x540() {
-    let Some(mut renderer) = renderer() else {
-        return;
-    };
-    let scene = demo::build(&mut renderer).expect("demo scene");
-    let target = std::env::var_os("CARGO_TARGET_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"));
-    let out = target.join("golden-output").join("ferro_render");
-    let views = [
-        DebugView::Final,
-        DebugView::Albedo,
-        DebugView::Normals,
-        DebugView::Lighting,
-    ];
-    for view in views {
-        let capture = renderer
-            .capture(&scene, &RenderSettings::with_view(view), 960, 540)
-            .expect("capture");
-        let name = match view {
-            DebugView::Final => "demo.png".to_owned(),
-            other => format!("demo-{other}.png"),
-        };
-        let sidecar = capture.write(out.join(&name)).expect("write");
-        println!(
-            "wrote {} and {}",
-            out.join(&name).display(),
-            sidecar.display()
-        );
     }
 }

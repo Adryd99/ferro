@@ -16,7 +16,8 @@
 //! (the post chain, ADR-0104), then the caller's overlay. Material models, the enemy
 //! highlight, frustum culling and the diagnostic debug views are in ADR-0101; the indirect
 //! light (HDR environments, the procedural sky baked as one, light probes) in ADR-0102. The
-//! look of a game comes from its style file ([`Style`], ADR-0105).
+//! look of a game comes from its style file ([`Style`], ADR-0105); the [`reference`] scene fixes
+//! the default look and its golden images protect it (ADR-0106).
 //!
 //! ```no_run
 //! use ferro_render::{AdapterRequest, Gpu, RenderSettings, Renderer, demo};
@@ -31,6 +32,7 @@
 
 pub mod demo;
 pub mod procedural;
+pub mod reference;
 pub mod sh;
 pub mod shader;
 
