@@ -1,0 +1,36 @@
+// The default look of Ferro games (design §2, ADR-0105). Copy it into a game's
+// content/style/ folder and tune it there; every field may be left out to keep its default.
+Style(
+    // Exposure correction in stops, -16 to 16.
+    exposure_ev: 0.0,
+    // Display curve: agx (neutral, provisional default), aces_fitted, none.
+    tonemapper: agx,
+    // Multiplier of the indirect light (sky or HDR environment, light probes), 0 to 16.
+    indirect_intensity: 1.0,
+    // Sun shadows: tint of the light left in full shadow, how much of the sun they remove
+    // (0 to 1) and the width of their soft edge (PCF radius in texels, 0 to 4).
+    shadows: (
+        color: (0.0, 0.0, 0.0),
+        intensity: 1.0,
+        softness: 1.0,
+    ),
+    // Screen-space ambient occlusion on the indirect light: reach in meters (0.05 to 5) and
+    // exponent (0 off, 1 plain, up to 4).
+    ssao: (
+        radius: 0.5,
+        intensity: 1.0,
+    ),
+    // Bloom of the bright parts: amount (0 off, up to 4), exposed radiance where it starts
+    // (0 to 64) and the softness of that threshold (0 to 1).
+    bloom: (
+        intensity: 0.1,
+        threshold: 1.0,
+        knee: 0.5,
+    ),
+    // Color grading: a .cube 3D LUT relative to content/ (None: identity) and its strength.
+    lut: None,
+    lut_strength: 1.0,
+    // Darkening of the corners (0 to 1) and contrast-adaptive sharpening (0 off, up to 1).
+    vignette: 0.2,
+    sharpening: 0.0,
+)

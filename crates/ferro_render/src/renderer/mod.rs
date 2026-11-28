@@ -1,9 +1,9 @@
 //! The renderer: owns GPU resources and turns a [`RenderScene`] into a frame through the pass
-//! list of ADR-0028 (shadow, depth prepass, light culling, opaque, sky, transparent, tonemap),
-//! captured offscreen (ADR-0020) or presented to a window (ADR-0026), optionally with the
-//! caller's overlay (the HUD) on top (ADR-0027).
+//! list of ADR-0028 (shadow, depth prepass, light culling, SSAO, opaque, sky, transparent,
+//! bloom, tonemap), captured offscreen (ADR-0020) or presented to a window (ADR-0026),
+//! optionally with the caller's overlay (the HUD) on top (ADR-0027).
 
-use ferro_assets::{MeshData, TextureData, TextureFormat};
+mod upload;
 
 use crate::capture::{Capture, CaptureInfo, FrameCounters, FrameMetrics, Image};
 use crate::cascades;
@@ -12,57 +12,38 @@ use crate::draw::{self, FramePlan, PlannedInstance};
 use crate::error::RenderError;
 use crate::frame::{FrameInputs, FrameUniform};
 use crate::gpu::{AdapterInfo, Gpu, catch_errors};
-use crate::handle::{MaterialHandle, MeshHandle, TextureHandle};
+use crate::handle::LutHandle;
+use crate::ibl::{Baker, BrdfLut, EnvironmentMaps};
+use crate::indirect::{self, IndirectKey, IndirectResources};
 use crate::lights::FrameLights;
-use crate::material::{GpuMaterial, MaterialDesc, MaterialError, TextureSlot};
-use crate::mesh::{self, GpuMesh};
+use crate::lut::{GpuLut, Lut3d};
+use crate::material::GpuMaterial;
+use crate::mesh::GpuMesh;
 use crate::overlay::FrameOutput;
 use crate::passes::{self, FRAME_PASSES, FrameContext, tonemap};
 use crate::pipeline::{CAPTURE_FORMAT, Layouts, Pipelines};
+use crate::probes::GpuProbeGrid;
 use crate::readback::map_read;
 use crate::resources::FrameResources;
-use crate::scene::RenderScene;
-use crate::settings::RenderSettings;
+use crate::scene::{RenderScene, Sky};
+use crate::settings::{DebugView, RenderSettings};
 use crate::surface::WindowSurface;
-use crate::target::{CaptureTarget, SceneTargets};
-use crate::texture::{self, GpuTexture};
+use crate::target::{self, CaptureTarget, SceneTargets};
+use crate::texture::GpuTexture;
 use crate::timing::GpuTimer;
+use upload::DefaultTextures;
 
-/// Textures bound to material slots left empty.
-#[derive(Debug)]
-struct DefaultTextures {
-    albedo: GpuTexture,
-    normal: GpuTexture,
-    orm: GpuTexture,
-}
-
-impl DefaultTextures {
-    /// White albedo, flat normal (128, 128, 255), white ORM.
-    fn new(device: &wgpu::Device, queue: &wgpu::Queue, adapter: &str) -> Result<Self, RenderError> {
-        let solid = |label: &str, format, rgba| {
-            texture::upload(device, queue, adapter, label, &texture::solid(format, rgba)).map_err(
-                |source| RenderError::Texture {
-                    label: label.to_owned(),
-                    source,
-                },
-            )
-        };
-        Ok(Self {
-            albedo: solid("default albedo", TextureFormat::Rgba8UnormSrgb, [255; 4])?,
-            normal: solid(
-                "default normal",
-                TextureFormat::Rgba8Unorm,
-                [128, 128, 255, 255],
-            )?,
-            orm: solid("default orm", TextureFormat::Rgba8Unorm, [255; 4])?,
-        })
-    }
-}
-
-/// A frame ready to be recorded: its draw lists and counters.
+/// A frame ready to be recorded: its draw lists, counters and the choices of its passes.
 struct PreparedFrame {
     plan: FramePlan,
     visible_lights: u32,
+    /// The SSAO pass computes occlusion.
+    ssao: bool,
+    /// Levels of the bloom chain, 0 without bloom.
+    bloom_levels: u32,
+    /// Environment and probes of group 3.
+    indirect: IndirectKey,
+    lut: Option<LutHandle>,
 }
 
 /// Owns the GPU resources of a game and renders [`RenderScene`]s with them.
@@ -71,16 +52,32 @@ pub struct Renderer {
     gpu: Gpu,
     layouts: Layouts,
     pipelines: Pipelines,
+    /// Material textures: trilinear, anisotropic, repeating.
     sampler: wgpu::Sampler,
+    /// Environment maps, LUTs and the post chain: linear, clamped.
+    linear_sampler: wgpu::Sampler,
     defaults: DefaultTextures,
     frame_uniform: wgpu::Buffer,
     frame_bind_group: wgpu::BindGroup,
     resources: FrameResources,
     meshes: Vec<GpuMesh>,
     textures: Vec<GpuTexture>,
-    /// GPU memory of the uploaded textures.
+    /// GPU memory of the uploaded and generated textures.
     texture_bytes: u64,
     materials: Vec<GpuMaterial>,
+    /// The environment bake (ADR-0102).
+    baker: Baker,
+    brdf_lut: BrdfLut,
+    /// The procedural sky baked as an environment, and the sky it was baked from.
+    sky_maps: EnvironmentMaps,
+    sky_baked: Option<Sky>,
+    environments: Vec<EnvironmentMaps>,
+    probe_grids: Vec<GpuProbeGrid>,
+    /// Bound when a scene has no probe grid.
+    no_probes: GpuProbeGrid,
+    luts: Vec<GpuLut>,
+    /// Bound when the settings have no LUT (never sampled: the LUT strength is then 0).
+    identity_lut: GpuLut,
     /// Reused between frames; taken out while a frame is being recorded.
     instance_buffer: Option<wgpu::Buffer>,
     /// Reused between captures of the same size; taken out while a capture is in flight.
@@ -91,8 +88,9 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    /// Creates the fixed pipelines and default resources on `gpu`; the mesh pipelines are
-    /// created by the first frame that draws with them (ADR-0028).
+    /// Creates the fixed pipelines and default resources on `gpu` and computes the BRDF LUT;
+    /// the mesh and effect pipelines are created by the first frame that draws with them
+    /// (ADR-0028).
     pub fn new(gpu: Gpu) -> Result<Self, RenderError> {
         let device = gpu.device().clone();
         let queue = gpu.queue().clone();
@@ -109,6 +107,13 @@ impl Renderer {
                 min_filter: wgpu::FilterMode::Linear,
                 mipmap_filter: wgpu::MipmapFilterMode::Linear,
                 anisotropy_clamp: 16,
+                ..Default::default()
+            });
+            let linear_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("linear sampler"),
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Linear,
                 ..Default::default()
             });
             let defaults = DefaultTextures::new(&device, &queue, &adapter)?;
@@ -128,19 +133,41 @@ impl Renderer {
             });
             let resources = FrameResources::new(&device, &queue, &layouts);
             let timer = GpuTimer::new(&device, &queue, FRAME_PASSES.len() as u32);
+            let mut baker = Baker::new(&device)?;
+            let brdf_lut = baker.bake_brdf_lut(&device, &queue)?;
+            let sky_maps = EnvironmentMaps::for_sky(&device, &layouts.sky, &linear_sampler);
+            let identity_lut = GpuLut::new(
+                &device,
+                &queue,
+                &layouts.lut,
+                &linear_sampler,
+                "identity lut",
+                &Lut3d::identity(2),
+            );
+            let texture_bytes = sky_maps.bytes;
             Ok(Self {
+                no_probes: GpuProbeGrid::none(&device, &queue),
                 gpu,
                 layouts,
                 pipelines,
                 sampler,
+                linear_sampler,
                 defaults,
                 frame_uniform,
                 frame_bind_group,
                 resources,
                 meshes: Vec::new(),
                 textures: Vec::new(),
-                texture_bytes: 0,
+                texture_bytes,
                 materials: Vec::new(),
+                baker,
+                brdf_lut,
+                sky_maps,
+                sky_baked: None,
+                environments: Vec::new(),
+                probe_grids: Vec::new(),
+                luts: Vec::new(),
+                identity_lut,
                 instance_buffer: None,
                 capture_target: None,
                 window_targets: None,
@@ -157,129 +184,6 @@ impl Renderer {
     /// Identity of the adapter.
     pub fn adapter_info(&self) -> &AdapterInfo {
         self.gpu.info()
-    }
-
-    /// Uploads `mesh`; tangents are generated if it has none (ADR-0021). `label` (usually the
-    /// asset path) names the mesh in errors and GPU debuggers.
-    pub fn add_mesh(&mut self, label: &str, mesh: &MeshData) -> Result<MeshHandle, RenderError> {
-        let handle = MeshHandle::new(next_index("mesh", self.meshes.len())?);
-        let device = self.gpu.device();
-        let layout = &self.layouts.wireframe;
-        let uploaded = catch_errors(device, "uploading a mesh", || {
-            mesh::upload(device, layout, label, mesh)
-        })?
-        .map_err(|source| RenderError::Mesh {
-            label: label.to_owned(),
-            source,
-        })?;
-        self.meshes.push(uploaded);
-        Ok(handle)
-    }
-
-    /// Uploads `texture` with all its mip levels and layers. BC formats need an adapter with
-    /// `TEXTURE_COMPRESSION_BC` and fail with a clear error otherwise.
-    pub fn add_texture(
-        &mut self,
-        label: &str,
-        texture: &TextureData,
-    ) -> Result<TextureHandle, RenderError> {
-        let handle = TextureHandle::new(next_index("texture", self.textures.len())?);
-        let (device, queue) = (self.gpu.device(), self.gpu.queue());
-        let adapter = &self.gpu.info().name;
-        let uploaded = catch_errors(device, "uploading a texture", || {
-            texture::upload(device, queue, adapter, label, texture)
-        })?
-        .map_err(|source| RenderError::Texture {
-            label: label.to_owned(),
-            source,
-        })?;
-        self.textures.push(uploaded);
-        let bytes: usize = texture.mips.iter().map(Vec::len).sum();
-        self.texture_bytes += bytes as u64;
-        Ok(handle)
-    }
-
-    /// Creates a material. Textures must exist and match their slot (sRGB albedo, linear
-    /// normal and ORM maps).
-    pub fn add_material(
-        &mut self,
-        label: &str,
-        desc: &MaterialDesc,
-    ) -> Result<MaterialHandle, RenderError> {
-        let handle = MaterialHandle::new(next_index("material", self.materials.len())?);
-        let material = self.build_material(label, desc)?;
-        self.materials.push(material);
-        Ok(handle)
-    }
-
-    /// Replaces material `handle` with `desc` (hot reload): instances keep the handle.
-    pub fn update_material(
-        &mut self,
-        handle: MaterialHandle,
-        desc: &MaterialDesc,
-    ) -> Result<(), RenderError> {
-        let Some(current) = self.materials.get(handle.slot()) else {
-            return Err(RenderError::UnknownHandle {
-                kind: "material",
-                index: handle.index(),
-                loaded: self.materials.len(),
-            });
-        };
-        let label = current.label.clone();
-        let material = self.build_material(&label, desc)?;
-        self.materials[handle.slot()] = material;
-        Ok(())
-    }
-
-    /// The description material `handle` was created from.
-    pub fn material(&self, handle: MaterialHandle) -> Option<&MaterialDesc> {
-        self.materials.get(handle.slot()).map(|m| &m.desc)
-    }
-
-    /// Number of triangles of mesh `handle`.
-    pub fn mesh_triangles(&self, handle: MeshHandle) -> Option<u32> {
-        self.meshes.get(handle.slot()).map(|m| m.triangle_count)
-    }
-
-    fn build_material(&self, label: &str, desc: &MaterialDesc) -> Result<GpuMaterial, RenderError> {
-        let material_error = |source| RenderError::Material {
-            label: label.to_owned(),
-            source,
-        };
-        desc.validate().map_err(material_error)?;
-        let slots = [
-            (TextureSlot::Albedo, desc.albedo, &self.defaults.albedo),
-            (TextureSlot::Normal, desc.normal, &self.defaults.normal),
-            (TextureSlot::Orm, desc.orm, &self.defaults.orm),
-        ];
-        let mut views = Vec::with_capacity(slots.len());
-        for (slot, handle, default) in slots {
-            let texture = match handle {
-                None => default,
-                Some(handle) => self.textures.get(handle.slot()).ok_or_else(|| {
-                    material_error(MaterialError::new(
-                        slot.field(),
-                        format!("a texture handle below {}", self.textures.len()),
-                        handle.index().to_string(),
-                    ))
-                })?,
-            };
-            slot.check(&texture.info).map_err(material_error)?;
-            views.push(&texture.view);
-        }
-        let textures = [views[0], views[1], views[2]];
-        let device = self.gpu.device();
-        catch_errors(device, "creating a material", || {
-            GpuMaterial::new(
-                device,
-                self.gpu.queue(),
-                &self.layouts.material,
-                &self.sampler,
-                label,
-                desc,
-                textures,
-            )
-        })
     }
 
     /// Renders `scene` offscreen at `width` x `height` and reads the image back, with GPU pass
@@ -328,12 +232,13 @@ impl Renderer {
         // Cached GPU objects are taken out while the frame is in flight; after an error they
         // are recreated by the next capture.
         let device = self.gpu.device().clone();
-        let target = match self.capture_target.take() {
+        let mut target = match self.capture_target.take() {
             Some(target) if target.size() == (width, height) => target,
             _ => catch_errors(&device, "creating the capture targets", || {
-                CaptureTarget::new(&device, &self.layouts.post, width, height)
+                CaptureTarget::new(&device, &self.layouts, &self.linear_sampler, width, height)
             })?,
         };
+        self.bind_indirect(&mut target.scene, frame.indirect)?;
         let tonemap_index = self
             .pipelines
             .tonemap_index(&device, &self.layouts, CAPTURE_FORMAT)?;
@@ -344,7 +249,7 @@ impl Renderer {
             pipeline: self.pipelines.tonemap(tonemap_index),
         };
         let timer = self.timer.as_ref();
-        let ctx = self.context(&frame.plan, settings, &target.scene, &instances, timer);
+        let ctx = self.context(&frame, settings, &target.scene, &instances, timer);
         let (submission, mut passes) = catch_errors(&device, "rendering a frame", || {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("capture"),
@@ -428,14 +333,15 @@ impl Renderer {
         let size = acquired.texture.texture.size();
         let (width, height) = (size.width, size.height);
         let (frame, instances) = self.prepare(scene, settings, width, height)?;
-        let targets = match self.window_targets.take() {
+        let mut targets = match self.window_targets.take() {
             Some(targets) if (targets.width, targets.height) == (width, height) => targets,
             _ => catch_errors(&device, "creating the window targets", || {
-                SceneTargets::new(&device, &self.layouts.post, width, height)
+                SceneTargets::new(&device, &self.layouts, &self.linear_sampler, width, height)
             })?,
         };
+        self.bind_indirect(&mut targets, frame.indirect)?;
 
-        let ctx = self.context(&frame.plan, settings, &targets, &instances, None);
+        let ctx = self.context(&frame, settings, &targets, &instances, None);
         let passes = catch_errors(&device, "presenting a frame", || {
             let view = acquired
                 .texture
@@ -469,23 +375,79 @@ impl Renderer {
         Ok(Some(FrameMetrics::from_passes(counters, passes)))
     }
 
-    /// The passes' view of the renderer for one frame.
+    /// The environment maps of `frame`: the scene's environment or the procedural sky.
+    fn environment_maps(&self, key: IndirectKey) -> &EnvironmentMaps {
+        key.environment
+            .and_then(|handle| self.environments.get(handle.slot()))
+            .unwrap_or(&self.sky_maps)
+    }
+
+    /// Makes group 3 of `targets` bind the environment and probes of `key` (ADR-0102).
+    fn bind_indirect(
+        &self,
+        targets: &mut SceneTargets,
+        key: IndirectKey,
+    ) -> Result<(), RenderError> {
+        if targets
+            .indirect
+            .as_ref()
+            .is_some_and(|(bound, _)| *bound == key)
+        {
+            return Ok(());
+        }
+        let probes = key
+            .probes
+            .and_then(|handle| self.probe_grids.get(handle.slot()))
+            .unwrap_or(&self.no_probes);
+        let device = self.gpu.device();
+        let group = catch_errors(device, "binding the indirect light", || {
+            indirect::bind_group(
+                device,
+                &self.layouts.indirect,
+                &IndirectResources {
+                    ao: &targets.ssao.result_view,
+                    maps: self.environment_maps(key),
+                    brdf_lut: &self.brdf_lut.view,
+                    sampler: &self.linear_sampler,
+                    probes,
+                },
+            )
+        })?;
+        targets.indirect = Some((key, group));
+        Ok(())
+    }
+
+    /// The passes' view of the renderer for one frame; `targets` has its group 3 bound.
     fn context<'a>(
         &'a self,
-        plan: &'a FramePlan,
+        frame: &'a PreparedFrame,
         settings: &RenderSettings,
         targets: &'a SceneTargets,
         instances: &'a wgpu::Buffer,
         timer: Option<&'a GpuTimer>,
     ) -> FrameContext<'a> {
+        let lut = frame
+            .lut
+            .and_then(|handle| self.luts.get(handle.slot()))
+            .unwrap_or(&self.identity_lut);
+        let indirect_group = targets
+            .indirect
+            .as_ref()
+            .map(|(_, group)| group)
+            .expect("bind_indirect runs before every frame is recorded");
         FrameContext {
-            plan,
+            plan: &frame.plan,
             view: settings.debug_view,
+            ssao: frame.ssao,
+            bloom_levels: frame.bloom_levels,
             meshes: &self.meshes,
             materials: &self.materials,
             pipelines: &self.pipelines,
             resources: &self.resources,
             frame_group: &self.frame_bind_group,
+            indirect_group,
+            sky_group: &self.environment_maps(frame.indirect).sky_group,
+            lut_group: &lut.bind_group,
             instances,
             targets,
             timer,
@@ -504,7 +466,8 @@ impl Renderer {
     }
 
     /// Validates the frame's input, plans its draw lists (culling, cascades, lights), creates
-    /// the pipelines it needs and uploads its data. Returns the plan and the instance buffer.
+    /// the pipelines it needs, bakes the procedural sky if it changed and uploads the frame's
+    /// data. Returns the plan and the instance buffer.
     fn prepare(
         &mut self,
         scene: &RenderScene,
@@ -518,7 +481,7 @@ impl Renderer {
         }
         scene.validate()?;
         settings.validate()?;
-        self.check_handles(scene)?;
+        self.check_handles(scene, settings)?;
 
         let aspect = width as f32 / height as f32;
         let info: Vec<PlannedInstance> = scene
@@ -552,9 +515,19 @@ impl Renderer {
             frustum.intersects(bounds)
         });
 
+        let view = settings.debug_view;
+        let ssao = settings.ssao.is_enabled() && view.uses_ssao();
+        let bloom_levels = if view == DebugView::Final && settings.bloom.is_enabled() {
+            target::bloom_levels((width, height))
+        } else {
+            0
+        };
         let device = self.gpu.device().clone();
-        for key in passes::required_pipelines(&plan, settings.debug_view) {
+        for key in passes::required_pipelines(&plan, view) {
             self.pipelines.ensure(&device, &self.layouts, key)?;
+        }
+        for key in passes::required_effects(ssao, bloom_levels) {
+            self.pipelines.ensure_effect(&device, &self.layouts, key)?;
         }
         let (resolution, layers) = match u32::try_from(cascades.len()) {
             Ok(layers) if layers > 0 => (settings.shadows.resolution, layers),
@@ -564,6 +537,9 @@ impl Renderer {
             self.resources
                 .ensure_shadow_map(&device, &self.layouts, resolution, layers);
         })?;
+        if scene.environment.is_none() && self.sky_baked != Some(scene.sky) {
+            self.bake_sky(&scene.sky)?;
+        }
 
         let queue = self.gpu.queue();
         self.resources.lights.write(queue, &lights);
@@ -572,6 +548,9 @@ impl Renderer {
             height,
             cascades: &cascades,
             light_count: lights.count(),
+            probes: scene.probes.is_some(),
+            ssao,
+            bloom_levels,
         };
         queue.write_buffer(
             &self.frame_uniform,
@@ -583,9 +562,28 @@ impl Renderer {
             PreparedFrame {
                 plan,
                 visible_lights: lights.count(),
+                ssao,
+                bloom_levels,
+                indirect: IndirectKey {
+                    environment: scene.environment.map(|environment| environment.map),
+                    probes: scene.probes,
+                },
+                lut: settings.lut,
             },
             instances,
         ))
+    }
+
+    /// Bakes the procedural `sky` into the fallback environment maps (ADR-0102).
+    fn bake_sky(&mut self, sky: &Sky) -> Result<(), RenderError> {
+        let device = self.gpu.device().clone();
+        let queue = self.gpu.queue().clone();
+        catch_errors(&device, "baking the procedural sky", || {
+            self.baker
+                .bake_sky(&device, &queue, &self.linear_sampler, sky, &self.sky_maps)
+        })??;
+        self.sky_baked = Some(*sky);
+        Ok(())
     }
 
     /// Writes the frame's instance data into the (possibly grown) instance buffer.
@@ -632,8 +630,18 @@ impl Renderer {
         });
     }
 
-    /// Fails if an instance references a mesh or material this renderer does not have.
-    fn check_handles(&self, scene: &RenderScene) -> Result<(), RenderError> {
+    /// Fails if the scene or the settings reference a resource this renderer does not have.
+    fn check_handles(
+        &self,
+        scene: &RenderScene,
+        settings: &RenderSettings,
+    ) -> Result<(), RenderError> {
+        let unknown =
+            |field: String, kind: &str, handle: u32, loaded: usize| RenderError::InvalidScene {
+                field,
+                expected: format!("a {kind} handle below {loaded}"),
+                found: handle.to_string(),
+            };
         for (index, instance) in scene.instances.iter().enumerate() {
             let checks = [
                 ("mesh", instance.mesh.index(), self.meshes.len()),
@@ -641,31 +649,50 @@ impl Renderer {
             ];
             for (kind, handle, loaded) in checks {
                 if handle as usize >= loaded {
-                    return Err(RenderError::InvalidScene {
-                        field: format!("instances[{index}].{kind}"),
-                        expected: format!("a {kind} handle below {loaded}"),
-                        found: handle.to_string(),
-                    });
+                    return Err(unknown(
+                        format!("instances[{index}].{kind}"),
+                        kind,
+                        handle,
+                        loaded,
+                    ));
                 }
             }
         }
+        if let Some(environment) = &scene.environment {
+            let (handle, loaded) = (environment.map.index(), self.environments.len());
+            if handle as usize >= loaded {
+                return Err(unknown(
+                    "environment.map".to_owned(),
+                    "environment",
+                    handle,
+                    loaded,
+                ));
+            }
+        }
+        if let Some(probes) = scene.probes {
+            let (handle, loaded) = (probes.index(), self.probe_grids.len());
+            if handle as usize >= loaded {
+                return Err(unknown("probes".to_owned(), "probe grid", handle, loaded));
+            }
+        }
+        if let Some(lut) = settings.lut
+            && lut.slot() >= self.luts.len()
+        {
+            return Err(RenderError::InvalidSettings {
+                field: "lut",
+                expected: format!("a LUT handle below {}", self.luts.len()),
+                found: lut.index().to_string(),
+            });
+        }
         Ok(())
     }
-}
-
-/// Index of the next resource of `kind`, or an error past `u32::MAX` resources.
-fn next_index(kind: &'static str, count: usize) -> Result<u32, RenderError> {
-    u32::try_from(count).map_err(|_| RenderError::TooManyResources {
-        kind,
-        max: u32::MAX,
-    })
 }
 
 #[cfg(test)]
 mod tests {
     use ferro_core::math::{Mat4, Vec3};
 
-    use super::{Renderer, next_index};
+    use super::Renderer;
     use crate::capture::Capture;
     use crate::gpu::Gpu;
     use crate::material::{MaterialDesc, MaterialModel};
@@ -821,10 +848,5 @@ mod tests {
         assert_send::<Gpu>();
         assert_send::<Capture>();
         assert_send::<WindowSurface<'static>>();
-    }
-
-    #[test]
-    fn resource_indices_are_counted() {
-        assert_eq!(next_index("mesh", 3).ok(), Some(3));
     }
 }

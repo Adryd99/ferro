@@ -1,9 +1,12 @@
 // Stylized Cook-Torrance GGX shading (design §6, ADR-0025): the sun with its cascaded shadows
-// and their style (ADR-0029), the clustered local lights (ADR-0100) and a uniform ambient
-// light, with the per-material style parameters. Included by forward.wgsl.
+// and their style (ADR-0029), the clustered local lights (ADR-0100), the indirect light of the
+// environment and the light probes (ADR-0102) occluded by the material and SSAO (ADR-0103),
+// with the per-material style parameters. Included by forward.wgsl.
 #include "common.wgsl"
+#include "ggx.wgsl"
 #include "clusters.wgsl"
 #include "shadows.wgsl"
+#include "indirect.wgsl"
 
 // Local lights in the view frustum and the cluster records written by the culling pass.
 @group(2) @binding(2) var<storage, read> lights: array<Light>;
@@ -22,7 +25,7 @@ struct ShadingInput {
     normal: vec3<f32>,
     // Unit vector from the surface towards the camera.
     view: vec3<f32>,
-    // Ambient occlusion (1 = none).
+    // Occlusion of the indirect light (1 = none): material occlusion times SSAO.
     occlusion: f32,
     // Perceptual roughness, 0..1.
     roughness: f32,
@@ -40,37 +43,11 @@ struct ShadingInput {
     view_depth: f32,
 }
 
-// GGX (Trowbridge-Reitz) normal distribution for alpha = roughness^2.
-fn distribution_ggx(n_dot_h: f32, alpha: f32) -> f32 {
-    let a2 = alpha * alpha;
-    let d = n_dot_h * n_dot_h * (a2 - 1.0) + 1.0;
-    return a2 / (PI * d * d);
-}
-
-// Height-correlated Smith visibility, V = G / (4 n.l n.v).
-fn visibility_smith_ggx(n_dot_v: f32, n_dot_l: f32, alpha: f32) -> f32 {
-    let a2 = alpha * alpha;
-    let ggx_v = n_dot_l * sqrt(n_dot_v * n_dot_v * (1.0 - a2) + a2);
-    let ggx_l = n_dot_v * sqrt(n_dot_l * n_dot_l * (1.0 - a2) + a2);
-    return 0.5 / max(ggx_v + ggx_l, 1e-7);
-}
-
 // Schlick's approximation of the Fresnel reflectance.
 fn fresnel_schlick(f0: vec3<f32>, cos_theta: f32) -> vec3<f32> {
     let m = 1.0 - cos_theta;
     let m2 = m * m;
     return f0 + (vec3<f32>(1.0) - f0) * (m2 * m2 * m);
-}
-
-// Reflectance of the specular lobe under uniform lighting, F0 * A + B, with Karis' analytic fit
-// of the split-sum DFG term ("Physically Based Shading on Mobile", 2014).
-fn environment_brdf(f0: vec3<f32>, roughness: f32, n_dot_v: f32) -> vec3<f32> {
-    let c0 = vec4<f32>(-1.0, -0.0275, -0.572, 0.022);
-    let c1 = vec4<f32>(1.0, 0.0425, 1.04, -0.04);
-    let r = roughness * c0 + c1;
-    let a004 = min(r.x * r.x, exp2(-9.28 * n_dot_v)) * r.x + r.y;
-    let ab = vec2<f32>(-1.04, 1.04) * a004 + r.zw;
-    return f0 * ab.x + vec3<f32>(ab.y);
 }
 
 // Radiance reflected towards the camera from one light of irradiance `irradiance` arriving
@@ -146,26 +123,31 @@ fn cluster_debug(s: ShadingInput) -> vec3<f32> {
 }
 
 // Linear radiance leaving the surface towards the camera (ADR-0025): the shadowed sun, the
-// local lights, the ambient light and the rim.
+// local lights, the occluded indirect light and the rim.
 fn shade_standard(s: ShadingInput) -> vec3<f32> {
     let sun = frame.sun_color.rgb * frame.sun_direction.w * sun_shadow(s);
     var color = direct_light(s, frame.sun_direction.xyz, sun);
     color += local_lights(s);
 
-    // Ambient: the environment BRDF reflects, the rest enters the diffuse layer.
-    let ambient = frame.ambient.rgb;
+    // Indirect light (ADR-0102): the split-sum reflection of the environment and the diffuse
+    // irradiance of the probes or the environment; the rest of the energy enters the diffuse
+    // layer. Occlusion (material and SSAO, ADR-0103) darkens only this term.
     let roughness = clamp(s.roughness, MIN_ROUGHNESS, 1.0);
     let n_dot_v = max(dot(s.normal, s.view), 1e-4);
     let f0 = mix(vec3<f32>(0.04), s.albedo, s.metallic);
     let diffuse_color = s.albedo * (1.0 - s.metallic);
-    let environment = environment_brdf(f0, roughness, n_dot_v);
-    let ambient_reflectance = (vec3<f32>(1.0) - environment) * diffuse_color + environment;
-    color += ambient_reflectance * ambient * s.occlusion;
+    let dfg = environment_dfg(n_dot_v, roughness);
+    let specular_weight = f0 * dfg.x + vec3<f32>(dfg.y);
+    let irradiance = indirect_irradiance(s.position, s.normal);
+    let reflected = environment_specular(reflect(-s.view, s.normal), roughness) * frame.indirect.x;
+    let indirect = (vec3<f32>(1.0) - specular_weight) * diffuse_color * irradiance
+        + specular_weight * reflected;
+    color += indirect * s.occlusion;
 
     // Rim: a light edge on silhouettes, on the lit and on the shadowed side.
     let lit = max(dot(s.normal, frame.sun_direction.xyz), 0.0);
     let edge = 1.0 - n_dot_v;
     let edge2 = edge * edge;
-    color += s.style.x * edge2 * edge2 * (ambient + sun * (lit / PI));
+    color += s.style.x * edge2 * edge2 * (irradiance + sun * (lit / PI));
     return color;
 }

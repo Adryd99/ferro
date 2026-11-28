@@ -53,6 +53,7 @@ pub(crate) fn encode(ctx: &FrameContext<'_>, encoder: &mut wgpu::CommandEncoder)
     }
     pass.set_bind_group(0, ctx.frame_group, &[]);
     pass.set_bind_group(2, &ctx.resources.lighting_group, &[]);
+    pass.set_bind_group(3, ctx.indirect_group, &[]);
     let overdraw = ctx.view == DebugView::Overdraw;
     let key = |batch: &Batch| {
         let (model, mirrored) = (batch.model, batch.mirrored);

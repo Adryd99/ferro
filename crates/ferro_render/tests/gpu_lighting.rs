@@ -7,7 +7,7 @@ mod support;
 use ferro_core::Transform;
 use ferro_core::math::Vec3;
 use ferro_render::{
-    Ambient, DebugView, Light, MAX_LIGHTS, MaterialDesc, MaterialHandle, MaterialModel, MeshHandle,
+    DebugView, Light, MAX_LIGHTS, MaterialDesc, MaterialHandle, MaterialModel, MeshHandle,
     PointLight, RenderError, RenderScene, RenderSettings, Renderer, ShadowSettings, Sky, SpotLight,
     Sun, procedural,
 };
@@ -28,13 +28,9 @@ fn floor(renderer: &mut Renderer, albedo: f32) -> (MeshHandle, MaterialHandle) {
     (mesh, material)
 }
 
-/// A scene lit only by local lights: no sun, no ambient light, a black sky.
+/// A scene lit only by local lights: no sun and a black sky, so no indirect light either.
 fn dark(mut scene: RenderScene) -> RenderScene {
     scene.sun.intensity = 0.0;
-    scene.ambient = Ambient {
-        intensity: 0.0,
-        ..Ambient::default()
-    };
     scene.sky = Sky::uniform([0.0; 3]);
     scene
 }

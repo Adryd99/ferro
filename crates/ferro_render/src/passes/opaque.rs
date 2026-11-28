@@ -1,6 +1,7 @@
 //! Opaque pass (ADR-0024, ADR-0028): the camera's opaque models into the multisampled HDR
-//! target, lit by the sun with its shadows and the clustered lights, then the highlight
-//! outlines. The overdraw and wireframe views replace the shading here.
+//! target, lit by the sun with its shadows, the clustered lights and the indirect light occluded
+//! by the SSAO (ADR-0102, ADR-0103), then the highlight outlines. The overdraw and wireframe
+//! views replace the shading here.
 
 use super::{DrawCounts, FrameContext, FrameResource, OPAQUE, PassInfo, pass_counters};
 use crate::capture::PassMetrics;
@@ -10,7 +11,11 @@ use crate::settings::DebugView;
 /// Inputs and outputs of the pass.
 pub(crate) const INFO: PassInfo = PassInfo {
     name: "opaque",
-    reads: &[FrameResource::ShadowMap, FrameResource::LightClusters],
+    reads: &[
+        FrameResource::ShadowMap,
+        FrameResource::LightClusters,
+        FrameResource::AmbientOcclusion,
+    ],
     writes: &[FrameResource::SceneColor, FrameResource::SceneDepth],
 };
 
@@ -50,7 +55,6 @@ pub(crate) fn encode(ctx: &FrameContext<'_>, encoder: &mut wgpu::CommandEncoder)
             counts.add(ctx.draw_wireframes(&mut pass, &plan.transparent));
         }
         DebugView::Overdraw => {
-            pass.set_bind_group(2, &ctx.resources.lighting_group, &[]);
             let key = |batch: &crate::draw::Batch| PipelineKey::Overdraw {
                 model: batch.model,
                 mirrored: batch.mirrored,
@@ -59,6 +63,7 @@ pub(crate) fn encode(ctx: &FrameContext<'_>, encoder: &mut wgpu::CommandEncoder)
         }
         view => {
             pass.set_bind_group(2, &ctx.resources.lighting_group, &[]);
+            pass.set_bind_group(3, ctx.indirect_group, &[]);
             let key = |batch: &crate::draw::Batch| PipelineKey::Forward {
                 model: batch.model,
                 mirrored: batch.mirrored,

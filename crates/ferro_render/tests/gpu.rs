@@ -270,7 +270,7 @@ fn unlit_materials_ignore_the_lights() {
         .capture(&scene, &linear(), WIDTH, HEIGHT)
         .expect("capture");
     scene.sun.intensity = 0.0;
-    scene.ambient.intensity = 0.0;
+    scene.sky = Sky::uniform([0.0; 3]);
     let dark = renderer
         .capture(&scene, &linear(), WIDTH, HEIGHT)
         .expect("capture");
@@ -410,7 +410,7 @@ fn tonemappers_follow_their_reference_curves() {
     for (tonemapper, reference) in references {
         let settings = RenderSettings {
             tonemapper,
-            ..RenderSettings::default()
+            ..RenderSettings::default().without_post()
         };
         let pixels = render_patches(&mut renderer, &patches, &settings);
         for (patch, pixel) in patches.iter().zip(&pixels) {
@@ -1129,13 +1129,18 @@ fn demo_metrics_and_sidecar() {
             "shadow",
             "depth_prepass",
             "light_culling",
+            "ssao",
             "opaque",
             "sky",
             "transparent",
+            "bloom",
             "tonemap"
         ]
     );
     assert_eq!(info.metrics.pass("opaque").map(|p| p.draw_calls), Some(8));
+    // GTAO and two blurs; the bloom chain of 6 levels down and 5 up.
+    assert_eq!(info.metrics.pass("ssao").map(|p| p.draw_calls), Some(3));
+    assert_eq!(info.metrics.pass("bloom").map(|p| p.draw_calls), Some(11));
     assert_eq!(
         info.metrics.pass("depth_prepass").map(|p| p.draw_calls),
         Some(8)
@@ -1182,7 +1187,8 @@ fn demo_metrics_and_sidecar() {
     assert_eq!(json["camera"]["fov_y_degrees"], 55.0);
     assert_eq!(json["width"], WIDTH);
     assert_eq!(json["settings"]["tonemapper"], "agx");
-    assert_eq!(json["metrics"]["passes"][6]["name"], "tonemap");
+    assert_eq!(json["metrics"]["passes"][8]["name"], "tonemap");
+    assert_eq!(json["settings"]["bloom"]["threshold"], 1.0);
     assert_eq!(json["settings"]["shadows"]["cascades"], 4);
     let png = image::open(dir.path().join("demo.png")).expect("png");
     assert_eq!((png.width(), png.height()), (WIDTH, HEIGHT));

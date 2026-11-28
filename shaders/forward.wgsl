@@ -1,7 +1,7 @@
 // Mesh passes of the camera (ADR-0024, ADR-0028): one vertex stage and a fragment entry per
 // material model and pass. They write linear HDR radiance, or the raw value of a debug view,
 // into the multisampled target; the tonemap pass turns it into the output image. Shading:
-// ADR-0025, ADR-0029, ADR-0100; models and highlight: ADR-0101.
+// ADR-0025, ADR-0029, ADR-0100, ADR-0102, ADR-0103; models and highlight: ADR-0101.
 //
 // Entry points: `vs_main` with `fs_standard`, `fs_unlit`, `fs_foliage`, `fs_emissive` (opaque
 // pass), `fs_transparent` (transparent pass), `fs_overdraw` (overdraw view), `fs_prepass` and
@@ -91,12 +91,13 @@ fn sample_surface(in: VertexOutput, front: bool) -> Surface {
     return surface;
 }
 
-fn shading_input(in: VertexOutput, surface: Surface) -> ShadingInput {
+// Shading inputs of a fragment; `screen_ao` says whether the SSAO texture describes this
+// surface (opaque passes) or not (transparent surfaces are not in the depth prepass).
+fn shading_input(in: VertexOutput, surface: Surface, screen_ao: bool) -> ShadingInput {
     var input: ShadingInput;
     input.albedo = surface.albedo;
     input.normal = surface.normal;
     input.view = normalize(frame.camera_position.xyz - in.world_position);
-    input.occlusion = surface.occlusion;
     input.roughness = surface.roughness;
     input.metallic = surface.metallic;
     input.style = material.style;
@@ -104,11 +105,16 @@ fn shading_input(in: VertexOutput, surface: Surface) -> ShadingInput {
     input.geometric_normal = surface.geometric_normal;
     input.pixel = in.clip_position.xy;
     input.view_depth = -(frame.view * vec4<f32>(in.world_position, 1.0)).z;
+    input.occlusion = surface.occlusion;
+    if screen_ao {
+        input.occlusion *= screen_occlusion(input.pixel, input.view_depth);
+    }
     return input;
 }
 
 // Value of a surface or diagnostic debug view (design §6). The tonemap pass stores albedo as a
-// color and the others as raw values (ADR-0021, ADR-0024).
+// color, exposes and tonemaps the probes view like `lighting`, and stores the others as raw
+// values (ADR-0021, ADR-0024).
 fn debug_value(view: u32, surface: Surface, input: ShadingInput) -> vec3<f32> {
     switch view {
         case DEBUG_VIEW_ALBEDO: {
@@ -129,6 +135,12 @@ fn debug_value(view: u32, surface: Surface, input: ShadingInput) -> vec3<f32> {
         case DEBUG_VIEW_LIGHT_CLUSTERS: {
             return cluster_debug(input);
         }
+        case DEBUG_VIEW_AO: {
+            return vec3<f32>(input.occlusion);
+        }
+        case DEBUG_VIEW_PROBES: {
+            return indirect_irradiance(input.position, input.normal);
+        }
         default: {
             // Unknown view: magenta, impossible to miss.
             return vec3<f32>(1.0, 0.0, 1.0);
@@ -142,9 +154,9 @@ fn highlighted(color: vec3<f32>, highlight: vec4<f32>) -> vec3<f32> {
 }
 
 // Output of a lit surface (StandardPbr, Foliage, Transparent) for the current view.
-fn lit_output(in: VertexOutput, surface: Surface) -> vec3<f32> {
+fn lit_output(in: VertexOutput, surface: Surface, screen_ao: bool) -> vec3<f32> {
     let view = frame.options.x;
-    var input = shading_input(in, surface);
+    var input = shading_input(in, surface, screen_ao);
     // Slot of the projected decals (M8, ADR-0028): they will modify `surface` here, before the
     // shading, with the decals of the fragment's cluster.
     if view == DEBUG_VIEW_FINAL {
@@ -168,14 +180,14 @@ fn unlit_output(in: VertexOutput, surface: Surface, color: vec3<f32>) -> vec3<f3
         // Unlit surfaces receive no light: white, like a white albedo shown as is.
         return vec3<f32>(1.0);
     }
-    return debug_value(view, surface, shading_input(in, surface));
+    return debug_value(view, surface, shading_input(in, surface, true));
 }
 
-// Stylized PBR: the sun with shadows, local lights and ambient light, plus emission.
+// Stylized PBR: the sun with shadows, local lights and indirect light, plus emission.
 @fragment
 fn fs_standard(in: VertexOutput) -> @location(0) vec4<f32> {
     let surface = sample_surface(in, true);
-    return vec4<f32>(lit_output(in, surface), 1.0);
+    return vec4<f32>(lit_output(in, surface, true), 1.0);
 }
 
 // Unlit shading: albedo plus emission, no lights.
@@ -192,14 +204,14 @@ fn fs_foliage(in: VertexOutput, @builtin(front_facing) front: bool) -> @location
     if surface.alpha < material.surface.z {
         discard;
     }
-    return vec4<f32>(lit_output(in, surface), 1.0);
+    return vec4<f32>(lit_output(in, surface, true), 1.0);
 }
 
-// Transparent: StandardPbr blended over the scene with premultiplied alpha.
+// Transparent: StandardPbr blended over the scene with premultiplied alpha, without SSAO.
 @fragment
 fn fs_transparent(in: VertexOutput) -> @location(0) vec4<f32> {
     let surface = sample_surface(in, true);
-    return vec4<f32>(lit_output(in, surface) * surface.alpha, surface.alpha);
+    return vec4<f32>(lit_output(in, surface, false) * surface.alpha, surface.alpha);
 }
 
 // Emissive: the albedo times the emission multiplier (HDR), not lit.

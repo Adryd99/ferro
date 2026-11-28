@@ -1,8 +1,10 @@
-// Post pass: exposure and tonemapping of the resolved HDR image into the sRGB output
-// (ADR-0024). Surface and diagnostic debug views skip the curve and store their values as they
-// are; the overdraw view maps its count to the count ramp.
+// Post pass (ADR-0024, ADR-0104): the resolved HDR image into the sRGB output. The final view
+// runs the whole chain: exposure, + bloom, tonemapper, sharpening, 3D LUT, vignette. The
+// lighting and probes views get exposure and curve only; surface and diagnostic views store
+// their values as they are, and the overdraw view maps its count to the count ramp.
 #include "common.wgsl"
 #include "fullscreen.wgsl"
+#include "bloom_filter.wgsl"
 
 // Tonemappers (Rust: `ferro_render::Tonemapper`, same values).
 const TONEMAPPER_NONE: u32 = 0u;
@@ -11,6 +13,21 @@ const TONEMAPPER_ACES_FITTED: u32 = 2u;
 
 // The resolved HDR image, read texel by texel (same size as the output).
 @group(1) @binding(0) var hdr_texture: texture_2d<f32>;
+// Mip 0 of the bloom chain (half resolution).
+@group(1) @binding(1) var bloom_texture: texture_2d<f32>;
+@group(1) @binding(2) var post_sampler: sampler;
+
+// A color grading LUT (Rust: `LutUniform`).
+struct LutInfo {
+    // rgb: input color of the first entry; a: entries per edge.
+    domain_min: vec4<f32>,
+    // rgb: 1 / (input of the last entry - input of the first); a: unused.
+    domain_scale: vec4<f32>,
+}
+
+@group(2) @binding(0) var lut_texture: texture_3d<f32>;
+@group(2) @binding(1) var lut_sampler: sampler;
+@group(2) @binding(2) var<uniform> lut: LutInfo;
 
 // AgX base contrast by Troy Sobotka in the "minimal AgX" form: inset matrix, log2 encoding over
 // [-12.47, +4.03] EV, polynomial fit of the sigmoid, outset matrix, then the 2.2 power back to
@@ -72,24 +89,89 @@ fn tonemap(color: vec3<f32>, tonemapper: u32) -> vec3<f32> {
     }
 }
 
+// Exposed HDR radiance of the texel at `pixel`, clamped to the image.
+fn exposed(pixel: vec2<i32>) -> vec3<f32> {
+    let size = vec2<i32>(textureDimensions(hdr_texture));
+    let texel = clamp(pixel, vec2<i32>(0), size - vec2<i32>(1));
+    return max(textureLoad(hdr_texture, texel, 0).rgb, vec3<f32>(0.0)) * frame.post.x;
+}
+
+// The bloom light at `uv` (the chain's last upsample), times its intensity per level.
+fn bloom_light(uv: vec2<f32>) -> vec3<f32> {
+    if frame.features.w == 0u {
+        return vec3<f32>(0.0);
+    }
+    return bloom_up(bloom_texture, post_sampler, uv) * frame.bloom.x;
+}
+
+// Contrast-adaptive sharpening (AMD FidelityFX CAS, simplified; ADR-0104) of the tonemapped
+// `center` from its four neighbors, tonemapped with the center's bloom.
+fn sharpen(pixel: vec2<i32>, center: vec3<f32>, bloom: vec3<f32>) -> vec3<f32> {
+    let tonemapper = frame.options.y;
+    let up = tonemap(exposed(pixel + vec2<i32>(0, -1)) + bloom, tonemapper);
+    let down = tonemap(exposed(pixel + vec2<i32>(0, 1)) + bloom, tonemapper);
+    let left = tonemap(exposed(pixel + vec2<i32>(-1, 0)) + bloom, tonemapper);
+    let right = tonemap(exposed(pixel + vec2<i32>(1, 0)) + bloom, tonemapper);
+    let low = min(center, min(min(up, down), min(left, right)));
+    let high = max(center, max(max(up, down), max(left, right)));
+    let amplitude = sqrt(saturate(min(low, vec3<f32>(1.0) - high) / max(high, vec3<f32>(1e-5))));
+    let weight = amplitude * (-1.0 / mix(8.0, 5.0, frame.post.w));
+    let sharpened = (center + (up + down + left + right) * weight) / (vec3<f32>(1.0) + 4.0 * weight);
+    return saturate(sharpened);
+}
+
+// The LUT applied to the display color `color` (ADR-0104): on sRGB-encoded values, like the
+// `.cube` files of grading tools, mixed with the original by the LUT strength.
+fn grade(color: vec3<f32>) -> vec3<f32> {
+    let strength = frame.post.y;
+    if strength <= 0.0 {
+        return color;
+    }
+    let encoded = linear_to_srgb(color);
+    let size = lut.domain_min.a;
+    let input = saturate((encoded - lut.domain_min.rgb) * lut.domain_scale.rgb);
+    let uvw = input * ((size - 1.0) / size) + vec3<f32>(0.5 / size);
+    let graded = textureSampleLevel(lut_texture, lut_sampler, uvw, 0.0).rgb;
+    return srgb_to_linear(saturate(mix(encoded, graded, strength)));
+}
+
+// Darkening of the corners (ADR-0104): none in the central quarter of the half-diagonal, up to
+// `frame.post.z` in the corners.
+fn vignette(color: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+    let aspect = frame.viewport.x * frame.viewport.w;
+    let offset = (uv - vec2<f32>(0.5)) * vec2<f32>(aspect, 1.0);
+    let r = length(offset) / length(vec2<f32>(aspect, 1.0) * 0.5);
+    return color * (1.0 - frame.post.z * smoothstep(0.25, 1.0, r));
+}
+
 @fragment
 fn fs_tonemap(in: FullscreenOutput) -> @location(0) vec4<f32> {
-    let hdr = textureLoad(hdr_texture, vec2<i32>(in.position.xy), 0).rgb;
+    let pixel = vec2<i32>(in.position.xy);
+    let uv = in.position.xy * frame.viewport.zw;
     switch frame.options.x {
-        case DEBUG_VIEW_FINAL, DEBUG_VIEW_LIGHTING: {
-            let exposed = max(hdr, vec3<f32>(0.0)) * frame.post.x;
-            return vec4<f32>(tonemap(exposed, frame.options.y), 1.0);
+        case DEBUG_VIEW_FINAL: {
+            let bloom = bloom_light(uv);
+            var color = tonemap(exposed(pixel) + bloom, frame.options.y);
+            if frame.post.w > 0.0 {
+                color = sharpen(pixel, color, bloom);
+            }
+            color = grade(color);
+            return vec4<f32>(vignette(color, uv), 1.0);
+        }
+        case DEBUG_VIEW_LIGHTING, DEBUG_VIEW_PROBES: {
+            return vec4<f32>(tonemap(exposed(pixel), frame.options.y), 1.0);
         }
         case DEBUG_VIEW_ALBEDO: {
             // A color: stored sRGB-encoded like the final image.
+            let hdr = textureLoad(hdr_texture, pixel, 0).rgb;
             return vec4<f32>(clamp(hdr, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
         }
         case DEBUG_VIEW_OVERDRAW: {
             // The red channel counts the fragments of the pixel (ADR-0101).
-            return raw_output(count_ramp(hdr.r));
+            return raw_output(count_ramp(textureLoad(hdr_texture, pixel, 0).r));
         }
         default: {
-            return raw_output(hdr);
+            return raw_output(textureLoad(hdr_texture, pixel, 0).rgb);
         }
     }
 }

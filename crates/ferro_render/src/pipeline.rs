@@ -1,7 +1,7 @@
 //! Bind group layouts, shader modules and pipelines of the frame passes (ADR-0021 conventions,
-//! ADR-0028 passes). Mesh pipelines are created on first use and kept by [`PipelineKey`]: on
+//! ADR-0028 passes). Mesh and effect pipelines are created on first use and kept by key: on
 //! lavapipe every pipeline is an LLVM compilation, and a frame of unlit cubes must not pay for
-//! the PBR variants.
+//! the PBR variants, nor a frame without bloom for the bloom chain.
 
 use std::collections::BTreeMap;
 use std::num::NonZeroU64;
@@ -10,16 +10,19 @@ use crate::draw::InstanceRaw;
 use crate::error::RenderError;
 use crate::frame::FrameUniform;
 use crate::gpu::catch_errors;
+use crate::ibl::EnvironmentShUniform;
 use crate::lights::GpuLight;
+use crate::lut::LutUniform;
 use crate::material::{MaterialModel, MaterialUniform};
 use crate::mesh::Vertex;
 use crate::passes::light_culling::CLUSTER_STRIDE;
 use crate::passes::shadow::ShadowPassUniform;
+use crate::probes::ProbeGridUniform;
 use crate::shader::{self, ShaderProgram};
 
 /// Format of captured images: 8-bit sRGB, written by the tonemap pass.
 pub(crate) const CAPTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
-/// Format of the scene target: linear HDR radiance.
+/// Format of the scene target and of the bloom chain: linear HDR radiance.
 pub(crate) const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 /// Samples per pixel of the scene target (design §6: MSAA 4x).
 pub(crate) const MSAA_SAMPLES: u32 = 4;
@@ -29,6 +32,8 @@ pub(crate) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth3
 pub(crate) const DEPTH_CLEAR: f32 = 0.0;
 /// World-space normals written by the depth prepass (ADR-0028).
 pub(crate) const NORMALS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
+/// Half-resolution SSAO: occlusion and view distance (ADR-0103).
+pub(crate) const AO_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg16Float;
 /// Slope-scaled bias of the shadow casters: negative moves them away from the sun in reverse-Z
 /// (ADR-0029).
 const SHADOW_SLOPE_BIAS: f32 = -1.5;
@@ -42,14 +47,26 @@ pub(crate) struct Layouts {
     pub material: wgpu::BindGroupLayout,
     /// Group 2 of the forward passes: shadow map, its comparison sampler, lights and clusters.
     pub lighting: wgpu::BindGroupLayout,
+    /// Group 3 of the forward passes: SSAO, environment maps, BRDF LUT, probes (ADR-0102).
+    pub indirect: wgpu::BindGroupLayout,
     /// Group 1 of the light culling pass: light bounds and the cluster records it writes.
     pub culling: wgpu::BindGroupLayout,
     /// Group 2 of the shadow pass: the cascade being drawn.
     pub shadow_pass: wgpu::BindGroupLayout,
     /// Group 1 of the wireframe view: the mesh's vertex and index buffers as storage.
     pub wireframe: wgpu::BindGroupLayout,
-    /// Group 1 of the tonemap pass: the resolved HDR image.
+    /// Group 1 of the sky pass: the environment cube and its sampler.
+    pub sky: wgpu::BindGroupLayout,
+    /// Group 1 of the GTAO draw: depth and normals of the prepass.
+    pub ssao_gtao: wgpu::BindGroupLayout,
+    /// Group 1 of the SSAO blur draws: the occlusion being blurred.
+    pub ssao_blur: wgpu::BindGroupLayout,
+    /// Group 1 of the bloom draws: the level they read and a linear sampler.
+    pub bloom: wgpu::BindGroupLayout,
+    /// Group 1 of the tonemap pass: the resolved HDR image and the bloom chain.
     pub post: wgpu::BindGroupLayout,
+    /// Group 2 of the tonemap pass: the color grading LUT.
+    pub lut: wgpu::BindGroupLayout,
 }
 
 fn uniform_entry<T>(binding: u32, visibility: wgpu::ShaderStages) -> wgpu::BindGroupLayoutEntry {
@@ -83,15 +100,33 @@ fn storage_entry(
     }
 }
 
-fn texture_entry(binding: u32, filterable: bool) -> wgpu::BindGroupLayoutEntry {
+/// A float texture of `dimension` read by fragment shaders.
+fn texture_of(
+    binding: u32,
+    dimension: wgpu::TextureViewDimension,
+    filterable: bool,
+) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
         ty: wgpu::BindingType::Texture {
             sample_type: wgpu::TextureSampleType::Float { filterable },
-            view_dimension: wgpu::TextureViewDimension::D2,
+            view_dimension: dimension,
             multisampled: false,
         },
+        count: None,
+    }
+}
+
+fn texture_entry(binding: u32, filterable: bool) -> wgpu::BindGroupLayoutEntry {
+    texture_of(binding, wgpu::TextureViewDimension::D2, filterable)
+}
+
+fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
         count: None,
     }
 }
@@ -110,6 +145,7 @@ fn layout(
 impl Layouts {
     pub(crate) fn new(device: &wgpu::Device) -> Self {
         use wgpu::ShaderStages as Stages;
+        use wgpu::TextureViewDimension as Dim;
         let fragment = Stages::FRAGMENT;
         Self {
             frame: layout(
@@ -128,12 +164,7 @@ impl Layouts {
                     texture_entry(1, true),
                     texture_entry(2, true),
                     texture_entry(3, true),
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 4,
-                        visibility: fragment,
-                        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                        count: None,
-                    },
+                    sampler_entry(4),
                 ],
             ),
             lighting: layout(
@@ -160,6 +191,19 @@ impl Layouts {
                     storage_entry(3, fragment, true, u64::from(CLUSTER_STRIDE) * 4),
                 ],
             ),
+            indirect: layout(
+                device,
+                "indirect light",
+                &[
+                    texture_entry(0, true),
+                    texture_of(1, Dim::Cube, true),
+                    texture_entry(2, true),
+                    sampler_entry(3),
+                    uniform_entry::<EnvironmentShUniform>(4, fragment),
+                    uniform_entry::<ProbeGridUniform>(5, fragment),
+                    storage_entry(6, fragment, true, 9 * 16),
+                ],
+            ),
             culling: layout(
                 device,
                 "light culling",
@@ -181,7 +225,48 @@ impl Layouts {
                     storage_entry(1, Stages::VERTEX, true, 12),
                 ],
             ),
-            post: layout(device, "post", &[texture_entry(0, false)]),
+            sky: layout(
+                device,
+                "sky environment",
+                &[texture_of(0, Dim::Cube, true), sampler_entry(1)],
+            ),
+            ssao_gtao: layout(
+                device,
+                "gtao",
+                &[
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: fragment,
+                        ty: wgpu::BindingType::Texture {
+                            sample_type: wgpu::TextureSampleType::Depth,
+                            view_dimension: Dim::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    texture_entry(1, false),
+                ],
+            ),
+            ssao_blur: layout(device, "ssao blur", &[texture_entry(2, false)]),
+            bloom: layout(device, "bloom", &[texture_entry(0, true), sampler_entry(1)]),
+            post: layout(
+                device,
+                "post",
+                &[
+                    texture_entry(0, false),
+                    texture_entry(1, true),
+                    sampler_entry(2),
+                ],
+            ),
+            lut: layout(
+                device,
+                "color grading lut",
+                &[
+                    texture_of(0, Dim::D3, true),
+                    sampler_entry(1),
+                    uniform_entry::<LutUniform>(2, fragment),
+                ],
+            ),
         }
     }
 }
@@ -209,6 +294,41 @@ pub(crate) enum PipelineKey {
     Wireframe { mirrored: bool },
 }
 
+/// A fullscreen effect pipeline of the SSAO (ADR-0103) and bloom (ADR-0104) passes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum EffectKey {
+    /// GTAO at half resolution.
+    Gtao,
+    /// Horizontal SSAO blur.
+    SsaoBlurX,
+    /// Vertical SSAO blur.
+    SsaoBlurY,
+    /// First bloom downsample, with exposure and threshold.
+    BloomPrefilter,
+    /// Bloom downsample.
+    BloomDown,
+    /// Bloom upsample, added to the level above.
+    BloomUp,
+}
+
+impl EffectKey {
+    /// The keys of the SSAO pass.
+    pub(crate) const SSAO: [Self; 3] = [Self::Gtao, Self::SsaoBlurX, Self::SsaoBlurY];
+    /// The keys of the bloom pass.
+    pub(crate) const BLOOM: [Self; 3] = [Self::BloomPrefilter, Self::BloomDown, Self::BloomUp];
+
+    fn program(self) -> &'static ShaderProgram {
+        match self {
+            Self::Gtao => &ShaderProgram::SSAO_GTAO,
+            Self::SsaoBlurX => &ShaderProgram::SSAO_BLUR_X,
+            Self::SsaoBlurY => &ShaderProgram::SSAO_BLUR_Y,
+            Self::BloomPrefilter => &ShaderProgram::BLOOM_PREFILTER,
+            Self::BloomDown => &ShaderProgram::BLOOM_DOWN,
+            Self::BloomUp => &ShaderProgram::BLOOM_UP,
+        }
+    }
+}
+
 /// The shader modules of the frame, created once.
 #[derive(Debug)]
 struct Modules {
@@ -218,14 +338,17 @@ struct Modules {
     sky: wgpu::ShaderModule,
     tonemap: wgpu::ShaderModule,
     light_culling: wgpu::ShaderModule,
+    ssao: wgpu::ShaderModule,
+    bloom: wgpu::ShaderModule,
 }
 
-/// Every pipeline of the frame: the fixed ones and the mesh pipelines created on first use.
+/// Every pipeline of the frame: the fixed ones and those created on first use.
 #[derive(Debug)]
 pub(crate) struct Pipelines {
     modules: Modules,
     meshes: BTreeMap<PipelineKey, wgpu::RenderPipeline>,
-    /// The procedural sky.
+    effects: BTreeMap<EffectKey, wgpu::RenderPipeline>,
+    /// The sky: the environment map or the procedural gradient.
     pub sky: wgpu::RenderPipeline,
     /// The light culling compute shader.
     pub light_culling: wgpu::ComputePipeline,
@@ -242,6 +365,8 @@ impl Pipelines {
             sky: shader::create_module(device, ShaderProgram::SKY.file)?,
             tonemap: shader::create_module(device, ShaderProgram::TONEMAP.file)?,
             light_culling: shader::create_module(device, ShaderProgram::LIGHT_CULLING.file)?,
+            ssao: shader::create_module(device, ShaderProgram::SSAO_GTAO.file)?,
+            bloom: shader::create_module(device, ShaderProgram::BLOOM_DOWN.file)?,
         };
         let sky = sky_pipeline(device, layouts, &modules.sky);
         let light_culling = light_culling_pipeline(device, layouts, &modules.light_culling);
@@ -249,6 +374,7 @@ impl Pipelines {
         Ok(Self {
             modules,
             meshes: BTreeMap::new(),
+            effects: BTreeMap::new(),
             sky,
             light_culling,
             tonemap: vec![(CAPTURE_FORMAT, capture_tonemap)],
@@ -272,6 +398,23 @@ impl Pipelines {
         Ok(())
     }
 
+    /// Creates the effect pipeline of `key` if it does not exist yet.
+    pub(crate) fn ensure_effect(
+        &mut self,
+        device: &wgpu::Device,
+        layouts: &Layouts,
+        key: EffectKey,
+    ) -> Result<(), RenderError> {
+        if self.effects.contains_key(&key) {
+            return Ok(());
+        }
+        let pipeline = catch_errors(device, "creating an effect pipeline", || {
+            effect_pipeline(device, layouts, &self.modules, key)
+        })?;
+        self.effects.insert(key, pipeline);
+        Ok(())
+    }
+
     /// The pipeline of `key`.
     ///
     /// # Panics
@@ -280,6 +423,15 @@ impl Pipelines {
     /// are prepared, before anything is recorded.
     pub(crate) fn mesh(&self, key: PipelineKey) -> &wgpu::RenderPipeline {
         &self.meshes[&key]
+    }
+
+    /// The effect pipeline of `key`.
+    ///
+    /// # Panics
+    ///
+    /// If [`Self::ensure_effect`] was not called for `key` while the frame was prepared.
+    pub(crate) fn effect(&self, key: EffectKey) -> &wgpu::RenderPipeline {
+        &self.effects[&key]
     }
 
     /// Index of the tonemap pipeline writing into `format`, created on first use.
@@ -379,15 +531,23 @@ fn depth_test(write: bool, bias: wgpu::DepthBiasState) -> Option<wgpu::DepthSten
     })
 }
 
-fn hdr_target(blend: Option<wgpu::BlendState>) -> Option<wgpu::ColorTargetState> {
+fn color_target(
+    format: wgpu::TextureFormat,
+    blend: Option<wgpu::BlendState>,
+) -> Option<wgpu::ColorTargetState> {
     Some(wgpu::ColorTargetState {
-        format: HDR_FORMAT,
+        format,
         blend,
         write_mask: wgpu::ColorWrites::ALL,
     })
 }
 
-/// Adds the source to the target: the fragment count of the overdraw view.
+fn hdr_target(blend: Option<wgpu::BlendState>) -> Option<wgpu::ColorTargetState> {
+    color_target(HDR_FORMAT, blend)
+}
+
+/// Adds the source to the target: the fragment count of the overdraw view and the bloom
+/// upsamples.
 const ADDITIVE: wgpu::BlendState = wgpu::BlendState {
     color: wgpu::BlendComponent {
         src_factor: wgpu::BlendFactor::One,
@@ -428,6 +588,7 @@ fn mesh_pipeline(
         Some(&layouts.frame),
         Some(&layouts.material),
         Some(&layouts.lighting),
+        Some(&layouts.indirect),
     ];
     let no_bias = wgpu::DepthBiasState::default();
     let spec = match key {
@@ -446,7 +607,12 @@ fn mesh_pipeline(
                     forward_program(model)
                 },
                 module: &modules.forward,
-                groups: &lit_groups,
+                // The overdraw count reads only the material's alpha.
+                groups: if overdraw {
+                    &lit_groups[..2]
+                } else {
+                    &lit_groups
+                },
                 buffers: &mesh_buffers,
                 primitive: triangles(mesh_culling(model.is_alpha_tested()), mirrored),
                 depth: depth_test(!transparent, no_bias),
@@ -469,11 +635,7 @@ fn mesh_pipeline(
             primitive: triangles(mesh_culling(alpha_tested), mirrored),
             depth: depth_test(true, no_bias),
             samples: 1,
-            target: Some(wgpu::ColorTargetState {
-                format: NORMALS_FORMAT,
-                blend: None,
-                write_mask: wgpu::ColorWrites::ALL,
-            }),
+            target: color_target(NORMALS_FORMAT, None),
         },
         PipelineKey::Shadow {
             alpha_tested,
@@ -532,6 +694,44 @@ fn mesh_pipeline(
     render_pipeline(device, spec)
 }
 
+/// A fullscreen effect of the SSAO or bloom pass (single sample, no depth).
+fn effect_pipeline(
+    device: &wgpu::Device,
+    layouts: &Layouts,
+    modules: &Modules,
+    key: EffectKey,
+) -> wgpu::RenderPipeline {
+    let (module, group, target) = match key {
+        EffectKey::Gtao => (
+            &modules.ssao,
+            &layouts.ssao_gtao,
+            color_target(AO_FORMAT, None),
+        ),
+        EffectKey::SsaoBlurX | EffectKey::SsaoBlurY => (
+            &modules.ssao,
+            &layouts.ssao_blur,
+            color_target(AO_FORMAT, None),
+        ),
+        EffectKey::BloomPrefilter | EffectKey::BloomDown => {
+            (&modules.bloom, &layouts.bloom, hdr_target(None))
+        }
+        EffectKey::BloomUp => (&modules.bloom, &layouts.bloom, hdr_target(Some(ADDITIVE))),
+    };
+    render_pipeline(
+        device,
+        RenderSpec {
+            program: key.program(),
+            module,
+            groups: &[Some(&layouts.frame), Some(group)],
+            buffers: &[],
+            primitive: wgpu::PrimitiveState::default(),
+            depth: None,
+            samples: 1,
+            target,
+        },
+    )
+}
+
 /// The sky: a fullscreen triangle on the far plane, drawn only where the depth buffer still
 /// holds the clear value.
 fn sky_pipeline(
@@ -544,7 +744,7 @@ fn sky_pipeline(
         RenderSpec {
             program: &ShaderProgram::SKY,
             module,
-            groups: &[Some(&layouts.frame)],
+            groups: &[Some(&layouts.frame), Some(&layouts.sky)],
             buffers: &[],
             primitive: wgpu::PrimitiveState::default(),
             depth: Some(wgpu::DepthStencilState {
@@ -572,16 +772,16 @@ fn tonemap_pipeline(
         RenderSpec {
             program: &ShaderProgram::TONEMAP,
             module,
-            groups: &[Some(&layouts.frame), Some(&layouts.post)],
+            groups: &[
+                Some(&layouts.frame),
+                Some(&layouts.post),
+                Some(&layouts.lut),
+            ],
             buffers: &[],
             primitive: wgpu::PrimitiveState::default(),
             depth: None,
             samples: 1,
-            target: Some(wgpu::ColorTargetState {
-                format,
-                blend: None,
-                write_mask: wgpu::ColorWrites::ALL,
-            }),
+            target: color_target(format, None),
         },
     )
 }
@@ -610,7 +810,7 @@ fn light_culling_pipeline(
 
 #[cfg(test)]
 mod tests {
-    use super::forward_program;
+    use super::{EffectKey, forward_program};
     use crate::material::MaterialModel;
     use crate::shader::ShaderProgram;
 
@@ -628,5 +828,14 @@ mod tests {
             MaterialModel::ALL.len(),
             "one program per model"
         );
+    }
+
+    #[test]
+    fn every_effect_has_a_validated_program() {
+        for key in EffectKey::SSAO.into_iter().chain(EffectKey::BLOOM) {
+            assert!(ShaderProgram::ALL.contains(key.program()), "{key:?}");
+        }
+        assert_eq!(EffectKey::SSAO[0].program().file, "ssao.wgsl");
+        assert_eq!(EffectKey::BLOOM[0].program().file, "bloom.wgsl");
     }
 }

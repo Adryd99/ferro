@@ -12,8 +12,11 @@
 //!
 //! A frame is an explicit list of passes (ADR-0028): `shadow` (cascaded shadow maps of the sun,
 //! ADR-0029), `depth_prepass`, `light_culling` (clustered Forward+ point and spot lights,
-//! ADR-0100), `opaque`, `sky`, `transparent` and `tonemap`, then the caller's overlay. Material
-//! models, the enemy highlight, frustum culling and the diagnostic debug views are in ADR-0101.
+//! ADR-0100), `ssao` (GTAO, ADR-0103), `opaque`, `sky`, `transparent`, `bloom` and `tonemap`
+//! (the post chain, ADR-0104), then the caller's overlay. Material models, the enemy
+//! highlight, frustum culling and the diagnostic debug views are in ADR-0101; the indirect
+//! light (HDR environments, the procedural sky baked as one, light probes) in ADR-0102. The
+//! look of a game comes from its style file ([`Style`], ADR-0105).
 //!
 //! ```no_run
 //! use ferro_render::{AdapterRequest, Gpu, RenderSettings, Renderer, demo};
@@ -28,6 +31,7 @@
 
 pub mod demo;
 pub mod procedural;
+pub mod sh;
 pub mod shader;
 
 mod capture;
@@ -38,17 +42,23 @@ mod error;
 mod frame;
 mod gpu;
 mod handle;
+mod ibl;
+mod indirect;
 mod lights;
+mod lut;
 mod material;
 mod mesh;
 mod overlay;
 mod passes;
 mod pipeline;
+mod probes;
 mod readback;
 mod renderer;
 mod resources;
+mod ron_paths;
 mod scene;
 mod settings;
+mod style;
 mod surface;
 mod target;
 #[cfg(test)]
@@ -59,14 +69,21 @@ mod timing;
 pub use capture::{Capture, CaptureInfo, FrameMetrics, Image, PassMetrics};
 pub use error::RenderError;
 pub use gpu::{AdapterInfo, AdapterRequest, Gpu, GpuBackend, GpuDeviceType, GpuFeatures};
-pub use handle::{MaterialHandle, MeshHandle, TextureHandle};
+pub use handle::{
+    EnvironmentHandle, LutHandle, MaterialHandle, MeshHandle, ProbeGridHandle, TextureHandle,
+};
 pub use lights::{Light, MAX_LIGHTS, PointLight, SpotLight};
+pub use lut::{LUT_SIZE_RANGE, Lut3d};
 pub use material::{MaterialDesc, MaterialError, MaterialModel, StyleParams};
 pub use mesh::{MeshUploadError, generate_tangents};
 pub use overlay::FrameOutput;
+pub use probes::{MAX_PROBES, ProbeGrid, ProbeGridError};
 pub use renderer::Renderer;
-pub use scene::{Ambient, Camera, Highlight, RenderInstance, RenderScene, Sky, Sun};
-pub use settings::{DebugView, RenderSettings, ShadowSettings, Tonemapper, UnknownName};
+pub use scene::{Camera, Environment, Highlight, RenderInstance, RenderScene, Sky, Sun};
+pub use settings::{
+    BloomSettings, DebugView, RenderSettings, ShadowSettings, SsaoSettings, Tonemapper, UnknownName,
+};
+pub use style::{ShadowStyle, Style};
 pub use surface::WindowSurface;
 pub use texture::{TextureUploadError, wgpu_format};
 

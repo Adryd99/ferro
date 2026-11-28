@@ -2,11 +2,13 @@
 //! declares what it reads and writes ([`PassInfo`]) and records its commands; [`FRAME_PASSES`]
 //! is the order, checked by a test without a GPU. There is no scheduler.
 
+pub(crate) mod bloom;
 pub(crate) mod light_culling;
 pub(crate) mod opaque;
 pub(crate) mod prepass;
 pub(crate) mod shadow;
 pub(crate) mod sky;
+pub(crate) mod ssao;
 pub(crate) mod tonemap;
 pub(crate) mod transparent;
 
@@ -16,7 +18,7 @@ use crate::capture::PassMetrics;
 use crate::draw::{Batch, FramePlan};
 use crate::material::GpuMaterial;
 use crate::mesh::GpuMesh;
-use crate::pipeline::{PipelineKey, Pipelines};
+use crate::pipeline::{EffectKey, PipelineKey, Pipelines};
 use crate::resources::FrameResources;
 use crate::settings::DebugView;
 use crate::target::SceneTargets;
@@ -33,12 +35,16 @@ pub(crate) enum FrameResource {
     PrepassNormals,
     /// Light indices per cluster (ADR-0100).
     LightClusters,
+    /// Half-resolution screen-space occlusion (ADR-0103).
+    AmbientOcclusion,
     /// Multisampled HDR color.
     SceneColor,
     /// Multisampled depth.
     SceneDepth,
     /// Resolved single-sample HDR image.
     HdrImage,
+    /// The bloom chain (ADR-0104).
+    Bloom,
     /// The sRGB output (capture texture or window frame).
     Output,
 }
@@ -55,13 +61,15 @@ pub(crate) struct PassInfo {
 }
 
 /// The passes of a frame in execution order; the position is also the timestamp slot.
-pub(crate) const FRAME_PASSES: [PassInfo; 7] = [
+pub(crate) const FRAME_PASSES: [PassInfo; 9] = [
     shadow::INFO,
     prepass::INFO,
     light_culling::INFO,
+    ssao::INFO,
     opaque::INFO,
     sky::INFO,
     transparent::INFO,
+    bloom::INFO,
     tonemap::INFO,
 ];
 
@@ -69,10 +77,12 @@ pub(crate) const FRAME_PASSES: [PassInfo; 7] = [
 pub(crate) const SHADOW: usize = 0;
 pub(crate) const PREPASS: usize = 1;
 pub(crate) const LIGHT_CULLING: usize = 2;
-pub(crate) const OPAQUE: usize = 3;
-pub(crate) const SKY: usize = 4;
-pub(crate) const TRANSPARENT: usize = 5;
-pub(crate) const TONEMAP: usize = 6;
+pub(crate) const SSAO: usize = 3;
+pub(crate) const OPAQUE: usize = 4;
+pub(crate) const SKY: usize = 5;
+pub(crate) const TRANSPARENT: usize = 6;
+pub(crate) const BLOOM: usize = 7;
+pub(crate) const TONEMAP: usize = 8;
 
 /// Counters of pass `index` before its GPU time is known.
 pub(crate) fn pass_counters(index: usize, draw_calls: u32, triangles: u64) -> PassMetrics {
@@ -89,11 +99,21 @@ pub(crate) fn pass_counters(index: usize, draw_calls: u32, triangles: u64) -> Pa
 pub(crate) struct FrameContext<'a> {
     pub plan: &'a FramePlan,
     pub view: DebugView,
+    /// Whether the SSAO pass computes occlusion (ADR-0103).
+    pub ssao: bool,
+    /// Levels of the bloom chain, 0 without bloom (ADR-0104).
+    pub bloom_levels: u32,
     pub meshes: &'a [GpuMesh],
     pub materials: &'a [GpuMaterial],
     pub pipelines: &'a Pipelines,
     pub resources: &'a FrameResources,
     pub frame_group: &'a wgpu::BindGroup,
+    /// Group 3 of the forward passes: SSAO and indirect light (ADR-0102).
+    pub indirect_group: &'a wgpu::BindGroup,
+    /// Group 1 of the sky pass: the environment cube.
+    pub sky_group: &'a wgpu::BindGroup,
+    /// Group 2 of the tonemap pass: the color grading LUT.
+    pub lut_group: &'a wgpu::BindGroup,
     pub instances: &'a wgpu::Buffer,
     pub targets: &'a SceneTargets,
     pub timer: Option<&'a GpuTimer>,
@@ -218,6 +238,19 @@ pub(crate) fn required_pipelines(plan: &FramePlan, view: DebugView) -> BTreeSet<
     keys
 }
 
+/// The effect pipelines a frame draws with: the SSAO chain when it computes occlusion, the
+/// bloom chain when it has bloom levels.
+pub(crate) fn required_effects(ssao: bool, bloom_levels: u32) -> Vec<EffectKey> {
+    let mut keys = Vec::new();
+    if ssao {
+        keys.extend(EffectKey::SSAO);
+    }
+    if bloom_levels > 0 {
+        keys.extend(EffectKey::BLOOM);
+    }
+    keys
+}
+
 /// Records the passes of one frame, in the order of [`FRAME_PASSES`]; the tonemap pass writes
 /// into `output`. Returns the counters of every pass.
 pub(crate) fn encode_frame(
@@ -229,9 +262,11 @@ pub(crate) fn encode_frame(
         shadow::encode(ctx, encoder),
         prepass::encode(ctx, encoder),
         light_culling::encode(ctx, encoder),
+        ssao::encode(ctx, encoder),
         opaque::encode(ctx, encoder),
         sky::encode(ctx, encoder),
         transparent::encode(ctx, encoder),
+        bloom::encode(ctx, encoder),
         tonemap::encode(ctx, encoder, output),
     ]
 }
@@ -239,13 +274,13 @@ pub(crate) fn encode_frame(
 #[cfg(test)]
 mod tests {
     use super::{
-        FRAME_PASSES, FrameResource, LIGHT_CULLING, OPAQUE, PREPASS, SHADOW, SKY, TONEMAP,
-        TRANSPARENT, pass_counters, required_pipelines,
+        BLOOM, FRAME_PASSES, FrameResource, LIGHT_CULLING, OPAQUE, PREPASS, SHADOW, SKY, SSAO,
+        TONEMAP, TRANSPARENT, pass_counters, required_effects, required_pipelines,
     };
     use crate::draw::{Batch, FramePlan};
     use crate::handle::{MaterialHandle, MeshHandle};
     use crate::material::MaterialModel;
-    use crate::pipeline::PipelineKey;
+    use crate::pipeline::{EffectKey, PipelineKey};
     use crate::settings::DebugView;
 
     #[test]
@@ -257,9 +292,11 @@ mod tests {
                 "shadow",
                 "depth_prepass",
                 "light_culling",
+                "ssao",
                 "opaque",
                 "sky",
                 "transparent",
+                "bloom",
                 "tonemap"
             ]
         );
@@ -267,14 +304,24 @@ mod tests {
             SHADOW,
             PREPASS,
             LIGHT_CULLING,
+            SSAO,
             OPAQUE,
             SKY,
             TRANSPARENT,
+            BLOOM,
             TONEMAP,
         ];
-        assert_eq!(slots, [0, 1, 2, 3, 4, 5, 6]);
+        assert_eq!(slots, [0, 1, 2, 3, 4, 5, 6, 7, 8]);
         let pass = pass_counters(SKY, 1, 1);
         assert_eq!((pass.name.as_str(), pass.gpu_ms), ("sky", None));
+    }
+
+    #[test]
+    fn effects_compile_only_for_the_chains_that_run() {
+        assert!(required_effects(false, 0).is_empty());
+        assert_eq!(required_effects(true, 0), EffectKey::SSAO);
+        let both = required_effects(true, 6);
+        assert!(both.contains(&EffectKey::BloomUp) && both.contains(&EffectKey::Gtao));
     }
 
     #[test]
@@ -291,11 +338,14 @@ mod tests {
             assert!(!pass.writes.is_empty(), "`{}` writes nothing", pass.name);
             written.extend(pass.writes);
         }
-        // The frame ends in the output, and the opaque pass sees shadows and clusters.
+        // The frame ends in the output; the opaque pass sees shadows, clusters and SSAO, the
+        // tonemap pass the bloom.
         assert!(written.contains(&FrameResource::Output));
         let opaque = FRAME_PASSES[OPAQUE];
         assert!(opaque.reads.contains(&FrameResource::ShadowMap));
         assert!(opaque.reads.contains(&FrameResource::LightClusters));
+        assert!(opaque.reads.contains(&FrameResource::AmbientOcclusion));
+        assert!(FRAME_PASSES[TONEMAP].reads.contains(&FrameResource::Bloom));
         let mut names: Vec<_> = FRAME_PASSES.iter().map(|pass| pass.name).collect();
         names.sort_unstable();
         names.dedup();

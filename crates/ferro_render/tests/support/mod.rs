@@ -10,8 +10,8 @@ use ferro_core::Transform;
 use ferro_core::math::{Quat, Vec3};
 use ferro_render::{
     AdapterRequest, Camera, Gpu, MaterialDesc, MaterialHandle, MaterialModel, MeshHandle,
-    RenderError, RenderInstance, RenderScene, RenderSettings, Renderer, ShadowSettings, Tonemapper,
-    procedural,
+    RenderError, RenderInstance, RenderScene, RenderSettings, Renderer, ShadowSettings,
+    SsaoSettings, Tonemapper, procedural,
 };
 
 /// Size of the test frames.
@@ -67,13 +67,14 @@ pub fn renderer() -> Option<Renderer> {
     }
 }
 
-/// Settings that store linear colors as they are (no tonemapping curve) and draw no shadows:
-/// exact values.
+/// Settings that store linear colors as they are (no tonemapping curve, no bloom, grading,
+/// vignette or sharpening) and draw no shadows and no SSAO: exact values.
 pub fn linear() -> RenderSettings {
     RenderSettings {
         tonemapper: Tonemapper::None,
         shadows: ShadowSettings::disabled(),
-        ..RenderSettings::default()
+        ssao: SsaoSettings::disabled(),
+        ..RenderSettings::default().without_post()
     }
 }
 
@@ -214,4 +215,37 @@ pub fn scaled_wall(renderer: &mut Renderer, material: MaterialHandle, scale: Vec
         Vec3::ZERO,
         vec![instance(plane, material, facing_camera)],
     )
+}
+
+/// An equirectangular `Rgba32Float` image of `width` x `width / 2` whose texel looking along
+/// `direction` (ADR-0102 mapping: the center looks along -Z, u grows towards +X, v = 0 is the
+/// zenith) holds `radiance(direction)`.
+pub fn equirect(width: u32, radiance: impl Fn(Vec3) -> [f32; 3]) -> TextureData {
+    let height = width / 2;
+    let mut bytes = Vec::with_capacity((width * height * 16) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let u = (x as f32 + 0.5) / width as f32;
+            let v = (y as f32 + 0.5) / height as f32;
+            let theta = v * std::f32::consts::PI;
+            let phi = (u - 0.5) * 2.0 * std::f32::consts::PI;
+            let direction = Vec3::new(
+                theta.sin() * phi.sin(),
+                theta.cos(),
+                -theta.sin() * phi.cos(),
+            );
+            let [r, g, b] = radiance(direction);
+            for value in [r, g, b, 1.0] {
+                bytes.extend(value.to_le_bytes());
+            }
+        }
+    }
+    TextureData {
+        width,
+        height,
+        layers: 1,
+        cube: false,
+        format: TextureFormat::Rgba32Float,
+        mips: vec![bytes],
+    }
 }

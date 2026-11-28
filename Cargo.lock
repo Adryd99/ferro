@@ -897,6 +897,7 @@ dependencies = [
  "bytemuck",
  "ferro_assets",
  "ferro_core",
+ "half",
  "image",
  "pollster",
  "schemars",

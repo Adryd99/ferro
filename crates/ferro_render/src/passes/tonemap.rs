@@ -1,6 +1,6 @@
-//! Tonemap pass (ADR-0024): exposure and curve from the resolved HDR image into the sRGB
-//! output; debug views store their raw values. The rest of the post chain (bloom, LUT,
-//! vignette, sharpening) joins it in M4's second part.
+//! Tonemap pass (ADR-0024, ADR-0104): the post chain from the resolved HDR image into the sRGB
+//! output: exposure, bloom, tonemapper, sharpening, 3D LUT and vignette in the final view;
+//! exposure and curve in the light views; raw values in the other debug views.
 
 use super::{FrameContext, FrameResource, PassInfo, TONEMAP, pass_counters};
 use crate::capture::PassMetrics;
@@ -8,7 +8,7 @@ use crate::capture::PassMetrics;
 /// Inputs and outputs of the pass.
 pub(crate) const INFO: PassInfo = PassInfo {
     name: "tonemap",
-    reads: &[FrameResource::HdrImage],
+    reads: &[FrameResource::HdrImage, FrameResource::Bloom],
     writes: &[FrameResource::Output],
 };
 
@@ -46,6 +46,7 @@ pub(crate) fn encode(
     pass.set_pipeline(output.pipeline);
     pass.set_bind_group(0, ctx.frame_group, &[]);
     pass.set_bind_group(1, &ctx.targets.post_bind_group, &[]);
+    pass.set_bind_group(2, ctx.lut_group, &[]);
     pass.draw(0..3, 0..1);
     pass_counters(TONEMAP, 1, 1)
 }

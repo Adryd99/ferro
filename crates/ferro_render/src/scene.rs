@@ -1,4 +1,5 @@
-//! Per-frame input of the renderer: camera, lights and instances as plain data (ADR-0020).
+//! Per-frame input of the renderer: camera, lights, sky, environment, probes and instances as
+//! plain data (ADR-0020, ADR-0102).
 
 use ferro_core::Transform;
 use ferro_core::math::{Mat3, Mat4, Quat, Vec3, Vec4};
@@ -6,7 +7,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::RenderError;
-use crate::handle::{MaterialHandle, MeshHandle};
+use crate::handle::{EnvironmentHandle, MaterialHandle, MeshHandle, ProbeGridHandle};
 use crate::lights::{Light, MAX_LIGHTS};
 
 /// Perspective camera: looks along -Z of its transform with +Y up; the scale is ignored.
@@ -168,30 +169,53 @@ impl Sun {
     }
 }
 
-/// Uniform ambient light, the same radiance from every direction (ADR-0025): a placeholder
-/// until image-based lighting (M4).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(default, deny_unknown_fields)]
-pub struct Ambient {
-    /// Linear RGB color.
-    pub color: [f32; 3],
-    /// Multiplier of `color`.
-    pub intensity: f32,
+fn one() -> f32 {
+    1.0
 }
 
-impl Default for Ambient {
-    /// A soft sky tint.
-    fn default() -> Self {
+/// An HDR environment around the scene (ADR-0102): the background drawn behind the geometry
+/// and the image-based light (diffuse irradiance and prefiltered reflections), from a map
+/// created with [`crate::Renderer::add_environment`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Environment {
+    /// The environment map.
+    pub map: EnvironmentHandle,
+    /// Multiplier of the map's radiance, for the background and the light (>= 0).
+    #[serde(default = "one")]
+    pub intensity: f32,
+    /// Rotation of the map around +Y in degrees, counterclockwise seen from above.
+    #[serde(default)]
+    pub rotation_degrees: f32,
+}
+
+impl Environment {
+    /// `map` as it is: intensity 1, no rotation.
+    pub fn new(map: EnvironmentHandle) -> Self {
         Self {
-            color: [0.6, 0.7, 0.85],
-            intensity: 0.5,
+            map,
+            intensity: 1.0,
+            rotation_degrees: 0.0,
         }
+    }
+
+    fn validate(&self) -> Result<(), RenderError> {
+        check_non_negative("environment.intensity", self.intensity)?;
+        if !self.rotation_degrees.is_finite() {
+            return Err(invalid(
+                "environment.rotation_degrees",
+                "finite degrees",
+                self.rotation_degrees,
+            ));
+        }
+        Ok(())
     }
 }
 
-/// Procedural sky drawn behind the geometry (ADR-0024): a gradient from the horizon to the
-/// zenith above the horizon, and to the ground color just below it. Equal colors give a
-/// uniform background.
+/// Procedural sky (ADR-0024): a gradient from the horizon to the zenith above the horizon, and
+/// to the ground color just below it. Equal colors give a uniform background. Without an
+/// [`Environment`] it is the background and, baked like an HDR map, the indirect light of the
+/// scene (ADR-0102).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct Sky {
@@ -320,10 +344,14 @@ pub struct RenderScene {
     pub camera: Camera,
     /// Directional light.
     pub sun: Sun,
-    /// Ambient light.
-    pub ambient: Ambient,
-    /// Background.
+    /// Procedural sky: background and indirect light when there is no `environment`.
     pub sky: Sky,
+    /// HDR environment (background and image-based light); none uses the procedural sky.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub environment: Option<Environment>,
+    /// Light probe grid for the diffuse indirect light (none by default, ADR-0102).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub probes: Option<ProbeGridHandle>,
     /// Point and spot lights, at most [`MAX_LIGHTS`] (ADR-0100).
     pub lights: Vec<Light>,
     /// Meshes to draw.
@@ -373,12 +401,13 @@ impl RenderScene {
         }
         check_color("sun.color", self.sun.color)?;
         check_non_negative("sun.intensity", self.sun.intensity)?;
-        check_color("ambient.color", self.ambient.color)?;
-        check_non_negative("ambient.intensity", self.ambient.intensity)?;
         check_color("sky.zenith", self.sky.zenith)?;
         check_color("sky.horizon", self.sky.horizon)?;
         check_color("sky.ground", self.sky.ground)?;
         check_non_negative("sky.intensity", self.sky.intensity)?;
+        if let Some(environment) = &self.environment {
+            environment.validate()?;
+        }
         if self.lights.len() > MAX_LIGHTS {
             return Err(invalid(
                 "lights",
@@ -410,9 +439,9 @@ mod tests {
     use ferro_core::Transform;
     use ferro_core::math::{Mat4, Quat, Vec3, Vec4};
 
-    use super::{Camera, Highlight, RenderInstance, RenderScene, Sky, Sun};
+    use super::{Camera, Environment, Highlight, RenderInstance, RenderScene, Sky, Sun};
     use crate::error::RenderError;
-    use crate::handle::{MaterialHandle, MeshHandle};
+    use crate::handle::{EnvironmentHandle, MaterialHandle, MeshHandle, ProbeGridHandle};
     use crate::lights::{Light, MAX_LIGHTS, PointLight};
 
     fn project(camera: &Camera, point: Vec3) -> Vec3 {
@@ -534,11 +563,14 @@ mod tests {
         scene.sun.color[2] = f32::NAN;
         assert_eq!(invalid_field(&scene), "sun.color[2]");
         let mut scene = base.clone();
-        scene.ambient.color[1] = f32::INFINITY;
-        assert_eq!(invalid_field(&scene), "ambient.color[1]");
-        let mut scene = base.clone();
-        scene.ambient.intensity = -0.5;
-        assert_eq!(invalid_field(&scene), "ambient.intensity");
+        let mut environment = Environment::new(EnvironmentHandle::new(0));
+        environment.intensity = -0.5;
+        scene.environment = Some(environment);
+        assert_eq!(invalid_field(&scene), "environment.intensity");
+        environment.intensity = 2.0;
+        environment.rotation_degrees = f32::NAN;
+        scene.environment = Some(environment);
+        assert_eq!(invalid_field(&scene), "environment.rotation_degrees");
         let mut scene = base.clone();
         scene.sky.ground = [0.1, -0.2, 0.1];
         assert_eq!(invalid_field(&scene), "sky.ground[1]");
@@ -620,14 +652,26 @@ mod tests {
             1,
             "absent highlights are omitted"
         );
+        assert!(!json.contains("environment") && !json.contains("probes"));
+        let back: RenderScene = serde_json::from_str(&json).expect("parse");
+        assert_eq!(back, scene);
+        scene.environment = Some(Environment {
+            rotation_degrees: 90.0,
+            ..Environment::new(EnvironmentHandle::new(1))
+        });
+        scene.probes = Some(ProbeGridHandle::new(0));
+        let json = serde_json::to_string(&scene).expect("json");
         let back: RenderScene = serde_json::from_str(&json).expect("parse");
         assert_eq!(back, scene);
         // Scenes written before the sky and the lights existed still parse, with defaults.
         let old: RenderScene = serde_json::from_str(r#"{"instances":[]}"#).expect("parse");
         assert_eq!(old.sky, Sky::default());
-        assert!(old.lights.is_empty());
+        assert!(old.lights.is_empty() && old.environment.is_none() && old.probes.is_none());
+        let partial: Environment = serde_json::from_str(r#"{"map":2}"#).expect("defaults");
+        assert_eq!(partial, Environment::new(EnvironmentHandle::new(2)));
         let schema = serde_json::to_string(&schemars::schema_for!(RenderScene)).expect("schema");
         assert!(schema.contains("outline_px") && schema.contains("outer_angle_degrees"));
+        assert!(schema.contains("rotation_degrees"));
     }
 
     #[test]

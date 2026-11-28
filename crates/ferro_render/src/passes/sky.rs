@@ -1,4 +1,5 @@
-//! Sky pass (ADR-0024): the procedural sky where no geometry was drawn, sample by sample.
+//! Sky pass (ADR-0024, ADR-0102): the HDR environment or the procedural sky where no geometry
+//! was drawn, sample by sample.
 
 use super::{FrameContext, FrameResource, PassInfo, SKY, pass_counters};
 use crate::capture::PassMetrics;
@@ -39,6 +40,7 @@ pub(crate) fn encode(ctx: &FrameContext<'_>, encoder: &mut wgpu::CommandEncoder)
     });
     pass.set_pipeline(&ctx.pipelines.sky);
     pass.set_bind_group(0, ctx.frame_group, &[]);
+    pass.set_bind_group(1, ctx.sky_group, &[]);
     pass.draw(0..3, 0..1);
     pass_counters(SKY, 1, 1)
 }

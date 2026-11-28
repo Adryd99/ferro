@@ -8,8 +8,8 @@ use ferro_assets::{TextureData, TextureFormat};
 use ferro_core::Transform;
 use ferro_core::math::{Quat, Vec3};
 use ferro_render::{
-    Ambient, DebugView, Highlight, MaterialDesc, MaterialHandle, MaterialModel, RenderScene,
-    RenderSettings, Renderer, Sky, Sun, procedural,
+    DebugView, Highlight, MaterialDesc, MaterialHandle, MaterialModel, RenderScene, RenderSettings,
+    Renderer, Sky, Sun, procedural,
 };
 use support::{
     HEIGHT, WIDTH, assert_rgb_near, instance, linear, linear_with_shadows, lit, luma, pixel_of,
@@ -62,13 +62,9 @@ fn glowing(
     )
 }
 
-/// No sun, no ambient light, a black sky.
+/// No sun and a black sky, so no indirect light either.
 fn dark(mut scene: RenderScene) -> RenderScene {
     scene.sun.intensity = 0.0;
-    scene.ambient = Ambient {
-        intensity: 0.0,
-        ..Ambient::default()
-    };
     scene.sky = Sky::uniform([0.0; 3]);
     scene
 }
@@ -91,7 +87,8 @@ fn foliage_alpha_test_cuts_and_draws_both_faces() {
             ..MaterialDesc::solid(MaterialModel::Foliage, [1.0; 3])
         },
     );
-    let background = [0.0, 0.0, 0.5];
+    // A gray-blue sky: the background of the cut half and the indirect light of the back face.
+    let background = [0.25, 0.25, 0.3];
     // The cut half is at world x < 0 whichever side the quad is seen from; from behind (eye
     // at -Z) the back face shows, mirrored on screen.
     let (cut_x, kept_x) = (-0.5, 0.5);

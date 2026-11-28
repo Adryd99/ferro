@@ -16,6 +16,7 @@ window = []
 bytemuck.workspace = true
 ferro_assets.workspace = true
 ferro_core.workspace = true
+half.workspace = true
 image.workspace = true
 pollster.workspace = true
 schemars.workspace = true

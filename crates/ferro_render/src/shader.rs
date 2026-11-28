@@ -24,19 +24,29 @@ macro_rules! source {
 /// Every embedded file. A new shader file is added here and, if it is an entry file, to
 /// [`ShaderProgram::ALL`].
 const SOURCES: &[SourceFile] = &[
+    source!("constants.wgsl"),
     source!("common.wgsl"),
     source!("fullscreen.wgsl"),
     source!("mesh.wgsl"),
     source!("material.wgsl"),
     source!("clusters.wgsl"),
     source!("shadows.wgsl"),
+    source!("cubemap.wgsl"),
+    source!("sh.wgsl"),
+    source!("ggx.wgsl"),
+    source!("indirect.wgsl"),
     source!("lighting.wgsl"),
     source!("forward.wgsl"),
     source!("shadow.wgsl"),
     source!("light_culling.wgsl"),
     source!("wireframe.wgsl"),
+    source!("procedural_sky.wgsl"),
     source!("sky.wgsl"),
+    source!("ssao.wgsl"),
+    source!("bloom_filter.wgsl"),
+    source!("bloom.wgsl"),
     source!("tonemap.wgsl"),
+    source!("environment_bake.wgsl"),
 ];
 
 /// Names of the embedded WGSL files.
@@ -135,23 +145,64 @@ impl ShaderProgram {
         compute: None,
     };
 
-    /// The procedural sky behind the geometry (ADR-0024).
-    pub const SKY: Self = Self {
-        name: "sky",
-        file: "sky.wgsl",
-        vertex: Some("vs_fullscreen"),
-        fragment: Some("fs_sky"),
-        compute: None,
-    };
+    /// The background behind the geometry: an HDR environment or the procedural sky
+    /// (ADR-0024, ADR-0102).
+    pub const SKY: Self = Self::fullscreen("sky", "sky.wgsl", "fs_sky");
 
-    /// Exposure and tonemapping into the output image (ADR-0024).
-    pub const TONEMAP: Self = Self {
-        name: "tonemap",
-        file: "tonemap.wgsl",
-        vertex: Some("vs_fullscreen"),
-        fragment: Some("fs_tonemap"),
-        compute: None,
-    };
+    /// The post chain into the output image: exposure, bloom, tonemapper, sharpening, LUT and
+    /// vignette (ADR-0024, ADR-0104).
+    pub const TONEMAP: Self = Self::fullscreen("tonemap", "tonemap.wgsl", "fs_tonemap");
+
+    /// A fullscreen render program of `file`.
+    const fn fullscreen(name: &'static str, file: &'static str, fragment: &'static str) -> Self {
+        Self {
+            name,
+            file,
+            vertex: Some("vs_fullscreen"),
+            fragment: Some(fragment),
+            compute: None,
+        }
+    }
+
+    /// A compute program of `environment_bake.wgsl` (ADR-0102).
+    const fn bake(name: &'static str, compute: &'static str) -> Self {
+        Self {
+            name,
+            file: "environment_bake.wgsl",
+            vertex: None,
+            fragment: None,
+            compute: Some(compute),
+        }
+    }
+
+    /// Simplified GTAO at half resolution (ADR-0103).
+    pub const SSAO_GTAO: Self = Self::fullscreen("ssao_gtao", "ssao.wgsl", "fs_gtao");
+    /// Horizontal bilateral blur of the SSAO.
+    pub const SSAO_BLUR_X: Self = Self::fullscreen("ssao_blur_x", "ssao.wgsl", "fs_ssao_blur_x");
+    /// Vertical bilateral blur of the SSAO.
+    pub const SSAO_BLUR_Y: Self = Self::fullscreen("ssao_blur_y", "ssao.wgsl", "fs_ssao_blur_y");
+    /// First downsample of the bloom chain: exposure, threshold, Karis average (ADR-0104).
+    pub const BLOOM_PREFILTER: Self =
+        Self::fullscreen("bloom_prefilter", "bloom.wgsl", "fs_bloom_prefilter");
+    /// Dual-filter downsample of the bloom chain.
+    pub const BLOOM_DOWN: Self = Self::fullscreen("bloom_down", "bloom.wgsl", "fs_bloom_down");
+    /// Dual-filter upsample of the bloom chain.
+    pub const BLOOM_UP: Self = Self::fullscreen("bloom_up", "bloom.wgsl", "fs_bloom_up");
+
+    /// Equirectangular HDR image into the source cube of an environment (ADR-0102).
+    pub const ENVIRONMENT_EQUIRECT: Self =
+        Self::bake("environment_equirect", "cs_equirect_to_cube");
+    /// Procedural sky into the source cube of the fallback environment.
+    pub const ENVIRONMENT_SKY: Self = Self::bake("environment_sky", "cs_sky_to_cube");
+    /// Box-filtered mips of an environment's source cube.
+    pub const ENVIRONMENT_DOWNSAMPLE: Self =
+        Self::bake("environment_downsample", "cs_downsample_cube");
+    /// SH L2 irradiance of an environment.
+    pub const ENVIRONMENT_SH: Self = Self::bake("environment_sh", "cs_project_sh");
+    /// GGX-prefiltered specular cube of an environment.
+    pub const ENVIRONMENT_PREFILTER: Self = Self::bake("environment_prefilter", "cs_prefilter");
+    /// The split-sum BRDF LUT.
+    pub const BRDF_LUT: Self = Self::bake("brdf_lut", "cs_brdf_lut");
 
     /// Every program the renderer creates pipelines for; the shader tests validate them all.
     pub const ALL: &'static [Self] = &[
@@ -169,7 +220,19 @@ impl ShaderProgram {
         Self::LIGHT_CULLING,
         Self::WIREFRAME,
         Self::SKY,
+        Self::SSAO_GTAO,
+        Self::SSAO_BLUR_X,
+        Self::SSAO_BLUR_Y,
+        Self::BLOOM_PREFILTER,
+        Self::BLOOM_DOWN,
+        Self::BLOOM_UP,
         Self::TONEMAP,
+        Self::ENVIRONMENT_EQUIRECT,
+        Self::ENVIRONMENT_SKY,
+        Self::ENVIRONMENT_DOWNSAMPLE,
+        Self::ENVIRONMENT_SH,
+        Self::ENVIRONMENT_PREFILTER,
+        Self::BRDF_LUT,
     ];
 
     /// The entry points with their stage names and naga stages.
@@ -449,13 +512,16 @@ mod tests {
         parse_and_validate, source, source_names, validate,
     };
     use crate::frame::FrameUniform;
+    use crate::ibl::{BRDF_LUT_SIZE, BakeUniform, EnvironmentShUniform};
     use crate::lights::GpuLight;
+    use crate::lut::LutUniform;
     use crate::material::{MaterialModel, MaterialUniform};
     use crate::mesh::VERTEX_FLOATS;
     use crate::passes::light_culling::{
         CLUSTER_STRIDE, CLUSTER_X, CLUSTER_Y, CLUSTER_Z, MAX_LIGHTS_PER_CLUSTER,
     };
     use crate::passes::shadow::ShadowPassUniform;
+    use crate::probes::ProbeGridUniform;
     use crate::settings::{DebugView, MAX_CASCADES, Tonemapper};
 
     const FAKE: &[SourceFile] = &[
@@ -670,12 +736,36 @@ mod tests {
             ShadowPassUniform::field_offsets(),
             size_of::<ShadowPassUniform>(),
         );
+        let environment_sh = (
+            "EnvironmentSh",
+            EnvironmentShUniform::field_offsets(),
+            size_of::<EnvironmentShUniform>(),
+        );
+        let probe_grid = (
+            "ProbeGridInfo",
+            ProbeGridUniform::field_offsets(),
+            size_of::<ProbeGridUniform>(),
+        );
+        let lut = (
+            "LutInfo",
+            LutUniform::field_offsets(),
+            size_of::<LutUniform>(),
+        );
+        let bake = (
+            "Bake",
+            BakeUniform::field_offsets(),
+            size_of::<BakeUniform>(),
+        );
         let checks = [
             ("forward.wgsl", &material),
             ("shadow.wgsl", &material),
             ("forward.wgsl", &light),
             ("light_culling.wgsl", &light),
             ("shadow.wgsl", &shadow_pass),
+            ("forward.wgsl", &environment_sh),
+            ("forward.wgsl", &probe_grid),
+            ("tonemap.wgsl", &lut),
+            ("environment_bake.wgsl", &bake),
         ];
         for (file, (name, fields, size)) in checks {
             let (_, module) = parse_and_validate(file).expect("valid");
@@ -685,9 +775,17 @@ mod tests {
                 "in `{file}`"
             );
         }
-        // Every pass binds the same frame uniform.
+        // Every frame pass binds the same frame uniform; only the load-time bake does not.
         for program in ShaderProgram::ALL {
             let (_, module) = parse_and_validate(program.file).expect("valid");
+            let has_frame = module
+                .types
+                .iter()
+                .any(|(_, ty)| ty.name.as_deref() == Some("Frame"));
+            if program.file == "environment_bake.wgsl" {
+                assert!(!has_frame, "the bake runs outside frames");
+                continue;
+            }
             let frame = layout_mismatch(
                 &module,
                 "Frame",
@@ -754,6 +852,7 @@ mod tests {
             ("CLUSTER_STRIDE".to_owned(), CLUSTER_STRIDE),
             ("MAX_LIGHTS_PER_CLUSTER".to_owned(), MAX_LIGHTS_PER_CLUSTER),
             ("VERTEX_FLOATS".to_owned(), VERTEX_FLOATS),
+            ("BRDF_LUT_SIZE".to_owned(), BRDF_LUT_SIZE),
         ]);
         for (name, value) in &expected {
             assert_eq!(wgsl_u32_constant(&module, name), *value, "{name}");
@@ -781,8 +880,20 @@ mod tests {
 
     #[test]
     fn programs_use_the_expected_entry_points() {
-        let fullscreen = [ShaderProgram::SKY, ShaderProgram::TONEMAP];
+        let fullscreen = [
+            ShaderProgram::SKY,
+            ShaderProgram::TONEMAP,
+            ShaderProgram::SSAO_GTAO,
+            ShaderProgram::BLOOM_UP,
+        ];
         assert!(fullscreen.iter().all(|p| p.vertex == Some("vs_fullscreen")));
+        assert!(
+            ShaderProgram::ALL
+                .iter()
+                .filter(|p| p.file == "environment_bake.wgsl")
+                .all(|p| p.compute.is_some()),
+            "the environment bake is compute only"
+        );
         for program in ShaderProgram::ALL {
             match program.compute {
                 Some(_) => assert!(
