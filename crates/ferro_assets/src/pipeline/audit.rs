@@ -57,40 +57,27 @@ pub fn budget_problems(
 ) -> Vec<Diagnostic> {
     let mut found = Vec::new();
     let textures = texture_sizes(root, meta, file, &mut found);
-    match meta.settings.profile {
+    // The texture budget: the profile's for a model, `material_texture_size` otherwise.
+    let (limit, of, setting) = match meta.settings.profile {
         Some(profile) => {
-            let budget = config.budget(profile);
             found.extend(model_triangles(root, meta, config, profile, file));
-            for (index, path, size) in &textures {
-                let check = texture_check(path, *size, budget.texture_size);
-                if !check.ok {
-                    found.push(over_budget(
-                        file,
-                        &format!("textures[{index}].path"),
-                        path,
-                        &format!("profile `{profile}`"),
-                        &check,
-                        &format!("profiles.{profile}.texture_size"),
-                        "px",
-                    ));
-                }
-            }
+            (
+                config.budget(profile).texture_size,
+                format!("profile `{profile}`"),
+                format!("profiles.{profile}.texture_size"),
+            )
         }
-        None => {
-            for (index, path, size) in &textures {
-                let check = texture_check(path, *size, config.material_texture_size);
-                if !check.ok {
-                    found.push(over_budget(
-                        file,
-                        &format!("textures[{index}].path"),
-                        path,
-                        "tileable materials",
-                        &check,
-                        "material_texture_size",
-                        "px",
-                    ));
-                }
-            }
+        None => (
+            config.material_texture_size,
+            "tileable materials".to_owned(),
+            "material_texture_size".to_owned(),
+        ),
+    };
+    for (index, path, size) in &textures {
+        let check = texture_check(path, *size, limit);
+        if !check.ok {
+            let field = format!("textures[{index}].path");
+            found.push(over_budget(file, &field, path, &of, &check, &setting, "px"));
         }
     }
     found

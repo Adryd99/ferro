@@ -10,8 +10,13 @@
 //! - HDRIs ([`import_hdri`]): Radiance HDR or OpenEXR to `Rgba16Float` KTX2 with mips.
 //!
 //! Profiles and every tunable parameter live in [`ImportConfig`] (RON, with the design's
-//! defaults). Every import checks its request before any work and keeps its outputs in memory
-//! until the manifest validates: a failed import writes nothing.
+//! defaults, `content/import.ron`: [`CONFIG_FILE`]). Every import checks its request before any
+//! work and keeps its outputs in memory until the manifest validates: a failed import writes
+//! nothing.
+//!
+//! `ferro validate` checks a manifest again with [`audit_manifest`] (ADR-0131): its text, its
+//! files and the budget of its profile under the current configuration, with the same checks
+//! the import reports ([`budget`]).
 
 pub mod audit;
 pub mod bake;
