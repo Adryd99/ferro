@@ -1,0 +1,309 @@
+//! `--set [entity:]Path=value` (design §9, ADR-0099): changes a field of the loaded state for an
+//! experiment, without touching the files.
+
+use std::fmt;
+use std::str::FromStr;
+
+use ferro_core::suggest;
+use ferro_ecs::{EcsError, Entity, World};
+use serde_json::Value;
+
+use crate::output::Failure;
+
+/// One `--set` assignment, as written on the command line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Assignment {
+    /// The assignment as written, for messages.
+    pub text: String,
+    /// The entity before `:`, if any.
+    pub entity: Option<String>,
+    /// `Component.field.path` or `Resource.field.path`.
+    pub path: String,
+    /// The value: JSON, or the text itself as a string when it is not JSON.
+    pub value: Value,
+}
+
+impl FromStr for Assignment {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let Some((target, value)) = text.split_once('=') else {
+            return Err(format!(
+                "`{text}` has no `=`: write `[entity:]Component.field=value` or \
+                 `Resource.field=value`"
+            ));
+        };
+        // `:` separates the entity only before the first `.` or `[` (entity names have
+        // neither, map keys of the path may contain `:`).
+        let head = target.find(['.', '[']).unwrap_or(target.len());
+        let (entity, path) = match target[..head].split_once(':') {
+            Some((entity, _)) => (Some(entity), &target[entity.len() + 1..]),
+            None => (None, target),
+        };
+        if entity.is_some_and(str::is_empty) {
+            return Err(format!("`{text}` has an empty entity name before `:`"));
+        }
+        let name = type_name(path);
+        if name.is_empty() {
+            return Err(format!(
+                "`{text}` names no component or resource before `=`: write \
+                 `[entity:]Component.field=value` or `Resource.field=value`"
+            ));
+        }
+        let value = serde_json::from_str(value).unwrap_or_else(|_| Value::String(value.into()));
+        Ok(Self {
+            text: text.to_owned(),
+            entity: entity.map(str::to_owned),
+            path: path.to_owned(),
+            value,
+        })
+    }
+}
+
+impl fmt::Display for Assignment {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+/// The component or resource name at the start of `path`.
+fn type_name(path: &str) -> &str {
+    let end = path.find(['.', '[']).unwrap_or(path.len());
+    &path[..end]
+}
+
+/// Applies the assignments in order. Without an entity, a resource name sets the resource and
+/// a component name sets the field on every entity that has the component.
+pub fn apply(world: &mut World, assignments: &[Assignment]) -> Result<(), Failure> {
+    for assignment in assignments {
+        apply_one(world, assignment)?;
+        tracing::info!(set = %assignment, "field set");
+    }
+    Ok(())
+}
+
+fn apply_one(world: &mut World, assignment: &Assignment) -> Result<(), Failure> {
+    let fail = |message: String| Failure::usage(format!("--set `{assignment}`: {message}"));
+    let value = || assignment.value.clone();
+    if let Some(name) = &assignment.entity {
+        let entity = find_entity(world, name).map_err(fail)?;
+        return world
+            .set_field(entity, &assignment.path, value())
+            .map_err(|err| fail(explain(&err)));
+    }
+    let name = type_name(&assignment.path);
+    if world.registry().resource_names().contains(&name) {
+        return world
+            .set_resource_field(&assignment.path, value())
+            .map_err(|err| fail(explain(&err)));
+    }
+    if !world.registry().contains(name) {
+        return Err(fail(unknown_type(world, name)));
+    }
+    let targets: Vec<Entity> = world
+        .entities()
+        .filter(|&entity| world.has_component(entity, name).unwrap_or(false))
+        .collect();
+    if targets.is_empty() {
+        return Err(fail(format!(
+            "no entity has a `{name}` component; name one with `entity:{}`",
+            assignment.path
+        )));
+    }
+    for entity in targets {
+        world
+            .set_field(entity, &assignment.path, value())
+            .map_err(|err| fail(explain(&err)))?;
+    }
+    Ok(())
+}
+
+/// The message of `error`, with the closest name for an unknown field or type.
+fn explain(error: &EcsError) -> String {
+    let close = match error {
+        EcsError::NoSuchField {
+            field, available, ..
+        } => {
+            let last = field.rsplit(['.', '[']).next().unwrap_or(field);
+            suggest(last, available.iter().map(String::as_str))
+        }
+        EcsError::Unknown { name, known, .. } => suggest(name, known.iter().map(String::as_str)),
+        _ => None,
+    };
+    match close {
+        Some(close) => format!("{error}; did you mean `{close}`?"),
+        None => error.to_string(),
+    }
+}
+
+/// The entity called `name`, or a message with the closest name and the entity names.
+fn find_entity(world: &World, name: &str) -> Result<Entity, String> {
+    world.find_by_name(name).ok_or_else(|| {
+        let names: Vec<&str> = world.entities().filter_map(|e| world.name_of(e)).collect();
+        let hint = suggest(name, names.iter().copied())
+            .map(|close| format!("did you mean `{close}`? "))
+            .unwrap_or_default();
+        format!(
+            "no entity is called `{name}`; {hint}entities: {}",
+            names.join(", ")
+        )
+    })
+}
+
+/// The message for a name that is neither a registered component nor a resource.
+fn unknown_type(world: &World, name: &str) -> String {
+    let registry = world.registry();
+    let components = registry.names();
+    let resources = registry.resource_names();
+    let hint = suggest(name, components.iter().chain(&resources).copied())
+        .map(|close| format!("did you mean `{close}`? "))
+        .unwrap_or_default();
+    format!(
+        "`{name}` is neither a component nor a resource; {hint}components: {}; resources: {}",
+        components.join(", "),
+        resources.join(", ")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use ferro_ecs::{Component, Name, Resource, World};
+    use schemars::JsonSchema;
+    use serde::{Deserialize, Serialize};
+    use serde_json::json;
+
+    use super::{Assignment, apply};
+
+    #[derive(Component, Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+    struct Brain {
+        reaction_ms: u32,
+        peek: Peek,
+    }
+
+    #[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq)]
+    enum Peek {
+        Wide,
+        Hold,
+    }
+
+    #[derive(Resource, Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+    struct Sun {
+        intensity: f32,
+    }
+
+    fn assignment(text: &str) -> Assignment {
+        text.parse().expect("a valid assignment")
+    }
+
+    fn world() -> World {
+        let mut world = World::new();
+        world.register::<Brain>().expect("register");
+        world.register_resource::<Sun>().expect("register");
+        world.insert_resource(Sun { intensity: 6.0 });
+        let brain = Brain {
+            reaction_ms: 250,
+            peek: Peek::Wide,
+        };
+        world
+            .spawn((Name::new("bot_1"), brain.clone()))
+            .expect("spawn");
+        world.spawn((Name::new("bot_2"), brain)).expect("spawn");
+        world.spawn(Name::new("floor")).expect("spawn");
+        world
+    }
+
+    fn brain(world: &World, name: &str) -> Brain {
+        let entity = world.find_by_name(name).expect("entity");
+        world.get::<Brain>(entity).expect("brain").clone()
+    }
+
+    #[test]
+    fn assignments_split_entity_path_and_value() {
+        let set = assignment("bot_1:Brain.reaction_ms=180");
+        assert_eq!(set.entity.as_deref(), Some("bot_1"));
+        assert_eq!(set.path, "Brain.reaction_ms");
+        assert_eq!(set.value, json!(180));
+        let bare = assignment("Brain.peek=Hold");
+        assert_eq!(bare.entity, None);
+        assert_eq!(bare.value, json!("Hold"), "a bare word is a string");
+        assert_eq!(assignment("A.b=[1, 2]").value, json!([1, 2]));
+        assert_eq!(assignment("A.b=\"x=y\"").value, json!("x=y"));
+        let keyed = assignment("Rng.streams[\"a:b\"]=1");
+        assert_eq!(
+            (keyed.entity, keyed.path.as_str()),
+            (None, "Rng.streams[\"a:b\"]")
+        );
+        assert_eq!(
+            assignment("bot_1/head:A.b=1").entity.as_deref(),
+            Some("bot_1/head")
+        );
+        for bad in ["Brain.reaction_ms", ":A.b=1", "=1", "bot_1:=1"] {
+            assert!(bad.parse::<Assignment>().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn fields_of_entities_resources_and_every_holder_change() {
+        let mut world = world();
+        apply(
+            &mut world,
+            &[
+                assignment("bot_1:Brain.reaction_ms=180"),
+                assignment("Brain.peek=Hold"),
+                assignment("Sun.intensity=2.5"),
+            ],
+        )
+        .expect("valid assignments");
+        assert_eq!(
+            brain(&world, "bot_1"),
+            Brain {
+                reaction_ms: 180,
+                peek: Peek::Hold
+            }
+        );
+        assert_eq!(brain(&world, "bot_2").peek, Peek::Hold, "every holder");
+        assert_eq!(brain(&world, "bot_2").reaction_ms, 250);
+        assert_eq!(world.resource::<Sun>().intensity, 2.5);
+    }
+
+    #[test]
+    fn errors_name_the_assignment_and_what_is_valid() {
+        let message = |text: &str| {
+            let mut world = world();
+            apply(&mut world, &[assignment(text)])
+                .expect_err("invalid")
+                .message
+        };
+        assert_eq!(
+            message("bot_3:Brain.reaction_ms=1"),
+            "--set `bot_3:Brain.reaction_ms=1`: no entity is called `bot_3`; did you mean \
+             `bot_1`? entities: bot_1, bot_2, floor"
+        );
+        assert_eq!(
+            message("bot_1:Brain.reaction=1"),
+            "--set `bot_1:Brain.reaction=1`: `Brain` has no field `reaction`; available: \
+             `peek`, `reaction_ms`"
+        );
+        assert_eq!(
+            message("bot_1:Brain.peak=Hold"),
+            "--set `bot_1:Brain.peak=Hold`: `Brain` has no field `peak`; available: `peek`, \
+             `reaction_ms`; did you mean `peek`?"
+        );
+        assert!(
+            message("Brian.peek=Hold").contains("did you mean `Brain`?"),
+            "{}",
+            message("Brian.peek=Hold")
+        );
+        assert!(message("bot_1:Brain.reaction_ms=\"fast\"").contains("invalid value"));
+        assert!(message("floor:Brain.peek=Hold").contains("has no `Brain` component"));
+        let mut world = world();
+        world.despawn(world.find_by_name("bot_1").expect("bot"));
+        world.despawn(world.find_by_name("bot_2").expect("bot"));
+        let failure = apply(&mut world, &[assignment("Brain.peek=Hold")]).expect_err("none");
+        assert!(
+            failure
+                .message
+                .contains("no entity has a `Brain` component")
+        );
+    }
+}

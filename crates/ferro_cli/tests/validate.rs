@@ -1,0 +1,399 @@
+//! End-to-end tests of `ferro validate` (ADR-0002, ADR-0099): every content format, positions
+//! of the problems, warnings for files that are not validated, output and exit codes.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+
+use common::{
+    arg, code, copy_dir, diagnostic_lines, failure, ferro, stderr, stdout, success, temp_dir,
+    trainer_content, wav, write,
+};
+use serde_json::Value;
+
+const BINDINGS: &str = r#"Bindings(
+    actions: [
+        (name: "Fire", kind: Button),
+        (name: "Look", kind: Axis2),
+    ],
+    bindings: [
+        (action: "Fire", input: MouseButton(Left)),
+        (action: "Look", input: MouseMotion),
+    ],
+)
+"#;
+
+const RECORDING: &str = r#"InputRecording(
+    version: 1,
+    tick_rate: 128,
+    bindings_hash: "298292069b0d64e1",
+    look: (sensitivity: 0.028, invert_y: false, max_pitch: 89.0),
+    ticks: 32,
+    frames: [
+        (tick: 10, presses: [(action: "Fire", at: 0.5)], released: ["Fire"]),
+    ],
+)
+"#;
+
+const SOUND: &str = r#"SoundDef(files: ["sounds/shot.wav"], volume: (0.9, 1.0), spatial: ())
+"#;
+
+const SCENARIO: &str = r#"// A bot of the range stands its ground.
+Scenario(
+    scene: "scenes/range_a.ron",
+    seed: 7,
+    input: Script([(tick: 0, look_at: "bot_1/head")]),
+    run_ticks: 60,
+    expect: [
+        At(tick: 12, entity: "bot_1", check: "Health.max == 150"),
+        Event(kind: "Spawned", entity: "bot_1/head", within_ticks: (0, 0)),
+        NoErrors,
+    ],
+)
+"#;
+
+/// The trainer's content plus one valid file of every other format.
+fn every_format(name: &str) -> PathBuf {
+    let dir = temp_dir("ferro_validate", name);
+    copy_dir(&trainer_content(), &dir);
+    write(&dir, "input/bindings.ron", BINDINGS);
+    write(&dir, "recordings/fire.input.ron", RECORDING);
+    write(&dir, "sounds/shot.ron", SOUND);
+    write(&dir, "sounds/shot.wav", wav(&[0, 4000, -4000, 0], 8000));
+    write(&dir, "ui/hud.ron", ferro_ui::builtin::HUD);
+    write(&dir, "scenarios/bot_stands.ron", SCENARIO);
+    dir
+}
+
+/// `(file, format)` of every checked file.
+fn formats(data: &Value) -> Vec<(String, Value)> {
+    data["files"]
+        .as_array()
+        .expect("files")
+        .iter()
+        .map(|f| {
+            (
+                f["file"].as_str().expect("file").to_owned(),
+                f["format"].clone(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn the_trainer_content_is_valid() {
+    let data = success("validate", &[]);
+    assert_eq!(data["errors"], 0);
+    assert_eq!(data["warnings"], 1, "{data}");
+    assert_eq!(
+        (data["validated"].as_u64(), data["not_validated"].as_u64()),
+        (Some(7), Some(1))
+    );
+    let lines = diagnostic_lines(&data["diagnostics"]);
+    assert_eq!(lines.len(), 1);
+    assert!(
+        lines[0].starts_with("style/default.ron: warning: not validated:"),
+        "{lines:?}"
+    );
+    assert!(formats(&data).contains(&("scenes/range_a.ron".to_owned(), "scene".into())));
+
+    let out = ferro(&["validate"]);
+    assert_eq!(code(&out), Some(0), "{}", stderr(&out));
+    let text = stdout(&out);
+    assert!(
+        text.contains("style/default.ron: warning: not validated"),
+        "{text}"
+    );
+    assert!(
+        text.lines()
+            .last()
+            .is_some_and(|l| l.starts_with("checked 8 files in ")
+                && l.ends_with(": 7 validated, 1 not validated; no errors, 1 warning")),
+        "{text}"
+    );
+}
+
+#[test]
+fn every_format_is_validated() {
+    let dir = every_format("valid");
+    let data = success("validate", &["--content", arg(&dir)]);
+    assert_eq!(data["errors"], 0, "{data}");
+    let checked = formats(&data);
+    let format_of = |file: &str| {
+        checked
+            .iter()
+            .find(|(f, _)| f == file)
+            .map(|(_, format)| format.clone())
+            .unwrap_or_else(|| panic!("{file} checked: {checked:?}"))
+    };
+    for (file, format) in [
+        ("input/bindings.ron", "bindings"),
+        ("recordings/fire.input.ron", "input_recording"),
+        ("sounds/shot.ron", "sound"),
+        ("ui/hud.ron", "screen"),
+        ("scenarios/bot_stands.ron", "scenario"),
+        ("prefabs/bot.ron", "prefab"),
+        ("materials/bot_red.ron", "material"),
+    ] {
+        assert_eq!(format_of(file), format, "{file}");
+    }
+    assert_eq!(format_of("style/default.ron"), Value::Null);
+    assert_eq!(data["validated"], 12);
+}
+
+#[test]
+fn the_broken_examples_of_the_trainer_give_every_problem_at_its_position() {
+    let broken =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/angle_trainer/tests/data/broken");
+    let error = failure(1, &["validate", "--content", arg(&broken)]);
+    assert_eq!(error["kind"], "validation");
+    let lines = diagnostic_lines(&error["diagnostics"]);
+    assert_eq!(
+        lines,
+        [
+            "prefabs/loop_a.ron:2:36: error: prefab cycle: prefabs/loop_b.ron -> \
+             prefabs/loop_a.ron -> prefabs/loop_b.ron (field `children[0].prefab`, expected a \
+             prefab that does not contain itself, found prefabs/loop_b.ron -> \
+             prefabs/loop_a.ron -> prefabs/loop_b.ron)",
+            "prefabs/loop_b.ron:2:36: error: prefab cycle: prefabs/loop_a.ron -> \
+             prefabs/loop_b.ron -> prefabs/loop_a.ron (field `children[0].prefab`, expected a \
+             prefab that does not contain itself, found prefabs/loop_a.ron -> \
+             prefabs/loop_b.ron -> prefabs/loop_a.ron)",
+            "scenes/broken.ron:5:24: error: unknown component `BotBrian`; did you mean \
+             `BotBrain`? (field `entities[0].components.BotBrian`, expected one of `BotBrain`, \
+             `Health`, `MeshRenderer`, `PeekMotion`, `SpawnPoint`, found `BotBrian`)",
+            "scenes/broken.ron:6:54: error: `BotBrain` has no field `peak`; available: \
+             `peek`, `reaction_ms`; did you mean `peek`? (field \
+             `entities[0].overrides.BotBrain.peak`, expected one of `peek`, `reaction_ms`, \
+             found `peak`)",
+            "scenes/broken.ron:7:33: error: `prefabs/bto.ron` does not exist in the content \
+             folder; did you mean `prefabs/bot.ron`? (field `entities[1].prefab`, expected an \
+             existing file, e.g. `prefabs/bot.ron`, found nothing)",
+            "scenes/broken.ron:8:16: error: entity name `bot_1` is already used at \
+             scenes/broken.ron:4:16; entity names must be unique (field `entities[2].name`, \
+             expected a name no other entity uses, found `bot_1`)"
+        ],
+        "{}",
+        lines.join("\n")
+    );
+    let message = error["message"].as_str().expect("message");
+    assert!(
+        message.starts_with("validation failed: 6 errors, 0 warnings (4 files checked in "),
+        "{message}"
+    );
+
+    // Human output: the diagnostics and the summary on stderr, nothing on stdout.
+    let out = ferro(&["validate", "--content", arg(&broken)]);
+    assert_eq!(code(&out), Some(1));
+    assert!(stdout(&out).is_empty());
+    let text = stderr(&out);
+    assert!(
+        text.contains("\nscenes/broken.ron:5:24: error: unknown component `BotBrian`"),
+        "{text}"
+    );
+    assert!(text.trim_end().ends_with(")"), "{text}");
+    assert!(
+        text.contains("error: validation failed: 6 errors"),
+        "{text}"
+    );
+}
+
+#[test]
+fn problems_of_every_format_point_into_their_files() {
+    let dir = every_format("broken");
+    write(
+        &dir,
+        "input/bindings.ron",
+        BINDINGS.replace("MouseMotion", "MouseMotoin"),
+    );
+    write(
+        &dir,
+        "recordings/fire.input.ron",
+        RECORDING.replace("(tick: 10,", "(tick: 40,"),
+    );
+    write(
+        &dir,
+        "sounds/shot.ron",
+        SOUND.replace("shot.wav", "shoot.wav"),
+    );
+    write(
+        &dir,
+        "ui/hud.ron",
+        ferro_ui::builtin::HUD.replacen("anchor: TopLeft", "anchor: TopLeftt", 1),
+    );
+    write(
+        &dir,
+        "scenarios/bot_stands.ron",
+        SCENARIO
+            .replace("entity: \"bot_1\"", "entity: \"bot_2\"")
+            .replace("At(tick: 12", "At(tick: 99"),
+    );
+    let error = failure(1, &["validate", "--content", arg(&dir)]);
+    let lines = diagnostic_lines(&error["diagnostics"]);
+    let find =
+        |file: &str| -> Vec<&String> { lines.iter().filter(|l| l.starts_with(file)).collect() };
+    let one = |file: &str| -> String {
+        let found = find(file);
+        assert_eq!(found.len(), 1, "{file}: {lines:#?}");
+        found[0].clone()
+    };
+    let bindings = one("input/bindings.ron:");
+    assert!(
+        bindings.starts_with("input/bindings.ron:8:33: error: "),
+        "{bindings}"
+    );
+    assert!(bindings.contains("MouseMotoin"), "{bindings}");
+    let recording = one("recordings/fire.input.ron:");
+    assert!(
+        recording.starts_with("recordings/fire.input.ron:8:"),
+        "{recording}"
+    );
+    let sound = one("sounds/shot.ron:");
+    assert!(
+        sound.starts_with("sounds/shot.ron:1:18: error: "),
+        "{sound}"
+    );
+    assert!(sound.contains("sounds/shoot.wav"), "{sound}");
+    let screen = one("ui/hud.ron:");
+    assert!(screen.starts_with("ui/hud.ron:6:"), "{screen}");
+    assert!(screen.contains("TopLeftt"), "{screen}");
+    let scenario = find("scenarios/bot_stands.ron:");
+    assert_eq!(scenario.len(), 2, "{lines:#?}");
+    assert!(
+        scenario[0].starts_with("scenarios/bot_stands.ron:8:18: error: tick is outside the run"),
+        "{}",
+        scenario[0]
+    );
+    assert!(
+        scenario[1].starts_with(
+            "scenarios/bot_stands.ron:8:30: error: no entity `bot_2` in the scene \
+             `scenes/range_a.ron`; did you mean `bot_1`?"
+        ),
+        "{}",
+        scenario[1]
+    );
+    assert_eq!(lines.len(), 7, "{lines:#?}");
+}
+
+#[test]
+fn a_scenario_whose_scene_does_not_load_says_so_at_its_scene() {
+    let dir = every_format("scenario_scene");
+    write(
+        &dir,
+        "scenarios/bot_stands.ron",
+        SCENARIO.replace("scenes/range_a.ron", "scenes/range_b.ron"),
+    );
+    write(
+        &dir,
+        "scenarios/broken_scene.ron",
+        SCENARIO.replace("scenes/range_a.ron", "scenes/broken.ron"),
+    );
+    write(
+        &dir,
+        "scenes/broken.ron",
+        "Scene(entities: [(name: \"a\", components: { \"Nope\": () })])",
+    );
+    let error = failure(1, &["validate", "--content", arg(&dir), "scenarios"]);
+    let lines = diagnostic_lines(&error["diagnostics"]);
+    assert_eq!(lines.len(), 2, "{lines:#?}");
+    assert!(
+        lines[0].starts_with(
+            "scenarios/bot_stands.ron:3:12: error: `scenes/range_b.ron` does not exist in the \
+             content folder; did you mean `scenes/range_a.ron`?"
+        ),
+        "{}",
+        lines[0]
+    );
+    assert!(
+        lines[1].starts_with(
+            "scenarios/broken_scene.ron:3:12: error: the scene `scenes/broken.ron` of the \
+             scenario does not load (1 error;"
+        ),
+        "{}",
+        lines[1]
+    );
+}
+
+#[test]
+fn given_paths_files_and_folders_are_checked_alone() {
+    let dir = every_format("paths");
+    write(
+        &dir,
+        "sounds/other.ron",
+        "SoundDef(files: [\"sounds/none.wav\"])",
+    );
+    write(&dir, "textures/readme.txt", "not RON");
+    // One sound file: the problem of the other sound is not reported.
+    let data = success(
+        "validate",
+        &[
+            "--content",
+            arg(&dir),
+            "sounds/shot.ron",
+            "prefabs",
+            "textures/readme.txt",
+        ],
+    );
+    let checked: Vec<String> = formats(&data).into_iter().map(|(file, _)| file).collect();
+    assert_eq!(
+        checked,
+        [
+            "prefabs/bot.ron",
+            "prefabs/floor_tile.ron",
+            "prefabs/rifle.ron",
+            "sounds/shot.ron"
+        ]
+    );
+    let lines = diagnostic_lines(&data["diagnostics"]);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].starts_with("textures/readme.txt: warning: not validated: only RON files"),
+        "{}",
+        lines[0]
+    );
+    // A file system path inside the content folder is a content path.
+    let scene = dir.join("scenes").join("range_a.ron");
+    let data = data_of(&["validate", "--content", arg(&dir), arg(&scene)]);
+    assert_eq!(
+        formats(&data),
+        [("scenes/range_a.ron".to_owned(), "scene".into())]
+    );
+    // A missing path is an error with a suggestion.
+    let error = failure(
+        1,
+        &["validate", "--content", arg(&dir), "scenes/range_b.ron"],
+    );
+    let lines = diagnostic_lines(&error["diagnostics"]);
+    assert_eq!(
+        lines,
+        [
+            "scenes/range_b.ron: error: `scenes/range_b.ron` does not exist in the content \
+          folder; did you mean `scenes/range_a.ron`? (expected an existing file, e.g. \
+          `scenes/range_a.ron`, found nothing)"
+        ]
+    );
+    // The whole folder reports the problem of every sound.
+    let error = failure(1, &["validate", "--content", arg(&dir)]);
+    let lines = diagnostic_lines(&error["diagnostics"]);
+    assert!(
+        lines.iter().any(|l| l.starts_with("sounds/other.ron:")),
+        "{lines:#?}"
+    );
+}
+
+/// `data` of a successful `ferro <args> --json`.
+fn data_of(args: &[&str]) -> Value {
+    success(args[0], &args[1..])
+}
+
+#[test]
+fn a_missing_content_folder_is_not_found() {
+    let error = failure(1, &["validate", "--content", "no/such/content"]);
+    assert_eq!(error["kind"], "not_found");
+    let error = failure(1, &["validate", "--game", "nope"]);
+    assert_eq!(error["kind"], "usage");
+    assert_eq!(
+        error["message"],
+        "unknown game `nope`; linked games: angle_trainer"
+    );
+}

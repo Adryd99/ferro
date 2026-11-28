@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M0
+- Precisata da: [ADR-0099](0099-comandi-della-cli-per-i-contenuti.md) (`error.diagnostics`, tipo `test_failed`)
 
 ## Contesto
 

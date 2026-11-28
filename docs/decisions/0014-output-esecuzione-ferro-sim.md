@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M1
+- Precisata da: [ADR-0099](0099-comandi-della-cli-per-i-contenuti.md) (scene da file, `--from`, `--set`, `snapshot.json`)
 
 ## Contesto
 

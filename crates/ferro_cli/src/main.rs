@@ -3,13 +3,18 @@
 //! The CLI is the editor. Every command prints human-readable text by default and exactly one
 //! JSON document on stdout with `--json`; logs always go to stderr (JSON Lines with `--json`).
 //! Exit codes: 0 ok, 1 user or validation error, 2 test failed, 3 internal error (ADR-0002).
-//! Each command lives in its own module under `commands/` (ADR-0014).
+//! Each command lives in its own module under `commands/` (ADR-0014); the content commands of
+//! M2 (`validate`, `schema`, `inspect`, `query`, `diff`, scene files in `sim`) follow ADR-0099.
 
 mod cli;
 mod commands;
+mod formats;
+mod games;
 mod logging;
 mod output;
 mod scenes;
+mod set;
+mod state;
 
 use std::panic::{self, AssertUnwindSafe};
 use std::process::ExitCode;

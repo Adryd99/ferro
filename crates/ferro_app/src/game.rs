@@ -1,7 +1,7 @@
 //! Games built on the engine and apps built from their scene files (design §3, ADR-0097).
 
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ferro_core::{AssetPath, AssetPathError, ContentRoot, Diagnostic};
 use ferro_ecs::Registry;
@@ -95,9 +95,14 @@ impl SceneAppError {
 }
 
 impl Game {
-    /// The game's content folder.
+    /// The game's content folder (with the separators of the platform: `content_dir` ends
+    /// with `/content` also on Windows).
     pub fn content_root(&self) -> ContentRoot {
-        ContentRoot::new(PathBuf::from(self.content_dir))
+        ContentRoot::new(
+            Path::new(self.content_dir)
+                .components()
+                .collect::<PathBuf>(),
+        )
     }
 
     /// A builder with the engine's content ([`add_scene_content`]) and then the game's setup.
@@ -178,7 +183,23 @@ impl fmt::Display for SceneId {
 
 #[cfg(test)]
 mod tests {
-    use super::SceneId;
+    use std::path::Path;
+
+    use super::{Game, SceneId};
+
+    #[test]
+    fn the_content_folder_uses_the_separators_of_the_platform() {
+        let game = Game {
+            name: "test",
+            description: "a test game",
+            content_dir: "games/test/content",
+            setup: |_| {},
+        };
+        assert_eq!(
+            game.content_root().path(),
+            Path::new("games").join("test").join("content")
+        );
+    }
 
     #[test]
     fn scene_ids_are_builtin_names_or_asset_paths() {

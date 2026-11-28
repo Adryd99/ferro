@@ -792,9 +792,17 @@ dependencies = [
 name = "ferro_cli"
 version = "0.1.0"
 dependencies = [
+ "angle_trainer",
  "clap",
  "ferro_app",
+ "ferro_audio",
  "ferro_core",
+ "ferro_ecs",
+ "ferro_input",
+ "ferro_scene",
+ "ferro_testkit",
+ "ferro_ui",
+ "schemars",
  "serde",
  "serde_json",
  "tracing",

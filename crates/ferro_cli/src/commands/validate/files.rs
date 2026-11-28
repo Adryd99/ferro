@@ -1,0 +1,111 @@
+//! Which files `ferro validate` checks, and the checks that do not go file by file.
+
+use ferro_audio::{AudioEngine, AudioError, AudioSettings, SoundLibrary};
+use ferro_core::{AssetPath, ContentError, ContentRoot, Diagnostic};
+
+use crate::games::Project;
+use crate::output::Failure;
+
+/// The files to check: the RON files of the selection, sorted and without duplicates, plus the
+/// problems found while selecting them.
+#[derive(Debug, Clone, Default)]
+pub struct Selection {
+    /// RON files to check.
+    pub files: Vec<AssetPath>,
+    /// Missing paths (errors) and files that are not validated (warnings).
+    pub diagnostics: Vec<Diagnostic>,
+    /// Whether the whole content folder is checked (every sound problem is then reported).
+    pub everything: bool,
+}
+
+impl Selection {
+    /// The files named by `args` (content paths of files or folders, or paths of the file
+    /// system inside the content folder), or every RON file of `root` without arguments.
+    pub fn of(project: &Project, root: &ContentRoot, args: &[String]) -> Result<Self, Failure> {
+        let mut selection = Self {
+            everything: args.is_empty(),
+            ..Self::default()
+        };
+        if args.is_empty() {
+            selection.add_folder(root, None)?;
+        }
+        for arg in args {
+            let path = project.content_path(arg)?;
+            match root.resolve(&path) {
+                Ok(_) if is_ron(&path) => selection.files.push(path),
+                Ok(_) => selection
+                    .diagnostics
+                    .push(not_validated(path.path(), "only RON files are validated")),
+                Err(ContentError::NotAFile { .. }) => selection.add_folder(root, Some(&path))?,
+                Err(error) => selection.diagnostics.push(error.to_diagnostic()),
+            }
+        }
+        selection.files.sort();
+        selection.files.dedup();
+        Ok(selection)
+    }
+
+    /// Adds every RON file under `folder` (the whole content folder for `None`).
+    fn add_folder(
+        &mut self,
+        root: &ContentRoot,
+        folder: Option<&AssetPath>,
+    ) -> Result<(), Failure> {
+        let listing = root.list(folder, Some("ron")).map_err(|error| {
+            Failure::io(format!(
+                "cannot list the content folder `{}`: {error}",
+                root.path().display()
+            ))
+        })?;
+        self.files.extend(listing.files);
+        for name in listing.skipped {
+            self.diagnostics.push(not_validated(
+                &name,
+                "its name cannot be a content path (not UTF-8, or with `#` or `\\`)",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Whether `path` has the `.ron` extension (any letter case, like `ContentRoot::list`).
+fn is_ron(path: &AssetPath) -> bool {
+    path.extension().as_deref() == Some("ron")
+}
+
+/// The warning for a file `ferro validate` does not check.
+pub fn not_validated(file: &str, why: &str) -> Diagnostic {
+    Diagnostic::warning(format!(
+        "not validated: {why} (validated: scenes, prefabs and materials, input/bindings.ron, \
+         *.input.ron, sounds/, ui/, scenarios/)"
+    ))
+    .in_file(file)
+}
+
+/// The problems of the sound events (`ferro_audio`): every definition under `sounds/` is read
+/// and checked together, then their audio files are decoded. Unless the whole folder is
+/// checked, only the problems of the `selected` files are kept.
+pub fn check_sounds(
+    root: &ContentRoot,
+    selected: &[AssetPath],
+    everything: bool,
+) -> Vec<Diagnostic> {
+    let diagnostics = match SoundLibrary::load_dir(root.path()) {
+        Err(error) => error.into_diagnostics(),
+        Ok(library) => AudioEngine::null(AudioSettings::default())
+            .load(&library, root.path())
+            .err()
+            .map(AudioError::into_diagnostics)
+            .unwrap_or_default(),
+    };
+    if everything {
+        return diagnostics;
+    }
+    diagnostics
+        .into_iter()
+        .filter(|diagnostic| match diagnostic.file.as_deref() {
+            Some(file) => selected.iter().any(|path| path.path() == file),
+            None => true,
+        })
+        .collect()
+}

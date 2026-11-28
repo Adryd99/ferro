@@ -1,5 +1,6 @@
 //! `ferro sim <scene> --ticks N`: runs a scene headless at full speed and writes the run
-//! files (design §9, ADR-0013, ADR-0014).
+//! files (design §9, ADR-0013, ADR-0014); with `--from` it continues from a snapshot, with
+//! `--set` it changes fields first (ADR-0099).
 
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
@@ -10,24 +11,38 @@ use ferro_core::Hash64;
 use serde::Serialize;
 
 use crate::cli::GlobalArgs;
+use crate::games::Project;
 use crate::output::{self, Exit, Failure};
 use crate::scenes;
+use crate::set::{self, Assignment};
 
 /// Arguments of `ferro sim`.
 #[derive(Debug, Args)]
 pub struct SimArgs {
-    /// Scene to run: `builtin:<name>`, a scene written in code (scene files arrive in M2).
+    /// Scene to run: a scene file in the content folder (`scenes/range_a.ron`) or
+    /// `builtin:<name>`, a scene written in code.
     pub scene: String,
 
-    /// Number of ticks to run.
+    /// Number of ticks to run (after the snapshot's tick with --from).
     #[arg(long)]
     pub ticks: u64,
 
     /// Seed of the world RNG (default: the seed of the scene).
-    #[arg(long)]
+    #[arg(long, conflicts_with = "from")]
     pub seed: Option<u64>,
 
-    /// Output directory for run.json, events.jsonl, metrics.jsonl and hashes.jsonl.
+    /// Continue from this snapshot (`ferro inspect --out`, or snapshot.json of a run) of the
+    /// same scene: the state at tick N continues with tick N + 1.
+    #[arg(long, value_name = "SNAPSHOT")]
+    pub from: Option<PathBuf>,
+
+    /// Change a field before running: `[entity:]Component.field=value` or
+    /// `Resource.field=value` (value as JSON; a bare word is a string). Repeatable.
+    #[arg(long = "set", value_name = "[ENTITY:]PATH=VALUE")]
+    pub set: Vec<Assignment>,
+
+    /// Output directory for run.json, events.jsonl, metrics.jsonl, hashes.jsonl and
+    /// snapshot.json.
     #[arg(long, value_name = "DIR", default_value = "out")]
     pub out: PathBuf,
 
@@ -42,42 +57,51 @@ struct SimOutput<'a> {
     scene: &'a str,
     seed: u64,
     tick_rate: u32,
+    first_tick: u64,
     ticks: u64,
     final_hash: Hash64,
     duration_ms: f64,
     entities: u64,
     events: u64,
     errors: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    from: Option<String>,
     out_dir: String,
     files: &'a [String],
 }
 
 /// Runs the scene and prints the summary.
 pub fn run(args: &SimArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
-    let scene = scenes::find(&args.scene)?;
-    let mut app = scene.build(args.seed).map_err(|err| {
-        Failure::internal(format!("scene `{}` cannot be built: {err}", scene.id()))
-    })?;
+    let project = Project::select(global)?;
+    let mut loaded = scenes::load(&project, &args.scene, args.seed)?;
+    if let Some(file) = &args.from {
+        scenes::restore(&mut loaded.app, file)?;
+    }
+    set::apply(loaded.app.world_mut(), &args.set)?;
+    let first_tick = loaded.app.current_tick().0;
     let options = RunOptions {
         ticks: args.ticks,
         hash_every: args.hash_every.and_then(NonZeroU64::new),
         out_dir: Some(args.out.clone()),
         command: command_line(),
-        scene: scene.id(),
+        scene: loaded.id.clone(),
     };
-    let report = run_headless(&mut app, &options).map_err(|err| Failure::io(err.to_string()))?;
+    let report =
+        run_headless(&mut loaded.app, &options).map_err(|err| Failure::io(err.to_string()))?;
     let final_hash = completed_hash(&report, &args.out)?;
 
     let summary = SimOutput {
         scene: &report.scene,
         seed: report.seed,
         tick_rate: report.tick_rate.hz(),
+        first_tick,
         ticks: report.completed_ticks,
         final_hash,
         duration_ms: report.duration_ms,
         entities: report.entities,
         events: report.events,
         errors: report.errors.len(),
+        from: args.from.as_ref().map(|file| file.display().to_string()),
         out_dir: args.out.display().to_string(),
         files: &report.files,
     };
@@ -120,8 +144,12 @@ fn human_summary(summary: &SimOutput<'_>) -> String {
     } else {
         String::new()
     };
+    let from = match &summary.from {
+        Some(file) => format!(" from tick {} ({file})", summary.first_tick),
+        None => String::new(),
+    };
     format!(
-        "{}: {} ticks at {} Hz, seed {}, in {:.1} ms{rate}\n\
+        "{}: {} ticks{from} at {} Hz, seed {}, in {:.1} ms{rate}\n\
          final hash {}\n\
          {} entities, {} events, {} errors\n\
          output in {} ({})",
@@ -216,16 +244,18 @@ mod tests {
     #[test]
     fn human_summary_is_short() {
         let files = vec!["run.json".to_owned()];
-        let summary = SimOutput {
+        let mut summary = SimOutput {
             scene: "builtin:arena",
             seed: 42,
             tick_rate: 128,
+            first_tick: 0,
             ticks: 100,
             final_hash: Hash64(0xab),
             duration_ms: 50.0,
             entities: 3,
             events: 9,
             errors: 0,
+            from: None,
             out_dir: "out".to_owned(),
             files: &files,
         };
@@ -235,6 +265,14 @@ mod tests {
              final hash 00000000000000ab\n\
              3 entities, 9 events, 0 errors\n\
              output in out (run.json)"
+        );
+        summary.first_tick = 500;
+        summary.from = Some("mid.json".to_owned());
+        assert!(
+            human_summary(&summary)
+                .starts_with("builtin:arena: 100 ticks from tick 500 (mid.json) at 128 Hz"),
+            "{}",
+            human_summary(&summary)
         );
     }
 }

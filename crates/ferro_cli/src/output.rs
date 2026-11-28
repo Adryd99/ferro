@@ -1,16 +1,21 @@
-//! Output contract of the CLI (ADR-0002): exit codes and the JSON envelope printed with `--json`.
+//! Output contract of the CLI (ADR-0002, ADR-0099): exit codes and the JSON envelope printed
+//! with `--json`.
 //!
 //! Success: `{"ok": true, "command": "...", "data": {...}}`.
-//! Failure: `{"ok": false, "command": "..."|null, "error": {"kind": "...", "exit_code": N, "message": "..."}}`.
+//! Failure: `{"ok": false, "command": "..."|null, "error": {"kind": "...", "exit_code": N,
+//! "message": "...", "diagnostics": [...]}}`, where `diagnostics` is there for `validation`
+//! errors; a failed check may add its result as `data`.
 //!
-//! Failure kinds: `usage` (1), `not_found` (1), `io` (1), `internal` (3); `validation` (1)
-//! arrives in M2.
+//! Failure kinds: `usage` (1), `not_found` (1), `io` (1), `validation` (1), `test_failed` (2),
+//! `internal` (3).
 
 use std::ffi::OsString;
 use std::io::Write as _;
 use std::process::ExitCode;
 
+use ferro_core::Diagnostic;
 use serde::Serialize;
+use serde_json::Value;
 
 /// Exit status of a `ferro` invocation; the numeric values are part of the public contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,7 +25,6 @@ pub enum Exit {
     /// Wrong command line, invalid content or failed validation: the user can fix it.
     UserError = 1,
     /// A test, scenario or golden comparison ran and failed.
-    #[allow(dead_code)] // Used from M2 on (`ferro scenario`, `ferro golden`).
     TestFailed = 2,
     /// A bug or an unexpected environment problem inside Ferro.
     Internal = 3,
@@ -41,43 +45,57 @@ pub struct Failure {
     pub kind: &'static str,
     /// What went wrong and, when possible, what was expected instead.
     pub message: String,
+    /// The problems found in content (`validation`), each with file, line and field.
+    pub diagnostics: Vec<Diagnostic>,
+    /// The result of a check that failed (`test_failed`), as `data` of the envelope.
+    pub data: Option<Value>,
 }
 
 impl Failure {
-    /// A command-line mistake the user can fix.
-    pub fn usage(message: impl Into<String>) -> Self {
+    fn new(exit: Exit, kind: &'static str, message: impl Into<String>) -> Self {
         Self {
-            exit: Exit::UserError,
-            kind: "usage",
+            exit,
+            kind,
             message: message.into(),
+            diagnostics: Vec::new(),
+            data: None,
         }
     }
 
-    /// Something the user named (a scene, later a file) does not exist.
+    /// A command-line mistake the user can fix.
+    pub fn usage(message: impl Into<String>) -> Self {
+        Self::new(Exit::UserError, "usage", message)
+    }
+
+    /// Something the user named (a scene, a file, a type) does not exist.
     pub fn not_found(message: impl Into<String>) -> Self {
-        Self {
-            exit: Exit::UserError,
-            kind: "not_found",
-            message: message.into(),
-        }
+        Self::new(Exit::UserError, "not_found", message)
     }
 
     /// An output file or directory cannot be written (e.g. a `--out` that is a file).
     pub fn io(message: impl Into<String>) -> Self {
+        Self::new(Exit::UserError, "io", message)
+    }
+
+    /// Content with problems: every one of them, as diagnostics.
+    pub fn validation(message: impl Into<String>, diagnostics: Vec<Diagnostic>) -> Self {
         Self {
-            exit: Exit::UserError,
-            kind: "io",
-            message: message.into(),
+            diagnostics,
+            ..Self::new(Exit::UserError, "validation", message)
+        }
+    }
+
+    /// A check that ran and failed (`ferro diff --check`); `data` is its result.
+    pub fn test_failed(message: impl Into<String>, data: Option<Value>) -> Self {
+        Self {
+            data,
+            ..Self::new(Exit::TestFailed, "test_failed", message)
         }
     }
 
     /// A problem inside Ferro.
     pub fn internal(message: impl Into<String>) -> Self {
-        Self {
-            exit: Exit::Internal,
-            kind: "internal",
-            message: message.into(),
-        }
+        Self::new(Exit::Internal, "internal", message)
     }
 }
 
@@ -96,6 +114,8 @@ struct ErrorBody<'a> {
     kind: &'a str,
     exit_code: u8,
     message: &'a str,
+    #[serde(skip_serializing_if = "<[Diagnostic]>::is_empty")]
+    diagnostics: &'a [Diagnostic],
 }
 
 /// Version information returned by `ferro --version --json`.
@@ -121,6 +141,9 @@ impl VersionInfo {
         let mut features = Vec::new();
         if cfg!(feature = "window") {
             features.push("window");
+        }
+        if cfg!(feature = "audio-device") {
+            features.push("audio-device");
         }
         Self {
             name: "ferro",
@@ -174,18 +197,20 @@ pub fn print_text(text: &str) -> Result<(), Failure> {
     print_line(text)
 }
 
-/// Reports a failure of `command` (`None` before a command is known) on stderr (human) or as
-/// the JSON envelope on stdout, and returns its status.
+/// Reports a failure of `command` (`None` before a command is known) on stderr (human: the
+/// diagnostics about files, one per line, then `error: <message>`) or as the JSON envelope on
+/// stdout, and returns its status.
 pub fn report_failure(failure: &Failure, command: Option<&str>, json: bool) -> ExitCode {
     if json {
-        let envelope = Envelope::<()> {
+        let envelope = Envelope {
             ok: false,
             command,
-            data: None,
+            data: failure.data.as_ref(),
             error: Some(ErrorBody {
                 kind: failure.kind,
                 exit_code: failure.exit as u8,
                 message: &failure.message,
+                diagnostics: &failure.diagnostics,
             }),
         };
         match serde_json::to_string(&envelope) {
@@ -195,6 +220,11 @@ pub fn report_failure(failure: &Failure, command: Option<&str>, json: bool) -> E
             Err(err) => eprintln!("error: cannot serialize the failure: {err}"),
         }
     } else {
+        // A diagnostic without a file (an expression on the command line) is what the
+        // message already says.
+        for diagnostic in failure.diagnostics.iter().filter(|d| d.file.is_some()) {
+            eprintln!("{diagnostic}");
+        }
         eprintln!("error: {}", failure.message);
     }
     failure.exit.into()
@@ -227,6 +257,18 @@ fn print_line(text: &str) -> Result<(), Failure> {
     writeln!(stdout, "{text}")
         .and_then(|()| stdout.flush())
         .map_err(|err| Failure::internal(format!("cannot write to stdout: {err}")))
+}
+
+/// Pretty JSON of `value` for human output (the JSON of state, schemas and entities).
+pub fn pretty<T: Serialize>(value: &T) -> Result<String, Failure> {
+    serde_json::to_string_pretty(value)
+        .map_err(|err| Failure::internal(format!("cannot serialize the output: {err}")))
+}
+
+/// `value` as a JSON value, for the `data` of a failed check.
+pub fn to_value<T: Serialize>(value: &T) -> Result<Value, Failure> {
+    serde_json::to_value(value)
+        .map_err(|err| Failure::internal(format!("cannot serialize the output: {err}")))
 }
 
 #[cfg(test)]

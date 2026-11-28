@@ -1,6 +1,7 @@
-//! The files of a run in the output directory (design §9, ADR-0014): `events.jsonl`,
-//! `hashes.jsonl`, `metrics.jsonl` and `run.json`. The line types are public so that tools
-//! and the test kit read the files with the same definitions.
+//! The files of a run in the output directory (design §9, ADR-0014, ADR-0099): `events.jsonl`,
+//! `hashes.jsonl`, `metrics.jsonl`, `run.json` and `snapshot.json` (the state at the end). The
+//! line types are public so that tools and the test kit read the files with the same
+//! definitions.
 
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write as _};
@@ -26,6 +27,8 @@ pub const EVENTS_JSONL: &str = "events.jsonl";
 pub const METRICS_JSONL: &str = "metrics.jsonl";
 /// Name of the state hash file.
 pub const HASHES_JSONL: &str = "hashes.jsonl";
+/// Name of the snapshot of the state at the end of the run (the format of `ferro inspect`).
+pub const SNAPSHOT_JSON: &str = "snapshot.json";
 
 /// One line of `events.jsonl` (ADR-0014): a logged event with its tick.
 ///
@@ -203,16 +206,33 @@ pub(crate) struct RunFiles {
 }
 
 impl RunFiles {
-    /// The files every run writes, in the order listed in `run.json`.
-    pub(crate) const NAMES: [&'static str; 4] =
-        [EVENTS_JSONL, HASHES_JSONL, METRICS_JSONL, RUN_JSON];
+    /// The files every run writes, in the order listed in `run.json`; `snapshot.json` is
+    /// written unless the final state cannot be serialized.
+    pub(crate) const NAMES: [&'static str; 5] = [
+        EVENTS_JSONL,
+        HASHES_JSONL,
+        METRICS_JSONL,
+        RUN_JSON,
+        SNAPSHOT_JSON,
+    ];
 
-    /// Creates `dir` if needed and truncates the files of a previous run.
+    /// Creates `dir` if needed, truncates the files of a previous run and removes its
+    /// snapshot, so that no file of another run is left.
     pub(crate) fn create(dir: &Path) -> Result<Self, OutputError> {
         fs::create_dir_all(dir).map_err(|source| OutputError::CreateDir {
             path: dir.to_path_buf(),
             source,
         })?;
+        let snapshot = dir.join(SNAPSHOT_JSON);
+        match fs::remove_file(&snapshot) {
+            Err(source) if source.kind() != io::ErrorKind::NotFound => {
+                return Err(OutputError::Write {
+                    path: snapshot,
+                    source,
+                });
+            }
+            _ => {}
+        }
         Ok(Self {
             dir: dir.to_path_buf(),
             events: Lines::create(dir, EVENTS_JSONL)?,
@@ -236,11 +256,20 @@ impl RunFiles {
         self.metrics.write(line)
     }
 
-    /// Flushes the JSON Lines files and writes `run.json`.
-    pub(crate) fn finish(self, report: &RunReport) -> Result<(), OutputError> {
+    /// Flushes the JSON Lines files and writes `snapshot.json` (if `snapshot` is given: the
+    /// final state as indented JSON) and `run.json`.
+    pub(crate) fn finish(
+        self,
+        report: &RunReport,
+        snapshot: Option<&str>,
+    ) -> Result<(), OutputError> {
         self.events.finish()?;
         self.hashes.finish()?;
         self.metrics.finish()?;
+        if let Some(snapshot) = snapshot {
+            let path = self.dir.join(SNAPSHOT_JSON);
+            fs::write(&path, snapshot).map_err(|source| OutputError::Write { path, source })?;
+        }
         let path = self.dir.join(RUN_JSON);
         let mut text = serde_json::to_string_pretty(report).map_err(|err| OutputError::Write {
             path: path.clone(),
