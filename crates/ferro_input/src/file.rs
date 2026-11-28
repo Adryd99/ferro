@@ -60,6 +60,12 @@ pub(crate) fn read(path: &Path) -> Result<String, FileError> {
     })
 }
 
+/// `text` without a leading UTF-8 byte order mark, which some Windows editors and PowerShell
+/// write: it is invisible, so line 1 should parse as the author sees it.
+pub(crate) fn without_bom(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
 /// Writes a whole text file, creating its folder if needed.
 pub(crate) fn write(path: &Path, text: &str) -> Result<(), FileError> {
     let error = |source| FileError::Write {
@@ -81,7 +87,7 @@ pub(crate) fn label(path: &Path) -> String {
 mod tests {
     use std::path::Path;
 
-    use super::{FileError, label, read, write};
+    use super::{FileError, label, read, without_bom, write};
 
     #[test]
     fn errors_name_the_file() {
@@ -95,6 +101,13 @@ mod tests {
         write(&nested, "x").expect("creates the folder");
         assert_eq!(read(&nested).expect("read back"), "x");
         assert_eq!(label(Path::new("a\\b.ron")), "a/b.ron");
+    }
+
+    #[test]
+    fn a_byte_order_mark_is_dropped() {
+        assert_eq!(without_bom("\u{feff}Bindings("), "Bindings(");
+        assert_eq!(without_bom("Bindings("), "Bindings(");
+        assert_eq!(without_bom("x\u{feff}"), "x\u{feff}", "only at the start");
     }
 
     #[test]

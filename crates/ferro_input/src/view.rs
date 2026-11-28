@@ -11,14 +11,19 @@ use crate::sensitivity::Sensitivity;
 /// Default pitch limit in degrees: just short of straight up or straight down.
 pub const DEFAULT_MAX_PITCH: f32 = 89.0;
 
-/// How mouse motion turns the view.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// How mouse motion turns the view. Part of the simulation's configuration: recordings store it
+/// so that a replay turns the view exactly as the session did (ADR-0051). In RON:
+/// `(sensitivity: 0.028, invert_y: false, max_pitch: 89.0)`; the last two may be omitted.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct LookSettings {
     /// Degrees per mouse count.
     pub sensitivity: Sensitivity,
     /// Moving the mouse forward looks down instead of up.
+    #[serde(default)]
     pub invert_y: bool,
     /// Largest pitch up or down, in degrees; values above 90 count as 90.
+    #[serde(default = "default_max_pitch")]
     pub max_pitch: f32,
 }
 
@@ -33,13 +38,25 @@ impl LookSettings {
     }
 
     /// The pitch limit actually applied: |max_pitch| up to 90, the default if not finite.
-    fn pitch_limit(&self) -> f32 {
+    pub fn pitch_limit(&self) -> f32 {
         if self.max_pitch.is_finite() {
             self.max_pitch.abs().min(90.0)
         } else {
             DEFAULT_MAX_PITCH
         }
     }
+
+    /// True if both settings turn the view identically for any mouse motion: the same `f32`
+    /// degrees per count, inversion and applied pitch limit.
+    pub fn rotates_like(&self, other: &LookSettings) -> bool {
+        self.sensitivity.degrees_per_count() == other.sensitivity.degrees_per_count()
+            && self.invert_y == other.invert_y
+            && self.pitch_limit() == other.pitch_limit()
+    }
+}
+
+fn default_max_pitch() -> f32 {
+    DEFAULT_MAX_PITCH
 }
 
 /// Yaw and pitch of a first-person view, in degrees. Yaw turns around +Y and is positive to
@@ -200,6 +217,42 @@ mod tests {
             "the shot leaves where the crosshair was on screen"
         );
         assert_eq!(render_view(last_tick, Vec2::ZERO, &settings), last_tick);
+    }
+
+    #[test]
+    fn look_settings_serialize_and_compare_by_effect() {
+        let settings = look();
+        let text = crate::ron_text::write(&settings, "", 0).expect("ron");
+        assert_eq!(
+            text,
+            format!(
+                "(sensitivity: {:?}, invert_y: false, max_pitch: 89.0)\n",
+                0.07_f64 * 0.4
+            )
+        );
+        let back: LookSettings = ferro_core::from_ron(&text, "a.ron").expect("valid");
+        assert_eq!(back, settings);
+        let short: LookSettings =
+            ferro_core::from_ron("(sensitivity: 0.028)", "a.ron").expect("defaults fill in");
+        assert!(!short.invert_y && short.max_pitch == 89.0);
+        assert!(short.rotates_like(&settings), "same f32 degrees per count");
+        let err = ferro_core::from_ron::<LookSettings>("(sensitivity: 0.0)", "a.ron")
+            .expect_err("zero sensitivity");
+        assert_eq!(err.line, Some(1));
+        let err = ferro_core::from_ron::<LookSettings>("(sensitivity: 1.0, fov: 90.0)", "a.ron")
+            .expect_err("unknown field");
+        assert_eq!(err.found.as_deref(), Some("`fov`"));
+
+        let mut capped = settings;
+        capped.max_pitch = 120.0;
+        let mut ninety = settings;
+        ninety.max_pitch = 90.0;
+        assert!(capped.rotates_like(&ninety) && capped != ninety);
+        let mut inverted = settings;
+        inverted.invert_y = true;
+        assert!(!inverted.rotates_like(&settings));
+        let faster = LookSettings::new(Sensitivity::valorant(0.5).expect("valid"));
+        assert!(!faster.rotates_like(&settings));
     }
 
     #[test]

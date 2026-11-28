@@ -6,10 +6,12 @@
 
 mod validate;
 
+use std::fmt;
 use std::path::Path;
 
 use ferro_core::Diagnostic;
 use schemars::JsonSchema;
+use serde::de::{self, Deserializer, Visitor};
 use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::xxh3_64;
 
@@ -70,7 +72,11 @@ pub struct BindingDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub enum InputDecl {
     /// A keyboard key by winit `KeyCode` name: `Key("KeyW")`, `Key("Space")`.
-    Key(#[schemars(with = "Key")] String),
+    Key(
+        #[serde(deserialize_with = "key_name")]
+        #[schemars(with = "Key")]
+        String,
+    ),
     /// A mouse button: `MouseButton(Left)`.
     MouseButton(MouseButton),
     /// Raw mouse motion in counts, for an `Axis2` action such as `Look`.
@@ -83,6 +89,38 @@ pub enum InputDecl {
     GamepadAxis(GamepadAxis),
     /// A gamepad stick, for an `Axis2` action: `GamepadStick(Right)`.
     GamepadStick(GamepadStick),
+}
+
+/// Reads the name inside `Key(...)`: a string. A name without quotes (`Key(KeyW)`, the usual
+/// RON enum syntax) fails with an error that says to quote it, not ron's bare "Expected string".
+fn key_name<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    struct KeyName;
+
+    impl Visitor<'_> for KeyName {
+        type Value = String;
+
+        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+            formatter.write_str("a key name in quotes, e.g. Key(\"KeyW\")")
+        }
+
+        fn visit_str<E: de::Error>(self, name: &str) -> Result<String, E> {
+            Ok(name.to_owned())
+        }
+
+        fn visit_string<E: de::Error>(self, name: String) -> Result<String, E> {
+            Ok(name)
+        }
+
+        fn visit_unit<E: de::Error>(self) -> Result<String, E> {
+            // ron reads a bare identifier here as a unit value.
+            Err(E::invalid_type(
+                de::Unexpected::Other("a name without quotes"),
+                &self,
+            ))
+        }
+    }
+
+    deserializer.deserialize_any(KeyName)
 }
 
 impl From<Input> for InputDecl {
@@ -130,8 +168,11 @@ pub struct Bindings {
 impl Bindings {
     /// Parses and validates the text of a bindings file; `file` names it in diagnostics.
     pub fn from_ron(text: &str, file: &str) -> Result<Self, Vec<Diagnostic>> {
-        let parsed: BindingsFile = ferro_core::from_ron(text, file).map_err(|d| vec![d])?;
-        validate::validate(&parsed, file, Some(&FieldIndex::scan(text)))
+        let text = file::without_bom(text);
+        let index = FieldIndex::scan(text);
+        let parsed: BindingsFile = ferro_core::from_ron(text, file)
+            .map_err(|diagnostic| vec![validate::locate_parse_error(diagnostic, &index)])?;
+        validate::validate(&parsed, file, Some(&index))
     }
 
     /// Reads, parses and validates a bindings file.
@@ -182,6 +223,15 @@ impl Bindings {
             .bindings
             .partition_point(|binding| binding.action.as_str() <= action);
         &self.bindings[start..end]
+    }
+
+    /// The `Axis2` action bound to `MouseMotion` (`Look`), if any: there is at most one, since
+    /// an input drives at most one action. Its value in a frame is the tick's mouse motion.
+    pub fn mouse_motion_action(&self) -> Option<&str> {
+        self.bindings
+            .iter()
+            .find(|binding| binding.input == Input::MouseMotion)
+            .map(|binding| binding.action.as_str())
     }
 
     /// The canonical file form (`scale` written only where it is not 1).
@@ -357,7 +407,16 @@ Bindings(
             serde_json::to_value(schemars::schema_for!(crate::recording::InputRecording))
                 .expect("json")
                 .to_string();
-        for expected in ["\"bindings_hash\"", "\"presses\"", "\"alpha\"", "\"axes2\""] {
+        for expected in [
+            "\"bindings_hash\"",
+            "\"mouse_motion_action\"",
+            "\"look\"",
+            "\"sensitivity\"",
+            "\"presses\"",
+            "\"ticks_behind\"",
+            "\"alpha\"",
+            "\"axes2\"",
+        ] {
             assert!(recording.contains(expected), "schema mentions {expected}");
         }
         let settings = serde_json::to_value(schemars::schema_for!(
@@ -366,6 +425,58 @@ Bindings(
         .expect("json")
         .to_string();
         assert!(settings.contains("\"CmPer360\""));
+    }
+
+    #[test]
+    fn the_mouse_drives_at_most_one_action() {
+        let bindings = Bindings::from_ron(SAMPLE, "a.ron").expect("valid");
+        assert_eq!(bindings.mouse_motion_action(), Some("Look"));
+        let none = Bindings::from_ron(
+            "Bindings(actions: [(name: \"Fire\", kind: Button)], bindings: [])",
+            "a.ron",
+        )
+        .expect("valid");
+        assert_eq!(none.mouse_motion_action(), None);
+    }
+
+    #[test]
+    fn unquoted_keys_and_byte_order_marks() {
+        let text = "Bindings(\n    actions: [(name: \"Fire\", kind: Button)],\n    bindings: [\n        (action: \"Fire\", input: MouseButton(Left)),\n        (action: \"Fire\", input: Key(KeyW)),\n    ],\n)";
+        let errors = Bindings::from_ron(text, "input/bindings.ron").expect_err("unquoted");
+        assert_eq!(errors.len(), 1);
+        let error = &errors[0];
+        assert_eq!(error.line, Some(5), "{error}");
+        assert_eq!(error.field.as_deref(), Some("bindings[1].input"), "{error}");
+        assert_eq!(
+            error.expected.as_deref(),
+            Some("a key name in quotes, e.g. Key(\"KeyW\")")
+        );
+        assert_eq!(error.found.as_deref(), Some("a name without quotes"));
+        let errors = Bindings::from_ron(
+            "Bindings(actions: [], bindings: [(action: \"Fire\", input: Key(5))])",
+            "a.ron",
+        )
+        .expect_err("a number");
+        assert_eq!(
+            errors[0].expected.as_deref(),
+            Some("a key name in quotes, e.g. Key(\"KeyW\")")
+        );
+
+        let with_bom = format!("\u{feff}{SAMPLE}");
+        assert_eq!(
+            Bindings::from_ron(&with_bom, "a.ron").expect("a BOM is ignored"),
+            Bindings::from_ron(SAMPLE, "a.ron").expect("valid")
+        );
+        let errors = Bindings::from_ron(
+            "\u{feff}Bindings(actions: [(name: \"Fire\", kind: Buton)], bindings: [])",
+            "a.ron",
+        )
+        .expect_err("bad kind");
+        assert_eq!(
+            errors[0].column,
+            Some(41),
+            "columns count from the first visible character"
+        );
     }
 
     #[test]

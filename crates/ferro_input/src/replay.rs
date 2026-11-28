@@ -42,13 +42,14 @@ impl ReplaySource {
 
 impl InputSource for ReplaySource {
     /// The recorded frame; after the end of the session nothing changes any more (the last
-    /// frame carried over, as for ticks the recording does not store).
+    /// frame carried over, as for ticks the recording does not store): held buttons, axes and
+    /// sticks stay, presses and mouse motion (with the mouse-driven `Look`) stop.
     fn frame(&mut self, tick: Tick) -> InputFrame {
         if let Some(frame) = self.recording.frame(tick) {
             return frame;
         }
         match self.recording.frames.last() {
-            Some(last) => last.carried_over(tick),
+            Some(last) => self.recording.carry(last, tick),
             None => InputFrame::empty(tick),
         }
     }
@@ -56,6 +57,7 @@ impl InputSource for ReplaySource {
 
 #[cfg(test)]
 mod tests {
+    use ferro_core::math::Vec2;
     use ferro_core::{Tick, TickRate};
 
     use super::ReplaySource;
@@ -67,7 +69,7 @@ mod tests {
     #[test]
     fn yields_frames_by_tick_and_holds_still_after_the_end() {
         let bindings = fixtures::bindings();
-        let recording = ScriptedInput::new(TickRate::DEFAULT)
+        let recording = ScriptedInput::new(TickRate::DEFAULT, fixtures::look())
             .press(2, "Walk")
             .axis(3, "MoveForward", 1.0)
             .fire(4, 0.5, 0.5)
@@ -92,10 +94,34 @@ mod tests {
     }
 
     #[test]
+    fn mouse_motion_on_the_last_tick_stops_at_the_end() {
+        let bindings = fixtures::bindings();
+        let recording = ScriptedInput::new(TickRate::DEFAULT, fixtures::look())
+            .press(1, "Walk")
+            .mouse(3, 4.0, -2.0)
+            .build(&bindings)
+            .expect("valid script");
+        assert_eq!(recording.ticks, 4);
+        let mut replay = ReplaySource::new(recording);
+        assert_eq!(replay.frame(Tick(3)).axis2("Look"), Vec2::new(4.0, -2.0));
+        for n in [4, 5, 50] {
+            let after = replay.frame(Tick(n));
+            assert_eq!(
+                after.axis2("Look"),
+                Vec2::ZERO,
+                "tick {n}: the view stops turning"
+            );
+            assert_eq!(after.mouse_delta(), Vec2::ZERO);
+            assert!(after.is_held("Walk"), "held buttons stay held");
+        }
+    }
+
+    #[test]
     fn an_empty_recording_replays_nothing() {
         let mut replay = ReplaySource::new(crate::recording::InputRecording::new(
             TickRate::DEFAULT,
-            "x",
+            &fixtures::bindings(),
+            fixtures::look(),
         ));
         assert_eq!(replay.frame(Tick(7)), InputFrame::empty(Tick(7)));
     }

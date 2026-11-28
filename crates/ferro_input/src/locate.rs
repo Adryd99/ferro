@@ -1,8 +1,9 @@
 //! Positions of struct fields in RON text, so that errors found after parsing (an unknown key,
 //! a duplicate binding) can still name the line they come from (design principle 6).
 
-/// Where every `name:` struct field of a RON text is, in document order. Comments, strings and
-/// character literals are skipped, so a field name inside them does not count.
+/// Where every `name:` struct field of a RON text is, in document order, and which struct it
+/// belongs to. Comments, strings and character literals are skipped, so a field name inside
+/// them does not count.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct FieldIndex {
     fields: Vec<Field>,
@@ -13,6 +14,9 @@ struct Field {
     name: String,
     line: u32,
     column: u32,
+    /// The innermost `(`, `[` or `{` group the field is written in: fields of the same struct
+    /// share it, whatever their order.
+    group: usize,
 }
 
 /// A cursor over the characters of the text that tracks the 1-based line and column.
@@ -132,12 +136,26 @@ impl FieldIndex {
             column: 1,
         };
         let mut fields = Vec::new();
+        // Open groups, innermost last; 0 is the document itself.
+        let mut groups = vec![0_usize];
+        let mut groups_seen = 0_usize;
         while let Some(c) = cursor.peek(0) {
             match c {
                 '/' if cursor.peek(1) == Some('/') => cursor.skip_line_comment(),
                 '/' if cursor.peek(1) == Some('*') => cursor.skip_block_comment(),
                 '"' | '\'' => cursor.skip_quoted(c),
                 'r' if cursor.skip_raw_string() => {}
+                '(' | '[' | '{' => {
+                    groups_seen += 1;
+                    groups.push(groups_seen);
+                    cursor.bump();
+                }
+                ')' | ']' | '}' => {
+                    if groups.len() > 1 {
+                        groups.pop();
+                    }
+                    cursor.bump();
+                }
                 c if c.is_ascii_alphabetic() || c == '_' => {
                     let (line, column) = (cursor.line, cursor.column);
                     let mut name = String::new();
@@ -149,7 +167,13 @@ impl FieldIndex {
                         cursor.bump();
                     }
                     if cursor.followed_by_colon() {
-                        fields.push(Field { name, line, column });
+                        let group = groups.last().copied().unwrap_or(0);
+                        fields.push(Field {
+                            name,
+                            line,
+                            column,
+                            group,
+                        });
                     }
                 }
                 c if c.is_ascii_digit() => {
@@ -171,11 +195,48 @@ impl FieldIndex {
 
     /// The 1-based line and column of the `occurrence`-th (0-based) field called `name`.
     pub(crate) fn find(&self, name: &str, occurrence: usize) -> Option<(u32, u32)> {
+        self.nth(name, occurrence)
+            .map(|field| (field.line, field.column))
+    }
+
+    /// The position of the field `name` written in the same struct as the `occurrence`-th
+    /// field called `anchor` (fields can come in any order), or of the anchor itself when that
+    /// struct does not write `name`. Optional fields are located through a required one.
+    pub(crate) fn find_sibling(
+        &self,
+        name: &str,
+        anchor: &str,
+        occurrence: usize,
+    ) -> Option<(u32, u32)> {
+        let anchor = self.nth(anchor, occurrence)?;
+        let field = self
+            .fields
+            .iter()
+            .find(|field| field.group == anchor.group && field.name == name)
+            .unwrap_or(anchor);
+        Some((field.line, field.column))
+    }
+
+    /// The last field that starts at or before `line`:`column`, with its occurrence index among
+    /// the fields of the same name: the field a parse error at that position is most likely in.
+    pub(crate) fn field_before(&self, line: u32, column: u32) -> Option<(&str, usize)> {
+        let index = self
+            .fields
+            .iter()
+            .rposition(|field| (field.line, field.column) <= (line, column))?;
+        let field = &self.fields[index];
+        let occurrence = self.fields[..index]
+            .iter()
+            .filter(|other| other.name == field.name)
+            .count();
+        Some((field.name.as_str(), occurrence))
+    }
+
+    fn nth(&self, name: &str, occurrence: usize) -> Option<&Field> {
         self.fields
             .iter()
             .filter(|field| field.name == name)
             .nth(occurrence)
-            .map(|field| (field.line, field.column))
     }
 }
 
@@ -211,5 +272,44 @@ mod tests {
             assert!(index.find(field, 0).is_some(), "field `{field}`");
         }
         assert_eq!(index.find("e5", 0), None);
+    }
+
+    #[test]
+    fn siblings_belong_to_the_same_struct() {
+        let text = "[\n    (action: \"A\", input: X, scale: None),\n    (scale: 2.0, action: \"B\", input: Key(\"W\")),\n    (action: \"C\", input: Y),\n]";
+        let index = FieldIndex::scan(text);
+        assert_eq!(
+            index.find_sibling("scale", "action", 0),
+            Some((2, 29)),
+            "an explicit `scale: None` is still the field of its own binding"
+        );
+        assert_eq!(
+            index.find_sibling("scale", "action", 1),
+            Some((3, 6)),
+            "fields in any order"
+        );
+        assert_eq!(
+            index.find_sibling("scale", "action", 2),
+            Some((4, 6)),
+            "no `scale`: the anchor itself"
+        );
+        assert_eq!(index.find_sibling("scale", "action", 3), None);
+        let nested = FieldIndex::scan(
+            "(tick: 1, presses: [(action: \"F\", mouse: (1.0, 0.0))], mouse: (2.0, 0.0))",
+        );
+        assert_eq!(
+            nested.find_sibling("mouse", "tick", 0),
+            Some((1, 56)),
+            "a nested struct's field is not a sibling"
+        );
+    }
+
+    #[test]
+    fn the_field_before_a_position() {
+        let text = "(\n    a: 1,\n    b: [(a: 2), (a: Bad)],\n)";
+        let index = FieldIndex::scan(text);
+        assert_eq!(index.field_before(3, 25), Some(("a", 2)));
+        assert_eq!(index.field_before(2, 9), Some(("a", 0)));
+        assert_eq!(index.field_before(1, 1), None);
     }
 }

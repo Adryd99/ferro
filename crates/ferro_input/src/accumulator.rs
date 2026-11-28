@@ -32,18 +32,53 @@ pub struct InputAccumulator {
     gamepad_axes: BTreeMap<GamepadAxis, f32>,
     /// Wheel rotation not yet worth a whole notch; its sign is the direction.
     wheel_rest: f32,
-    /// Interpolation factor of the frame on screen, copied into each press.
-    render_alpha: f32,
+    /// The frame on screen, copied into each press; `None` until the loop reports one.
+    screen: Option<Screen>,
     /// `Button` actions currently down.
     held: BTreeSet<String>,
     /// Time of the latest event of the open tick.
     last_at: f32,
     /// Presses of the open tick.
-    presses: Vec<Press>,
+    presses: Vec<PendingPress>,
     /// Releases of the open tick.
     released: BTreeSet<String>,
     /// Mouse motion of the open tick, in counts.
     mouse: Vec2,
+}
+
+/// What the frame on screen showed: the world interpolated with `alpha` towards the state
+/// after tick `next_tick - 1`, `next_tick` being the next tick to simulate when it was drawn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Screen {
+    next_tick: u64,
+    alpha: f32,
+}
+
+/// A press of the open tick with the frame on screen when it happened: how many ticks behind
+/// that frame was is known only when the tick closes.
+#[derive(Debug, Clone, PartialEq)]
+struct PendingPress {
+    press: Press,
+    screen: Option<Screen>,
+}
+
+impl PendingPress {
+    /// The press as part of the frame of `tick`.
+    fn finish(self, tick: Tick) -> Press {
+        let mut press = self.press;
+        if let Some(screen) = self.screen {
+            // The press belongs to a tick that had not run when the frame was drawn, so
+            // `tick >= next_tick` and the newest tick shown is `next_tick - 1`.
+            let behind = tick
+                .0
+                .saturating_add(1)
+                .saturating_sub(screen.next_tick)
+                .max(1);
+            press.ticks_behind = u32::try_from(behind).unwrap_or(u32::MAX);
+            press.alpha = screen.alpha;
+        }
+        press
+    }
 }
 
 impl InputAccumulator {
@@ -69,7 +104,7 @@ impl InputAccumulator {
             down: BTreeSet::new(),
             gamepad_axes: BTreeMap::new(),
             wheel_rest: 0.0,
-            render_alpha: 1.0,
+            screen: None,
             held: BTreeSet::new(),
             last_at: 0.0,
             presses: Vec::new(),
@@ -83,17 +118,23 @@ impl InputAccumulator {
         &self.bindings
     }
 
-    /// Records the interpolation factor of the frame just put on screen; presses that follow
-    /// carry it as their `alpha` (ADR-0009). Clamped to [0, 1]; non-finite values are ignored.
-    pub fn set_render_alpha(&mut self, alpha: f32) {
-        if alpha.is_finite() {
-            self.render_alpha = alpha.clamp(0.0, 1.0);
-        }
-    }
-
-    /// The interpolation factor presses currently record (1 until the loop sets one).
-    pub fn render_alpha(&self) -> f32 {
-        self.render_alpha
+    /// Records the frame just put on screen (ADR-0009): it was drawn when `next_tick` was the
+    /// next tick to simulate (the number of ticks done, ADR-0013's `SimTime.tick`), so it
+    /// showed the world interpolated with `alpha` from the state after tick `next_tick - 2`
+    /// to the state after tick `next_tick - 1`. Presses that follow carry `alpha` and how many
+    /// ticks behind their own tick that frame was (`Press::ticks_behind`). `alpha` is clamped
+    /// to [0, 1]; NaN counts as 1. Until the first call, presses record the previous tick
+    /// fully shown.
+    pub fn set_shown(&mut self, next_tick: Tick, alpha: f32) {
+        let alpha = if alpha.is_nan() {
+            1.0
+        } else {
+            alpha.clamp(0.0, 1.0)
+        };
+        self.screen = Some(Screen {
+            next_tick: next_tick.0,
+            alpha,
+        });
     }
 
     /// Raw mouse motion of the open tick so far, in counts: the renderer adds it to the last
@@ -135,7 +176,7 @@ impl InputAccumulator {
     }
 
     /// Closes the open tick: returns its frame and opens the next one (held buttons, axes and
-    /// the render alpha carry over; presses, releases and mouse motion start from zero).
+    /// the frame on screen carry over; presses, releases and mouse motion start from zero).
     pub fn finish_tick(&mut self, tick: Tick) -> InputFrame {
         let mut axes = BTreeMap::new();
         let mut axes2 = BTreeMap::new();
@@ -153,18 +194,30 @@ impl InputAccumulator {
                     }
                 }
                 ActionKind::Axis2 => {
-                    let value = bindings
+                    let mut value = bindings
                         .iter()
                         .fold(Vec2::ZERO, |sum, binding| sum + self.axis2_part(binding));
+                    // Stick positions stay in [-1, 1]² even when two sticks drive one action;
+                    // mouse counts (one binding at most) are not limited.
+                    if bindings
+                        .iter()
+                        .any(|binding| matches!(binding.input, Input::GamepadStick(_)))
+                    {
+                        value = value.clamp(Vec2::NEG_ONE, Vec2::ONE);
+                    }
                     if value != Vec2::ZERO {
                         axes2.insert(action.name.clone(), value.to_array());
                     }
                 }
             }
         }
+        let presses = std::mem::take(&mut self.presses)
+            .into_iter()
+            .map(|pending| pending.finish(tick))
+            .collect();
         let frame = InputFrame {
             tick,
-            presses: std::mem::take(&mut self.presses),
+            presses,
             released: std::mem::take(&mut self.released),
             held: self.held.clone(),
             axes,
@@ -198,12 +251,21 @@ impl InputAccumulator {
         if self.bindings.kind(action) == Some(ActionKind::Button)
             && self.held.insert(action.clone())
         {
-            self.presses.push(Press {
-                action: action.clone(),
+            let press = self.sample(action.clone(), at);
+            self.presses.push(press);
+        }
+    }
+
+    /// A press of `action` at `at` with its sub-tick sample: the mouse motion so far and the
+    /// frame on screen.
+    fn sample(&self, action: String, at: f32) -> PendingPress {
+        PendingPress {
+            press: Press {
                 at,
                 mouse: self.mouse.to_array(),
-                alpha: self.render_alpha,
-            });
+                ..Press::new(action)
+            },
+            screen: self.screen,
         }
     }
 
@@ -269,12 +331,8 @@ impl InputAccumulator {
             if self.held.contains(&action) {
                 return; // Held by another input: no transition.
             }
-            self.presses.push(Press {
-                action: action.clone(),
-                at,
-                mouse: self.mouse.to_array(),
-                alpha: self.render_alpha,
-            });
+            let press = self.sample(action.clone(), at);
+            self.presses.push(press);
             self.released.insert(action.clone());
         }
     }
@@ -372,11 +430,18 @@ mod tests {
     fn held_buttons_carry_over_until_released() {
         let mut input = accumulator();
         input.push(at(0.5, RawInput::key_down(Key::ShiftLeft)));
+        input.push(at(0.6, RawInput::motion(2.0, 1.0)));
         let first = input.finish_tick(Tick(0));
         assert!(first.is_pressed("Walk") && first.is_held("Walk"));
         let second = input.finish_tick(Tick(1));
         assert!(!second.is_pressed("Walk") && second.is_held("Walk"));
-        assert_eq!(second, first.carried_over(Tick(1)));
+        let look = input.bindings().mouse_motion_action();
+        assert_eq!(look, Some("Look"));
+        assert_eq!(
+            second,
+            first.carried_over(Tick(1), look),
+            "an idle tick is the previous one carried over, without the mouse-driven Look"
+        );
         input.push(at(0.0, RawInput::key_up(Key::ShiftLeft)));
         let third = input.finish_tick(Tick(2));
         assert!(third.is_released("Walk") && third.held.is_empty());
@@ -488,11 +553,11 @@ mod tests {
     #[test]
     fn presses_carry_sub_tick_samples() {
         let mut input = accumulator();
-        input.set_render_alpha(0.25);
+        input.set_shown(Tick(9), 0.25);
         input.push(at(0.1, RawInput::motion(4.0, 1.0)));
         input.push(at(0.375, RawInput::mouse_down(MouseButton::Left)));
         input.push(at(0.5, RawInput::motion(6.0, 1.0)));
-        input.set_render_alpha(0.75);
+        input.set_shown(Tick(9), 0.75);
         input.push(at(0.6, RawInput::key_down(Key::ControlLeft)));
         let frame = input.finish_tick(Tick(9));
         assert_eq!(
@@ -502,27 +567,88 @@ mod tests {
                     action: "Fire".into(),
                     at: 0.375,
                     mouse: [4.0, 1.0],
+                    ticks_behind: 1,
                     alpha: 0.25,
                 },
                 Press {
                     action: "Crouch".into(),
                     at: 0.6,
                     mouse: [10.0, 2.0],
+                    ticks_behind: 1,
                     alpha: 0.75,
                 },
             ]
         );
         assert_eq!(frame.mouse, [10.0, 2.0]);
-        assert_eq!(input.render_alpha(), 0.75, "the alpha carries over");
+        assert_eq!(frame.presses[0].shown_tick(frame.tick), Some(Tick(8)));
+    }
+
+    #[test]
+    fn a_click_after_a_tick_boundary_sees_an_older_tick() {
+        // 128 Hz with a frame presented after tick 4 at alpha 0.8: the screen shows ticks 3→4.
+        // A click 1 ms later lands in tick 5; one 2 ms later, past the end of tick 5 but before
+        // the next frame, lands in tick 6 while the screen still shows ticks 3→4.
+        let mut input = accumulator();
+        input.set_shown(Tick(5), 0.8);
+        input.push(at(0.93, RawInput::mouse_down(MouseButton::Left)));
+        let early = input.finish_tick(Tick(5));
+        input.push(at(0.06, RawInput::mouse_up(MouseButton::Left)));
+        input.push(at(0.07, RawInput::mouse_down(MouseButton::Left)));
+        let late = input.finish_tick(Tick(6));
+        assert_eq!(
+            (early.presses[0].ticks_behind, early.presses[0].alpha),
+            (1, 0.8)
+        );
+        assert_eq!(
+            (late.presses[0].ticks_behind, late.presses[0].alpha),
+            (2, 0.8),
+            "same alpha, one more tick behind"
+        );
+        assert_eq!(late.presses[0].shown_tick(late.tick), Some(Tick(4)));
+        assert_eq!(early.presses[0].shown_tick(early.tick), Some(Tick(4)));
+
+        // The next frame, drawn after tick 6, shows ticks 5→6.
+        input.set_shown(Tick(7), 0.1);
+        input.push(at(0.2, RawInput::key_down(Key::Space)));
+        let next = input.finish_tick(Tick(7));
+        assert_eq!(next.presses[0].shown_tick(next.tick), Some(Tick(6)));
+    }
+
+    #[test]
+    fn the_shown_frame_defaults_and_is_clamped() {
+        let mut input = accumulator();
+        input.push(at(0.5, RawInput::key_down(Key::KeyR)));
+        let frame = input.finish_tick(Tick(40));
+        assert_eq!(
+            frame.presses[0],
+            Press {
+                at: 0.5,
+                ..Press::new("Reload")
+            },
+            "before any frame: the previous tick fully shown"
+        );
+        input.set_shown(Tick(41), f32::NAN);
+        input.push(at(0.0, RawInput::key_down(Key::Space)));
+        input.set_shown(Tick(41), 3.0);
+        input.push(at(0.1, RawInput::key_down(Key::ShiftLeft)));
+        input.set_shown(Tick(45), -2.0);
+        input.push(at(0.2, RawInput::key_down(Key::ControlLeft)));
+        let frame = input.finish_tick(Tick(41));
+        let shown: Vec<(u32, f32)> = frame
+            .presses
+            .iter()
+            .map(|p| (p.ticks_behind, p.alpha))
+            .collect();
+        assert_eq!(
+            shown,
+            [(1, 1.0), (1, 1.0), (1, 0.0)],
+            "a frame drawn after the press's tick cannot be: at least 1 tick behind"
+        );
     }
 
     #[test]
     fn event_times_are_clamped_and_never_go_back() {
         let mut input = accumulator();
-        input.set_render_alpha(f32::NAN);
-        assert_eq!(input.render_alpha(), 1.0);
-        input.set_render_alpha(3.0);
-        assert_eq!(input.render_alpha(), 1.0);
         input.push(at(0.5, RawInput::key_down(Key::KeyR)));
         input.push(at(0.2, RawInput::key_down(Key::Space)));
         input.push(at(f32::NAN, RawInput::key_down(Key::ControlLeft)));
@@ -628,6 +754,33 @@ mod tests {
         let frame = input.finish_tick(Tick(1));
         assert!(frame.is_released("Fire") && frame.is_held("Walk"));
         assert!(frame.axes.is_empty());
+    }
+
+    #[test]
+    fn two_sticks_on_one_action_stay_within_one() {
+        let text = r#"Bindings(
+    actions: [(name: "Stick", kind: Axis2)],
+    bindings: [
+        (action: "Stick", input: GamepadStick(Left)),
+        (action: "Stick", input: GamepadStick(Right)),
+    ],
+)"#;
+        let mut input = InputAccumulator::new(
+            crate::bindings::Bindings::from_ron(text, "sticks.ron").expect("valid"),
+        );
+        for (axis, value) in [
+            (GamepadAxis::LeftStickX, 1.0),
+            (GamepadAxis::RightStickX, 1.0),
+            (GamepadAxis::LeftStickY, -0.25),
+            (GamepadAxis::RightStickY, 0.5),
+        ] {
+            input.push(at(0.0, RawInput::GamepadAxis { axis, value }));
+        }
+        assert_eq!(
+            input.finish_tick(Tick(0)).axis2("Stick"),
+            Vec2::new(1.0, 0.25),
+            "clamped per component"
+        );
     }
 
     #[test]

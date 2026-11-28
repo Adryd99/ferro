@@ -38,6 +38,23 @@ pub(super) fn validate(
     }
 }
 
+/// Adds the field path to a parse error of a bindings file when ron did not give one: the
+/// field written last before the error's position (`bindings[3].input` for `Key(KeyW)`).
+pub(super) fn locate_parse_error(diagnostic: Diagnostic, index: &FieldIndex) -> Diagnostic {
+    if diagnostic.field.is_some() {
+        return diagnostic;
+    }
+    let (Some(line), Some(column)) = (diagnostic.line, diagnostic.column) else {
+        return diagnostic;
+    };
+    let path = match index.field_before(line, column) {
+        Some((name @ ("action" | "input" | "scale"), i)) => format!("bindings[{i}].{name}"),
+        Some((name @ ("name" | "kind"), i)) => format!("actions[{i}].{name}"),
+        _ => return diagnostic,
+    };
+    diagnostic.field(path)
+}
+
 /// Collects diagnostics, adding the file and the position of the offending field.
 struct Report<'a> {
     path: &'a str,
@@ -48,11 +65,23 @@ struct Report<'a> {
 impl Report<'_> {
     /// Records `diagnostic`, located at the `occurrence`-th field called `field_name`.
     fn push(&mut self, diagnostic: Diagnostic, field_name: &str, occurrence: usize) {
-        let mut diagnostic = diagnostic.in_file(self.path);
-        if let Some((line, column)) = self
+        let position = self
             .index
-            .and_then(|index| index.find(field_name, occurrence))
-        {
+            .and_then(|index| index.find(field_name, occurrence));
+        self.push_at(diagnostic, position);
+    }
+
+    /// Records a diagnostic about the optional field `field_name` of `bindings[i]`.
+    fn push_binding_field(&mut self, diagnostic: Diagnostic, field_name: &str, i: usize) {
+        let position = self
+            .index
+            .and_then(|index| index.find_sibling(field_name, "action", i));
+        self.push_at(diagnostic, position);
+    }
+
+    fn push_at(&mut self, diagnostic: Diagnostic, position: Option<(u32, u32)>) {
+        let mut diagnostic = diagnostic.in_file(self.path);
+        if let Some((line, column)) = position {
             diagnostic = diagnostic.at(line, column);
         }
         self.diagnostics.push(diagnostic);
@@ -106,22 +135,30 @@ enum Axis2Source {
     Stick,
 }
 
+/// The physical elements an input reads: a gamepad stick is its two axes, any other input is
+/// itself. Two bindings that share an element would let one input drive two actions.
+fn elements(input: Input) -> impl Iterator<Item = Input> {
+    let (first, second) = match input {
+        Input::GamepadStick(stick) => {
+            let (x, y) = stick.axes();
+            (Input::GamepadAxis(x), Some(Input::GamepadAxis(y)))
+        }
+        other => (other, None),
+    };
+    std::iter::once(first).chain(second)
+}
+
 /// The valid bindings of `file`; problems go to `report`.
 fn checked_bindings(
     file: &BindingsFile,
     kinds: &BTreeMap<&str, (ActionKind, usize)>,
     report: &mut Report<'_>,
 ) -> Vec<Binding> {
-    let mut used: BTreeMap<Input, usize> = BTreeMap::new();
+    // Every element already read by a binding: the binding's index and its input.
+    let mut used: BTreeMap<Input, (usize, Input)> = BTreeMap::new();
     let mut axis2_sources: BTreeMap<&str, (Axis2Source, usize)> = BTreeMap::new();
-    let mut scales_seen = 0;
     let mut bindings = Vec::new();
     for (i, decl) in file.bindings.iter().enumerate() {
-        // `scale` is optional: its n-th occurrence in the text is the n-th binding that has one.
-        let scale_occurrence = decl.scale.map(|_| {
-            scales_seen += 1;
-            scales_seen - 1
-        });
         let kind = kinds.get(decl.action.as_str()).map(|(kind, _)| *kind);
         if kind.is_none() {
             report.push(unknown_action(i, &decl.action, kinds), "action", i);
@@ -136,18 +173,17 @@ fn checked_bindings(
         let (Some(kind), Some(input)) = (kind, input) else {
             continue;
         };
-        if let Some(&first) = used.get(&input) {
-            let diagnostic = Diagnostic::error(format!(
-                "duplicate binding: {input} is already bound at bindings[{first}] (action `{}`)",
-                file.bindings[first].action
-            ))
-            .field(format!("bindings[{i}].input"))
-            .expected("each input bound to at most one action")
-            .found(input.to_string());
-            report.push(diagnostic, "input", i);
+        let clash = elements(input).find_map(|element| {
+            used.get(&element)
+                .map(|&(first, other)| (element, first, other))
+        });
+        if let Some((element, first, other)) = clash {
+            report.push(duplicate(i, input, element, first, other, file), "input", i);
             continue;
         }
-        used.insert(input, i);
+        for element in elements(input) {
+            used.insert(element, (i, input));
+        }
         if !accepts(kind, input) {
             report.push(incompatible(i, &decl.action, kind, input), "input", i);
             continue;
@@ -185,7 +221,7 @@ fn checked_bindings(
                     .field(format!("bindings[{i}].scale"))
                     .expected("a number such as 1.0 or -1.0")
                     .found(format!("{scale:?}"));
-                report.push(diagnostic, "scale", scale_occurrence.unwrap_or(i));
+                report.push_binding_field(diagnostic, "scale", i);
                 continue;
             }
             (_, Some(scale)) => {
@@ -196,7 +232,7 @@ fn checked_bindings(
                 .field(format!("bindings[{i}].scale"))
                 .expected("no `scale`")
                 .found(format!("{scale:?}"));
-                report.push(diagnostic, "scale", scale_occurrence.unwrap_or(i));
+                report.push_binding_field(diagnostic, "scale", i);
                 continue;
             }
         };
@@ -253,6 +289,42 @@ fn unknown_action(i: usize, name: &str, kinds: &BTreeMap<&str, (ActionKind, usiz
         .field(format!("bindings[{i}].action"))
         .expected(expected)
         .found(format!("\"{name}\""))
+}
+
+/// Binding `i` (`input`) reads `element`, which binding `first` (`other`) already reads.
+fn duplicate(
+    i: usize,
+    input: Input,
+    element: Input,
+    first: usize,
+    other: Input,
+    file: &BindingsFile,
+) -> Diagnostic {
+    let action = &file.bindings[first].action;
+    let message = if other == input {
+        format!(
+            "duplicate binding: {input} is already bound at bindings[{first}] (action `{action}`)"
+        )
+    } else if element == input {
+        // An axis that a stick bound earlier already reads.
+        format!(
+            "duplicate binding: {input} is already read by {other} at bindings[{first}] \
+             (action `{action}`)"
+        )
+    } else {
+        // A stick whose axis was bound earlier on its own.
+        format!(
+            "duplicate binding: {input} reads {element}, already bound at bindings[{first}] \
+             (action `{action}`)"
+        )
+    };
+    Diagnostic::error(message)
+        .field(format!("bindings[{i}].input"))
+        .expected(
+            "each input bound to at most one action (a GamepadStick counts as its two \
+             GamepadAxis)",
+        )
+        .found(input.to_string())
 }
 
 fn unknown_key(i: usize, name: &str) -> Diagnostic {
@@ -409,6 +481,81 @@ mod tests {
                 .is_some_and(|e| e.contains("keys drive two Axis1 actions")),
             "{:?}",
             errors[2]
+        );
+    }
+
+    #[test]
+    fn scale_errors_point_at_their_own_binding() {
+        // An explicit `scale: None` writes the field but has no value: the error of the next
+        // binding must still point at the next binding's line.
+        let text = r#"Bindings(
+    actions: [(name: "Move", kind: Axis1), (name: "Fire", kind: Button)],
+    bindings: [
+        (action: "Move", input: Key("KeyW"), scale: None),
+        (action: "Fire", input: MouseButton(Left), scale: 2.0),
+        (scale: 0.0, action: "Move", input: Key("KeyS")),
+    ],
+)"#;
+        let errors = errors(text);
+        let summary: Vec<(Option<u32>, Option<u32>, Option<&str>)> = errors
+            .iter()
+            .map(|d| (d.line, d.column, d.field.as_deref()))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (Some(5), Some(52), Some("bindings[1].scale")),
+                (Some(6), Some(10), Some("bindings[2].scale")),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_stick_and_one_of_its_axes_are_the_same_input() {
+        let text = r#"Bindings(
+    actions: [
+        (name: "Look", kind: Axis2),
+        (name: "Turn", kind: Axis1),
+        (name: "Aim", kind: Axis2),
+    ],
+    bindings: [
+        (action: "Look", input: GamepadStick(Left)),
+        (action: "Turn", input: GamepadAxis(LeftStickX)),
+        (action: "Turn", input: GamepadAxis(RightStickY)),
+        (action: "Aim", input: GamepadStick(Right)),
+        (action: "Aim", input: GamepadStick(Left)),
+    ],
+)"#;
+        let errors = errors(text);
+        let summary: Vec<(Option<u32>, &str)> = errors
+            .iter()
+            .map(|d| (d.line, d.message.as_str()))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (
+                    Some(9),
+                    "duplicate binding: GamepadAxis(LeftStickX) is already read by \
+                     GamepadStick(Left) at bindings[0] (action `Look`)"
+                ),
+                (
+                    Some(11),
+                    "duplicate binding: GamepadStick(Right) reads GamepadAxis(RightStickY), \
+                     already bound at bindings[2] (action `Turn`)"
+                ),
+                (
+                    Some(12),
+                    "duplicate binding: GamepadStick(Left) is already bound at bindings[0] \
+                     (action `Look`)"
+                ),
+            ]
+        );
+        assert!(
+            errors[0]
+                .expected
+                .as_deref()
+                .is_some_and(|e| e.contains("a GamepadStick counts as its two GamepadAxis"))
         );
     }
 

@@ -16,6 +16,7 @@ use crate::bindings::Bindings;
 use crate::file::{self, FileError};
 use crate::frame::InputFrame;
 use crate::locate::FieldIndex;
+use crate::view::LookSettings;
 
 /// Version of the recording format written by this build.
 pub const FORMAT_VERSION: u32 = 1;
@@ -23,7 +24,9 @@ pub const FORMAT_VERSION: u32 = 1;
 /// A recorded, scripted or bot input session.
 ///
 /// `frames` holds only the ticks whose frame differs from the previous frame carried over
-/// ([`InputFrame::carried_over`]); [`InputRecording::frame`] rebuilds any tick exactly.
+/// ([`InputFrame::carried_over`]); [`InputRecording::frame`] rebuilds any tick exactly. The
+/// header holds everything else that turns the frames into the same simulation: tick rate,
+/// which action followed the mouse and the look settings.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct InputRecording {
@@ -33,6 +36,12 @@ pub struct InputRecording {
     pub tick_rate: TickRate,
     /// [`Bindings::hash`] of the bindings the session was made with.
     pub bindings_hash: String,
+    /// The `Axis2` action the bindings drove with `MouseMotion` ([`Bindings::mouse_motion_action`]):
+    /// its value is the tick's mouse motion, so a tick without motion does not keep it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mouse_motion_action: Option<String>,
+    /// How mouse counts turned the view: a replay must use the same settings.
+    pub look: LookSettings,
     /// Length of the session in ticks: every frame has `tick < ticks`.
     pub ticks: u64,
     /// The stored frames, by strictly increasing tick.
@@ -40,12 +49,14 @@ pub struct InputRecording {
 }
 
 impl InputRecording {
-    /// An empty session (zero ticks) at `tick_rate`, made with the bindings of `bindings_hash`.
-    pub fn new(tick_rate: TickRate, bindings_hash: impl Into<String>) -> Self {
+    /// An empty session (zero ticks) at `tick_rate`, made with `bindings` and `look`.
+    pub fn new(tick_rate: TickRate, bindings: &Bindings, look: LookSettings) -> Self {
         Self {
             version: FORMAT_VERSION,
             tick_rate,
-            bindings_hash: bindings_hash.into(),
+            bindings_hash: bindings.hash(),
+            mouse_motion_action: bindings.mouse_motion_action().map(str::to_owned),
+            look,
             ticks: 0,
             frames: Vec::new(),
         }
@@ -54,6 +65,7 @@ impl InputRecording {
     /// Parses and checks the text of a recording; `file` names it in diagnostics. Axis values
     /// of 0 are dropped (frames omit them).
     pub fn from_ron(text: &str, file: &str) -> Result<Self, Vec<Diagnostic>> {
+        let text = file::without_bom(text);
         let mut recording: Self = ferro_core::from_ron(text, file).map_err(|d| vec![d])?;
         for frame in &mut recording.frames {
             frame.axes.retain(|_, value| *value != 0.0);
@@ -92,7 +104,8 @@ impl InputRecording {
 
     /// Checks a recording built in code the way [`InputRecording::from_ron`] checks a file:
     /// supported version, frames in order and inside `ticks`, sub-tick samples in range,
-    /// finite numbers, non-empty action names.
+    /// axis values in range, the mouse-driven action equal to the mouse motion, finite numbers,
+    /// non-empty action names.
     pub fn validate(&self, file: &str) -> Result<(), Vec<Diagnostic>> {
         let problems = check::structure(self, file, None);
         if problems.is_empty() {
@@ -102,11 +115,19 @@ impl InputRecording {
         }
     }
 
-    /// Whether `bindings` at `tick_rate` can replay this recording: errors for a different
-    /// tick rate and for actions that are unknown or of another kind; a warning when the
-    /// bindings hash differs (recordings hold actions, not keys, so a remap is harmless).
-    pub fn check(&self, bindings: &Bindings, tick_rate: TickRate) -> Vec<Diagnostic> {
-        check::compatibility(self, bindings, tick_rate)
+    /// Whether a simulation at `tick_rate` with `bindings` and `look` replays this recording
+    /// identically; `file` names the recording in the diagnostics. Errors for a different tick
+    /// rate, other look settings, another action driven by the mouse, and actions that are
+    /// unknown or of another kind; a warning when the bindings hash differs (recordings hold
+    /// actions, not keys, so a remap is harmless).
+    pub fn check(
+        &self,
+        bindings: &Bindings,
+        tick_rate: TickRate,
+        look: &LookSettings,
+        file: &str,
+    ) -> Vec<Diagnostic> {
+        check::compatibility(self, bindings, tick_rate, look, file)
     }
 
     /// The input of `tick`: the stored frame, or the last stored frame before it carried over;
@@ -119,9 +140,14 @@ impl InputRecording {
             match self.frames.binary_search_by_key(&tick, |frame| frame.tick) {
                 Ok(index) => self.frames[index].clone(),
                 Err(0) => InputFrame::empty(tick),
-                Err(index) => self.frames[index - 1].carried_over(tick),
+                Err(index) => self.carry(&self.frames[index - 1], tick),
             },
         )
+    }
+
+    /// `frame` carried over to the later `tick` with this recording's mouse-driven action.
+    pub fn carry(&self, frame: &InputFrame, tick: Tick) -> InputFrame {
+        frame.carried_over(tick, self.mouse_motion_action.as_deref())
     }
 
     /// Every frame of the session, from tick 0 to `ticks - 1`.
@@ -160,7 +186,7 @@ impl Iterator for AllFrames<'_> {
                 Some(stored.clone())
             }
             _ => Some(match self.last_stored {
-                Some(stored) => stored.carried_over(tick),
+                Some(stored) => self.recording.carry(stored, tick),
                 None => InputFrame::empty(tick),
             }),
         }
@@ -185,15 +211,10 @@ pub struct InputRecorder {
 }
 
 impl InputRecorder {
-    /// A recorder for a session at `tick_rate` with `bindings`.
-    pub fn new(tick_rate: TickRate, bindings: &Bindings) -> Self {
-        Self::with_hash(tick_rate, bindings.hash())
-    }
-
-    /// A recorder for a session whose bindings hash is already known.
-    pub fn with_hash(tick_rate: TickRate, bindings_hash: impl Into<String>) -> Self {
+    /// A recorder for a session at `tick_rate` with `bindings` and `look`.
+    pub fn new(tick_rate: TickRate, bindings: &Bindings, look: LookSettings) -> Self {
         Self {
-            recording: InputRecording::new(tick_rate, bindings_hash),
+            recording: InputRecording::new(tick_rate, bindings, look),
         }
     }
 
@@ -206,11 +227,12 @@ impl InputRecorder {
                 found: frame.tick,
             });
         }
-        // A frame that is not stored carries the state of the last stored one, so the last
-        // stored frame is always the state of the previous tick.
+        // A tick that is not stored is the last stored frame carried over, and carrying over
+        // twice is carrying over once: comparing with the last stored frame is enough.
         let empty = InputFrame::default();
         let previous = self.recording.frames.last().unwrap_or(&empty);
-        if !frame.continues(previous) {
+        let mouse_motion_action = self.recording.mouse_motion_action.as_deref();
+        if !frame.continues(previous, mouse_motion_action) {
             self.recording.frames.push(frame.clone());
         }
         self.recording.ticks += 1;
@@ -235,6 +257,7 @@ impl InputRecorder {
 
 #[cfg(test)]
 mod tests {
+    use ferro_core::math::Vec2;
     use ferro_core::{Tick, TickRate};
 
     use super::{InputRecorder, InputRecording, RecordError};
@@ -256,7 +279,7 @@ mod tests {
                 40..=80 => {
                     input.push(RawEvent::new(0.1, RawInput::motion(t * 0.37, -(t % 7.0))));
                     if tick == 60 {
-                        input.set_render_alpha(1.0 / 3.0);
+                        input.set_shown(Tick(59), 1.0 / 3.0);
                         input.push(RawEvent::new(0.45, RawInput::mouse_down(MouseButton::Left)));
                         input.push(RawEvent::new(0.5, RawInput::motion(0.1, 0.2)));
                         input.push(RawEvent::new(0.9, RawInput::mouse_up(MouseButton::Left)));
@@ -279,7 +302,8 @@ mod tests {
     }
 
     fn record(frames: &[InputFrame]) -> InputRecording {
-        let mut recorder = InputRecorder::new(TickRate::DEFAULT, &fixtures::bindings());
+        let mut recorder =
+            InputRecorder::new(TickRate::DEFAULT, &fixtures::bindings(), fixtures::look());
         for frame in frames {
             recorder.record(frame).expect("in order");
         }
@@ -291,10 +315,54 @@ mod tests {
         let recording = record(&session());
         let stored: Vec<u64> = recording.frames.iter().map(|f| f.tick.0).collect();
         let mut expected = vec![5];
-        expected.extend(40..=81); // Mouse motion every tick, then Look returns to zero.
+        expected.extend(40..=80); // Mouse motion: Look lasts one tick, so 81 is idle.
         expected.extend([120, 150, 200]);
         assert_eq!(stored, expected);
         assert_eq!(recording.ticks, 300);
+        assert_eq!(recording.mouse_motion_action.as_deref(), Some("Look"));
+        let shot = recording
+            .frames
+            .iter()
+            .find(|frame| frame.tick == Tick(60))
+            .expect("the shot is stored");
+        assert_eq!(
+            (shot.presses[0].ticks_behind, shot.presses[0].alpha),
+            (2, 1.0 / 3.0),
+            "the frame drawn when tick 59 was next showed ticks 57→58"
+        );
+    }
+
+    #[test]
+    fn a_gap_after_mouse_motion_does_not_repeat_it() {
+        // Hand-written or bot files may omit the tick after a motion frame: Look is that
+        // tick's delta, not a state, so the gap has no Look (and no view turn).
+        let text = r#"InputRecording(
+    version: 1,
+    tick_rate: 128,
+    bindings_hash: "x",
+    mouse_motion_action: "Look",
+    look: (sensitivity: 0.028),
+    ticks: 4,
+    frames: [
+        (tick: 1, held: ["Walk"], axes2: {"Look": (12.0, -3.0), "LookStick": (0.5, 0.0)}, mouse: (12.0, -3.0)),
+    ],
+)
+"#;
+        let recording = InputRecording::from_ron(text, "recordings/bot.input.ron").expect("valid");
+        for tick in [2, 3] {
+            let frame = recording.frame(Tick(tick)).expect("inside");
+            assert_eq!(frame.axis2("Look"), Vec2::ZERO, "tick {tick}");
+            assert_eq!(frame.mouse_delta(), Vec2::ZERO);
+            assert_eq!(
+                frame.axis2("LookStick"),
+                Vec2::new(0.5, 0.0),
+                "a stick stays where it was"
+            );
+            assert!(frame.is_held("Walk"));
+        }
+        let all: Vec<InputFrame> = recording.all_frames().collect();
+        assert_eq!(all[2], recording.frame(Tick(2)).expect("inside"));
+        assert_eq!(all[3].axis2("Look"), Vec2::ZERO);
     }
 
     #[test]
@@ -302,7 +370,14 @@ mod tests {
         let frames = session();
         let recording = record(&frames);
         let text = recording.to_ron().expect("serialize");
-        assert!(text.starts_with("InputRecording(\n    version: 1,\n    tick_rate: 128,\n"));
+        assert!(
+            text.starts_with(&format!(
+                "InputRecording(\n    version: 1,\n    tick_rate: 128,\n    bindings_hash: \"{}\",\n    mouse_motion_action: \"Look\",\n    look: (\n        sensitivity: 0.028,\n        invert_y: false,\n        max_pitch: 89.0,\n    ),\n    ticks: 300,\n",
+                fixtures::bindings().hash()
+            )),
+            "{}",
+            &text[..300.min(text.len())]
+        );
         assert!(
             text.contains("\n        (tick: 5, axes: {\"MoveForward\": 1.0}),\n"),
             "one frame per line:\n{}",
@@ -322,13 +397,14 @@ mod tests {
     #[test]
     fn floats_round_trip_bit_for_bit() {
         let mut frame = InputFrame::empty(Tick(0));
+        // Axis1 values live in [-1, 1]; mouse counts can be any finite number.
         let values = [
             0.1_f32,
             1.0 / 3.0,
             1.0e-7,
-            123_456.79,
             -2.5e-38,
-            f32::MAX,
+            0.999_999_94,
+            -1.0,
             -0.0,
         ];
         for (i, value) in values.iter().enumerate() {
@@ -336,6 +412,13 @@ mod tests {
         }
         frame.axes.retain(|_, v| *v != 0.0);
         frame.mouse = [f32::MIN_POSITIVE, -16_777_216.0];
+        frame.axes2.insert("Look".into(), frame.mouse);
+        frame.presses.push(crate::frame::Press {
+            at: 1.0 / 3.0,
+            mouse: [123_456.79, f32::MAX],
+            alpha: 0.1,
+            ..crate::frame::Press::new("Fire")
+        });
         let recording = record(&[frame.clone()]);
         let parsed =
             InputRecording::from_ron(&recording.to_ron().expect("ron"), "a.ron").expect("valid");
@@ -344,11 +427,23 @@ mod tests {
             assert_eq!(back.axes[name].to_bits(), value.to_bits(), "{name}");
         }
         assert_eq!(back.mouse.map(f32::to_bits), frame.mouse.map(f32::to_bits));
+        assert_eq!(
+            back.axes2["Look"].map(f32::to_bits),
+            frame.mouse.map(f32::to_bits)
+        );
+        let (press, original) = (&back.presses[0], &frame.presses[0]);
+        assert_eq!(
+            press.mouse.map(f32::to_bits),
+            original.mouse.map(f32::to_bits)
+        );
+        assert_eq!(press.at.to_bits(), original.at.to_bits());
+        assert_eq!(press.alpha.to_bits(), original.alpha.to_bits());
     }
 
     #[test]
     fn recorder_requires_consecutive_ticks() {
-        let mut recorder = InputRecorder::with_hash(TickRate::DEFAULT, "0000000000000000");
+        let mut recorder =
+            InputRecorder::new(TickRate::DEFAULT, &fixtures::bindings(), fixtures::look());
         recorder.record(&InputFrame::empty(Tick(0))).expect("first");
         let err = recorder
             .record(&InputFrame::empty(Tick(2)))

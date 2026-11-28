@@ -14,10 +14,26 @@ pub const CS2_DEGREES_PER_COUNT: f64 = 0.022;
 const CM_PER_INCH: f64 = 2.54;
 
 /// Mouse sensitivity: degrees of view rotation per raw mouse count. Conversions are computed in
-/// `f64`; the simulation uses [`Sensitivity::degrees_per_count`] (`f32`).
-#[derive(Debug, Clone, Copy, PartialEq, PartialOrd)]
+/// `f64`; the simulation uses [`Sensitivity::degrees_per_count`] (`f32`). Serialized as the
+/// number of degrees per count (`0.028`), checked when read.
+#[derive(Debug, Clone, Copy, PartialEq, PartialOrd, Serialize, Deserialize, JsonSchema)]
+#[serde(try_from = "f64", into = "f64")]
 pub struct Sensitivity {
     degrees_per_count: f64,
+}
+
+impl TryFrom<f64> for Sensitivity {
+    type Error = SensitivityError;
+
+    fn try_from(degrees_per_count: f64) -> Result<Self, SensitivityError> {
+        Self::from_degrees_per_count(degrees_per_count)
+    }
+}
+
+impl From<Sensitivity> for f64 {
+    fn from(sensitivity: Sensitivity) -> f64 {
+        sensitivity.degrees_per_count
+    }
 }
 
 /// A sensitivity or DPI that is not a finite positive number.
@@ -247,5 +263,23 @@ mod tests {
             err.expected.as_deref(),
             Some("one of `Valorant`, `Cs2`, `DegreesPerCount`, `CmPer360`")
         );
+    }
+
+    #[test]
+    fn serializes_as_degrees_per_count_and_checks_on_read() {
+        let sens = Sensitivity::valorant(0.4).expect("valid");
+        let text = ron::to_string(&sens).expect("ron");
+        assert_eq!(text, format!("{:?}", 0.07_f64 * 0.4), "the exact f64");
+        let back: Sensitivity = ferro_core::from_ron(&text, "a.ron").expect("valid");
+        assert_eq!(back, sens, "bit for bit");
+        assert_eq!(serde_json::to_string(&sens).expect("json"), text);
+        let err = ferro_core::from_ron::<Sensitivity>("-0.5", "a.ron").expect_err("negative");
+        assert!(
+            err.message.contains("greater than 0, found -0.5"),
+            "{}",
+            err.message
+        );
+        let schema = serde_json::to_value(schemars::schema_for!(Sensitivity)).expect("json");
+        assert_eq!(schema["type"], "number");
     }
 }

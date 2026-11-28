@@ -1,4 +1,4 @@
-//! Checks of a recording: its own structure, and whether given bindings can replay it.
+//! Checks of a recording: its own structure, and whether a simulation replays it identically.
 
 use std::collections::BTreeSet;
 
@@ -6,8 +6,10 @@ use ferro_core::{Diagnostic, TickRate};
 
 use super::{FORMAT_VERSION, InputRecording};
 use crate::bindings::{ActionKind, Bindings};
-use crate::frame::InputFrame;
+use crate::frame::{InputFrame, Press};
 use crate::locate::FieldIndex;
+use crate::suggest;
+use crate::view::LookSettings;
 
 /// Diagnostics with the file and, when the source text is known, the line of the field.
 struct Report<'a> {
@@ -17,17 +19,22 @@ struct Report<'a> {
 }
 
 impl Report<'_> {
-    fn push(&mut self, diagnostic: Diagnostic, field_name: &str, occurrence: usize) {
+    /// Records `diagnostic` at the field `name` of the struct that holds the `occurrence`-th
+    /// field `anchor` (the anchor itself when `name` is not written there).
+    fn push(&mut self, diagnostic: Diagnostic, name: &str, anchor: &str, occurrence: usize) {
         let mut diagnostic = diagnostic.in_file(self.file);
         if let Some((line, column)) = self
             .index
-            .and_then(|index| index.find(field_name, occurrence))
+            .and_then(|index| index.find_sibling(name, anchor, occurrence))
         {
             diagnostic = diagnostic.at(line, column);
         }
         self.diagnostics.push(diagnostic);
     }
 }
+
+/// A problem and the field of its frame or press it is about.
+type Located = (Diagnostic, &'static str);
 
 /// Problems that make the recording itself invalid (ADR-0051).
 pub(super) fn structure(
@@ -48,58 +55,29 @@ pub(super) fn structure(
         .field("version")
         .expected(FORMAT_VERSION.to_string())
         .found(recording.version.to_string());
-        report.push(diagnostic, "version", 0);
+        report.push(diagnostic, "version", "version", 0);
+    }
+    let mouse_action = recording.mouse_motion_action.as_deref();
+    if mouse_action == Some("") {
+        let diagnostic = Diagnostic::error("the action driven by the mouse has an empty name")
+            .field("mouse_motion_action")
+            .expected("the name of the Axis2 action bound to MouseMotion, e.g. \"Look\"")
+            .found("\"\"");
+        report.push(diagnostic, "mouse_motion_action", "mouse_motion_action", 0);
     }
     let mut previous_tick = None;
     let mut press_index = 0;
     for (i, frame) in recording.frames.iter().enumerate() {
-        for diagnostic in frame_problems(frame, i, previous_tick, recording.ticks) {
-            report.push(diagnostic, "tick", i);
+        for (diagnostic, field) in
+            frame_problems(frame, i, previous_tick, recording.ticks, mouse_action)
+        {
+            report.push(diagnostic, field, "tick", i);
         }
         previous_tick = Some(frame.tick.0);
         let mut last_at = 0.0_f32;
         for (j, press) in frame.presses.iter().enumerate() {
-            let problem = |field: &str, message: &str| {
-                Diagnostic::error(format!(
-                    "frame of tick {}: press of `{}` {message}",
-                    frame.tick.0, press.action
-                ))
-                .field(format!("frames[{i}].presses[{j}].{field}"))
-            };
-            let mut problems = Vec::new();
-            if !(0.0..=1.0).contains(&press.at) {
-                problems.push(
-                    problem("at", "is outside the tick")
-                        .expected("a fraction of the tick in [0, 1]")
-                        .found(format!("{:?}", press.at)),
-                );
-            } else if press.at < last_at {
-                problems.push(
-                    problem("at", "is earlier than the press before it")
-                        .expected(format!(
-                            "presses in chronological order (at >= {last_at:?})"
-                        ))
-                        .found(format!("{:?}", press.at)),
-                );
-            } else {
-                last_at = press.at;
-            }
-            if !(0.0..=1.0).contains(&press.alpha) {
-                problems.push(
-                    problem("alpha", "has an interpolation factor outside [0, 1]")
-                        .expected("an alpha in [0, 1]")
-                        .found(format!("{:?}", press.alpha)),
-                );
-            }
-            if !press.mouse.iter().all(|v| v.is_finite()) {
-                problems.push(
-                    problem("mouse", "has a mouse motion that is not finite")
-                        .expected("finite counts")
-                        .found(format!("{:?}", press.mouse)),
-                );
-            }
-            for diagnostic in problems {
-                report.push(diagnostic, "action", press_index);
+            for (diagnostic, field) in press_problems(frame, i, j, press, &mut last_at) {
+                report.push(diagnostic, field, "action", press_index);
             }
             press_index += 1;
         }
@@ -107,13 +85,15 @@ pub(super) fn structure(
     report.diagnostics
 }
 
-/// Problems of frame `i` itself (not of its presses), given the tick of the frame before it.
+/// Problems of frame `i` itself (not of its presses), given the tick of the frame before it
+/// and the action that follows the mouse.
 fn frame_problems(
     frame: &InputFrame,
     i: usize,
     previous_tick: Option<u64>,
     ticks: u64,
-) -> Vec<Diagnostic> {
+    mouse_action: Option<&str>,
+) -> Vec<Located> {
     let tick = frame.tick.0;
     let problem = |field: String, message: &str| {
         Diagnostic::error(format!("frame of tick {tick}: {message}")).field(field)
@@ -122,65 +102,135 @@ fn frame_problems(
     if let Some(previous) = previous_tick
         && tick <= previous
     {
-        problems.push(
-            problem(
-                format!("frames[{i}].tick"),
-                "frames are not in increasing tick order",
-            )
-            .expected(format!("a tick greater than {previous}"))
-            .found(tick.to_string()),
-        );
+        let diagnostic = problem(
+            format!("frames[{i}].tick"),
+            "frames are not in increasing tick order",
+        )
+        .expected(format!("a tick greater than {previous}"))
+        .found(tick.to_string());
+        problems.push((diagnostic, "tick"));
     }
     if tick >= ticks {
-        problems.push(
-            problem(
-                format!("frames[{i}].tick"),
-                "frame is past the end of the session",
-            )
-            .expected(format!("a tick below `ticks` ({ticks})"))
-            .found(tick.to_string()),
-        );
+        let diagnostic = problem(
+            format!("frames[{i}].tick"),
+            "frame is past the end of the session",
+        )
+        .expected(format!("a tick below `ticks` ({ticks})"))
+        .found(tick.to_string());
+        problems.push((diagnostic, "tick"));
     }
-    if !frame.mouse.iter().all(|v| v.is_finite()) {
-        problems.push(
-            problem(
-                format!("frames[{i}].mouse"),
-                "mouse motion is not a finite number",
-            )
-            .expected("finite counts")
-            .found(format!("{:?}", frame.mouse)),
-        );
+    let mouse_is_finite = frame.mouse.iter().all(|v| v.is_finite());
+    if !mouse_is_finite {
+        let diagnostic = problem(
+            format!("frames[{i}].mouse"),
+            "mouse motion is not a finite number",
+        )
+        .expected("finite counts")
+        .found(pair(frame.mouse));
+        problems.push((diagnostic, "mouse"));
     }
     for (name, value) in &frame.axes {
-        if !value.is_finite() {
-            problems.push(
-                problem(
-                    format!("frames[{i}].axes.{name}"),
-                    "an axis is not a finite number",
-                )
-                .expected("a finite value")
-                .found(format!("{value:?}")),
-            );
+        if !(-1.0..=1.0).contains(value) {
+            let diagnostic = problem(
+                format!("frames[{i}].axes.{name}"),
+                "an Axis1 value is outside [-1, 1]",
+            )
+            .expected("a value in [-1, 1]")
+            .found(format!("{value:?}"));
+            problems.push((diagnostic, "axes"));
         }
     }
     for (name, value) in &frame.axes2 {
-        if !value.iter().all(|v| v.is_finite()) {
-            problems.push(
-                problem(
-                    format!("frames[{i}].axes2.{name}"),
-                    "an axis is not a finite number",
-                )
-                .expected("finite values")
-                .found(format!("{value:?}")),
-            );
+        if Some(name.as_str()) != mouse_action && !value.iter().all(|v| (-1.0..=1.0).contains(v)) {
+            let diagnostic = problem(
+                format!("frames[{i}].axes2.{name}"),
+                "a stick position is outside [-1, 1]",
+            )
+            .expected(format!(
+                "a stick position in [-1, 1]² (if `{name}` follows the mouse, name it in \
+                 `mouse_motion_action`)"
+            ))
+            .found(pair(*value));
+            problems.push((diagnostic, "axes2"));
+        }
+    }
+    if let Some(action) = mouse_action
+        && mouse_is_finite
+    {
+        let value = frame.axes2.get(action).copied().unwrap_or([0.0; 2]);
+        if value != frame.mouse {
+            let diagnostic = problem(
+                format!("frames[{i}].axes2.{action}"),
+                &format!("`{action}` follows the mouse, so its value is the tick's mouse motion"),
+            )
+            .expected(format!("{} (the frame's `mouse`)", pair(frame.mouse)))
+            .found(pair(value));
+            problems.push((diagnostic, "axes2"));
         }
     }
     if names(frame).any(str::is_empty) {
-        problems.push(
-            problem(format!("frames[{i}]"), "an action name is empty")
-                .expected("the name of a declared action")
-                .found("\"\""),
-        );
+        let diagnostic = problem(format!("frames[{i}]"), "an action name is empty")
+            .expected("the name of a declared action")
+            .found("\"\"");
+        problems.push((diagnostic, "tick"));
+    }
+    problems
+}
+
+/// Problems of press `j` of frame `i`; `last_at` is the time of the press before it.
+fn press_problems(
+    frame: &InputFrame,
+    i: usize,
+    j: usize,
+    press: &Press,
+    last_at: &mut f32,
+) -> Vec<Located> {
+    let problem = |field: &str, message: &str| {
+        Diagnostic::error(format!(
+            "frame of tick {}: press of `{}` {message}",
+            frame.tick.0, press.action
+        ))
+        .field(format!("frames[{i}].presses[{j}].{field}"))
+    };
+    let mut problems = Vec::new();
+    if !(0.0..=1.0).contains(&press.at) {
+        let diagnostic = problem("at", "is outside the tick")
+            .expected("a fraction of the tick in [0, 1]")
+            .found(format!("{:?}", press.at));
+        problems.push((diagnostic, "at"));
+    } else if press.at < *last_at {
+        let diagnostic = problem("at", "is earlier than the press before it")
+            .expected(format!(
+                "presses in chronological order (at >= {:?})",
+                *last_at
+            ))
+            .found(format!("{:?}", press.at));
+        problems.push((diagnostic, "at"));
+    } else {
+        *last_at = press.at;
+    }
+    // The newest tick on screen is before the press's tick and not before the world that
+    // exists before tick 0.
+    let most_behind = frame.tick.0.saturating_add(1);
+    if press.ticks_behind == 0 || u64::from(press.ticks_behind) > most_behind {
+        let diagnostic = problem("ticks_behind", "shows a tick that cannot be on screen")
+            .expected(format!(
+                "between 1 (the previous tick) and {most_behind} (the world before tick 0)"
+            ))
+            .found(press.ticks_behind.to_string());
+        problems.push((diagnostic, "ticks_behind"));
+    }
+    if !(0.0..=1.0).contains(&press.alpha) {
+        let diagnostic = problem("alpha", "has an interpolation factor outside [0, 1]")
+            .expected("an alpha in [0, 1]")
+            .found(format!("{:?}", press.alpha));
+        problems.push((diagnostic, "alpha"));
+    }
+    if !press.mouse.iter().all(|v| v.is_finite()) {
+        let diagnostic = problem("mouse", "has a mouse motion that is not finite")
+            .expected("finite counts")
+            .found(pair(press.mouse));
+        problems.push((diagnostic, "mouse"));
     }
     problems
 }
@@ -197,11 +247,14 @@ fn names(frame: &InputFrame) -> impl Iterator<Item = &str> {
         .chain(frame.axes2.keys().map(String::as_str))
 }
 
-/// Problems that stop `bindings` at `tick_rate` from replaying `recording`.
+/// Problems that stop a simulation at `tick_rate` with `bindings` and `look` from replaying
+/// `recording` identically; every diagnostic names `file`.
 pub(super) fn compatibility(
     recording: &InputRecording,
     bindings: &Bindings,
     tick_rate: TickRate,
+    look: &LookSettings,
+    file: &str,
 ) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
     if recording.tick_rate != tick_rate {
@@ -216,6 +269,35 @@ pub(super) fn compatibility(
             .found(recording.tick_rate.hz().to_string()),
         );
     }
+    if !recording.look.rotates_like(look) {
+        diagnostics.push(
+            Diagnostic::error(
+                "the recording was made with other look settings: the replayed view and shots \
+                 would differ",
+            )
+            .field("look")
+            .expected(describe_look(look))
+            .found(describe_look(&recording.look)),
+        );
+    }
+    let recorded = recording.mouse_motion_action.as_deref();
+    let bound = bindings.mouse_motion_action();
+    if recorded != bound {
+        let name =
+            |action: Option<&str>| action.map_or("no action".to_owned(), |a| format!("`{a}`"));
+        let quoted =
+            |action: Option<&str>| action.map_or("none".to_owned(), |a| format!("\"{a}\""));
+        diagnostics.push(
+            Diagnostic::error(format!(
+                "the recording's mouse motion drove {}, but in the bindings it drives {}",
+                name(recorded),
+                name(bound)
+            ))
+            .field("mouse_motion_action")
+            .expected(quoted(bound))
+            .found(quoted(recorded)),
+        );
+    }
     let hash = bindings.hash();
     if recording.bindings_hash != hash {
         diagnostics.push(
@@ -227,7 +309,17 @@ pub(super) fn compatibility(
             .found(format!("\"{}\"", recording.bindings_hash)),
         );
     }
-    // Each problem once, at the first frame that shows it.
+    diagnostics.extend(action_problems(recording, bindings));
+    diagnostics
+        .into_iter()
+        .map(|diagnostic| diagnostic.in_file(file))
+        .collect()
+}
+
+/// Actions of the frames that the bindings do not declare, or declare with another kind:
+/// each problem once, at the first frame that shows it.
+fn action_problems(recording: &InputRecording, bindings: &Bindings) -> Vec<Diagnostic> {
+    let mut diagnostics = Vec::new();
     let mut reported = BTreeSet::new();
     for (i, frame) in recording.frames.iter().enumerate() {
         let uses = frame
@@ -265,10 +357,7 @@ pub(super) fn compatibility(
             }
             let tick = frame.tick.0;
             let diagnostic = match actual {
-                None => Diagnostic::error(format!(
-                    "frame of tick {tick}: action `{action}` is not in the bindings"
-                ))
-                .expected("an action declared in the bindings"),
+                None => unknown_action(tick, action, kind, bindings),
                 Some(actual) => Diagnostic::error(format!(
                     "frame of tick {tick}: `{action}` is used as {kind:?} but the bindings declare it {actual:?}"
                 ))
@@ -284,17 +373,58 @@ pub(super) fn compatibility(
     diagnostics
 }
 
+/// An action of `kind` the bindings do not declare, with the likely intended one and the list
+/// of declared actions of that kind.
+fn unknown_action(tick: u64, action: &str, kind: ActionKind, bindings: &Bindings) -> Diagnostic {
+    let declared: Vec<&str> = bindings
+        .actions()
+        .iter()
+        .filter(|declared| declared.kind == kind)
+        .map(|declared| declared.name.as_str())
+        .collect();
+    let hint = suggest::closest(action, declared.iter().copied())
+        .map(|close| format!(" (did you mean `{close}`?)"))
+        .unwrap_or_default();
+    let expected = if declared.is_empty() {
+        format!("a {kind:?} action declared in the bindings (they declare none)")
+    } else {
+        let list: Vec<String> = declared.iter().map(|name| format!("`{name}`")).collect();
+        format!("one of the declared {kind:?} actions: {}", list.join(", "))
+    };
+    Diagnostic::error(format!(
+        "frame of tick {tick}: action `{action}` is not in the bindings{hint}"
+    ))
+    .expected(expected)
+}
+
+/// A two-component value as written in RON: `(12.0, -3.0)`.
+fn pair(value: [f32; 2]) -> String {
+    format!("({:?}, {:?})", value[0], value[1])
+}
+
+/// Look settings as written in a recording header.
+fn describe_look(look: &LookSettings) -> String {
+    format!(
+        "(sensitivity: {:?}, invert_y: {}, max_pitch: {:?})",
+        f64::from(look.sensitivity),
+        look.invert_y,
+        look.max_pitch
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use ferro_core::{Severity, TickRate};
 
     use crate::fixtures;
     use crate::recording::InputRecording;
+    use crate::sensitivity::Sensitivity;
+    use crate::view::LookSettings;
+
+    const HEADER: &str = "InputRecording(\n    version: 1,\n    tick_rate: 128,\n    bindings_hash: \"x\",\n    mouse_motion_action: \"Look\",\n    look: (sensitivity: 0.028),\n    ticks: 10,\n    frames: [\n";
 
     fn problems(frames: &str) -> Vec<ferro_core::Diagnostic> {
-        let text = format!(
-            "InputRecording(\n    version: 1,\n    tick_rate: 128,\n    bindings_hash: \"x\",\n    ticks: 10,\n    frames: [\n{frames}\n    ],\n)\n"
-        );
+        let text = format!("{HEADER}{frames}\n    ],\n)\n");
         InputRecording::from_ron(&text, "recordings/bad.input.ron").expect_err("invalid")
     }
 
@@ -310,38 +440,85 @@ mod tests {
         assert_eq!(
             summary,
             [
-                (Some(7), Some("frames[0].presses[1].at")),
-                (Some(8), Some("frames[1].tick")),
-                (Some(9), Some("frames[2].tick")),
-                (Some(9), Some("frames[2].presses[0].at")),
-                (Some(9), Some("frames[2].presses[0].alpha")),
-                (Some(10), Some("frames[3].tick")),
-                (Some(10), Some("frames[3].mouse")),
-                (Some(10), Some("frames[3]")),
+                (Some(9), Some("frames[0].presses[1].at")),
+                (Some(10), Some("frames[1].tick")),
+                (Some(11), Some("frames[2].tick")),
+                (Some(11), Some("frames[2].presses[0].at")),
+                (Some(11), Some("frames[2].presses[0].alpha")),
+                (Some(12), Some("frames[3].tick")),
+                (Some(12), Some("frames[3].mouse")),
+                (Some(12), Some("frames[3]")),
             ]
         );
         assert_eq!(
             errors[2].message,
             "frame of tick 12: frame is past the end of the session"
         );
-        assert_eq!(errors[0].column, Some(57), "points at the second press");
+        assert_eq!(
+            errors[0].column,
+            Some(73),
+            "points at the second press's `at`"
+        );
+        assert_eq!(errors[4].column, Some(56), "points at `alpha`");
+        assert_eq!(errors[6].column, Some(36), "points at the frame's `mouse`");
+    }
+
+    #[test]
+    fn values_live_input_cannot_produce_are_rejected() {
+        let errors = problems(
+            "        (tick: 1, axes: {\"MoveForward\": 5.0}, axes2: {\"LookStick\": (0.5, -2.0)}),\n        (tick: 2, axes2: {\"Look\": (4.0, 1.0)}, mouse: (4.0, 2.0)),\n        (tick: 3, mouse: (1.0, 0.0)),\n        (tick: 4, axes2: {\"Look\": (1.0, 0.0)}),\n        (tick: 5, presses: [(action: \"Fire\", ticks_behind: 0), (action: \"Fire\", ticks_behind: 7)]),\n        (tick: 6, presses: [(action: \"Fire\", ticks_behind: 7)]),",
+        );
+        let summary: Vec<(Option<u32>, Option<&str>)> = errors
+            .iter()
+            .map(|d| (d.line, d.field.as_deref()))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (Some(9), Some("frames[0].axes.MoveForward")),
+                (Some(9), Some("frames[0].axes2.LookStick")),
+                (Some(10), Some("frames[1].axes2.Look")),
+                (Some(11), Some("frames[2].axes2.Look")),
+                (Some(12), Some("frames[3].axes2.Look")),
+                (Some(13), Some("frames[4].presses[0].ticks_behind")),
+                (Some(13), Some("frames[4].presses[1].ticks_behind")),
+            ],
+            "{errors:#?}"
+        );
+        assert_eq!(errors[0].expected.as_deref(), Some("a value in [-1, 1]"));
+        assert_eq!(
+            errors[2].message,
+            "frame of tick 2: `Look` follows the mouse, so its value is the tick's mouse motion"
+        );
+        assert_eq!(
+            errors[2].expected.as_deref(),
+            Some("(4.0, 2.0) (the frame's `mouse`)")
+        );
+        assert_eq!(errors[3].found.as_deref(), Some("(0.0, 0.0)"));
+        assert_eq!(
+            errors[6].expected.as_deref(),
+            Some("between 1 (the previous tick) and 6 (the world before tick 0)")
+        );
     }
 
     #[test]
     fn rejects_other_versions_and_unknown_fields() {
-        let text = "InputRecording(version: 2, tick_rate: 128, bindings_hash: \"x\", ticks: 0, frames: [])";
+        let text = "InputRecording(version: 2, tick_rate: 128, bindings_hash: \"x\", look: (sensitivity: 0.028), ticks: 0, frames: [])";
         let errors = InputRecording::from_ron(text, "a.ron").expect_err("version");
         assert_eq!(errors[0].field.as_deref(), Some("version"));
         assert_eq!(errors[0].expected.as_deref(), Some("1"));
         assert_eq!(errors[0].column, Some(16));
         let errors = problems("        (tick: 1, pressed: [\"Fire\"]),");
         assert_eq!(errors[0].found.as_deref(), Some("`pressed`"));
-        assert_eq!(errors[0].line, Some(7));
+        assert_eq!(errors[0].line, Some(9));
+        let text = "InputRecording(version: 1, tick_rate: 128, bindings_hash: \"x\", ticks: 0, frames: [])";
+        let errors = InputRecording::from_ron(text, "a.ron").expect_err("no look");
+        assert_eq!(errors[0].expected.as_deref(), Some("field `look`"));
     }
 
     #[test]
     fn zero_axes_are_dropped_on_read() {
-        let text = "InputRecording(version: 1, tick_rate: 128, bindings_hash: \"x\", ticks: 2, frames: [(tick: 1, axes: {\"MoveForward\": 0.0, \"MoveRight\": -1.0}, axes2: {\"Look\": (0.0, 0.0)})])";
+        let text = "InputRecording(version: 1, tick_rate: 128, bindings_hash: \"x\", look: (sensitivity: 0.028), ticks: 2, frames: [(tick: 1, axes: {\"MoveForward\": 0.0, \"MoveRight\": -1.0}, axes2: {\"Look\": (0.0, 0.0)})])";
         let recording = InputRecording::from_ron(text, "a.ron").expect("valid");
         assert_eq!(recording.frames[0].axes.len(), 1);
         assert!(recording.frames[0].axes2.is_empty());
@@ -350,13 +527,18 @@ mod tests {
     #[test]
     fn compatibility_with_bindings() {
         let bindings = fixtures::bindings();
-        let text = r#"InputRecording(version: 1, tick_rate: 64, bindings_hash: "0123456789abcdef", ticks: 9, frames: [
+        let text = r#"InputRecording(version: 1, tick_rate: 64, bindings_hash: "0123456789abcdef", look: (sensitivity: 0.022), ticks: 9, frames: [
             (tick: 1, presses: [(action: "Fire")], held: ["Fire", "Sprint"]),
-            (tick: 2, held: ["Fire", "Sprint"], axes: {"Look": 1.0}),
+            (tick: 2, held: ["Fire", "Sprint", "Wlak"], axes: {"Look": 1.0}),
             (tick: 3, axes2: {"MoveForward": (1.0, 0.0)}),
         ])"#;
         let recording = InputRecording::from_ron(text, "a.ron").expect("well formed");
-        let problems = recording.check(&bindings, TickRate::DEFAULT);
+        let problems = recording.check(
+            &bindings,
+            TickRate::DEFAULT,
+            &fixtures::look(),
+            "recordings/a.input.ron",
+        );
         let summary: Vec<(Severity, Option<&str>, &str)> = problems
             .iter()
             .map(|d| (d.severity, d.field.as_deref(), d.message.as_str()))
@@ -370,6 +552,16 @@ mod tests {
                     "the recording runs at 64 Hz but the simulation at 128 Hz"
                 ),
                 (
+                    Severity::Error,
+                    Some("look"),
+                    "the recording was made with other look settings: the replayed view and shots would differ"
+                ),
+                (
+                    Severity::Error,
+                    Some("mouse_motion_action"),
+                    "the recording's mouse motion drove no action, but in the bindings it drives `Look`"
+                ),
+                (
                     Severity::Warning,
                     Some("bindings_hash"),
                     "the recording was made with different bindings; its actions are matched by name"
@@ -378,6 +570,11 @@ mod tests {
                     Severity::Error,
                     Some("frames[0].held"),
                     "frame of tick 1: action `Sprint` is not in the bindings"
+                ),
+                (
+                    Severity::Error,
+                    Some("frames[1].held"),
+                    "frame of tick 2: action `Wlak` is not in the bindings (did you mean `Walk`?)"
                 ),
                 (
                     Severity::Error,
@@ -391,17 +588,55 @@ mod tests {
                 ),
             ]
         );
+        assert!(
+            problems
+                .iter()
+                .all(|d| d.file.as_deref() == Some("recordings/a.input.ron"))
+        );
+        assert_eq!(
+            problems[1].expected.as_deref(),
+            Some("(sensitivity: 0.028, invert_y: false, max_pitch: 89.0)")
+        );
+        assert_eq!(
+            problems[1].found.as_deref(),
+            Some("(sensitivity: 0.022, invert_y: false, max_pitch: 89.0)")
+        );
+        assert_eq!(problems[2].expected.as_deref(), Some("\"Look\""));
+        assert_eq!(problems[2].found.as_deref(), Some("none"));
+        assert_eq!(
+            problems[4].expected.as_deref(),
+            Some("one of the declared Button actions: `Crouch`, `Fire`, `Jump`, `Reload`, `Walk`")
+        );
+        assert_eq!(
+            problems[4].to_string(),
+            "recordings/a.input.ron: error: frame of tick 1: action `Sprint` is not in the bindings (field `frames[0].held`, expected one of the declared Button actions: `Crouch`, `Fire`, `Jump`, `Reload`, `Walk`, found \"Sprint\")"
+        );
+
         let mut matching = recording.clone();
         matching.tick_rate = TickRate::DEFAULT;
         matching.bindings_hash = bindings.hash();
+        matching.mouse_motion_action = Some("Look".into());
+        matching.look = fixtures::look();
         matching.frames.truncate(1);
         matching.frames[0].held.remove("Sprint");
-        assert!(matching.check(&bindings, TickRate::DEFAULT).is_empty());
+        assert!(
+            matching
+                .check(&bindings, TickRate::DEFAULT, &fixtures::look(), "a.ron")
+                .is_empty()
+        );
+        let valorant = LookSettings::new(Sensitivity::valorant(0.4).expect("valid"));
+        assert!(
+            matching
+                .check(&bindings, TickRate::DEFAULT, &valorant, "a.ron")
+                .is_empty(),
+            "0.07 × 0.4 and 0.028 are the same f32 degrees per count"
+        );
     }
 
     #[test]
     fn code_built_recordings_validate_too() {
-        let mut recording = InputRecording::new(TickRate::DEFAULT, "x");
+        let mut recording =
+            InputRecording::new(TickRate::DEFAULT, &fixtures::bindings(), fixtures::look());
         assert!(recording.validate("<code>").is_ok());
         recording
             .frames

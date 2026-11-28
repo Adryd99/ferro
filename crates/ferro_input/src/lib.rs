@@ -7,10 +7,12 @@
 //!    device events into [`RawEvent`]s, timestamped as a fraction of the open tick;
 //! 2. an [`InputAccumulator`] applies the [`Bindings`] and closes each tick into an
 //!    [`InputFrame`]: pressed/held/released actions, axis values, raw mouse counts and a
-//!    sub-tick sample for every press (ADR-0009);
+//!    sub-tick sample for every press: when it happened, the mouse motion before it and the
+//!    frame on screen ([`Shown`], ADR-0009);
 //! 3. the simulation reads the frame through an [`InputSource`], which can also be a replay of
 //!    a recording ([`ReplaySource`]) or a script ([`ScriptedInput`]), so a session recorded on
-//!    the player's PC replays identically in headless runs (ADR-0051).
+//!    the player's PC replays identically in headless runs: recordings carry the tick rate and
+//!    the [`LookSettings`] they were made with (ADR-0051).
 //!
 //! [`Sensitivity`] converts degrees per count, cm/360 and the Valorant and CS2 presets;
 //! [`ViewAngles::rotated`] and [`render_view`] turn mouse counts into yaw and pitch, inside
@@ -49,7 +51,7 @@ pub use device::{
 };
 pub use event::{RawEvent, RawInput};
 pub use file::FileError;
-pub use frame::{InputFrame, Press};
+pub use frame::{InputFrame, Press, Shown};
 pub use key::{Key, UnknownKey};
 pub use recording::{AllFrames, FORMAT_VERSION, InputRecorder, InputRecording, RecordError};
 pub use replay::ReplaySource;
