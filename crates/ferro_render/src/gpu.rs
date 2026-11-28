@@ -210,12 +210,12 @@ impl AdapterInfo {
         self.device_type == GpuDeviceType::Cpu
     }
 
+    /// One-line description for error messages.
     fn line(&self) -> String {
         format!(
             "`{}` ({:?}, {:?})",
             self.name, self.backend, self.device_type
         )
-        .to_lowercase()
     }
 }
 
