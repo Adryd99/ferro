@@ -222,6 +222,8 @@ pub struct HeadlessRun<'a> {
     /// Set when an issue stopped the run.
     stopped: bool,
     command_errors: usize,
+    /// Files the caller wrote in the output directory (screenshots), listed after the run files.
+    extra_files: Vec<String>,
 }
 
 impl<'a> HeadlessRun<'a> {
@@ -269,12 +271,20 @@ impl<'a> HeadlessRun<'a> {
             busy: Duration::ZERO,
             stopped: false,
             command_errors: 0,
+            extra_files: Vec::new(),
         })
     }
 
     /// The app, between ticks.
     pub fn app(&self) -> &App {
         self.app
+    }
+
+    /// Records a file the caller wrote in the output directory during the run, relative to it
+    /// (a screenshot of `ferro render`: `shots/cam_overview_12.png`): `run.json` lists it after
+    /// the run files.
+    pub fn add_file(&mut self, relative: impl Into<String>) {
+        self.extra_files.push(relative.into());
     }
 
     /// The app, mutably, between ticks (e.g. to set the input of the next tick).
@@ -450,6 +460,7 @@ impl<'a> HeadlessRun<'a> {
                 .iter()
                 .filter(|name| snapshot.is_some() || **name != output::SNAPSHOT_JSON)
                 .map(|name| (*name).to_owned())
+                .chain(self.extra_files)
                 .collect();
             files.finish(&report, snapshot.as_deref())?;
         }

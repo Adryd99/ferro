@@ -774,9 +774,12 @@ dependencies = [
 name = "ferro_app"
 version = "0.1.0"
 dependencies = [
+ "ferro_assets",
  "ferro_core",
  "ferro_ecs",
+ "ferro_render",
  "ferro_scene",
+ "image",
  "indexmap",
  "notify",
  "notify-debouncer-full",
@@ -837,6 +840,7 @@ dependencies = [
  "ferro_core",
  "ferro_ecs",
  "ferro_input",
+ "ferro_render",
  "ferro_scene",
  "ferro_testkit",
  "ferro_ui",

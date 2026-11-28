@@ -21,6 +21,9 @@
 //!   types and the `propagate_transforms` system come before the game's setup (ADR-0097).
 //! - [`App::restore`] continues from a snapshot with the same per-tick hashes as the original
 //!   run; [`ContentWatcher`] and [`ReloadPlan`] are hot reload (ADR-0098).
+//! - [`render`] draws the world: the extract to the renderer's scene (camera, meshes,
+//!   materials, environment, interpolation, GPU cache and its invalidation, ADR-0110) and the
+//!   offscreen captures of `ferro render`, `ferro shot` and `ferro sheet` (ADR-0111).
 //!
 //! ```
 //! use ferro_app::{App, Phase, RunOptions, run_headless};
@@ -48,6 +51,7 @@ mod game;
 mod headless;
 pub mod output;
 mod phase;
+pub mod render;
 mod scene;
 mod schedule;
 mod watch;
