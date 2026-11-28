@@ -3,6 +3,8 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M4
+- Precisata da: [ADR-0106](0106-scena-di-riferimento-e-golden.md) (`default.ron` è il look delle
+  golden della scena di riferimento; i suoi valori sono stati provati e confermati lì)
 
 ## Contesto
 

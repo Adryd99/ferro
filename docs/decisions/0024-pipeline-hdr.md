@@ -8,6 +8,9 @@
 - Precisata da: [ADR-0102](0102-illuminazione-indiretta.md) (cielo HDRI, cielo procedurale che
   illumina la scena), [ADR-0104](0104-post-processing.md) (bloom, LUT 3D, vignetta e sharpening
   nella catena del post)
+- Precisata da: [ADR-0106](0106-scena-di-riferimento-e-golden.md) (scena di riferimento e
+  contact sheet AgX/ACES fitted su cui l'utente sceglie il tonemapper; AgX resta il predefinito
+  provvisorio, esposizione 0 confermata)
 
 ## Contesto
 

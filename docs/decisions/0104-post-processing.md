@@ -3,6 +3,8 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M4
+- Precisata da: [ADR-0106](0106-scena-di-riferimento-e-golden.md) (valori predefiniti di bloom e
+  vignetta provati e confermati sulla scena di riferimento)
 
 ## Contesto
 
