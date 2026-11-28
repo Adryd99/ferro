@@ -409,11 +409,10 @@ impl CharacterSweep<'_, '_> {
             })
     }
 
-    /// Up, side and down passes: lift by the step height, move horizontally, drop back. Kept
-    /// only if it goes further than the plain move and lands on walkable ground or on the edge
-    /// of a walkable top (a step, not a steep ramp).
-    fn step_up(&self, desired: Vec3, plain: Vec3) -> Option<CharacterMove> {
-        let horizontal = Vec3::new(desired.x, 0.0, desired.z);
+    /// Up, side and down passes: lift by the step height, move by `horizontal`, drop back. Kept
+    /// only if it goes further than the `plain` move and lands on walkable ground or on the
+    /// edge of a walkable top (a step, not a steep ramp).
+    fn step_up(&self, horizontal: Vec3, plain: Vec3) -> Option<CharacterMove> {
         let direction = horizontal.try_normalize()?;
         let achieved = plain.dot(direction);
         if achieved >= horizontal.length() - STEP_EPSILON {
@@ -634,6 +633,65 @@ mod tests {
             "stopped by the box: {blocked}"
         );
         assert!(blocked.y.abs() < 0.005, "still on the floor: {blocked}");
+    }
+
+    #[test]
+    fn the_step_limit_is_sharp() {
+        let controller = CharacterController::default();
+        for (height, climbs) in [(0.35, true), (0.36, false), (0.4, false)] {
+            let mut world = floor_world();
+            add_box(
+                &mut world,
+                2,
+                Pose::from_translation(Vec3::new(10.0, height * 0.5, 0.0)),
+                Vec3::new(8.0, height * 0.5, 1.0),
+                CollisionLayers::world(),
+            );
+            world
+                .add_character(10, Vec3::ZERO, &controller, CollisionLayers::player())
+                .expect("add");
+            // Long enough to try many times against the edge.
+            walk(&mut world, 10, 3.51, 384);
+            let feet = world.pose(10).expect("pose").translation;
+            assert_eq!(feet.y > height - 0.01, climbs, "{height} m step: {feet}");
+        }
+    }
+
+    #[test]
+    fn long_runs_on_large_floors_do_not_sink() {
+        // A 400 m floor box degrades shape-cast precision; errors must not accumulate.
+        let mut world = PhysicsWorld::default();
+        add_box(
+            &mut world,
+            1,
+            Pose::from_translation(Vec3::new(0.0, -0.5, 0.0)),
+            Vec3::new(200.0, 0.5, 200.0),
+            CollisionLayers::world(),
+        );
+        world
+            .add_character(
+                10,
+                Vec3::ZERO,
+                &CharacterController::default(),
+                CollisionLayers::player(),
+            )
+            .expect("add");
+        let mut lowest = 0.0_f32;
+        for _ in 0..2048 {
+            let movement = world
+                .move_character(10, Vec3::new(6.75 * DT, 0.0, 0.0), DT)
+                .expect("move");
+            assert!(movement.grounded);
+            world.step(DT).expect("step");
+            lowest = lowest.min(world.pose(10).expect("pose").translation.y);
+        }
+        let feet = world.pose(10).expect("pose").translation;
+        assert!(lowest > -0.02, "never sinks: lowest {lowest}");
+        assert!(feet.y.abs() < 2.0e-3, "back on the floor: {feet}");
+        assert!(
+            (feet.x - 2048.0 * 6.75 * DT).abs() < 0.05,
+            "keeps its speed: {feet}"
+        );
     }
 
     #[test]

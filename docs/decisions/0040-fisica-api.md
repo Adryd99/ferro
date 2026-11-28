@@ -48,9 +48,21 @@ giocatore, non in quelle di fine tick.
   Il layer `Hitbox` nel filtro di uno sparo dice "prova le hitbox"; `PhysicsWorld::hitscan`
   combina il raycast sul mondo (i muri bloccano) con le hitbox: vince il più vicino, a parità di
   distanza vince il mondo.
-- **Character controller**: corpo cinematico con capsula verticale e origine ai piedi; il
-  controller di rapier (step, pendenza massima, snap al suolo, skin) collide solo con il layer
-  `World`, mai con sensori né con sé stesso, e restituisce traslazione corretta e `grounded`.
+- **Character controller**: corpo cinematico con capsula verticale e origine ai piedi; collide
+  solo con il layer `World`, mai con sensori né con sé stesso, e restituisce traslazione
+  corretta e `grounded`. Lo scivolamento su muri e pendenze è il `KinematicCharacterController`
+  di rapier; step e snap al suolo sono nostri, sopra di esso:
+  - **step**: passaggio su/lato/giù come Quake e PhysX. L'autostep di rapier misura lo step
+    `min_width` più avanti ma avanza solo dello spostamento del tick: a 128 Hz una capsula si
+    sposta di pochi centimetri, ricade sullo spigolo e scivola indietro. Il nostro passaggio
+    accetta l'atterraggio su terreno percorribile o sullo spigolo di un piano percorribile
+    (sonda poco oltre lo spigolo), mai su una rampa ripida, e mai più in alto di `step_height`
+    rispetto ai piedi di inizio tick;
+  - **snap al suolo**: i cast verso il basso partono 5 cm sopra la capsula. Lo snap di rapier
+    parte dentro la skin e su box grandi l'errore di GJK si accumula tick dopo tick (misurato:
+    la capsula affonda di 13 cm in 27 s su un box di 400 m). Lo snap non solleva mai la capsula
+    di più di 1 mm per tick, così non si arrampica sui muri che sfiora. A terra la componente
+    verso il basso della traslazione richiesta si ignora: ci pensa lo snap.
 - **Debug**: wireframe di collider e hitbox in `ferro_core::DebugLines`, in ordine di id, con un
   colore per tipo di corpo (statico, dinamico, cinematico, sensore, hitbox).
 
@@ -65,6 +77,9 @@ giocatore, non in quelle di fine tick.
   interni di rapier.
 - `cast_ray`/`cast_shape` di rapier per il risultato più vicino: a parità di distanza vince
   l'ordine di visita del BVH, che dipende dalla storia degli inserimenti.
+- `autostep` e `snap_to_ground` di rapier così come sono: con una capsula a 128 Hz non salgono
+  gli step e affondano nei box grandi (sopra). Un cilindro o un box al posto della capsula fanno
+  funzionare l'autostep, ma la capsula scorre meglio sugli spigoli ed è la forma richiesta.
 
 ## Conseguenze
 

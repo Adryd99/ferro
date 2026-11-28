@@ -41,15 +41,17 @@ partenza che ricordi Valorant e CS2 e che sia verificabile con test unitari.
 | `air_acceleration` | 12 | `sv_airaccelerate` di CS2 |
 | `air_speed_cap` | 0,81 m/s | tetto di 30 su 250 unità/s in aria (0,12 della corsa) |
 | `jump_velocity` | 5,75 m/s | `sv_jump_impulse` 301,99 unità/s a 1,905 cm/unità |
-| `gravity` | 15,24 m/s² | `sv_gravity` 800 unità/s²; salto di circa 1,05 m |
+| `gravity` | 15,24 m/s² | `sv_gravity` 800 unità/s²; salto di 1,06 m, 0,75 s in aria |
 | `counter_strafe_stop` | `true` | arresto netto al counter-strafe |
 
 - **Character controller** (`CharacterController`): raggio 0,3 m (metà larghezza di 32 unità di
   CS2), altezza 1,8 m (testa all'altezza reale, design §12), step 0,35 m (18 unità), pendenza
   massima 45° (CS2 accetta normali con y ≥ 0,7), snap al suolo 0,35 m (come `StayOnGround`, che
-  scende di uno step), skin 0,01 m.
-- Con questi valori a 128 Hz: dalla corsa piena il counter-strafe ferma in circa 0,1 s, il
-  rilascio dei tasti in circa 0,4 s; da fermi si arriva al 95 % della corsa in circa 0,45 s.
+  scende di uno step), skin 0,01 m. L'origine del corpo è ai piedi e la capsula galleggia di
+  `skin` sopra: un personaggio fermo sul pavimento ha l'origine esattamente sul pavimento.
+- Misurati a 128 Hz (test unitari): dalla corsa piena il counter-strafe ferma in 16 tick
+  (0,125 s), il rilascio dei tasti in 53 tick (0,41 s); da fermi si arriva al 95 % della corsa
+  in 57 tick (0,45 s).
 
 ## Alternative considerate
 

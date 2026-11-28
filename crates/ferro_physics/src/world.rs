@@ -1,6 +1,7 @@
 //! The physics world: bodies addressed by user id, fixed-step simulation, ordered read-back.
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use ferro_core::Diagnostic;
 use ferro_core::math::Vec3;
@@ -76,7 +77,7 @@ impl Default for PhysicsWorld {
 }
 
 impl PhysicsWorld {
-    /// An empty world.
+    /// An empty world (`config` should pass [`PhysicsConfig::validate`]).
     pub fn new(config: &PhysicsConfig) -> Self {
         let mut rapier = RapierWorld::new();
         rapier.gravity = config.gravity;
@@ -362,14 +363,15 @@ impl PhysicsWorld {
             .get(slot.handle)
             .map(|body| body.linvel())
     }
+}
 
-    /// True if body `id` is asleep (a resting dynamic body the solver skips).
-    pub fn is_sleeping(&self, id: u64) -> Option<bool> {
-        let slot = self.bodies.get(&id)?;
-        self.rapier
-            .bodies
-            .get(slot.handle)
-            .map(|body| body.is_sleeping())
+impl fmt::Debug for PhysicsWorld {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PhysicsWorld")
+            .field("bodies", &self.bodies.len())
+            .field("gravity", &self.rapier.gravity)
+            .field("pending", &self.pending)
+            .finish_non_exhaustive()
     }
 }
 
@@ -433,6 +435,14 @@ mod tests {
         Collider::new(ColliderShape::Box {
             half_extents: Vec3::new(10.0, 0.5, 10.0),
         })
+    }
+
+    #[test]
+    fn the_world_can_be_an_ecs_resource() {
+        fn send_sync<T: Send + Sync + 'static>() {}
+        send_sync::<PhysicsWorld>();
+        let world = PhysicsWorld::default();
+        assert!(format!("{world:?}").starts_with("PhysicsWorld { bodies: 0"));
     }
 
     #[test]

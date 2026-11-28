@@ -382,8 +382,8 @@ mod tests {
                 break;
             }
         }
-        // About 0.45 s at 128 Hz (ADR-0041).
-        assert!((50..=65).contains(&ticks_to_95), "{ticks_to_95} ticks");
+        // 57 ticks, about 0.45 s at 128 Hz (ADR-0041).
+        assert!((52..=62).contains(&ticks_to_95), "{ticks_to_95} ticks");
         // Acceleration never overshoots the wish speed along the wish direction.
         let fast = accelerate(Vec3::new(9.0, 0.0, 0.0), Vec3::X, 6.75, 5.5, DT);
         assert_eq!(fast, Vec3::new(9.0, 0.0, 0.0));
@@ -414,12 +414,13 @@ mod tests {
         };
         let counter = ticks_to_stop(&params, &back);
         let release = ticks_to_stop(&params, &MoveInput::default());
-        // ~0.1 s vs ~0.4 s at 128 Hz (ADR-0041).
+        // 16 ticks (0.125 s) against 53 ticks (0.41 s) at 128 Hz (ADR-0041).
         assert!(
-            (10..=16).contains(&counter),
+            (14..=18).contains(&counter),
             "counter-strafe: {counter} ticks"
         );
-        assert!((45..=60).contains(&release), "release: {release} ticks");
+        assert!((48..=58).contains(&release), "release: {release} ticks");
+        assert!(release > 3 * counter);
     }
 
     #[test]
