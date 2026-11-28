@@ -64,14 +64,15 @@ in `main`, quali file scrive, come `ferro scenario` sceglie e riporta più scena
 - **Determinismo**: due esecuzioni dello stesso scenario con la stessa build danno lo stesso
   `ScenarioResult` e gli stessi `events.jsonl`, `hashes.jsonl`, snapshot e `report.json` byte per
   byte; `run.json` e `metrics.jsonl` contengono tempi reali (ADR-0014). Il report non contiene
-  percorsi assoluti né tempi.
+  tempi né percorsi assoluti, salvo il file di uno scenario fuori dalla cartella dei contenuti,
+  che resta come indicato.
 - **Esito** (`ScenarioOutcome`): `passed` se ogni aspettativa passa e l'esecuzione non si è
   fermata; `failed` se un'aspettativa è `failed` o l'esecuzione si è fermata; altrimenti `error`.
 
 **`ferro scenario <file> | --all [--out DIR]`**:
 
-- `<file>` è un percorso di contenuto (`scenarios/bot_peeks_wide.ron`) se esiste nella cartella dei
-  contenuti, altrimenti un percorso del file system, anche fuori dalla cartella (uno scenario
+- `<file>` è un percorso di contenuto (`scenarios/bot_peeks_wide.ron`) se esiste nella cartella
+  dei contenuti, altrimenti un percorso del file system, anche fuori dalla cartella (uno scenario
   scritto al volo usa comunque scene e prefab del gioco); un file che non esiste è `not_found`
   con il "did you mean". `--all` prende ogni `.ron` sotto `scenarios/`, ricorsivamente, in ordine
   di percorso; senza scenari il comando riesce con zero scenari. `<file>` e `--all` si escludono;
