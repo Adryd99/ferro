@@ -809,6 +809,7 @@ version = "0.1.0"
 dependencies = [
  "ferro_core",
  "ferro_macros",
+ "ron",
  "schemars",
  "serde",
  "serde_json",

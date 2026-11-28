@@ -17,6 +17,12 @@ pub(crate) fn options() -> ron::Options {
     ron::Options::default().with_default_extension(Extensions::IMPLICIT_SOME)
 }
 
+/// The RON dialect of content files ([`from_ron`], [`RonSlice`](crate::RonSlice)), for code
+/// that drives a `ron::Deserializer` itself.
+pub fn ron_options() -> ron::Options {
+    options()
+}
+
 /// Parses `text` (the content of `file`, used only for error reporting) into `T`.
 ///
 /// Content structs should use `#[serde(deny_unknown_fields)]`, so that typos in field names

@@ -73,6 +73,13 @@ you mean" per campi e varianti sconosciuti. Se lo span di RON inizia sugli spazi
 token, la posizione è quella del token. `place(diagnostic, campo)` posiziona un errore trovato
 dopo il parsing.
 
+**Riferimenti dentro i valori**: lo JSON Schema di `AssetPath` ha
+`"format": "ferro-asset-path"` (`AssetPath::SCHEMA_FORMAT`). `Registry::asset_paths(componente,
+valore)` (e `resource_asset_paths`) segue lo schema del tipo e restituisce ogni stringa che è un
+percorso di asset, con il suo percorso di campo (`layers[1].texture`, `mesh.File`), anche dentro
+`Option`, liste, mappe e varianti: un componente nuovo ottiene il controllo dei riferimenti senza
+codice in più. Dove lo schema non dice quale sottoschema vale non si guarda più in profondità.
+
 **Suggerimenti** (`ferro_core::suggest`): il candidato più vicino per distanza di edit (con
 scambio di due caratteri adiacenti, senza maiuscole ASCII), entro 1 modifica fino a 4 caratteri
 e 2 oltre; a parità vince il primo candidato, la corrispondenza esatta non è un suggerimento. È

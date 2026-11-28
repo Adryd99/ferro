@@ -32,14 +32,16 @@ pub mod math {
 }
 
 pub use asset_path::{AssetPath, AssetPathError};
-pub use content::{from_ron, to_ron};
+pub use content::{from_ron, ron_options, to_ron};
 pub use content_root::{ContentError, ContentRoot, FileListing};
 pub use debug_draw::{DebugLine, DebugLines};
 pub use diagnostic::{Diagnostic, Severity};
 pub use hash::{Hash64, Hash64ParseError, StableHasher};
 pub use rng::{Rng, SampleRange, WorldRng};
 pub use ron_slice::RonSlice;
-pub use source_map::{LineIndex, Location, SourceMap, TextPos};
+pub use source_map::{
+    LineIndex, Location, RonEntry, RonField, RonNode, RonShape, SourceMap, TextPos,
+};
 pub use suggest::suggest;
 pub use tick::{Tick, TickRate, TickRateError};
 pub use time::SimTime;

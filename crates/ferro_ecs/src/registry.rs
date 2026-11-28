@@ -5,16 +5,20 @@
 use std::any::{TypeId, type_name};
 use std::collections::BTreeMap;
 
+use std::collections::BTreeSet;
+
+use ferro_core::{AssetPath, Diagnostic, RonShape, RonSlice, SourceMap, field_path, suggest};
 use schemars::{JsonSchema, Schema};
 use serde::Serialize;
-use serde::de::DeserializeOwned;
-use serde_json::Value;
+use serde::de::{DeserializeOwned, IgnoredAny};
+use serde_json::{Map, Value};
 
 use crate::component::{Component, Event, Resource};
 use crate::entity::Entity;
 use crate::error::EcsError;
 use crate::event::{EventRecord, collect_records};
 use crate::fields;
+use crate::merge::{self, Listed};
 use crate::reflect;
 use crate::world::World;
 
@@ -27,7 +31,16 @@ pub(crate) struct ComponentEntry {
     pub(crate) get_json: fn(&World, Entity) -> Option<Result<Value, EcsError>>,
     pub(crate) insert_json: fn(&mut World, Entity, Value) -> Result<(), EcsError>,
     pub(crate) remove: fn(&mut World, Entity) -> bool,
+    /// Reads a whole value written in RON into its JSON form (ADR-0091).
+    pub(crate) from_ron: fn(&RonSlice<'_>) -> Result<Value, Diagnostic>,
+    /// Rebuilds the component from its JSON form with some fields read from RON (ADR-0091).
+    pub(crate) merge: MergeFn,
 }
+
+/// [`merge::merge`] for one component type: name, current JSON fields, listed RON fields and
+/// the whole override.
+type MergeFn =
+    fn(&str, &Map<String, Value>, &[Listed<'_>], &RonSlice<'_>) -> Result<Value, Diagnostic>;
 
 /// Type-erased operations on one registered resource type.
 #[derive(Clone, Copy)]
@@ -143,6 +156,15 @@ impl<E: Entry> Table<E> {
     }
 }
 
+/// The asset paths of `value` under `schema`, parsed (strings that do not parse are left out:
+/// deserialization rejects them anyway).
+fn parsed_asset_paths(schema: &Value, value: &Value) -> Vec<(String, AssetPath)> {
+    fields::asset_paths(schema, value)
+        .into_iter()
+        .filter_map(|(path, text)| Some((path, AssetPath::parse(&text).ok()?)))
+        .collect()
+}
+
 /// Names must be usable in paths like `Health.current`: `[A-Za-z_][A-Za-z0-9_]*`.
 fn is_valid_name(name: &str) -> bool {
     let mut chars = name.chars();
@@ -231,6 +253,170 @@ impl Registry {
         self.events.by_name.values()
     }
 
+    /// Reads the component `name` from its RON value in a content file into its JSON form (the
+    /// form of [`World::insert_json`], [`World::get_json`] and snapshots). Errors point into the
+    /// file (ADR-0091, ADR-0093); an unknown name lists the registered ones.
+    pub fn component_from_ron(
+        &self,
+        name: &str,
+        source: &RonSlice<'_>,
+    ) -> Result<Value, Diagnostic> {
+        let entry = self.content_component(name, source)?;
+        let value = (entry.from_ron)(source)?;
+        self.check_ron_fields(entry.name, source)?;
+        Ok(value)
+    }
+
+    /// Applies an override of the component `name`, written in RON in a content file, to
+    /// `current` (its JSON form) and returns the new JSON form (ADR-0091). For a struct with
+    /// named fields, an override written as a struct (`(reaction_ms: 220)`) changes only the
+    /// listed fields, each replaced whole and read with the field's own type; `()` changes
+    /// nothing. Any other override is a whole value. The result is checked by rebuilding the
+    /// component with its own deserializer.
+    pub fn override_from_ron(
+        &self,
+        name: &str,
+        current: &Value,
+        source: &RonSlice<'_>,
+    ) -> Result<Value, Diagnostic> {
+        let entry = self.content_component(name, source)?;
+        // Syntax first: the scanner that finds the fields below is tolerant.
+        source.parse::<IgnoredAny>()?;
+        let schema = self
+            .components
+            .schema(entry.name)
+            .map_err(|err| err.to_diagnostic())?;
+        let map = SourceMap::new(source.source());
+        let fields = match (map.root(), current) {
+            (Some(node), Value::Object(current)) if fields::is_struct(schema.as_value()) => {
+                match &node.shape {
+                    RonShape::Struct(fields) => Some((node, current, fields.as_slice())),
+                    RonShape::Tuple(items) if items.is_empty() => Some((node, current, &[][..])),
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        let Some((node, current, fields)) = fields else {
+            return self.component_from_ron(name, source);
+        };
+        if let Some(written) = node.name.as_deref() {
+            let title = schema.as_value().get("title").and_then(Value::as_str);
+            if written != entry.name && Some(written) != title {
+                let diagnostic = Diagnostic::error(format!(
+                    "an override of `{name}` is written `(...)` or `{name}(...)`, not \
+                     `{written}(...)`",
+                    name = entry.name
+                ))
+                .expected(format!("`{}`", entry.name))
+                .found(format!("`{written}`"));
+                return Err(source.place(diagnostic, ""));
+            }
+        }
+        let mut seen = BTreeSet::new();
+        for field in fields {
+            if !seen.insert(field.name.as_str()) {
+                let pos = source.position_of(field.key_start);
+                let diagnostic = Diagnostic::error(format!(
+                    "field `{}` is written twice in the override of `{}`",
+                    field.name, entry.name
+                ))
+                .in_file(source.file())
+                .at(pos.line, pos.column)
+                .field(field_path::join_key(source.path(), &field.name))
+                .expected("each field at most once".to_owned())
+                .found(format!("`{}` twice", field.name));
+                return Err(diagnostic);
+            }
+        }
+        self.check_ron_fields(entry.name, source)?;
+        let start = source.range().start;
+        let listed: Vec<Listed<'_>> = fields
+            .iter()
+            .filter_map(|field| {
+                let value = field.value.as_ref()?;
+                let value = RonSlice::new(
+                    source.file(),
+                    source.document_text(),
+                    start + value.start..start + value.end,
+                    field_path::join_key(source.path(), &field.name),
+                )?;
+                Some(Listed {
+                    name: field.name.clone(),
+                    value,
+                })
+            })
+            .collect();
+        (entry.merge)(entry.name, current, &listed, source)
+    }
+
+    /// The asset paths in `value`, the JSON form of the component `name`: every string whose
+    /// schema is an [`AssetPath`] (ADR-0093), with its field path inside the value
+    /// (`material`, `layers[1].texture`), in order. Loaders check that each one exists.
+    pub fn asset_paths(
+        &self,
+        name: &str,
+        value: &Value,
+    ) -> Result<Vec<(String, AssetPath)>, EcsError> {
+        let schema = self.components.schema(name)?;
+        Ok(parsed_asset_paths(schema.as_value(), value))
+    }
+
+    /// The asset paths in `value`, the JSON form of the resource `name` (as
+    /// [`Registry::asset_paths`]).
+    pub fn resource_asset_paths(
+        &self,
+        name: &str,
+        value: &Value,
+    ) -> Result<Vec<(String, AssetPath)>, EcsError> {
+        let schema = self.resources.schema(name)?;
+        Ok(parsed_asset_paths(schema.as_value(), value))
+    }
+
+    /// Whether an override of the component `name` may list fields (`true`: a struct with
+    /// named fields) or is always a whole value (`false`), see ADR-0091.
+    pub fn overrides_fields(&self, name: &str) -> Result<bool, EcsError> {
+        Ok(fields::is_struct(self.components.schema(name)?.as_value()))
+    }
+
+    /// Rejects a struct field written in `source` that the schema of the component `name` does
+    /// not declare (serde drops unknown fields of types without `deny_unknown_fields`).
+    fn check_ron_fields(&self, name: &str, source: &RonSlice<'_>) -> Result<(), Diagnostic> {
+        let map = SourceMap::new(source.source());
+        let (Some(node), Ok(schema)) = (map.root(), self.components.schema(name)) else {
+            return Ok(());
+        };
+        fields::check_ron(schema.as_value(), node).map_err(|unknown| {
+            let mut diagnostic = EcsError::NoSuchField {
+                component: name.to_owned(),
+                field: unknown.path.clone(),
+                available: unknown.available.clone(),
+            }
+            .to_diagnostic();
+            let candidates = unknown.available.iter().map(String::as_str);
+            if let Some(close) = suggest(&unknown.name, candidates) {
+                diagnostic.message = format!("{}; did you mean `{close}`?", diagnostic.message);
+            }
+            source.place(diagnostic, &unknown.path)
+        })
+    }
+
+    /// The entry of `name`, or a diagnostic at `source` that lists the registered names.
+    fn content_component(
+        &self,
+        name: &str,
+        source: &RonSlice<'_>,
+    ) -> Result<ComponentEntry, Diagnostic> {
+        self.components.get(name).map_err(|err| {
+            let mut diagnostic = err.to_diagnostic();
+            let names = self.components.names();
+            if let Some(close) = suggest(name, names.iter().copied()) {
+                diagnostic.message = format!("{}; did you mean `{close}`?", diagnostic.message);
+            }
+            source.place(diagnostic, "")
+        })
+    }
+
     /// Rejects fields of `value` that the component `name` does not declare (at any depth).
     pub(crate) fn check_component_fields(&self, name: &str, value: &Value) -> Result<(), EcsError> {
         fields::check(name, self.components.schema(name)?.as_value(), value)
@@ -263,6 +449,12 @@ impl World {
                 world.insert(entity, component).map(|_| ())
             },
             remove: |world, entity| world.remove::<C>(entity).is_some(),
+            from_ron: |source| {
+                let component: C = source.parse()?;
+                reflect::to_json(&component, C::NAME)
+                    .map_err(|err| source.place(err.to_diagnostic(), ""))
+            },
+            merge: merge::merge::<C>,
         };
         self.registry
             .components

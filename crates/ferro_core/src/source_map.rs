@@ -112,7 +112,7 @@ impl Location {
 pub struct SourceMap<'a> {
     text: &'a str,
     lines: LineIndex<'a>,
-    root: Option<Node>,
+    root: Option<RonNode>,
 }
 
 impl<'a> SourceMap<'a> {
@@ -135,6 +135,11 @@ impl<'a> SourceMap<'a> {
     /// The scanned text.
     pub fn text(&self) -> &'a str {
         self.text
+    }
+
+    /// The value of the document (after any `#![...]` attributes), if the text has one.
+    pub fn root(&self) -> Option<&RonNode> {
+        self.root.as_ref()
     }
 
     /// The position of byte `offset`.
@@ -206,7 +211,7 @@ impl<'a> SourceMap<'a> {
         let mut path = String::new();
         loop {
             match &node.shape {
-                Shape::Struct(fields) => {
+                RonShape::Struct(fields) => {
                     let Some(field) = fields
                         .iter()
                         .find(|f| f.key_start <= offset && offset < f.end)
@@ -219,7 +224,7 @@ impl<'a> SourceMap<'a> {
                         _ => break,
                     }
                 }
-                Shape::Map(entries) => {
+                RonShape::Map(entries) => {
                     let Some(entry) = entries
                         .iter()
                         .find(|e| e.key.start <= offset && offset < e.end)
@@ -235,7 +240,7 @@ impl<'a> SourceMap<'a> {
                         _ => break,
                     }
                 }
-                Shape::List(items) | Shape::Tuple(items) => {
+                RonShape::List(items) | RonShape::Tuple(items) => {
                     let Some((index, item)) = items
                         .iter()
                         .enumerate()
@@ -250,7 +255,7 @@ impl<'a> SourceMap<'a> {
                     }
                     node = item;
                 }
-                Shape::Leaf => break,
+                RonShape::Leaf => break,
             }
         }
         (!path.is_empty()).then_some(path)
@@ -262,35 +267,35 @@ enum Step<'n> {
     /// Into a field, map entry or element: the byte offset of its key and its value.
     Into {
         key: Option<usize>,
-        value: Option<&'n Node>,
+        value: Option<&'n RonNode>,
     },
     /// The segment names the enum variant written here (`Burst(...)`): same node.
     Stay,
 }
 
-fn step<'n>(node: &'n Node, segment: &PathSegment<'_>) -> Option<Step<'n>> {
+fn step<'n>(node: &'n RonNode, segment: &PathSegment<'_>) -> Option<Step<'n>> {
     let found = match (segment, &node.shape) {
-        (PathSegment::Key(key), Shape::Struct(fields)) => fields
+        (PathSegment::Key(key), RonShape::Struct(fields)) => fields
             .iter()
             .find(|f| f.name == key.as_ref())
             .map(|f| Step::Into {
                 key: Some(f.key_start),
                 value: f.value.as_ref(),
             }),
-        (PathSegment::Key(key), Shape::Map(entries)) => entries
+        (PathSegment::Key(key), RonShape::Map(entries)) => entries
             .iter()
             .find(|e| e.key_text.as_deref() == Some(key.as_ref()))
             .map(|e| Step::Into {
                 key: Some(e.key.start),
                 value: e.value.as_ref(),
             }),
-        (PathSegment::Index(index), Shape::List(items) | Shape::Tuple(items)) => {
+        (PathSegment::Index(index), RonShape::List(items) | RonShape::Tuple(items)) => {
             items.get(*index).map(|item| Step::Into {
                 key: None,
                 value: Some(item),
             })
         }
-        (PathSegment::Index(index), Shape::Map(entries)) => {
+        (PathSegment::Index(index), RonShape::Map(entries)) => {
             let key = index.to_string();
             entries
                 .iter()
@@ -303,58 +308,77 @@ fn step<'n>(node: &'n Node, segment: &PathSegment<'_>) -> Option<Step<'n>> {
         _ => None,
     };
     found.or_else(|| match segment {
-        PathSegment::Key(key) if node.name.as_deref() == Some(key.as_ref()) => Some(Step::Stay),
+        // The variant written here: `Burst(shots: 3)` stays, `Fixed(x)` goes into `x`.
+        PathSegment::Key(key) if node.name.as_deref() == Some(key.as_ref()) => match &node.shape {
+            RonShape::Tuple(items) if items.len() == 1 => Some(Step::Into {
+                key: None,
+                value: items.first(),
+            }),
+            _ => Some(Step::Stay),
+        },
         _ => None,
     })
 }
 
-/// A value of the text with its bytes (`end` is just after it).
-#[derive(Debug)]
-struct Node {
-    start: usize,
-    end: usize,
+/// A value written in the text, as the scanner understood it (`Some(x)` is already `x`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RonNode {
+    /// Byte offset of its first character (of the name, for `Name(...)`).
+    pub start: usize,
+    /// Byte offset just after it.
+    pub end: usize,
     /// The identifier written before `(`: struct, tuple struct or variant name.
-    name: Option<String>,
-    shape: Shape,
+    pub name: Option<String>,
+    /// What is inside.
+    pub shape: RonShape,
 }
 
-impl Node {
-    fn contains(&self, offset: usize) -> bool {
+impl RonNode {
+    /// Whether byte `offset` is inside the value.
+    pub fn contains(&self, offset: usize) -> bool {
         self.start <= offset && offset < self.end
     }
 }
 
-#[derive(Debug)]
-enum Shape {
+/// The parts of a [`RonNode`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RonShape {
     /// `Name(field: value, ...)` or `(field: value, ...)`: structs and struct variants.
-    Struct(Vec<Field>),
+    Struct(Vec<RonField>),
     /// `Name(a, b)`, `(a, b)` or `()`.
-    Tuple(Vec<Node>),
+    Tuple(Vec<RonNode>),
     /// `[a, b]`.
-    List(Vec<Node>),
+    List(Vec<RonNode>),
     /// `{key: value, ...}`.
-    Map(Vec<Entry>),
+    Map(Vec<RonEntry>),
     /// Strings, numbers, characters, unit variants and anything else without parts.
     Leaf,
 }
 
-#[derive(Debug)]
-struct Field {
-    name: String,
-    key_start: usize,
+/// A `name: value` field of a struct.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RonField {
+    /// The field name.
+    pub name: String,
+    /// Byte offset of the name.
+    pub key_start: usize,
     /// End of the value (or of the `:` when no value is written).
-    end: usize,
-    value: Option<Node>,
+    pub end: usize,
+    /// The value, if one is written.
+    pub value: Option<RonNode>,
 }
 
-#[derive(Debug)]
-struct Entry {
-    key: Node,
+/// A `key: value` entry of a map.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RonEntry {
+    /// The key as written.
+    pub key: RonNode,
     /// The key as text: a string's content, an identifier or a number as written.
-    key_text: Option<String>,
+    pub key_text: Option<String>,
     /// End of the value (or of the key when no value is written).
-    end: usize,
-    value: Option<Node>,
+    pub end: usize,
+    /// The value, if one is written.
+    pub value: Option<RonNode>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -619,7 +643,7 @@ struct Parser<'t> {
 
 impl Parser<'_> {
     /// The first value after the attributes (`#![enable(...)]`).
-    fn root(&mut self) -> Option<Node> {
+    fn root(&mut self) -> Option<RonNode> {
         loop {
             let token = self.tokens.get(self.next)?;
             if token.kind == Kind::Atom && &self.text[token.bytes.clone()] == "#" {
@@ -660,13 +684,13 @@ impl Parser<'_> {
 
     /// The value starting at the next token; `None`, consuming nothing, at a `,`, a `:` or a
     /// closing bracket.
-    fn value(&mut self, depth: usize) -> Option<Node> {
+    fn value(&mut self, depth: usize) -> Option<RonNode> {
         let token = self.tokens.get(self.next)?.clone();
-        let leaf = Node {
+        let leaf = RonNode {
             start: token.bytes.start,
             end: token.bytes.end,
             name: None,
-            shape: Shape::Leaf,
+            shape: RonShape::Leaf,
         };
         match token.kind {
             Kind::Close | Kind::Comma | Kind::Colon => None,
@@ -681,7 +705,7 @@ impl Parser<'_> {
                 }
                 let mut node = self.group(token.bytes.start, depth);
                 if name == "Some"
-                    && let Shape::Tuple(items) = &mut node.shape
+                    && let RonShape::Tuple(items) = &mut node.shape
                     && items.len() == 1
                 {
                     return items.pop();
@@ -697,7 +721,7 @@ impl Parser<'_> {
     }
 
     /// `(...)` at the next token: a struct if it starts with `name:`, a tuple otherwise.
-    fn group(&mut self, start: usize, depth: usize) -> Node {
+    fn group(&mut self, start: usize, depth: usize) -> RonNode {
         if depth >= MAX_DEPTH {
             let mut node = self.skip_group();
             node.start = start;
@@ -722,7 +746,7 @@ impl Parser<'_> {
                     let colon_end = self.tokens[self.next + 1].bytes.end;
                     self.next += 2;
                     let value = self.value(depth + 1);
-                    fields.push(Field {
+                    fields.push(RonField {
                         name,
                         key_start,
                         end: value.as_ref().map_or(colon_end, |v| v.end),
@@ -735,20 +759,20 @@ impl Parser<'_> {
                 },
             }
         };
-        Node {
+        RonNode {
             start,
             end,
             name: None,
             shape: if is_struct {
-                Shape::Struct(fields)
+                RonShape::Struct(fields)
             } else {
-                Shape::Tuple(items)
+                RonShape::Tuple(items)
             },
         }
     }
 
     /// `[...]` at the next token.
-    fn list(&mut self, start: usize, depth: usize) -> Node {
+    fn list(&mut self, start: usize, depth: usize) -> RonNode {
         self.next += 1;
         let mut items = Vec::new();
         let end = loop {
@@ -762,16 +786,16 @@ impl Parser<'_> {
                 },
             }
         };
-        Node {
+        RonNode {
             start,
             end,
             name: None,
-            shape: Shape::List(items),
+            shape: RonShape::List(items),
         }
     }
 
     /// `{...}` at the next token: `key: value` entries.
-    fn map(&mut self, start: usize, depth: usize) -> Node {
+    fn map(&mut self, start: usize, depth: usize) -> RonNode {
         self.next += 1;
         let mut entries = Vec::new();
         let end = loop {
@@ -791,7 +815,7 @@ impl Parser<'_> {
                         continue;
                     };
                     // A key that is a group (`(1, 2): x`) has no text.
-                    let key_text = if matches!(key.shape, Shape::Leaf) {
+                    let key_text = if matches!(key.shape, RonShape::Leaf) {
                         key_text
                     } else {
                         None
@@ -806,7 +830,7 @@ impl Parser<'_> {
                             entry_end = value.end;
                         }
                     }
-                    entries.push(Entry {
+                    entries.push(RonEntry {
                         key,
                         key_text,
                         end: entry_end,
@@ -815,11 +839,11 @@ impl Parser<'_> {
                 }
             }
         };
-        Node {
+        RonNode {
             start,
             end,
             name: None,
-            shape: Shape::Map(entries),
+            shape: RonShape::Map(entries),
         }
     }
 
@@ -831,7 +855,7 @@ impl Parser<'_> {
     }
 
     /// Skips the bracketed group at the next token without looking inside.
-    fn skip_group(&mut self) -> Node {
+    fn skip_group(&mut self) -> RonNode {
         let start = self
             .tokens
             .get(self.next)
@@ -844,22 +868,22 @@ impl Parser<'_> {
                 Kind::Close => {
                     depth = depth.saturating_sub(1);
                     if depth == 0 {
-                        return Node {
+                        return RonNode {
                             start,
                             end: token.bytes.end,
                             name: None,
-                            shape: Shape::Leaf,
+                            shape: RonShape::Leaf,
                         };
                     }
                 }
                 _ => {}
             }
         }
-        Node {
+        RonNode {
             start,
             end: self.last_end(start),
             name: None,
-            shape: Shape::Leaf,
+            shape: RonShape::Leaf,
         }
     }
 }

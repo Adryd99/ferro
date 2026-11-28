@@ -109,13 +109,19 @@ impl<'a> RonSlice<'a> {
         LineIndex::new(self.text).position(self.range.start)
     }
 
+    /// The position in the file of byte `offset` of the value (for example a
+    /// [`RonField::key_start`](crate::RonField) of a [`SourceMap`] of [`RonSlice::source`]).
+    pub fn position_of(&self, offset: usize) -> TextPos {
+        LineIndex::new(self.text).position(self.range.start.saturating_add(offset))
+    }
+
     /// Parses the value as `T`. Errors carry the file, the line and column in the file, the
     /// full field path, what was expected and found, and a "did you mean" for unknown fields
     /// and variants.
     pub fn parse<T: DeserializeOwned>(&self) -> Result<T, Diagnostic> {
         options()
             .from_str(self.source())
-            .map_err(|err| self.error(&err))
+            .map_err(|err| self.diagnostic(&err))
     }
 
     /// Like [`RonSlice::parse`], for types that borrow from the text (such as
@@ -123,7 +129,7 @@ impl<'a> RonSlice<'a> {
     pub fn parse_borrowed<T: Deserialize<'a>>(&self) -> Result<T, Diagnostic> {
         options()
             .from_str(self.source())
-            .map_err(|err| self.error(&err))
+            .map_err(|err| self.diagnostic(&err))
     }
 
     /// Where `relative` (a field path inside this value) is written in the file, or the nearest
@@ -161,8 +167,10 @@ impl<'a> RonSlice<'a> {
         }
     }
 
-    /// A RON error in the value as a diagnostic about the file.
-    fn error(&self, err: &SpannedError) -> Diagnostic {
+    /// A RON error found while reading the value (its span is relative to the value) as a
+    /// diagnostic about the file: file, position in the file, full field path, expected and
+    /// found, and a "did you mean" for unknown fields and variants.
+    pub fn diagnostic(&self, err: &SpannedError) -> Diagnostic {
         // RON's span may start on the whitespace before the offending token, which then
         // starts where the span ends: skip the whitespace.
         let lines = LineIndex::new(self.source());
