@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M7
+- Precisata da: [ADR-0133](0133-anteprima-dell-import.md) (anteprima di ogni modello con `ferro_render`, `--no-preview`, un avviso quando non si può disegnare)
 
 ## Contesto
 
@@ -26,6 +27,7 @@ le opzioni della pipeline e nient'altro:
 | `--height <m>` | `ImportSettings.height` | modelli |
 | `--stylize` | `ImportSettings.stylize` | modelli e materiali |
 | `--no-blender` | `MeshTools::Builtin` | modelli |
+| `--no-preview` | `ImportOptions.preview` = `None` (ADR-0133) | modelli |
 | `--output <percorso>` | `output` (per i materiali il prefisso) | tutti; default: lo specchio in `processed/` (`default_output`, `default_prefix`) |
 | `--license`, `--author`, `--source`, `--url` | `License` (`name`, `author`, `source` = provenienza, `url`) | tutti |
 | `--threads <n>` | `ImportOptions.threads` (non cambia i byte) | tutti; default: i core disponibili, al più 16 |
@@ -52,8 +54,9 @@ le opzioni della pipeline e nient'altro:
   registrato come input del manifest), altrimenti i default del design.
 - **Blender** si cerca solo per i modelli senza `--no-blender` (`Blender::locate`: `FERRO_BLENDER`,
   `PATH`, installazione di default); materiali e HDRI non lo usano.
-- **Anteprima**: questa fase non ha ancora un `PreviewRenderer` (lo aggiunge la fase 3, con
-  `--no-preview`); il report lo avvisa.
+- **Anteprima** (ADR-0133): ogni modello riceve il suo contact sheet in `processed/previews/`,
+  disegnato offscreen da `ferro_render`; `--no-preview` lo salta, e un'anteprima che non si può
+  disegnare (per esempio senza un adapter GPU) è un avviso del report, non un errore.
 - **Uscita umana**: il report dell'import a sezioni (sorgente e output, strumenti, pulizia, LOD con
   triangoli e vertici, texture con ruolo, lato, formato, mip e densità, collisione, controlli del
   budget, output con hash, file rimossi, file copiati in `raw/`, avvisi). **`--json`**: `data` ha i
