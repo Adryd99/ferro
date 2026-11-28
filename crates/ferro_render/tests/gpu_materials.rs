@@ -117,6 +117,18 @@ fn foliage_alpha_test_cuts_and_draws_both_faces() {
             kept[1] > kept[0] + 30 && kept[1] > kept[2] + 30,
             "eye at z = {eye}: the opaque half is drawn {kept:?}"
         );
+        // Each side faces its viewer: +Z from the front, -Z from behind.
+        let normals = renderer
+            .capture(
+                &scene,
+                &RenderSettings::with_view(DebugView::Normals),
+                WIDTH,
+                HEIGHT,
+            )
+            .expect("capture");
+        let (px, py) = pixel_of(&scene, Vec3::new(kept_x, 0.0, 0.0));
+        let z = if eye > 0.0 { 255 } else { 0 };
+        assert_rgb_near(normals.image.pixel(px, py), [128, 128, z], 1);
     }
 
     // The alpha test cuts the shadow too: a leaf sheet 1 m above the floor, the sun above it.

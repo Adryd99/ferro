@@ -68,8 +68,9 @@ fn shading_normal(in: VertexOutput, n: vec3<f32>, encoded: vec2<f32>) -> vec3<f3
     return normalize(t * tangent_normal.x + b * tangent_normal.y + n * tangent_normal.z);
 }
 
-// The material at a fragment; `front` is false on the back faces of double-sided materials,
-// whose normals turn around.
+// The material at a fragment; `front` is false on the back faces of double-sided materials.
+// A back face is the other side of a thin sheet: its normals, normal map included, are the
+// front ones turned around.
 fn sample_surface(in: VertexOutput, front: bool) -> Surface {
     // All samples happen here, in uniform control flow.
     let albedo = textureSample(albedo_texture, material_sampler, in.uv);
@@ -77,12 +78,12 @@ fn sample_surface(in: VertexOutput, front: bool) -> Surface {
     let orm = textureSample(orm_texture, material_sampler, in.uv).rgb;
 
     let vertex_normal = normalize(in.world_normal);
-    let n = select(-vertex_normal, vertex_normal, front);
+    let side = select(-1.0, 1.0, front);
     var surface: Surface;
     surface.albedo = adjust_saturation(albedo.rgb * material.albedo_tint.rgb, material.style.w);
     surface.alpha = albedo.a * material.albedo_tint.a;
-    surface.geometric_normal = n;
-    surface.normal = shading_normal(in, n, encoded_normal);
+    surface.geometric_normal = vertex_normal * side;
+    surface.normal = shading_normal(in, vertex_normal, encoded_normal) * side;
     surface.occlusion = orm.r;
     surface.roughness = clamp(orm.g * material.surface.x, 0.0, 1.0);
     surface.metallic = clamp(orm.b * material.surface.y, 0.0, 1.0);

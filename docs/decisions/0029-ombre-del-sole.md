@@ -25,7 +25,9 @@ ADR-0025.
   `d_i = λ·n·(f/n)^(i/N) + (1-λ)·(n + (f-n)·i/N)`.
 - **Cascade stabili**: ogni cascade è la **sfera minima** che contiene la sua fetta di frustum
   (forma chiusa: dipende solo da near, far, fov e aspetto della fetta, non dall'orientamento
-  della camera), con il raggio arrotondato per eccesso a 1/16 di metro. Lo spazio luce ha
+  della camera), con il raggio arrotondato per eccesso a 1/16 di metro; la mappa copre la sfera
+  più un margine di 8 texel per lato (spazio per l'aggancio e per il kernel del PCF, così ogni
+  fetta si campiona sempre dalla sua cascade). Lo spazio luce ha
   orientamento fisso (guarda lungo `sun.direction`, alto +Y, o +Z con un sole quasi verticale) e
   origine nell'origine del mondo; il centro della sfera, espresso in quello spazio, si aggancia a
   multipli interi di un texel (`2R / resolution`). Rotazioni e spostamenti della camera spostano
