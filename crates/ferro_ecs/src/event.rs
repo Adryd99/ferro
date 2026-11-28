@@ -91,6 +91,11 @@ impl World {
         self.events.by_type.insert(TypeId::of::<E>(), position);
     }
 
+    /// Whether the queue of `E` exists (added with [`World::add_event`] or registered).
+    pub fn contains_event<E: Event>(&self) -> bool {
+        self.events.by_type.contains_key(&TypeId::of::<E>())
+    }
+
     /// Sends `event`: systems that run later in this tick read it with [`World::events`].
     ///
     /// # Panics

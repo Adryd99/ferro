@@ -51,24 +51,31 @@ impl World {
     }
 
     /// Spawns an entity with the components of `bundle`. Fails (changing nothing) if the
-    /// bundle has a [`Name`] that is empty or already used.
+    /// bundle has a [`Name`] that is empty or already used. Sends
+    /// [`Spawned`](crate::Spawned) if that event is in the world.
     pub fn spawn<B: Bundle>(&mut self, bundle: B) -> Result<Entity, EcsError> {
         bundle.check(self, None)?;
         let entity = self.entities.alloc();
         bundle.insert_into(self, entity);
+        self.notify_spawned(entity);
         Ok(entity)
     }
 
-    /// Spawns an entity without components.
+    /// Spawns an entity without components (sends [`Spawned`](crate::Spawned) like
+    /// [`World::spawn`]).
     pub fn spawn_empty(&mut self) -> Entity {
-        self.entities.alloc()
+        let entity = self.entities.alloc();
+        self.notify_spawned(entity);
+        entity
     }
 
-    /// Despawns `entity` with all its components; false if it was not alive.
+    /// Despawns `entity` with all its components; false if it was not alive. Sends
+    /// [`Despawned`](crate::Despawned) first, if that event is in the world.
     pub fn despawn(&mut self, entity: Entity) -> bool {
         if !self.entities.is_alive(entity) {
             return false;
         }
+        self.notify_despawned(entity);
         for column in self.columns.iter_mut() {
             column.remove_entity(entity);
         }

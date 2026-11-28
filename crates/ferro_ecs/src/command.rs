@@ -168,8 +168,9 @@ impl World {
         match command {
             Command::Spawn(bundle) => {
                 bundle.check(self, None)?;
-                let entity = self.spawn_empty();
+                let entity = self.entities.alloc();
                 bundle.insert_into(self, entity);
+                self.notify_spawned(entity);
                 report.spawned.push(entity);
             }
             Command::Insert(entity, bundle) => {

@@ -8,10 +8,18 @@ publish.workspace = true
 
 [features]
 default = ["window"]
-# Windowed runner (winit). Headless builds use `--no-default-features` (ADR-0001).
+# Windowed runner (winit, M3). Headless builds use `--no-default-features` (ADR-0001).
 window = []
 
 [dependencies]
+ferro_core.workspace = true
+ferro_ecs.workspace = true
+indexmap.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
 
 [lints]
 workspace = true

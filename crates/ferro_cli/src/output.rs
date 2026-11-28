@@ -1,7 +1,10 @@
 //! Output contract of the CLI (ADR-0002): exit codes and the JSON envelope printed with `--json`.
 //!
 //! Success: `{"ok": true, "command": "...", "data": {...}}`.
-//! Failure: `{"ok": false, "command": "...", "error": {"kind": "...", "exit_code": N, "message": "..."}}`.
+//! Failure: `{"ok": false, "command": "..."|null, "error": {"kind": "...", "exit_code": N, "message": "..."}}`.
+//!
+//! Failure kinds: `usage` (1), `not_found` (1), `io` (1), `internal` (3); `validation` (1)
+//! arrives in M2.
 
 use std::ffi::OsString;
 use std::io::Write as _;
@@ -46,6 +49,24 @@ impl Failure {
         Self {
             exit: Exit::UserError,
             kind: "usage",
+            message: message.into(),
+        }
+    }
+
+    /// Something the user named (a scene, later a file) does not exist.
+    pub fn not_found(message: impl Into<String>) -> Self {
+        Self {
+            exit: Exit::UserError,
+            kind: "not_found",
+            message: message.into(),
+        }
+    }
+
+    /// An output file or directory cannot be written (e.g. a `--out` that is a file).
+    pub fn io(message: impl Into<String>) -> Self {
+        Self {
+            exit: Exit::UserError,
+            kind: "io",
             message: message.into(),
         }
     }
@@ -148,12 +169,18 @@ pub fn print_success<T: Serialize>(command: &str, data: &T) -> Result<(), Failur
     print_line(&text)
 }
 
-/// Reports a failure on stderr (human) or as the JSON envelope on stdout, and returns its status.
-pub fn report_failure(failure: &Failure, json: bool) -> ExitCode {
+/// Prints the human-readable result of a command on stdout.
+pub fn print_text(text: &str) -> Result<(), Failure> {
+    print_line(text)
+}
+
+/// Reports a failure of `command` (`None` before a command is known) on stderr (human) or as
+/// the JSON envelope on stdout, and returns its status.
+pub fn report_failure(failure: &Failure, command: Option<&str>, json: bool) -> ExitCode {
     if json {
         let envelope = Envelope::<()> {
             ok: false,
-            command: None,
+            command,
             data: None,
             error: Some(ErrorBody {
                 kind: failure.kind,
@@ -188,7 +215,7 @@ pub fn report_clap_error(err: &clap::Error, json: bool) -> ExitCode {
     }
     if json {
         let message = err.render().to_string();
-        report_failure(&Failure::usage(message.trim_end()), true)
+        report_failure(&Failure::usage(message.trim_end()), None, true)
     } else {
         let _ = err.print();
         Exit::UserError.into()

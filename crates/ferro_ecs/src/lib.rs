@@ -34,14 +34,18 @@
 //!
 //! # One tick
 //!
-//! The app drives every tick the same way (ADR-0010, ADR-0011):
+//! The app (`ferro_app`) drives every tick the same way (ADR-0010, ADR-0011, ADR-0013):
 //!
 //! 1. [`World::clear_events`]: events of the previous tick are dropped;
 //! 2. the systems of each phase, in declared order (`fn(&mut World)`), using queries,
 //!    resources, events and [`World::commands`];
 //! 3. [`World::apply_commands`] in the `Commands` phase, in submission order;
-//! 4. [`World::event_records`] for the event log and [`World::state_hash`] for determinism;
+//! 4. the `Extract` systems, only when rendering;
 //! 5. advance the `ferro_core::SimTime` resource.
+//!
+//! The world is then the "state at tick N": [`World::event_records`] gives the event log of
+//! the tick and [`World::state_hash`] its hash. [`Spawned`] and [`Despawned`] are sent for
+//! every spawn and despawn when they are in the world.
 
 // The derives refer to `::ferro_ecs`; this makes them usable inside this crate too.
 extern crate self as ferro_ecs;
@@ -53,6 +57,7 @@ mod component;
 mod entity;
 mod error;
 mod event;
+mod lifecycle;
 mod name;
 pub mod query;
 mod reflect;
@@ -72,6 +77,7 @@ pub use entity::{Entity, EntityParseError};
 pub use error::EcsError;
 pub use event::EventRecord;
 pub use ferro_macros::{Component, Event, Resource};
+pub use lifecycle::{Despawned, Spawned};
 pub use name::Name;
 pub use query::{Query, QueryData, QueryFilter, QueryIter, With, Without};
 pub use registry::Registry;
