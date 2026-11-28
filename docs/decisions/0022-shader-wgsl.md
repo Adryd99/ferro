@@ -26,7 +26,8 @@ CI), con file e riga del sorgente originale.
   una pipeline (modulo più punti di ingresso) è elencato in `ShaderProgram::ALL`.
 - **Validazione**: un test unitario espande, analizza e valida con naga (`wgpu::naga`) ogni
   programma, senza GPU; controlla anche che i punti di ingresso esistano, che le struct uniform
-  abbiano la dimensione delle struct Rust e che le costanti condivise coincidano.
+  abbiano gli stessi campi (nome e offset) e la stessa dimensione delle struct Rust e che le
+  costanti condivise coincidano.
 
 ## Alternative considerate
 

@@ -3,6 +3,8 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M3
+- Precisata da: [ADR-0027](0027-overlay-del-frame.md) (overlay del chiamante, l'HUD, prima
+  del present: `render_to_surface_with`)
 
 ## Contesto
 
@@ -23,11 +25,15 @@ senza aspettare `ferro_app`.
     l'utente), alpha `Auto`.
 - `WindowSurface::resize` riconfigura; una dimensione nulla (finestra minimizzata) si ignora.
 - `Renderer::render_to_surface(&surface, &scene, &settings)` disegna le stesse passate della
-  cattura e presenta. Gestione di `CurrentSurfaceTexture` (wgpu 30):
+  cattura e presenta; `render_to_surface_with(..., overlay)` fa disegnare al chiamante (l'HUD)
+  sopra il frame finito, prima del present (ADR-0027). Gestione di `CurrentSurfaceTexture`
+  (wgpu 30):
   - `Success`: disegna e presenta; `Suboptimal`: disegna, presenta e riconfigura;
   - `Timeout`, `Occluded`: frame saltato, risultato `Ok(None)`;
   - `Outdated`: riconfigura e riprova una volta, poi frame saltato;
-  - `Lost`: errore `SurfaceLost` (il chiamante ricrea la superficie);
+  - `Lost`: errore `SurfaceLost`: il chiamante distrugge il `WindowSurface` e solo dopo ne
+    crea uno nuovo dalla stessa finestra (Vulkan e DXGI rifiutano una seconda swapchain su una
+    finestra che ne ha ancora una);
   - `Validation`: errore GPU.
 - I frame su finestra non leggono i timestamp: rileggerli bloccherebbe ogni frame. Le metriche
   restituite hanno i contatori e `gpu_ms: null`; i tempi GPU si misurano con le catture.
@@ -50,7 +56,8 @@ senza aspettare `ferro_app`.
 
 ## Conseguenze
 
-- `ferro_app` usa `WindowSurface` e `render_to_surface` nel runner con finestra; alla
-  ricreazione della superficie dopo `SurfaceLost` costruisce un nuovo `WindowSurface`.
+- `ferro_app` usa `WindowSurface` e `render_to_surface_with` (con l'HUD) nel runner con
+  finestra; dopo `SurfaceLost` prima rilascia il vecchio `WindowSurface` (per esempio
+  tenendolo in un `Option` e svuotandolo), poi costruisce il nuovo, come fa l'esempio `window`.
 - L'esempio `window` si esegue a mano (apre una finestra, disegna N frame ed esce); i test
   automatici coprono la scelta del formato senza finestra.

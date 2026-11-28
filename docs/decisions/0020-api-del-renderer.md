@@ -3,6 +3,8 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M3
+- Precisata da: [ADR-0027](0027-overlay-del-frame.md) (overlay del chiamante, l'HUD, prima
+  del readback: `capture_with`)
 
 ## Contesto
 
@@ -38,7 +40,8 @@ materiali una volta sola.
 - **Cattura**: `Renderer::capture(&scene, &settings, width, height) -> Capture` restituisce
   l'immagine RGBA8 (byte sRGB, righe dall'alto) e le informazioni del frame;
   `Capture::write(png)` scrive il PNG e accanto il JSON con camera, tick, impostazioni,
-  adapter e metriche (design §6).
+  adapter e metriche (design §6). `capture_with(..., overlay)` fa disegnare al chiamante
+  (l'HUD) sopra l'immagine finita, prima del readback (ADR-0027).
 - **Errori** con `thiserror`: ogni variante porta l'etichetta della risorsa o il campo, il
   valore atteso e quello trovato (principio 6).
 
@@ -55,7 +58,8 @@ materiali una volta sola.
 
 - `ferro_app` scrive l'estrazione: `Transform::matrix()` dell'entità diventa
   `RenderInstance::transform`, i percorsi dei materiali diventano handle al caricamento.
-- `ferro_testkit` e la CLI (`ferro shot`) usano `capture`; le metriche (draw call,
-  triangoli, tempi GPU per passata) finiscono nel JSON accanto al PNG.
+- `ferro_testkit` e la CLI (`ferro shot`) usano `capture`, o `capture_with` per l'HUD; le
+  metriche (draw call, triangoli, tempi GPU per passata) finiscono nel JSON accanto al PNG.
 - Le passate di M4 (luce, ombre, post) si aggiungono senza cambiare questa API: crescono
-  `RenderSettings` e il contenuto di `RenderScene`.
+  `RenderSettings` e il contenuto di `RenderScene`. La passata UI/HUD (design §6, passata 9) è
+  del chiamante, tramite l'overlay (ADR-0027).

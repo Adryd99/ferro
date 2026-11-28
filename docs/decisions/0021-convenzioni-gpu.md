@@ -35,9 +35,10 @@ scelta diversa in una passata (ombre, SSAO, decals, particelle) romperebbe le al
 - **Istanze specchiate** (determinante negativo): pipeline con facce frontali in senso orario
   e segno della bitangente invertito, così il back-face culling resta corretto.
 - **Struct GPU**: `#[repr(C)]` con array `[f32; N]` e `bytemuck` (nel workspace i tipi glam
-  sono allineati a 4 byte). Ogni struct uniform ha un test che ne confronta la dimensione con
-  la struct WGSL (layout calcolato da naga) e le costanti condivise (debug view, modelli di
-  materiale) si verificano tra Rust e WGSL.
+  sono allineati a 4 byte). Ogni struct uniform ha un test che la confronta con la struct WGSL
+  (layout calcolato da naga): stessi campi nello stesso ordine, con nome e offset uguali
+  (`offset_of!` in Rust), e stessa dimensione, così anche due campi `vec4` scambiati falliscono.
+  Le costanti condivise (debug view, modelli di materiale) si verificano tra Rust e WGSL.
 
 ## Alternative considerate
 
