@@ -5,6 +5,7 @@
 //! system, so that content that loads on the author's PC also loads in CI.
 
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use ferro_core::AssetPath;
@@ -35,6 +36,14 @@ fn find(content_root: &Path, file: &AssetPath) -> Result<PathBuf, String> {
                 ));
             }
             Lookup::Missing => return Err("file not found in the content folder".to_owned()),
+            Lookup::Unreadable(err) => {
+                let folder = if checked.is_empty() {
+                    "the content folder".to_owned()
+                } else {
+                    format!("the folder `{}`", checked.join("/"))
+                };
+                return Err(format!("{folder} cannot be read: {err}"));
+            }
         }
         checked.push(segment.to_owned());
         path.push(segment);
@@ -55,14 +64,20 @@ enum Lookup {
     /// No entry has this name, but one differs from it only in letter case (the first such name
     /// in sorted order, so that the message does not depend on the file system).
     OtherCase(String),
-    /// No entry matches, or the folder cannot be read.
+    /// No entry matches, or the folder does not exist.
     Missing,
+    /// The folder exists but cannot be listed (e.g. no permission), with the system's reason.
+    Unreadable(String),
 }
 
 /// Looks for an entry named `name` in the folder `dir`.
 fn lookup(dir: &Path, name: &str) -> Lookup {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Lookup::Missing;
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) if matches!(err.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Lookup::Missing;
+        }
+        Err(err) => return Lookup::Unreadable(err.to_string()),
     };
     let wanted = name.to_lowercase();
     let mut other_case: Option<String> = None;
@@ -135,7 +150,12 @@ mod tests {
         touch(root.path(), "sounds/a.wav");
         let missing = "file not found in the content folder".to_owned();
         assert_eq!(find_text(root.path(), "sounds/b.wav"), Err(missing.clone()));
-        assert_eq!(find_text(root.path(), "music/a.wav"), Err(missing));
+        assert_eq!(find_text(root.path(), "music/a.wav"), Err(missing.clone()));
+        assert_eq!(
+            find_text(root.path(), "sounds/a.wav/b.wav"),
+            Err(missing),
+            "a file used as a folder"
+        );
         assert_eq!(
             find_text(root.path(), "sounds"),
             Err("a folder, not a file".to_owned())
