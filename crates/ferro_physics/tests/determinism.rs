@@ -1,5 +1,7 @@
 //! Determinism (design §4, CLAUDE.md): the same setup stepped N times twice gives bitwise
-//! identical poses at every tick, hashed with xxh3; queries never change the simulation.
+//! identical poses at every tick, hashed with xxh3; queries never change the simulation. The
+//! scene also changes structure at fixed ticks (bodies removed and added, teleports, new layers
+//! and colliders, a bot spawned and despawned), as spawns and despawns will.
 //!
 //! The test prints the final hashes (`cargo test -p ferro_physics --test determinism --
 //! --nocapture`) so runs on different platforms can be compared; cross-platform equality is
@@ -7,17 +9,90 @@
 
 mod common;
 
+use std::collections::BTreeMap;
+
 use common::{DT, FACE_X, Player, floor_world, static_box};
 use ferro_core::math::{Quat, Vec3};
 use ferro_physics::{
-    Collider, ColliderShape, CollisionLayers, Hitbox, Hitboxes, HitscanTarget, Layer, LayerMask,
-    MoveInput, PhysicsWorld, Pose, PrimitiveShape, QueryFilter, Ray, RigidBody,
+    CharacterController, Collider, ColliderShape, CollisionLayers, Hitbox, Hitboxes, HitscanTarget,
+    Layer, LayerMask, MoveInput, PhysicsWorld, Pose, PrimitiveShape, QueryFilter, Ray, RigidBody,
 };
 use xxhash_rust::xxh3::{Xxh3, xxh3_64};
 
 const TICKS: u32 = 1200;
 const PLAYER: u64 = 100;
 const PLATFORM: u64 = 50;
+/// A crate removed at `DESPAWN_TICK`.
+const DESPAWNED: u64 = 13;
+/// A ball added later (rapier reuses the removed crate's slots).
+const SPAWNED: u64 = 40;
+/// A bot character present between `BOT_SPAWN` and `BOT_DESPAWN`.
+const BOT: u64 = 200;
+const DESPAWN_TICK: u32 = 150;
+const BOT_SPAWN: u32 = 450;
+const BOT_DESPAWN: u32 = 1000;
+
+fn ball() -> Collider {
+    Collider {
+        restitution: 0.4,
+        ..Collider::new(ColliderShape::Sphere { radius: 0.2 })
+    }
+}
+
+/// The structural changes of `tick`, applied before the characters move (so
+/// `move_character` applies them through `refresh`).
+fn events(world: &mut PhysicsWorld, tick: u32) {
+    match tick {
+        DESPAWN_TICK => world.remove_body(DESPAWNED).expect("despawn a crate"),
+        200 => world
+            .add_body(
+                SPAWNED,
+                Pose::from_translation(Vec3::new(2.0, 3.0, 3.0)),
+                &RigidBody::dynamic(),
+                &[ball()],
+                CollisionLayers::debris(),
+            )
+            .expect("spawn a ball"),
+        300 => world
+            .set_pose(
+                31,
+                Pose::new(Vec3::new(0.0, 2.5, -3.0), Quat::from_rotation_z(0.3)),
+            )
+            .expect("teleport a ball"),
+        // The ball becomes level geometry: the characters now walk into it.
+        350 => world
+            .set_layers(32, CollisionLayers::world())
+            .expect("new layers"),
+        400 => world
+            .set_colliders(
+                33,
+                &[Collider::new(ColliderShape::Box {
+                    half_extents: Vec3::splat(0.2),
+                })],
+                CollisionLayers::debris(),
+            )
+            .expect("reshape a ball"),
+        BOT_SPAWN => world
+            .add_character(
+                BOT,
+                Vec3::new(4.0, 0.0, 3.0),
+                &CharacterController::default(),
+                CollisionLayers::bot(),
+            )
+            .expect("spawn a bot"),
+        800 => world
+            .set_character_controller(
+                PLAYER,
+                &CharacterController {
+                    radius: 0.28,
+                    ..CharacterController::default()
+                },
+            )
+            .expect("new controller"),
+        BOT_DESPAWN => world.remove_body(BOT).expect("despawn the bot"),
+        _ => {}
+    }
+}
 
 /// A small arena: floor, two walls, a stack of boxes, thrown balls, a moving kinematic
 /// platform and a player running a scripted route through the boxes.
@@ -59,10 +134,6 @@ fn build() -> (PhysicsWorld, Player) {
                 .expect("crate");
         }
     }
-    let ball = Collider {
-        restitution: 0.4,
-        ..Collider::new(ColliderShape::Sphere { radius: 0.2 })
-    };
     for index in 0..4_u32 {
         let id = 30 + u64::from(index);
         let pose = Pose::from_translation(Vec3::new(
@@ -75,7 +146,7 @@ fn build() -> (PhysicsWorld, Player) {
                 id,
                 pose,
                 &RigidBody::dynamic(),
-                std::slice::from_ref(&ball),
+                &[ball()],
                 CollisionLayers::debris(),
             )
             .expect("ball");
@@ -183,8 +254,14 @@ fn run(probe: bool) -> Run {
     let mut hashes = Vec::with_capacity(TICKS as usize);
     let mut query_hasher = Xxh3::new();
     for tick in 0..TICKS {
+        events(&mut world, tick);
         let (move_input, yaw) = input(tick);
         player.tick(&mut world, &move_input, yaw);
+        if (BOT_SPAWN..BOT_DESPAWN).contains(&tick) {
+            world
+                .move_character(BOT, Vec3::new(-2.5 * DT, 0.0, 0.0), DT)
+                .expect("bot walks");
+        }
         world
             .set_kinematic_target(
                 PLATFORM,
@@ -278,14 +355,18 @@ fn queries_never_change_the_simulation() {
 fn the_scene_actually_moves() {
     // Guard against a determinism test that passes because nothing happens.
     let (world, _) = build();
-    let start: Vec<_> = world.poses().collect();
-    let end = run(false).end;
-    assert_eq!(start.len(), end.len());
+    let start: BTreeMap<u64, Pose> = world.poses().collect();
+    let end: BTreeMap<u64, Pose> = run(false).end.into_iter().collect();
+    // The structural events happened.
+    assert!(start.contains_key(&DESPAWNED) && !end.contains_key(&DESPAWNED));
+    assert!(end.contains_key(&SPAWNED) && !end.contains_key(&BOT));
     let moved: Vec<u64> = start
         .iter()
-        .zip(&end)
-        .filter(|((_, a), (_, b))| a.translation.distance(b.translation) > 0.05)
-        .map(|((id, _), _)| *id)
+        .filter(|(id, a)| {
+            end.get(id)
+                .is_some_and(|b| a.translation.distance(b.translation) > 0.05)
+        })
+        .map(|(id, _)| *id)
         .collect();
     for id in [30, 31, 32, 33, PLAYER, PLATFORM] {
         assert!(moved.contains(&id), "body {id} moved: {moved:?}");
@@ -293,5 +374,27 @@ fn the_scene_actually_moves() {
     assert!(
         moved.iter().any(|id| (10..20).contains(id)),
         "the player knocks crates over: {moved:?}"
+    );
+}
+
+#[test]
+fn the_bot_walks_while_it_exists() {
+    // Its last pose, just before the despawn, is far from where it spawned.
+    let (mut world, mut player) = build();
+    for tick in 0..BOT_DESPAWN {
+        events(&mut world, tick);
+        let (move_input, yaw) = input(tick);
+        player.tick(&mut world, &move_input, yaw);
+        if tick >= BOT_SPAWN {
+            world
+                .move_character(BOT, Vec3::new(-2.5 * DT, 0.0, 0.0), DT)
+                .expect("bot walks");
+        }
+        world.step(DT).expect("step");
+    }
+    let feet = world.pose(BOT).expect("bot").translation;
+    assert!(
+        feet.x < 0.0 && feet.y.abs() < 0.01,
+        "walked on the floor: {feet}"
     );
 }
