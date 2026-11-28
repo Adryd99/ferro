@@ -7,7 +7,7 @@ use std::fmt;
 use ferro_ecs::{Entity, World};
 
 use super::ids::body_entity;
-use crate::error::PhysicsError;
+use crate::error::{PhysicsError, list};
 use crate::shapes::ColliderShape;
 use crate::world::PhysicsWorld;
 
@@ -47,6 +47,11 @@ impl fmt::Display for PhysicsIssue {
                     problem.expected, problem.found
                 )
             }
+            PhysicsError::CollisionFile { problems, .. } => f.write_str(&list(problems)),
+            PhysicsError::TwoColliderSources { .. } => f.write_str(
+                "both a `Collider` and a `CollisionFile`: keep one (the colliders of a collision \
+                 file are numbered like its shapes)",
+            ),
             other => write!(f, "{other}"),
         }
     }
@@ -95,6 +100,23 @@ pub(crate) fn component_field(field: &str, shape: Option<&ColliderShape>) -> Opt
     Some(path.to_owned())
 }
 
+/// The reflection path behind the field path of a [`PhysicsWorld`] error about a body whose
+/// colliders come from a `CollisionFile` (ADR-0130): every collider has the component's material,
+/// and its shape comes from the file the component names.
+pub(crate) fn file_component_field(field: &str) -> Option<String> {
+    let Some(rest) = field
+        .strip_prefix("colliders[")
+        .and_then(|rest| rest.split_once("].").map(|(_, rest)| rest))
+    else {
+        return component_field(field, None);
+    };
+    let component = ["friction", "restitution", "sensor"]
+        .into_iter()
+        .find(|name| rest == *name || rest.starts_with(&format!("{name}.")))
+        .unwrap_or("collision");
+    Some(format!("CollisionFile.{component}"))
+}
+
 /// What an issue is about: a body id, or `None` for the `PhysicsConfig` resource (listed
 /// first).
 pub(crate) type Subject = Option<u64>;
@@ -116,6 +138,24 @@ impl Found {
             _ => None,
         };
         Self { error, field }
+    }
+
+    /// The issue for `error`, met while applying the colliders of a `CollisionFile`.
+    pub(crate) fn from_file(error: PhysicsError) -> Self {
+        let field = match &error {
+            PhysicsError::Invalid { problem, .. } => file_component_field(&problem.field),
+            PhysicsError::CollisionFile { .. } => Some("CollisionFile.collision".to_owned()),
+            _ => None,
+        };
+        Self { error, field }
+    }
+
+    /// The issue for `error`, about the reflection path `field`.
+    pub(crate) fn at(error: PhysicsError, field: &str) -> Self {
+        Self {
+            error,
+            field: Some(field.to_owned()),
+        }
     }
 
     fn into_issue(self, subject: Subject, system: &'static str) -> PhysicsIssue {
@@ -286,6 +326,58 @@ mod tests {
         let other = issue(Some(id), PhysicsError::DuplicateId { id: 9 }, None);
         assert_eq!(other.field, None);
         assert!(other.to_string().contains("already exists"));
+    }
+
+    #[test]
+    fn collision_file_errors_name_the_component() {
+        for (field, path) in [
+            ("colliders[3].friction", Some("CollisionFile.friction")),
+            (
+                "colliders[0].restitution",
+                Some("CollisionFile.restitution"),
+            ),
+            (
+                "colliders[12].shape.points",
+                Some("CollisionFile.collision"),
+            ),
+            ("pose.rotation", Some("Transform.rotation")),
+            ("gravity_scale", Some("RigidBody.gravity_scale")),
+            ("desired", None),
+        ] {
+            assert_eq!(
+                super::file_component_field(field).as_deref(),
+                path,
+                "{field}"
+            );
+        }
+        let entity = Entity::from_raw(2, 0);
+        let id = body_id(entity);
+        let friction = Found::from_file(invalid(id, "colliders[1].friction"))
+            .into_issue(Some(id), "physics_sync");
+        assert_eq!(
+            friction.to_string(),
+            "physics_sync: entity 2v0: `CollisionFile.friction`: expected a finite value > 0, \
+             found -1"
+        );
+        let file = PhysicsError::CollisionFile {
+            id,
+            path: "props/a.collision.ron".to_owned(),
+            problems: vec![
+                ferro_core::Diagnostic::error("broken")
+                    .in_file("props/a.collision.ron")
+                    .at(2, 5),
+            ],
+        };
+        let issue = Found::from_file(file).into_issue(Some(id), "physics_sync");
+        assert_eq!(issue.field.as_deref(), Some("CollisionFile.collision"));
+        assert_eq!(
+            issue.to_string(),
+            "physics_sync: entity 2v0: props/a.collision.ron:2:5: error: broken"
+        );
+        let both = Found::new(PhysicsError::TwoColliderSources { id }, None)
+            .into_issue(Some(id), "physics_sync");
+        assert_eq!(both.field, None);
+        assert!(both.to_string().contains("keep one"), "{both}");
     }
 
     #[test]

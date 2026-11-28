@@ -910,10 +910,12 @@ version = "0.1.0"
 dependencies = [
  "ferro_core",
  "ferro_ecs",
+ "ferro_scene",
  "rapier3d",
  "schemars",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "tracing",
  "xxhash-rust",

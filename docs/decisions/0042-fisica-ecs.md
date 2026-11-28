@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M5
+- Precisata da: [ADR-0130](0130-file-di-collisione-nella-fisica.md) (corpi da un file di collisione: un collider per forma, la scala del `Transform` applicata alle forme del file)
 
 ## Contesto
 

@@ -3,14 +3,18 @@
 //!
 //! # Components and resources
 //!
-//! [`register`] registers the components ([`RigidBody`], [`Collider`], [`CollisionLayers`],
-//! [`Hitboxes`], [`CharacterController`], [`MovementParams`], [`MoveIntent`], [`MoveState`],
-//! [`BodyVelocity`] and `Transform`) and the [`PhysicsConfig`] resource: they are simulated
-//! state, in snapshots and state hashes. [`PhysicsWorld`] (derived) and [`PhysicsDebug`] (visual)
-//! are resources that are never registered.
+//! [`register`] registers the components ([`RigidBody`], [`Collider`], [`CollisionFile`],
+//! [`CollisionLayers`], [`Hitboxes`], [`CharacterController`], [`MovementParams`],
+//! [`MoveIntent`], [`MoveState`], [`BodyVelocity`] and `Transform`) and the [`PhysicsConfig`]
+//! resource: they are simulated state, in snapshots and state hashes. [`PhysicsWorld`] and
+//! [`CollisionFiles`] (derived) and [`PhysicsDebug`] (visual) are resources that are never
+//! registered.
 //!
 //! - `Transform` + [`Collider`] make a body: static unless a [`RigidBody`] says otherwise, in
 //!   the `World` layer unless [`CollisionLayers`] says otherwise.
+//! - `Transform` + [`CollisionFile`] make a body the same way, with one collider per shape of the
+//!   file (ADR-0130), read through the content folder of the [`CollisionFiles`] resource that the
+//!   app inserts (`CollisionFiles::new(content_root)`).
 //! - `Transform` + [`CharacterController`] make a character (layers default to
 //!   [`CollisionLayers::player`]); it moves only with a [`MoveIntent`], which the input bridge or
 //!   a bot writes every tick. Its facing is the rotation of its `Transform`, never touched here.
@@ -80,6 +84,7 @@ pub(crate) use self::sync::SyncState;
 pub use self::sync::{rebuild, sync_bodies};
 use crate::body::{Collider, RigidBody};
 use crate::character::CharacterController;
+use crate::collision_file::{CollisionFile, CollisionFiles};
 use crate::hitbox::Hitboxes;
 use crate::layers::CollisionLayers;
 use crate::movement::{MoveState, MovementParams};
@@ -143,13 +148,15 @@ pub const SYSTEMS: [PhysicsSystem; 5] = [
 
 /// Registers the physics components and the [`PhysicsConfig`] resource (simulated state), and
 /// inserts the resources the systems need when missing: [`PhysicsConfig`] (defaults),
-/// [`PhysicsWorld`] (empty, with the configured gravity if it is finite) and [`PhysicsDebug`]
-/// (off). Calling it again changes nothing; existing resources are kept. The systems also read
-/// `SimTime`, which the app inserts.
+/// [`PhysicsWorld`] (empty, with the configured gravity if it is finite), [`CollisionFiles`]
+/// (without a content folder: the app inserts `CollisionFiles::new(content_root)`, before or
+/// after) and [`PhysicsDebug`] (off). Calling it again changes nothing; existing resources are
+/// kept. The systems also read `SimTime`, which the app inserts.
 pub fn register(world: &mut World) -> Result<(), EcsError> {
     world.register::<Transform>()?;
     world.register::<RigidBody>()?;
     world.register::<Collider>()?;
+    world.register::<CollisionFile>()?;
     world.register::<CollisionLayers>()?;
     world.register::<Hitboxes>()?;
     world.register::<CharacterController>()?;
@@ -164,6 +171,9 @@ pub fn register(world: &mut World) -> Result<(), EcsError> {
     if !world.contains_resource::<PhysicsWorld>() {
         let config = *world.resource::<PhysicsConfig>();
         world.insert_resource(PhysicsWorld::new(&config));
+    }
+    if !world.contains_resource::<CollisionFiles>() {
+        world.insert_resource(CollisionFiles::default());
     }
     if !world.contains_resource::<PhysicsDebug>() {
         world.insert_resource(PhysicsDebug::default());
@@ -193,6 +203,7 @@ mod tests {
                 "BodyVelocity",
                 "CharacterController",
                 "Collider",
+                "CollisionFile",
                 "CollisionLayers",
                 "Hitboxes",
                 "MoveIntent",

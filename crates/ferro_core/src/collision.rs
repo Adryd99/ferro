@@ -120,7 +120,10 @@ mod tests {
         let asset = sample();
         let text = asset.to_ron().expect("ron");
         assert!(text.starts_with("CollisionAsset("), "{text}");
-        assert!(text.contains("ConvexHull(") && text.contains("TriMesh("), "{text}");
+        assert!(
+            text.contains("ConvexHull(") && text.contains("TriMesh("),
+            "{text}"
+        );
         assert!(!text.contains('\r') && text.ends_with('\n'), "{text:?}");
         assert_eq!(
             CollisionAsset::from_ron(&text, "a.collision.ron").expect("parse"),
@@ -178,7 +181,10 @@ mod tests {
             error.message
         );
         assert!(
-            error.field.as_deref().is_some_and(|f| f.starts_with("shapes[1]")),
+            error
+                .field
+                .as_deref()
+                .is_some_and(|f| f.starts_with("shapes[1]")),
             "{error:?}"
         );
 
@@ -191,7 +197,8 @@ mod tests {
                 .is_some_and(|e| e.contains("`ConvexHull`")),
             "{error:?}"
         );
-        let error = CollisionAsset::from_ron("CollisionAsset(shape: [])", "c.ron").expect_err("typo");
+        let error =
+            CollisionAsset::from_ron("CollisionAsset(shape: [])", "c.ron").expect_err("typo");
         assert_eq!(error.found.as_deref(), Some("`shape`"));
     }
 

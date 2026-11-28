@@ -115,7 +115,8 @@ pub struct Collider {
     pub sensor: bool,
 }
 
-fn default_friction() -> f32 {
+/// The friction of a collider that does not set it.
+pub(crate) fn default_friction() -> f32 {
     0.5
 }
 

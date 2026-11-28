@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M7 (fase 2: pipeline)
+- Precisata da: [ADR-0130](0130-file-di-collisione-nella-fisica.md) (formato spostato in `ferro_core`, letto dalla fisica con il componente `CollisionFile`)
 
 ## Contesto
 

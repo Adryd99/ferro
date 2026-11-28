@@ -4,10 +4,14 @@
 //! behind the API are in ADR-0040 (bodies by user id, deterministic queries, hitboxes outside
 //! rapier), ADR-0041 (movement model and its defaults) and ADR-0042 (ECS integration).
 //!
-//! - **Data** ([`RigidBody`], [`Collider`], [`CollisionLayers`], [`Hitboxes`],
-//!   [`CharacterController`], [`MovementParams`], [`MoveIntent`], [`MoveState`],
+//! - **Data** ([`RigidBody`], [`Collider`], [`CollisionFile`], [`CollisionLayers`],
+//!   [`Hitboxes`], [`CharacterController`], [`MovementParams`], [`MoveIntent`], [`MoveState`],
 //!   [`BodyVelocity`], [`PhysicsConfig`]): plain serde structs that load from RON with
 //!   [`ferro_core::from_ron`] and are the ECS components (and resource) of the physics.
+//! - **Collision files** ([`collision_file`], ADR-0130): the `*.collision.ron` files of imported
+//!   models ([`ferro_core::CollisionAsset`]) checked into [`CollisionShapes`] and read through
+//!   the content folder by the [`CollisionFiles`] resource; a [`CollisionFile`] body has one
+//!   collider per shape, in file order.
 //! - **World** ([`PhysicsWorld`]): every body carries an opaque `u64` user id; the simulation
 //!   advances only in [`PhysicsWorld::step`], single-threaded with rapier's
 //!   `enhanced-determinism`, and everything that lists bodies does so in ascending id order.
@@ -56,6 +60,7 @@
 
 pub mod body;
 pub mod character;
+pub mod collision_file;
 pub mod debug;
 pub mod ecs;
 pub mod error;
@@ -69,6 +74,7 @@ pub mod world;
 
 pub use body::{BodyKind, Collider, RigidBody};
 pub use character::{CharacterController, CharacterMove};
+pub use collision_file::{CollisionFile, CollisionFiles, CollisionShapes, LoadedCollision};
 pub use debug::{colors, draw_hitboxes};
 pub use ecs::{BodyVelocity, MoveIntent, PhysicsDebug};
 pub use error::{InvalidValue, PhysicsError};
