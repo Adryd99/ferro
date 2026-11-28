@@ -149,7 +149,12 @@ mod tests {
             layers: 1,
             cube: false,
             format,
-            mips: vec![vec![0; format.level_size(width, height)]],
+            mips: vec![vec![
+                0;
+                format
+                    .level_size(width, height)
+                    .expect("test image sizes fit in usize")
+            ]],
         }
     }
 

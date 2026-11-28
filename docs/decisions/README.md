@@ -47,6 +47,19 @@ Cosa cambia per il codice, i test, la CI e il lavoro dell'agente.
 | [0012](0012-rng-deterministico.md) | RNG deterministico e sotto-stream per sistema | Accettata |
 | [0013](0013-game-loop-fasi-passo-fisso.md) | Game loop: app, fasi, ordine del tick, passo fisso e runner headless | Accettata |
 | [0014](0014-output-esecuzione-ferro-sim.md) | Output di un'esecuzione e comando `ferro sim` | Accettata |
+| [0020](0020-api-del-renderer.md) | API del renderer: scena come dati, risorse per handle | Accettata |
+| [0021](0021-convenzioni-gpu.md) | Convenzioni GPU del renderer | Accettata |
+| [0022](0022-shader-wgsl.md) | Shader WGSL: include, embedding, validazione | Accettata |
+| [0023](0023-scelta-adapter.md) | Scelta dell'adapter GPU e capacità richieste | Accettata |
+| [0024](0024-pipeline-hdr.md) | Pipeline HDR del frame: passate, MSAA, cielo, tonemapping | Accettata |
+| [0025](0025-shading-stilizzato.md) | Shading stilizzato: GGX e parametri di stile | Accettata |
+| [0026](0026-superfici-finestra.md) | Presentazione su una superficie creata dal chiamante | Accettata |
+| [0027](0027-overlay-del-frame.md) | Overlay del chiamante sul frame finito (passata HUD) | Accettata |
+| [0030](0030-caricamento-asset.md) | Caricamento degli asset a runtime: radice dei contenuti, AssetDb, glTF, texture, KTX2 | Accettata |
+| [0031](0031-manifest-asset.md) | Manifest `.meta.ron`, hash dei contenuti e licenze | Accettata |
+| [0032](0032-pipeline-di-import.md) | Pipeline di import dei modelli: profili, passi, Blender, output | Accettata |
+| [0033](0033-texture-della-pipeline.md) | Texture della pipeline: dimensioni, BC7/BC5, ORM, delighting, stilizzazione | Accettata |
+| [0034](0034-collisioni-dell-import.md) | Forme di collisione generate dall'import | Accettata |
 | [0040](0040-fisica-api.md) | API di `ferro_physics`: corpi per id, query deterministiche, hitbox fuori da rapier | Accettata |
 | [0041](0041-modello-di-movimento.md) | Modello di movimento del giocatore e valori di default | Accettata |
 | [0050](0050-input-binding-e-frame.md) | Input: binding, eventi grezzi, frame di input e visuale | Accettata |

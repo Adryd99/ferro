@@ -257,7 +257,10 @@ mod tests {
         };
         for level in 0..levels {
             let (w, h) = data.level_extent(level);
-            data.mips.push(vec![0; format.level_size(w, h)]);
+            let size = format
+                .level_size(w, h)
+                .expect("test texture sizes fit in usize");
+            data.mips.push(vec![0; size]);
         }
         data
     }

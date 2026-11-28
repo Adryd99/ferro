@@ -32,6 +32,8 @@ ferro_macros = { path = "crates/ferro_macros", default-features = false }
 # forces anyway; declaring them keeps partial builds identical (no SIMD, 4-byte aligned
 # Vec4/Quat/Mat4: GPU structs use [f32; N] arrays). kira keeps a private glam 0.34 (mint interop).
 anyhow = "1.0.105"
+# MikkTSpace tangents (safe Rust); corrected-* fix two bugs of the reference C code.
+bevy_mikktspace = { version = "1.0.0", features = ["corrected-edge-sorting", "corrected-vertex-welding"] }
 block_compression = { version = "0.11.0", default-features = false, features = ["bc15", "bc6h", "bc7"] }
 bytemuck = { version = "1.25.2", features = ["derive", "extern_crate_alloc"] }
 clap = { version = "4.6.10", features = ["derive"] }
@@ -39,12 +41,15 @@ gilrs = "0.11.2" # Linux build needs libudev-dev: only behind the optional `game
 glam = { version = "0.33.12", features = ["serde", "bytemuck", "mint-05", "libm", "scalar-math"] }
 gltf = { version = "1.4.1", features = ["extras", "names", "extensions", "KHR_lights_punctual", "KHR_materials_emissive_strength", "KHR_materials_ior", "KHR_materials_specular", "KHR_materials_transmission", "KHR_materials_unlit", "KHR_materials_volume", "KHR_texture_transform"] }
 glyphon = "0.12.0" # requires wgpu ^30
+half = "2.7.1"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "hdr", "exr"] }
 indexmap = { version = "2.14.2", features = ["serde"] }
 # No cpal by default: headless Linux builds need no ALSA/D-Bus. Members enable
 # `audio-device = ["kira/cpal"]`; never enable cpal-realtime-dbus.
 kira = { version = "0.12.6", default-features = false, features = ["ogg", "vorbis", "wav", "pcm", "flac", "mp3"] }
 ktx2 = "0.5.0"
+# Pure-Rust math (acos, powf): results do not depend on the platform's C math library.
+libm = { version = "0.2.16", default-features = false }
 meshopt = "0.7.0"
 notify = "9.0.0"
 notify-debouncer-full = "0.8.0"

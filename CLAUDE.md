@@ -116,6 +116,9 @@ piattaforma.
   WGPU_ADAPTER_NAME=llvmpipe GALLIUM_OVERRIDE_CPU_CAPS=avx LP_NATIVE_VECTOR_WIDTH=256`.
 - `ferro golden --update` (o `FERRO_GOLDEN_BLESS=1`) solo dopo aver aperto e controllato le
   nuove immagini.
+- I test GPU senza adapter scrivono `skipped <test>: <motivo>` su stderr e passano;
+  `FERRO_GPU_REQUIRE=1` li fa fallire (attivo nei job Linux della CI, ADR-0023). Su Windows un
+  test GPU che fallisce con "Out of Memory" mentre un gioco usa la GPU va rieseguito da solo.
 - `FERRO_GOLDEN_REQUIRE=1` fa fallire un golden saltato (attivo nella CI);
   `FERRO_GOLDEN_FORCE=1` confronta anche fuori dall'ambiente canonico, segnalando le differenze
   (ADR-0070). Output in `target/golden-output/<scena>/<camera>_<tick>.png` con `.json`,

@@ -1195,9 +1195,13 @@ fn blank_texture(format: TextureFormat, layers: u32, cube: bool) -> TextureData 
     };
     for level in 0..TextureData::full_mip_count(8, 8) {
         let (w, h) = texture.level_extent(level);
-        texture
-            .mips
-            .push(vec![0; format.level_size(w, h) * layers as usize]);
+        texture.mips.push(vec![
+            0;
+            format
+                .level_size(w, h)
+                .expect("test texture sizes fit in usize")
+                * layers as usize
+        ]);
     }
     texture
 }

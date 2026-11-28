@@ -109,11 +109,13 @@ jobs:
       - name: build
         run: cargo build --workspace --all-targets --locked ${{ matrix.features }}
 
-      - name: test (non-graphical)
+      - name: test (GPU tests on the runner's lavapipe, goldens excluded)
         run: cargo test --workspace --locked ${{ matrix.features }}
         env:
           VK_DRIVER_FILES: /usr/share/vulkan/icd.d/lvp_icd.json
           WGPU_BACKEND: vulkan
+          # A missing adapter fails the GPU tests instead of skipping them (ADR-0023).
+          FERRO_GPU_REQUIRE: "1"
 
       - name: gamepad feature (ferro_input)
         if: matrix.variant == 'window'

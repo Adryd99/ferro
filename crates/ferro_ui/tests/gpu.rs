@@ -329,7 +329,12 @@ fn images_wgpu_would_reject_are_errors_not_panics() {
         layers: 1,
         cube: false,
         format,
-        mips: vec![vec![0; format.level_size(30, 30)]],
+        mips: vec![vec![
+            0;
+            format
+                .level_size(30, 30)
+                .expect("a 30x30 image fits in usize")
+        ]],
     };
     assert_eq!(odd.validate(), Ok(()));
     let err = ui
@@ -350,7 +355,15 @@ fn images_wgpu_would_reject_are_errors_not_panics() {
     let err = ui
         .set_image(&gpu.device, &gpu.queue, path.clone(), &wide)
         .expect_err("wider than the device allows");
-    assert!(matches!(err, UiError::UnsupportedImage { .. }), "{err}");
+    // Devices whose limit is the largest edge TextureData accepts (16384, e.g. desktop GPUs)
+    // are refused by TextureData::validate first; smaller limits by the device check.
+    assert!(
+        matches!(
+            err,
+            UiError::UnsupportedImage { .. } | UiError::InvalidImage { .. }
+        ),
+        "{err}"
+    );
     assert!(!ui.has_image(&path));
     // A valid image still uploads after the refusals.
     ui.set_image(
