@@ -87,7 +87,7 @@ impl AssetDb {
             return Err(AssetError::UnexpectedLabel {
                 path: path.path().to_owned(),
                 label: label.to_owned(),
-                what: "models (use a mesh selection for one mesh)",
+                what: "glTF models",
             });
         }
         self.load_model(path)

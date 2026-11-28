@@ -68,7 +68,7 @@ pub enum AssetError {
         path: String,
         /// The label found.
         label: String,
-        /// Kind of asset (`textures`, `glTF files`).
+        /// Kind of asset (`textures`, `glTF models`).
         what: &'static str,
     },
     /// The glTF file is invalid, uses unsupported features, or references a file that cannot
