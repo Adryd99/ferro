@@ -233,29 +233,35 @@ impl CollisionLayers {
     }
 }
 
-/// Which colliders a query sees: those whose membership intersects `layers`, minus every
-/// collider of the body `exclude` (typically the shooter or the querying character).
+/// Which colliders a query sees: the solid ones whose membership intersects `layers`, minus
+/// every collider of the body `exclude` (typically the shooter or the querying character), plus
+/// the sensors among them if `sensors` is set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct QueryFilter {
     /// Layers to hit.
     pub layers: LayerMask,
     /// A body whose colliders are ignored.
     pub exclude: Option<u64>,
+    /// Also see sensors (trigger volumes); off by default, so rays and sweeps only meet solid
+    /// colliders. Shots never stop on sensors ([`crate::PhysicsWorld::hitscan`]).
+    #[serde(default)]
+    pub sensors: bool,
 }
 
 impl Default for QueryFilter {
-    /// Every layer, nothing excluded.
+    /// Every layer, nothing excluded, no sensors.
     fn default() -> Self {
         Self::new(LayerMask::ALL)
     }
 }
 
 impl QueryFilter {
-    /// A filter on `layers` that excludes nothing.
+    /// A filter on `layers` that excludes nothing and skips sensors.
     pub const fn new(layers: LayerMask) -> Self {
         Self {
             layers,
             exclude: None,
+            sensors: false,
         }
     }
 
@@ -267,9 +273,17 @@ impl QueryFilter {
         }
     }
 
-    /// True if a collider of body `id` with `membership` passes the filter.
-    pub fn accepts(&self, id: u64, membership: LayerMask) -> bool {
-        self.exclude != Some(id) && membership.intersects(self.layers)
+    /// A copy that also sees sensors, e.g. to find the trigger volumes around a point.
+    pub const fn with_sensors(self) -> Self {
+        Self {
+            sensors: true,
+            ..self
+        }
+    }
+
+    /// True if a collider of body `id` with `membership`, a sensor or not, passes the filter.
+    pub fn accepts(&self, id: u64, membership: LayerMask, sensor: bool) -> bool {
+        self.exclude != Some(id) && membership.intersects(self.layers) && (self.sensors || !sensor)
     }
 }
 
@@ -338,12 +352,17 @@ mod tests {
     }
 
     #[test]
-    fn query_filters_use_membership_and_exclusion() {
+    fn query_filters_use_membership_exclusion_and_sensors() {
+        let world = LayerMask::from_layer(Layer::World);
         let filter = QueryFilter::from(Layer::World).excluding(7);
-        assert!(filter.accepts(1, LayerMask::from_layer(Layer::World)));
-        assert!(!filter.accepts(7, LayerMask::from_layer(Layer::World)));
-        assert!(!filter.accepts(1, LayerMask::from_layer(Layer::Bot)));
-        assert!(QueryFilter::default().accepts(9, LayerMask::from_layer(Layer::Debris)));
+        assert!(filter.accepts(1, world, false));
+        assert!(!filter.accepts(7, world, false));
+        assert!(!filter.accepts(1, LayerMask::from_layer(Layer::Bot), false));
+        assert!(QueryFilter::default().accepts(9, LayerMask::from_layer(Layer::Debris), false));
+        // Sensors only when asked for.
+        assert!(!filter.accepts(1, world, true));
+        assert!(filter.with_sensors().accepts(1, world, true));
+        assert!(!filter.with_sensors().accepts(7, world, true));
     }
 
     #[test]

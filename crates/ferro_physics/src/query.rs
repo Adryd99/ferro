@@ -8,7 +8,7 @@ use rapier3d::geometry::{
     BoundingVolume, Collider as RapierCollider, ColliderHandle, Ray as RapierRay,
 };
 use rapier3d::math::Pose as RapierPose;
-use rapier3d::parry::query::ShapeCastOptions;
+use rapier3d::parry::query::{ShapeCastOptions, ShapeCastStatus};
 use rapier3d::pipeline::{QueryFilter as RapierFilter, QueryPipeline};
 use serde::{Deserialize, Serialize};
 
@@ -73,9 +73,11 @@ pub struct ShapeHit {
     pub collider: u32,
     /// Distance travelled before the contact, in meters (0 if overlapping at the start).
     pub distance: f32,
-    /// World-space contact point on the struck collider.
+    /// World-space contact point on the struck collider; if the shapes overlap at the start,
+    /// the swept shape's starting position (as a ray starting inside reports its origin).
     pub point: Vec3,
-    /// World-space outward normal of the struck collider at the contact.
+    /// World-space unit outward normal of the struck collider at the contact (zero if the
+    /// shapes overlap at the start).
     pub normal: Vec3,
 }
 
@@ -109,8 +111,10 @@ fn ray_order(a: &RayHit, b: &RayHit) -> Ordering {
     )
 }
 
-fn valid_distance(max_distance: f32) -> bool {
-    max_distance.is_finite() && max_distance >= 0.0
+/// The distance a query may travel: `max_distance` itself, `f32::MAX` for `+inf` (no limit),
+/// `None` (nothing is hit) for a negative or NaN distance. Every query and hitscan uses it.
+pub(crate) fn query_reach(max_distance: f32) -> Option<f32> {
+    (max_distance >= 0.0).then(|| max_distance.min(f32::MAX))
 }
 
 impl PhysicsWorld {
@@ -118,7 +122,7 @@ impl PhysicsWorld {
     fn with_queries<R>(&self, filter: &QueryFilter, f: impl FnOnce(&QueryPipeline<'_>) -> R) -> R {
         let accepts = |_: ColliderHandle, collider: &RapierCollider| {
             let (id, _, membership) = collider_info(collider);
-            filter.accepts(id, membership)
+            filter.accepts(id, membership, collider.is_sensor())
         };
         let queries = self
             .rapier
@@ -126,8 +130,9 @@ impl PhysicsWorld {
         f(&queries)
     }
 
-    /// The closest collider hit by `ray` within `max_distance` meters; ties go to the smaller
-    /// id, then the smaller collider index. Degenerate input never hits.
+    /// The closest collider hit by `ray` within `max_distance` meters (`f32::INFINITY` for no
+    /// limit); ties go to the smaller id, then the smaller collider index. Degenerate input
+    /// (zero or non-finite ray, negative or NaN distance) never hits.
     pub fn raycast(&self, ray: Ray, max_distance: f32, filter: &QueryFilter) -> Option<RayHit> {
         self.ray_hits(ray, max_distance, filter)
             .into_iter()
@@ -143,16 +148,15 @@ impl PhysicsWorld {
     }
 
     fn ray_hits(&self, ray: Ray, max_distance: f32, filter: &QueryFilter) -> Vec<RayHit> {
-        let Some((origin, direction)) = ray.normalized() else {
+        let (Some((origin, direction)), Some(reach)) =
+            (ray.normalized(), query_reach(max_distance))
+        else {
             return Vec::new();
         };
-        if !valid_distance(max_distance) {
-            return Vec::new();
-        }
         let rapier_ray = RapierRay::new(origin, direction);
         self.with_queries(filter, |queries| {
             queries
-                .intersect_ray(rapier_ray, max_distance, true)
+                .intersect_ray(rapier_ray, reach, true)
                 .map(|(_, collider, hit)| {
                     let (id, index, _) = collider_info(collider);
                     RayHit {
@@ -167,9 +171,10 @@ impl PhysicsWorld {
         })
     }
 
-    /// Sweeps `shape` from `pose` along `direction` for up to `max_distance` meters and returns
-    /// the first collider it touches (ties: smaller id, then collider index). Degenerate input
-    /// (invalid shape, zero direction, non-finite values) never hits.
+    /// Sweeps `shape` from `pose` along `direction` for up to `max_distance` meters
+    /// (`f32::INFINITY` for no limit) and returns the first collider it touches (ties: smaller
+    /// id, then collider index). Degenerate input (invalid shape, zero direction, non-finite
+    /// pose, negative or NaN distance) never hits.
     pub fn shapecast(
         &self,
         shape: &PrimitiveShape,
@@ -178,17 +183,17 @@ impl PhysicsWorld {
         max_distance: f32,
         filter: &QueryFilter,
     ) -> Option<ShapeHit> {
-        if shape.check().is_err() || pose.check("pose").is_err() || !valid_distance(max_distance) {
+        if shape.check().is_err() || pose.check("pose").is_err() {
             return None;
         }
+        let reach = query_reach(max_distance)?;
         let direction = direction.try_normalize()?;
         let cast = shape.to_shared();
         let start = pose.to_rapier();
-        let end =
-            RapierPose::from_parts(start.translation + direction * max_distance, start.rotation);
+        let end = RapierPose::from_parts(start.translation + direction * reach, start.rotation);
         let swept = cast.compute_aabb(&start).merged(&cast.compute_aabb(&end));
         let options = ShapeCastOptions {
-            max_time_of_impact: max_distance,
+            max_time_of_impact: reach,
             target_distance: 0.0,
             stop_at_penetration: true,
             compute_impact_geometry_on_penetration: true,
@@ -210,12 +215,23 @@ impl PhysicsWorld {
                         )
                         .ok()??;
                     let (id, index, _) = collider_info(collider);
+                    // Overlapping at the start, parry's geometry is a penetration estimate
+                    // (for two balls not even a unit normal): report the start, as rays do.
+                    let (point, normal) =
+                        if hit.status == ShapeCastStatus::PenetratingOrWithinTargetDist {
+                            (pose.translation, Vec3::ZERO)
+                        } else {
+                            (
+                                at * hit.witness1,
+                                (at.rotation * hit.normal1).normalize_or_zero(),
+                            )
+                        };
                     Some(ShapeHit {
                         id,
                         collider: index,
                         distance: hit.time_of_impact,
-                        point: at * hit.witness1,
-                        normal: at.rotation * hit.normal1,
+                        point,
+                        normal,
                     })
                 })
                 .min_by(|a, b| {
@@ -228,7 +244,8 @@ impl PhysicsWorld {
     }
 
     /// The ids of the bodies with a collider overlapping `shape` at `pose`, ascending and
-    /// unique. Degenerate input overlaps nothing.
+    /// unique (trigger volumes need [`QueryFilter::with_sensors`]). Degenerate input overlaps
+    /// nothing.
     pub fn overlap(&self, shape: &PrimitiveShape, pose: Pose, filter: &QueryFilter) -> Vec<u64> {
         if shape.check().is_err() || pose.check("pose").is_err() {
             return Vec::new();
@@ -245,10 +262,11 @@ impl PhysicsWorld {
         ids
     }
 
-    /// A hitscan shot: the closest of the world colliders accepted by `filter` (without the
-    /// `Hitbox` layer: walls block) and, if `filter` contains [`Layer::Hitbox`], the hitboxes
-    /// of `targets` at their given poses (ADR-0009). `filter.exclude` skips the shooter in both.
-    /// At equal distance the world wins.
+    /// A hitscan shot within `max_distance` (`f32::INFINITY` for no limit): the closest of the
+    /// solid world colliders accepted by `filter` (without the `Hitbox` layer: walls block,
+    /// sensors never do, whatever `filter.sensors` says) and, if `filter` contains
+    /// [`Layer::Hitbox`], the hitboxes of `targets` at their given poses (ADR-0009).
+    /// `filter.exclude` skips the shooter in both. At equal distance the world wins.
     pub fn hitscan(
         &self,
         ray: Ray,
@@ -256,16 +274,18 @@ impl PhysicsWorld {
         filter: &QueryFilter,
         targets: &[HitscanTarget<'_>],
     ) -> Option<ShotHit> {
+        let reach = query_reach(max_distance)?;
         let world_filter = QueryFilter {
             layers: filter.layers.without(Layer::Hitbox),
             exclude: filter.exclude,
+            sensors: false,
         };
         let wall = if world_filter.layers.is_empty() {
             None
         } else {
-            self.raycast(ray, max_distance, &world_filter)
+            self.raycast(ray, reach, &world_filter)
         };
-        let reach = wall.map_or(max_distance, |hit| hit.distance);
+        let reach = wall.map_or(reach, |hit| hit.distance);
         let hitbox = if filter.layers.contains(Layer::Hitbox) {
             hitscan(ray, reach, targets, filter.exclude)
         } else {

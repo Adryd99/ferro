@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{InvalidValue, diagnostics};
 use crate::pose::Pose;
-use crate::query::Ray;
+use crate::query::{Ray, query_reach};
 use crate::shapes::PrimitiveShape;
 
 /// One named damage volume, fixed to the entity's pose (not to bones, ADR-0007).
@@ -122,10 +122,11 @@ pub struct HitboxHit {
 }
 
 /// Casts `ray` against the hitboxes of `targets` and returns the closest hit within
-/// `max_distance`, skipping target `exclude` (the shooter). Ties are broken by smaller id, then
-/// by part order, so the result never depends on the order of `targets` for distinct ids.
-/// Invalid hitbox shapes or target poses, a zero or non-finite direction and a negative
-/// distance never hit.
+/// `max_distance` (`f32::INFINITY` for no limit), skipping target `exclude` (the shooter). Ties
+/// are broken by smaller id, then by part order, so the result never depends on the order of
+/// `targets` for distinct ids. Invalid hitbox shapes or target poses, a zero or non-finite
+/// direction and a negative or NaN distance never hit. Walls are not tested here: see
+/// [`crate::PhysicsWorld::hitscan`].
 pub fn hitscan(
     ray: Ray,
     max_distance: f32,
@@ -133,9 +134,7 @@ pub fn hitscan(
     exclude: Option<u64>,
 ) -> Option<HitboxHit> {
     let (origin, direction) = ray.normalized()?;
-    if max_distance.is_nan() || max_distance < 0.0 {
-        return None;
-    }
+    let max_distance = query_reach(max_distance)?;
     let rapier_ray = RapierRay::new(origin, direction);
     let mut best: Option<Candidate<'_>> = None;
     for target in targets.iter().filter(|t| Some(t.id) != exclude) {

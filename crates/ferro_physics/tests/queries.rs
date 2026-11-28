@@ -273,3 +273,123 @@ fn a_ray_starting_inside_a_solid_hits_at_zero() {
         .expect("solid");
     assert_eq!((hit.id, hit.distance), (4, 0.0));
 }
+
+#[test]
+fn an_infinite_distance_means_no_limit() {
+    let world = lane(&[1, 2, 4, 9]);
+    let filter = QueryFilter::default();
+    let unlimited = world
+        .raycast(along_x(), f32::INFINITY, &filter)
+        .expect("hit");
+    assert_eq!(Some(unlimited), world.raycast(along_x(), 100.0, &filter));
+    assert_eq!(
+        world.raycast_all(along_x(), f32::INFINITY, &filter),
+        world.raycast_all(along_x(), 100.0, &filter)
+    );
+    let sphere = PrimitiveShape::Sphere { radius: 0.2 };
+    let swept = world
+        .shapecast(&sphere, Pose::IDENTITY, Vec3::X, f32::INFINITY, &filter)
+        .expect("shape hit");
+    assert_eq!(swept.id, 4);
+    assert!((swept.distance - 2.3).abs() < 1e-3, "{}", swept.distance);
+    assert!(
+        world
+            .shapecast(&sphere, Pose::IDENTITY, Vec3::NEG_X, f32::INFINITY, &filter)
+            .is_none(),
+        "nothing behind"
+    );
+    for bad in [f32::NAN, -1.0, f32::NEG_INFINITY] {
+        assert!(world.raycast(along_x(), bad, &filter).is_none(), "{bad}");
+        assert!(
+            world
+                .shapecast(&sphere, Pose::IDENTITY, Vec3::X, bad, &filter)
+                .is_none(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn sensors_are_seen_only_when_asked_for() {
+    let mut world = PhysicsWorld::default();
+    // A trigger volume built with the default layers (World) in front of a solid box.
+    world
+        .add_body(
+            1,
+            Pose::from_translation(Vec3::new(2.0, 0.0, 0.0)),
+            &RigidBody::fixed(),
+            &[Collider::new(ColliderShape::Box { half_extents: UNIT }).as_sensor()],
+            CollisionLayers::default(),
+        )
+        .expect("sensor");
+    static_box(
+        &mut world,
+        2,
+        Vec3::new(6.0, 0.0, 0.0),
+        UNIT,
+        CollisionLayers::world(),
+    );
+    world.refresh();
+    let solid = QueryFilter::from(Layer::World);
+    let all = solid.with_sensors();
+    let hit = |filter: &QueryFilter| world.raycast(along_x(), 100.0, filter).map(|h| h.id);
+    assert_eq!(hit(&solid), Some(2), "rays pass through sensors");
+    assert_eq!(hit(&all), Some(1));
+    let ids = |filter: &QueryFilter| {
+        world
+            .raycast_all(along_x(), 100.0, filter)
+            .iter()
+            .map(|h| h.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&solid), [2]);
+    assert_eq!(ids(&all), [1, 2]);
+    let sphere = PrimitiveShape::Sphere { radius: 0.2 };
+    let swept = |filter: &QueryFilter| {
+        world
+            .shapecast(&sphere, Pose::IDENTITY, Vec3::X, 100.0, filter)
+            .map(|h| h.id)
+    };
+    assert_eq!(swept(&solid), Some(2));
+    assert_eq!(swept(&all), Some(1));
+    let around = PrimitiveShape::Sphere { radius: 10.0 };
+    assert_eq!(world.overlap(&around, Pose::IDENTITY, &solid), [2]);
+    assert_eq!(world.overlap(&around, Pose::IDENTITY, &all), [1, 2]);
+}
+
+#[test]
+fn a_shapecast_starting_inside_reports_its_start() {
+    let mut world = PhysicsWorld::default();
+    world
+        .add_body(
+            4,
+            Pose::from_translation(Vec3::new(0.0, 5.0, 0.0)),
+            &RigidBody::fixed(),
+            &[Collider::new(ColliderShape::Sphere { radius: 1.0 })],
+            CollisionLayers::world(),
+        )
+        .expect("sphere");
+    world.refresh();
+    let probe = PrimitiveShape::Sphere { radius: 0.5 };
+    let filter = QueryFilter::default();
+    // Parry's ball-ball penetration geometry would give normal (0, 0.333, 0) and a point inside.
+    let start = Pose::from_translation(Vec3::new(0.0, 5.5, 0.0));
+    let inside = world
+        .shapecast(&probe, start, Vec3::X, 10.0, &filter)
+        .expect("overlapping");
+    assert_eq!(inside.distance, 0.0);
+    assert_eq!(inside.normal, Vec3::ZERO);
+    assert_eq!(inside.point, start.translation);
+    // From outside: a unit normal and the contact on the struck sphere.
+    let outside = Pose::from_translation(Vec3::new(-5.0, 5.0, 0.0));
+    let hit = world
+        .shapecast(&probe, outside, Vec3::X, 10.0, &filter)
+        .expect("hit");
+    assert!((hit.distance - 3.5).abs() < 1e-4, "{}", hit.distance);
+    assert!(hit.normal.abs_diff_eq(Vec3::NEG_X, 1e-4), "{}", hit.normal);
+    assert!(
+        hit.point.abs_diff_eq(Vec3::new(-1.0, 5.0, 0.0), 1e-4),
+        "{}",
+        hit.point
+    );
+}

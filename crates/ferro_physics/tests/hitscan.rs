@@ -7,9 +7,9 @@ use common::{DT, FACE_X, Player, floor_world, static_box};
 use ferro_core::math::{Quat, Vec3};
 use ferro_core::{DebugLines, Transform};
 use ferro_physics::{
-    CharacterController, CollisionLayers, Hitbox, Hitboxes, HitscanTarget, Layer, LayerMask,
-    MoveInput, PhysicsWorld, Pose, PrimitiveShape, QueryFilter, Ray, ShotHit, draw_hitboxes,
-    hitscan,
+    CharacterController, Collider, ColliderShape, CollisionLayers, Hitbox, Hitboxes, HitscanTarget,
+    Layer, LayerMask, MoveInput, PhysicsWorld, Pose, PrimitiveShape, QueryFilter, Ray, RigidBody,
+    ShotHit, draw_hitboxes, hitscan,
 };
 
 const SHOOTER: u64 = 1_000;
@@ -153,6 +153,79 @@ fn walls_block_shots_unless_the_filter_ignores_them() {
         &[target],
     );
     assert!(matches!(through, Some(ShotHit::Hitbox(ref h)) if h.hitbox == "body"));
+}
+
+#[test]
+fn walls_block_shots_of_unlimited_range() {
+    let mut world = range();
+    // A wall 4.9 m from the shooter's eye, the bot's head behind it.
+    static_box(
+        &mut world,
+        5,
+        Vec3::new(0.0, 1.5, -5.0),
+        Vec3::new(2.0, 1.5, 0.1),
+        CollisionLayers::world(),
+    );
+    world.refresh();
+    let hitboxes = bot_hitboxes();
+    let target = HitscanTarget {
+        id: BOT,
+        pose: world.pose(BOT).expect("bot pose"),
+        hitboxes: &hitboxes,
+    };
+    for reach in [100.0, f32::MAX, f32::INFINITY] {
+        match world.hitscan(aim_at(1.62), reach, &shot_filter(), &[target]) {
+            Some(ShotHit::World(hit)) => {
+                assert_eq!(hit.id, 5, "range {reach}");
+                assert!((hit.distance - 4.9).abs() < 1e-3, "{}", hit.distance);
+            }
+            other => panic!("range {reach}: the wall takes the bullet, got {other:?}"),
+        }
+    }
+    // Without walls in the filter the head is hit at any range; nonsense ranges hit nothing.
+    let heads_only = QueryFilter::from(Layer::Hitbox);
+    let through = world.hitscan(aim_at(1.62), f32::INFINITY, &heads_only, &[target]);
+    assert!(matches!(through, Some(ShotHit::Hitbox(ref h)) if h.hitbox == "head"));
+    assert!(hitscan(aim_at(1.62), f32::INFINITY, &[target], None).is_some());
+    for bad in [f32::NAN, -1.0] {
+        assert_eq!(
+            world.hitscan(aim_at(1.62), bad, &shot_filter(), &[target]),
+            None
+        );
+        assert_eq!(hitscan(aim_at(1.62), bad, &[target], None), None);
+    }
+}
+
+#[test]
+fn sensors_never_stop_shots() {
+    let mut world = range();
+    // A trigger volume with the default layers (World) between the shooter and the bot.
+    world
+        .add_body(
+            6,
+            Pose::from_translation(Vec3::new(0.0, 1.5, -5.0)),
+            &RigidBody::fixed(),
+            &[Collider::new(ColliderShape::Box {
+                half_extents: Vec3::new(2.0, 1.5, 1.0),
+            })
+            .as_sensor()],
+            CollisionLayers::default(),
+        )
+        .expect("trigger");
+    world.refresh();
+    let hitboxes = bot_hitboxes();
+    let target = HitscanTarget {
+        id: BOT,
+        pose: world.pose(BOT).expect("bot pose"),
+        hitboxes: &hitboxes,
+    };
+    for filter in [shot_filter(), shot_filter().with_sensors()] {
+        let shot = world.hitscan(aim_at(1.62), 100.0, &filter, &[target]);
+        assert!(
+            matches!(shot, Some(ShotHit::Hitbox(ref h)) if h.hitbox == "head"),
+            "{shot:?}"
+        );
+    }
 }
 
 #[test]

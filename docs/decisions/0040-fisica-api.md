@@ -42,6 +42,13 @@ giocatore, non in quelle di fine tick.
   `overlap` restituisce id unici in ordine crescente. Il risultato non dipende dalla forma del
   BVH né dall'ordine di inserimento. Input degenere (direzione nulla, valori non finiti) non
   colpisce nulla.
+- **Distanze e sensori**: `max_distance = f32::INFINITY` vuol dire "senza limite" in tutte le
+  query e nello sparo (internamente `f32::MAX`); distanze negative o NaN non colpiscono nulla.
+  Le query vedono solo collider solidi; i sensori (volumi trigger) solo con
+  `QueryFilter::with_sensors()`, per esempio un overlap che cerca i trigger. Lo sparo non si
+  ferma mai su un sensore. Uno shapecast che parte già compenetrato restituisce distanza 0,
+  normale nulla e come punto la posizione di partenza, come un raggio che parte dentro un
+  solido (la geometria di penetrazione di parry è una stima, per due sfere nemmeno unitaria).
 - **Hitbox fuori da rapier**: `Hitboxes` (sfere, box e capsule con offset locale, nome e
   moltiplicatore di danno) non sono collider. `hitscan` le prova con parry alle pose passate dal
   chiamante (anche interpolate, ADR-0009), quindi non collidono mai con i collider di movimento.
