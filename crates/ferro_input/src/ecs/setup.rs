@@ -48,9 +48,16 @@ pub enum InputSetupError {
     /// No recording to finish.
     #[error("no input recording in progress: call start_recording before the first tick")]
     NotRecording,
-    /// The recording would not replay its session.
-    #[error(transparent)]
-    Recording(#[from] RecordingError),
+    /// The recording stopped at a problem before the end of the session; `recorded` holds the
+    /// ticks before it, a valid recording that replays them with the session's state hashes
+    /// (`ferro record` saves it and reports the problem).
+    #[error("the input recording stopped after {} ticks: {error}", recorded.ticks)]
+    Recording {
+        /// The first problem.
+        error: RecordingError,
+        /// Every tick before the problem.
+        recorded: Box<InputRecording>,
+    },
 }
 
 /// Plays the player's devices: inserts the `bindings`, the player's `look` settings and an
@@ -83,7 +90,8 @@ pub fn install_replay(world: &mut World, recording: InputRecording) -> Result<()
 }
 
 /// Plays any other `source` (a bot, a test driver) with the `look` settings its mouse counts
-/// are meant for.
+/// are meant for. [`crate::input_read`] makes its frames ones live input could produce with the
+/// world's [`Bindings`], if any; to record its session, insert the bindings too.
 pub fn install_custom(
     world: &mut World,
     source: impl InputSource + Send + Sync + 'static,
@@ -95,7 +103,8 @@ pub fn install_custom(
 
 /// Starts recording the session: from now on [`crate::input_record`] stores the frame of every
 /// tick. The header takes the world's tick rate, [`Bindings`] (hash and mouse-driven action)
-/// and [`LookSettings`].
+/// and [`LookSettings`]; keep both as they are while recording, since a change ends the
+/// recording at that tick ([`finish_recording`] returns the ticks before it).
 ///
 /// # Errors
 ///
@@ -122,7 +131,8 @@ pub fn start_recording(world: &mut World) -> Result<(), InputSetupError> {
 /// How to provide each resource the setup functions need.
 const NO_SIM_TIME: &str = "the app inserts it; a hand-built world needs SimTime::new(tick_rate)";
 const NO_LOOK_SETTINGS: &str = "call ferro_input::register or install a source first";
-const NO_BINDINGS: &str = "install the live source with ferro_input::install_live first";
+const NO_BINDINGS: &str =
+    "install the live source with ferro_input::install_live, or insert the game's bindings, first";
 
 /// The world's clock, which the app always inserts.
 fn sim_time(world: &World) -> Result<SimTime, InputSetupError> {
@@ -142,13 +152,20 @@ fn missing(resource: &'static str, hint: &'static str) -> InputSetupError {
 /// # Errors
 ///
 /// [`InputSetupError::NotRecording`] without a recording in progress, and
-/// [`InputSetupError::Recording`] if the session cannot be replayed as recorded (the recorder is
-/// removed anyway).
+/// [`InputSetupError::Recording`] if the recorder stopped at a problem ([`RecordingError`]):
+/// the error carries the problem and the recording of the ticks before it. The recorder is
+/// removed either way.
 pub fn finish_recording(world: &mut World) -> Result<InputRecording, InputSetupError> {
     let recorder = world
         .remove_resource::<ActiveRecorder>()
         .ok_or(InputSetupError::NotRecording)?;
-    Ok(recorder.finish()?)
+    match recorder.finish() {
+        (recording, None) => Ok(recording),
+        (recorded, Some(error)) => Err(InputSetupError::Recording {
+            error,
+            recorded: Box::new(recorded),
+        }),
+    }
 }
 
 #[cfg(test)]
@@ -161,11 +178,12 @@ mod tests {
         start_recording,
     };
     use crate::bindings::Bindings;
-    use crate::ecs::recorder::RecordingError;
+    use crate::ecs::recorder::{ActiveRecorder, RecordingError};
     use crate::ecs::source::ActiveSource;
     use crate::ecs::systems::{input_read, input_record};
     use crate::fixtures;
     use crate::frame::InputFrame;
+    use crate::recording::InputRecording;
     use crate::script::ScriptedInput;
     use crate::sensitivity::Sensitivity;
     use crate::source::InputSource;
@@ -213,7 +231,8 @@ mod tests {
             start_recording(&mut world),
             Err(InputSetupError::MissingResource {
                 resource: "Bindings",
-                hint: "install the live source with ferro_input::install_live first",
+                hint: "install the live source with ferro_input::install_live, or insert the \
+                       game's bindings, first",
             })
         );
         install_live(&mut world, fixtures::bindings(), fixtures::look());
@@ -243,16 +262,46 @@ mod tests {
         let mut world = world();
         install_live(&mut world, fixtures::bindings(), fixtures::look());
         start_recording(&mut world).expect("at tick 0");
-        tick(&mut world);
+        for _ in 0..5 {
+            tick(&mut world);
+        }
+        let before = world.resource::<ActiveRecorder>().recording().clone();
+        // The settings menu applies the same preset: equal turn speed, another value.
         world.insert_resource(LookSettings::new(
-            Sensitivity::valorant(1.0).expect("valid"),
+            Sensitivity::valorant(0.4).expect("valid"),
         ));
         tick(&mut world);
+        tick(&mut world);
+        let error = finish_recording(&mut world).expect_err("the settings changed");
+        let InputSetupError::Recording {
+            error: problem,
+            recorded,
+        } = &error
+        else {
+            panic!("a recording problem: {error:?}");
+        };
+        assert_eq!(*problem, RecordingError::LookChanged { tick: Tick(5) });
+        assert_eq!(
+            **recorded, before,
+            "the five ticks before the change are kept"
+        );
+        assert_eq!(recorded.ticks, 5);
+        let text = recorded.to_ron().expect("serialize");
+        assert_eq!(
+            InputRecording::from_ron(&text, "recordings/a.input.ron").as_ref(),
+            Ok(&**recorded),
+            "a valid recording"
+        );
+        assert!(
+            error.to_string().starts_with(
+                "the input recording stopped after 5 ticks: the look settings changed at tick 5"
+            ),
+            "{error}"
+        );
+        assert!(!world.contains_resource::<ActiveRecorder>(), "removed");
         assert_eq!(
             finish_recording(&mut world),
-            Err(InputSetupError::Recording(RecordingError::LookChanged {
-                tick: Tick(1)
-            }))
+            Err(InputSetupError::NotRecording)
         );
     }
 

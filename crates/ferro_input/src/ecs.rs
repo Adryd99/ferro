@@ -40,6 +40,7 @@
 mod components;
 mod queries;
 mod recorder;
+mod sanitize;
 mod setup;
 mod source;
 mod systems;

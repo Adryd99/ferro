@@ -42,7 +42,7 @@ impl MoveIntent {
 }
 
 /// `value` limited to [-1, 1]; 0 if it is not finite.
-fn unit_axis(value: f32) -> f32 {
+pub(crate) fn unit_axis(value: f32) -> f32 {
     if value.is_finite() {
         value.clamp(-1.0, 1.0)
     } else {

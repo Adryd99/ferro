@@ -3,8 +3,10 @@
 use ferro_core::SimTime;
 use ferro_ecs::{Entity, With, Without, World};
 
+use crate::bindings::Bindings;
 use crate::ecs::components::{InputControlled, TickStartView};
 use crate::ecs::recorder::ActiveRecorder;
+use crate::ecs::sanitize::sanitized;
 use crate::ecs::source::ActiveSource;
 use crate::frame::InputFrame;
 use crate::source::InputSource;
@@ -12,19 +14,32 @@ use crate::view::{LookSettings, ViewAngles};
 
 /// `input_read`: asks the [`ActiveSource`] for the frame of the tick being simulated
 /// (`SimTime.tick`) and stores it as the [`InputFrame`] resource; without a source the frame is
-/// empty. The stored frame always names the tick it was read for. A live source closes the
-/// accumulator's open tick: the raw events pushed since the previous tick belong to this one.
+/// empty. A live source closes the accumulator's open tick: the raw events pushed since the
+/// previous tick belong to this one.
+///
+/// The stored frame is one live input could produce, so it restores from a snapshot and a
+/// recording can hold it. A custom source's frame is made so with the world's [`Bindings`]
+/// (ADR-0052): it names the tick read, numbers that are not finite become 0, values outside
+/// their range are limited and the action bound to `MouseMotion` holds the tick's mouse motion.
+/// Live frames and the frames of checked recordings (ADR-0051) already are.
 ///
 /// # Panics
 ///
 /// If `SimTime` is not in the world (the app always inserts it).
 pub fn input_read(world: &mut World) {
     let tick = world.resource::<SimTime>().tick;
-    let mut frame = match world.get_resource_mut::<ActiveSource>() {
-        Some(mut source) => source.frame(tick),
-        None => InputFrame::empty(tick),
+    let frame = {
+        let mut source = world.get_resource_mut::<ActiveSource>();
+        match source.as_deref_mut() {
+            None => InputFrame::empty(tick),
+            Some(ActiveSource::Custom(custom)) => {
+                let bindings = world.get_resource::<Bindings>();
+                let mouse_action = bindings.as_deref().and_then(Bindings::mouse_motion_action);
+                sanitized(custom.frame(tick), tick, mouse_action)
+            }
+            Some(trusted) => trusted.frame(tick),
+        }
     };
-    frame.tick = tick;
     world.insert_resource(frame);
 }
 
@@ -106,13 +121,26 @@ mod tests {
         world
     }
 
-    /// A source that returns frames labeled with a wrong tick and broken mouse counts.
+    /// A source that returns frames labeled with a wrong tick, broken mouse counts and an axis
+    /// out of range.
     struct Broken;
 
     impl InputSource for Broken {
         fn frame(&mut self, _tick: Tick) -> InputFrame {
             let mut frame = InputFrame::empty(Tick(999));
             frame.mouse = [f32::NAN, 3.0];
+            frame.axes.insert("MoveForward".to_owned(), 7.0);
+            frame
+        }
+    }
+
+    /// A bot that moves the mouse without setting the action bound to it.
+    struct Turner;
+
+    impl InputSource for Turner {
+        fn frame(&mut self, tick: Tick) -> InputFrame {
+            let mut frame = InputFrame::empty(tick);
+            frame.mouse = [12.0, -3.0];
             frame
         }
     }
@@ -126,20 +154,71 @@ mod tests {
     }
 
     #[test]
-    fn the_frame_names_the_tick_it_was_read_for() {
+    fn the_frame_of_a_custom_source_is_one_live_input_could_produce() {
         let mut world = world();
         world.insert_resource(ActiveSource::Custom(Box::new(Broken)));
         world.resource_mut::<SimTime>().tick = Tick(3);
         input_read(&mut world);
-        assert_eq!(world.resource::<InputFrame>().tick, Tick(3));
+        let frame = world.resource::<InputFrame>().clone();
+        assert_eq!(frame.tick, Tick(3), "it names the tick it was read for");
+        assert_eq!(
+            frame.mouse, [0.0; 2],
+            "motion that is not finite is no motion"
+        );
+        assert_eq!(frame.axis("MoveForward"), 1.0, "limited to [-1, 1]");
+        // A snapshot of the frame restores (NaN would be a JSON null, which f32 refuses).
+        let json = world.resource_json("InputFrame").expect("registered");
+        assert_eq!(
+            json,
+            serde_json::json!({"tick": 3, "axes": {"MoveForward": 1.0}})
+        );
+        world
+            .insert_resource_json("InputFrame", json)
+            .expect("restores");
+        assert_eq!(*world.resource::<InputFrame>(), frame);
+
         let player = world
             .spawn((InputControlled {}, ViewAngles::new(20.0, 1.0)))
             .expect("spawn");
         input_look(&mut world);
         assert_eq!(
             *world.get::<ViewAngles>(player).expect("view"),
-            ViewAngles::new(20.0, 1.0),
-            "counts that are not finite do not turn"
+            ViewAngles::new(20.0, 1.0)
+        );
+    }
+
+    #[test]
+    fn the_bindings_of_the_world_name_the_action_of_the_mouse() {
+        let mut world = world();
+        world.insert_resource(ActiveSource::Custom(Box::new(Turner)));
+        input_read(&mut world);
+        assert!(
+            world.resource::<InputFrame>().axes2.is_empty(),
+            "without bindings no action follows the mouse"
+        );
+        world.insert_resource(fixtures::bindings());
+        input_read(&mut world);
+        assert_eq!(
+            world.resource::<InputFrame>().axis2("Look"),
+            Vec2::new(12.0, -3.0),
+            "`Look` follows the mouse, as from live input"
+        );
+    }
+
+    #[test]
+    fn counts_that_are_not_finite_do_not_turn() {
+        let mut world = world();
+        let player = world
+            .spawn((InputControlled {}, ViewAngles::new(20.0, 1.0)))
+            .expect("spawn");
+        // A frame inserted by hand, not read by `input_read`.
+        let mut frame = InputFrame::empty(Tick(0));
+        frame.mouse = [f32::NAN, 3.0];
+        world.insert_resource(frame);
+        input_look(&mut world);
+        assert_eq!(
+            *world.get::<ViewAngles>(player).expect("view"),
+            ViewAngles::new(20.0, 1.0)
         );
     }
 
@@ -241,6 +320,7 @@ mod tests {
         input_read(&mut world);
         input_record(&mut world);
         let recorder = world.remove_resource::<ActiveRecorder>().expect("recorder");
-        assert_eq!(recorder.finish().expect("valid").ticks, 2);
+        let (recording, problem) = recorder.finish();
+        assert_eq!((recording.ticks, problem), (2, None));
     }
 }

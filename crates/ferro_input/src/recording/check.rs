@@ -85,6 +85,27 @@ pub(super) fn structure(
     report.diagnostics
 }
 
+/// Problems of `frame` on its own as frame `i` of a recording whose mouse drives
+/// `mouse_action`: the checks of [`structure`] that need neither the other frames nor the
+/// length of the session.
+pub(super) fn frame_alone(
+    frame: &InputFrame,
+    i: usize,
+    mouse_action: Option<&str>,
+) -> Vec<Diagnostic> {
+    let ticks = frame.tick.0.saturating_add(1);
+    let mut problems: Vec<Diagnostic> = frame_problems(frame, i, None, ticks, mouse_action)
+        .into_iter()
+        .map(|(diagnostic, _)| diagnostic)
+        .collect();
+    let mut last_at = 0.0_f32;
+    for (j, press) in frame.presses.iter().enumerate() {
+        let press_problems = press_problems(frame, i, j, press, &mut last_at);
+        problems.extend(press_problems.into_iter().map(|(diagnostic, _)| diagnostic));
+    }
+    problems
+}
+
 /// Problems of frame `i` itself (not of its presses), given the tick of the frame before it
 /// and the action that follows the mouse.
 fn frame_problems(

@@ -20,14 +20,14 @@
 //!
 //! # In the ECS
 //!
-//! The crate plugs into the fixed-tick loop (ADR-0052): [`register`] adds the simulated input state (the [`InputFrame`] of the tick and the
-//! [`LookSettings`] as resources, [`ViewAngles`], [`TickStartView`] and the
-//! [`InputControlled`] marker as components), [`SYSTEMS`] lists the `Input`-phase systems in
-//! order, [`install_live`], [`install_replay`] and [`install_custom`] choose the
-//! [`ActiveSource`], and [`start_recording`]/[`finish_recording`] record a session. Gameplay
-//! reads [`fire_aims`] (the [`Aim`] of every shot at its sub-tick sample, ADR-0009) and
-//! [`move_intent`] (a [`MoveIntent`] read from the actions named in [`actions`]); the renderer
-//! reads [`shown_view`].
+//! The crate plugs into the fixed-tick loop (ADR-0052): [`register`] adds the simulated input
+//! state (the [`InputFrame`] of the tick and the [`LookSettings`] as resources, [`ViewAngles`],
+//! [`TickStartView`] and the [`InputControlled`] marker as components), [`SYSTEMS`] lists the
+//! `Input`-phase systems in order, [`install_live`], [`install_replay`] and [`install_custom`]
+//! choose the [`ActiveSource`], and [`start_recording`]/[`finish_recording`] record a session.
+//! Gameplay reads [`fire_aims`] (the [`Aim`] of every shot at its sub-tick sample, ADR-0009)
+//! and [`move_intent`] (a [`MoveIntent`] read from the actions named in [`actions`]); the
+//! renderer reads [`shown_view`].
 
 #[cfg(feature = "gamepad")]
 pub mod gamepad;

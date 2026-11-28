@@ -1,8 +1,9 @@
 //! `ferro_input` in a world driven by hand through the tick protocol of ADR-0013 (ADR-0052):
 //! scripted input turning the view tick by tick, a live session with sub-tick events recorded
 //! and replayed in a fresh world with identical frames, aims and state hashes (the M6 definition
-//! of done at ECS level), the end of a replay, and a snapshot taken mid-run that continues
-//! identically.
+//! of done at ECS level), the end of a replay, a snapshot taken mid-run that continues
+//! identically, a recording that stops where its replay would part from the session, and a
+//! faulty bot whose session still snapshots, records and replays identically.
 
 use std::path::Path;
 
@@ -10,9 +11,10 @@ use ferro_core::{Hash64, SimTime, StableHasher, Tick, TickRate, WorldRng};
 use ferro_ecs::{Entity, Name, Snapshot, World};
 use ferro_input::{
     ActiveSource, Aim, Bindings, GamepadAxis, InputAccumulator, InputControlled, InputFrame,
-    InputRecording, Key, LookSettings, MouseButton, MoveIntent, RawEvent, RawInput, ScriptedInput,
-    Sensitivity, Shown, TickStartView, ViewAngles, finish_recording, fire_aims, install_live,
-    install_replay, move_intent, shown_view, start_recording,
+    InputRecording, InputSetupError, InputSource, Key, LookSettings, MouseButton, MoveIntent,
+    Press, RawEvent, RawInput, RecordingError, ScriptedInput, Sensitivity, Shown, TickStartView,
+    ViewAngles, finish_recording, fire_aims, install_custom, install_live, install_replay,
+    move_intent, shown_view, start_recording,
 };
 
 /// The simulation phases of a tick in order (ADR-0013); `Commands` is the protocol step that
@@ -552,24 +554,217 @@ fn digest(hashes: &[Hash64]) -> Hash64 {
     hasher.finish()
 }
 
-/// The hashes of the live session, the same on every platform: computed on Windows
-/// (x86_64-pc-windows-msvc) and on Linux (x86_64-unknown-linux-gnu under WSL), with and without
-/// default features, when this test was written. A different value means that the simulated
-/// state or its format changed (update the constants after checking the new values on both
-/// platforms) or that something depends on the platform, which breaks replays across machines.
+/// XXH3 of the bits of every aim the game read, in tick order: tick, yaw, pitch, `forward` (the
+/// one value computed with sine and cosine, through libm), `at`, `alpha` and the tick on screen.
+/// The aims are not simulated state, so the state hashes do not cover them.
+fn aims_digest(seen: &[Seen]) -> Hash64 {
+    let mut hasher = StableHasher::new();
+    for seen in seen {
+        for aim in &seen.aims {
+            hasher.write(&seen.tick.0.to_le_bytes());
+            let forward = aim.forward;
+            for value in [
+                aim.yaw, aim.pitch, forward.x, forward.y, forward.z, aim.at, aim.alpha,
+            ] {
+                hasher.write(&value.to_bits().to_le_bytes());
+            }
+            let shown = aim.shown_tick.map_or(u64::MAX, |tick| tick.0);
+            hasher.write(&shown.to_le_bytes());
+        }
+    }
+    hasher.finish()
+}
+
+/// The hashes of the live session and the aims of its shots, the same on every platform:
+/// computed on Windows (x86_64-pc-windows-msvc) and on Linux (x86_64-unknown-linux-gnu under
+/// WSL), with and without default features, when this test was written. A different value means
+/// that the simulated state or its format changed, or the aim computation (update the constants
+/// after checking the new values on both platforms), or that something depends on the platform,
+/// which breaks replays and shots across machines.
 #[test]
 fn the_session_hashes_are_the_same_on_every_platform() {
     const DIGEST: &str = "a4461844bce4d428";
     const FINAL: &str = "217eeb4ff5cbd5b6";
+    const AIMS: &str = "07b9e99ad49169a0";
     let live = live_run();
     let last = live.hashes.last().expect("ticks").to_string();
     let digest = digest(&live.hashes).to_string();
-    println!("session digest {digest}, final state hash {last}");
+    let shots: usize = live.seen.iter().map(|seen| seen.aims.len()).sum();
+    assert_eq!(shots, 12, "every click is a shot");
+    let aims = aims_digest(&live.seen).to_string();
+    println!("session digest {digest}, final state hash {last}, aims digest {aims}");
     assert_eq!(
-        (digest.as_str(), last.as_str()),
-        (DIGEST, FINAL),
-        "digest of the per-tick hashes and final state hash"
+        (digest.as_str(), last.as_str(), aims.as_str()),
+        (DIGEST, FINAL, AIMS),
+        "digest of the per-tick hashes, final state hash and digest of the aims"
     );
+}
+
+/// A live session recorded with the raw events of [`live_run`] (no frames on screen) whose look
+/// settings change at tick `change_at`: its state hashes and the error that ends the recording.
+fn record_until_the_look_changes(change_at: u64, ticks: u64) -> (Vec<Hash64>, InputSetupError) {
+    let mut sim = Sim::new();
+    install_live(&mut sim.world, bindings(), look());
+    start_recording(&mut sim.world).expect("before tick 0");
+    let mut hashes = Vec::new();
+    for tick in 0..ticks {
+        if tick == change_at {
+            // The settings menu applies the "Valorant 0.4" preset again.
+            sim.world.insert_resource(valorant_04());
+        }
+        sim.live(|live| live.push_all(session_events(tick)));
+        hashes.push(sim.tick());
+    }
+    let error = finish_recording(&mut sim.world).expect_err("the look settings changed");
+    (hashes, error)
+}
+
+/// Valorant 0.4 as the preset computes it: 0.07 × 0.4 in `f64`, which is not 0.028 but turns
+/// the view by the same `f32` degrees per count.
+fn valorant_04() -> LookSettings {
+    LookSettings::new(Sensitivity::valorant(0.4).expect("valid"))
+}
+
+#[test]
+fn a_look_change_ends_the_recording_where_the_replay_would_part() {
+    // The two settings turn the view alike, but they are different simulated state.
+    assert!(valorant_04().rotates_like(&look()) && valorant_04() != look());
+    let hash_with = |settings: LookSettings| {
+        let mut world = World::new();
+        setup(&mut world);
+        world.insert_resource(settings);
+        world.state_hash().expect("hash")
+    };
+    assert_ne!(hash_with(valorant_04()), hash_with(look()));
+
+    const CHANGE_AT: u64 = 150;
+    let (hashes, error) = record_until_the_look_changes(CHANGE_AT, CHANGE_AT + 10);
+    assert!(
+        error.to_string().starts_with(
+            "the input recording stopped after 150 ticks: the look settings changed at tick 150"
+        ),
+        "{error}"
+    );
+    let (problem, recorded) = match error {
+        InputSetupError::Recording { error, recorded } => (error, recorded),
+        other => panic!("a recording problem: {other:?}"),
+    };
+    assert_eq!(
+        problem,
+        RecordingError::LookChanged {
+            tick: Tick(CHANGE_AT)
+        }
+    );
+    assert_eq!(recorded.ticks, CHANGE_AT, "every tick before the change");
+
+    // The ticks kept replay the session with the same state hashes.
+    let mut replay = Sim::new();
+    install_replay(&mut replay.world, shipped(&recorded)).expect("same tick rate");
+    for (tick, live_hash) in hashes.iter().enumerate().take(CHANGE_AT as usize) {
+        assert_eq!(replay.tick(), *live_hash, "tick {tick}: state hash");
+    }
+}
+
+/// A bot that walks, turns and shoots with values live input cannot produce: frames labeled
+/// with the wrong tick, mouse motion that is not finite, axes and stick positions out of range,
+/// presses out of order and screens that cannot have been shown.
+struct SloppyBot;
+
+impl InputSource for SloppyBot {
+    fn frame(&mut self, tick: Tick) -> InputFrame {
+        let n = tick.0;
+        let mut frame = InputFrame::empty(Tick(n + 1000));
+        frame.mouse = if n % 9 == 4 {
+            [f32::NAN, 1.0]
+        } else {
+            [(n % 11) as f32 - 5.0, 0.5]
+        };
+        frame.held.insert("Walk".to_owned());
+        frame.axes.insert("MoveForward".to_owned(), 3.0);
+        let right = if n.is_multiple_of(2) {
+            f32::INFINITY
+        } else {
+            -0.25
+        };
+        frame.axes.insert("MoveRight".to_owned(), right);
+        frame.axes2.insert("LookStick".to_owned(), [2.0, -0.5]);
+        if n % 10 == 7 {
+            frame.presses = vec![
+                Press {
+                    at: 0.8,
+                    mouse: [2.0, f32::NAN],
+                    ticks_behind: 0,
+                    alpha: 1.5,
+                    ..Press::new("Fire")
+                },
+                Press {
+                    at: 0.2,
+                    mouse: [-1.0, 0.25],
+                    ticks_behind: 99,
+                    alpha: f32::NAN,
+                    ..Press::new("Fire")
+                },
+            ];
+            frame.released.insert("Fire".to_owned());
+        }
+        frame
+    }
+}
+
+#[test]
+fn a_faulty_bot_session_snapshots_records_and_replays_identically() {
+    const TICKS: u64 = 60;
+    const SNAPSHOT_AT: u64 = 29;
+    let mut bot = Sim::new();
+    install_custom(&mut bot.world, SloppyBot, look());
+    bot.world.insert_resource(bindings()); // A recording needs the bindings.
+    start_recording(&mut bot.world).expect("before tick 0");
+    let mut hashes = Vec::new();
+    let mut frames = Vec::new();
+    let mut snapshot = None;
+    for tick in 0..TICKS {
+        hashes.push(bot.tick());
+        frames.push(bot.frame());
+        if tick == SNAPSHOT_AT {
+            snapshot = Some(bot.world.snapshot().expect("snapshot"));
+        }
+    }
+    let shot = &frames[7];
+    assert_eq!((shot.tick, shot.axis("MoveForward")), (Tick(7), 1.0));
+    let samples: Vec<(f32, [f32; 2], u32, f32)> = shot
+        .presses
+        .iter()
+        .map(|press| (press.at, press.mouse, press.ticks_behind, press.alpha))
+        .collect();
+    assert_eq!(
+        samples,
+        [(0.8, [0.0; 2], 1, 1.0), (0.8, [-1.0, 0.25], 8, 1.0)],
+        "presses in order, on a screen that existed"
+    );
+    assert_eq!(bot.seen[7].aims.len(), 2);
+    let recording = finish_recording(&mut bot.world).expect("every frame was made valid");
+    let recording = shipped(&recording);
+
+    let mut replay = Sim::new();
+    install_replay(&mut replay.world, recording).expect("same tick rate");
+    for tick in 0..TICKS {
+        let hash = replay.tick();
+        let index = tick as usize;
+        assert_eq!(replay.frame(), frames[index], "tick {tick}: frame");
+        assert_eq!(hash, hashes[index], "tick {tick}: state hash");
+    }
+    assert_eq!(replay.seen, bot.seen, "the same aims and movement");
+
+    let mut resumed = restore(&snapshot.expect("taken"));
+    install_custom(&mut resumed.world, SloppyBot, look());
+    resumed.world.insert_resource(bindings());
+    for tick in SNAPSHOT_AT + 1..TICKS {
+        assert_eq!(
+            resumed.tick(),
+            hashes[tick as usize],
+            "tick {tick}: state hash"
+        );
+    }
 }
 
 #[test]

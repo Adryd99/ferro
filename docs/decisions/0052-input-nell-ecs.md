@@ -64,9 +64,20 @@ deve costare poche righe.
 ### Sistemi (fase `Input`, in quest'ordine)
 
 1. `input_read`: chiede alla sorgente il frame di `SimTime.tick` e lo mette nella risorsa
-   `InputFrame` (il campo `tick` vale il tick in corso anche se una sorgente esterna sbaglia).
-   Con `Live` chiude il tick aperto dell'accumulatore (`finish_tick`): gli eventi spinti fra i
-   tick N − 1 e N appartengono al tick N.
+   `InputFrame`. Con `Live` chiude il tick aperto dell'accumulatore (`finish_tick`): gli eventi
+   spinti fra i tick N − 1 e N appartengono al tick N. Il frame salvato è sempre uno che
+   l'input dal vivo potrebbe produrre, così uno snapshot si ricarica sempre (un `NaN` diventa
+   `null` nel JSON, che un `f32` rifiuta) e una registrazione si rilegge sempre. I frame di
+   `Custom` vengono resi tali con i `Bindings` del mondo, se ci sono, seguendo le regole di
+   lettura delle registrazioni (ADR-0051): il `tick` è quello in corso; un movimento del mouse
+   non finito (del tick o di una pressione) vale zero; valori `Axis1` e posizioni di stick non
+   finiti valgono 0, gli altri si limitano a [-1, 1] e gli zeri si tolgono; l'azione legata a
+   `MouseMotion` vale `mouse`; le pressioni restano nel loro ordine, con `at` in [0, 1] mai
+   decrescente (un `at` non finito vale il precedente, come per gli eventi grezzi), `alpha` in
+   [0, 1] (NaN vale 1, come in `set_shown`) e `ticks_behind` in [1, tick + 1]; i nomi vuoti si
+   tolgono. Senza `Bindings` nessuna azione segue il mouse e ogni valore `Axis2` è una
+   posizione di stick. I frame dal vivo e quelli delle registrazioni controllate rispettano già
+   queste regole e restano come sono.
 2. `input_record`: se c'è un `ActiveRecorder`, gli passa il frame del tick.
 3. `input_look`: per ogni entità con `InputControlled` e `ViewAngles`, copia la visuale in
    `TickStartView`, poi `ViewAngles = ViewAngles.rotated(frame.mouse, LookSettings)`. La
@@ -90,13 +101,27 @@ registra i tipi della tabella e inserisce, se mancano, il frame vuoto del tick 0
   `ActiveSource::Replay`; un tick rate diverso da `SimTime.rate` è un errore (l'app va costruita
   con il tick rate dell'header). Dopo la fine della sessione il replay prosegue inerte: tasti,
   assi e stick restano, pressioni e mouse si fermano, quindi la visuale non ruota più.
-- `install_custom(world, source, look)`: una sorgente qualsiasi con le sue impostazioni.
+- `install_custom(world, source, look)`: una sorgente qualsiasi con le sue impostazioni; per
+  registrarla si inseriscono anche i `Bindings` del gioco, che servono pure a `input_read` per
+  sapere quale azione segue il mouse.
 - `start_recording(world)` solo a `SimTime.tick == 0` (le registrazioni partono dal tick 0,
   ADR-0051) e con `Bindings` e `LookSettings` nel mondo; `finish_recording(world)` toglie il
-  registratore e restituisce la registrazione. Il registratore si ferma al primo problema e lo
-  restituisce alla fine: frame fuori ordine (registratore inserito a metà) o `LookSettings` che
-  non ruotano più come quelle dell'header (`rotates_like`: un cambio di sensibilità a metà
-  sessione renderebbe il replay diverso); fino a quel tick la registrazione resta leggibile.
+  registratore e restituisce la registrazione. Il registratore si ferma al primo problema,
+  perché da quel tick il replay non riprodurrebbe più la sessione:
+  - un frame fuori ordine (registratore inserito a metà, sistemi eseguiti due volte nello
+    stesso tick, snapshot ricaricato durante la registrazione);
+  - `LookSettings` non identiche bit per bit a quelle dell'header: sono stato hashato, quindi
+    anche un valore che ruota allo stesso modo (`rotates_like`), come `max_pitch: -89` invece
+    di 89 o il preset Valorant 0,4 riapplicato dal menu (0,07 × 0,4 in `f64`, che non è
+    0,028), darebbe al replay, che usa l'header, hash diversi da quel tick;
+  - un frame che nessuna registrazione può contenere (i controlli di lettura di ADR-0051 sul
+    frame da solo), per esempio con binding cambiati a metà sessione che legano il mouse a
+    un'altra azione.
+
+  Allora `finish_recording` restituisce `InputSetupError::Recording { error, recorded }`: il
+  problema e, in `recorded`, i tick prima del problema, una registrazione valida che li
+  riproduce con gli stessi hash. I messaggi indicano cosa fare: impostazioni e binding si
+  fissano prima di `start_recording` e restano tali fino alla fine.
 
 ### Helper per il gameplay
 
@@ -157,6 +182,21 @@ gioco con altri nomi scrive i propri helper: i frame restano a disposizione.
   comunque inserirle; il default è visibile nello snapshot e `install_*` lo sostituisce sempre.
 - Errori del registratore come panic del sistema: fermerebbero la partita per un problema che
   riguarda solo il file; restano nel registratore e arrivano a `finish_recording`.
+- Registratore che confronta le `LookSettings` con `rotates_like` (prima versione): accettava
+  un valore equivalente ma diverso, `finish_recording` riusciva e il replay dava hash diversi
+  da quel tick; scartato in revisione. Nemmeno `==` basta: considera uguali 0 e -0, che il JSON
+  dello stato scrive diversi.
+- `finish_recording` che restituisce solo il problema (prima versione): i tick validi prima
+  del problema andavano persi; scartato in revisione.
+- Controllo della registrazione intera alla fine (`validate`): l'errore arriverebbe senza una
+  parte valida da salvare; il controllo del frame da solo a ogni tick costa poco e lascia
+  valida la parte già registrata.
+- Scartare i frame non validi di un bot o fermarne la registrazione: il bot non si potrebbe
+  registrare; i valori corretti sono quelli che la simulazione userebbe comunque (`MoveIntent`
+  limita già gli assi, `input_look` ignora un delta non finito).
+- Correggere anche i frame dal vivo e dei replay: sono già validi (l'accumulatore li costruisce
+  così, le registrazioni si controllano in lettura) e servirebbe l'azione del mouse di ogni
+  sorgente; solo un bot non ha un controllo a monte.
 
 ## Conseguenze
 
@@ -166,13 +206,18 @@ gioco con altri nomi scrive i propri helper: i frame restano a disposizione.
 - Loop con finestra: fra due tick spinge gli eventi grezzi del tick successivo in
   `ActiveSource::live_mut()`, chiama `set_shown(SimTime.tick, alpha)` dopo aver presentato un
   frame e disegna con `shown_view`. `ferro record` usa `install_live`, `start_recording` prima
-  del tick 0 e `finish_recording` alla fine; `ferro replay` costruisce l'app con il tick rate
-  dell'header, chiama `install_replay` e poi `check` (ADR-0051) con i binding del gioco.
+  del tick 0 e `finish_recording` alla fine (con `InputSetupError::Recording` salva `recorded`
+  e segnala il problema); `ferro replay` costruisce l'app con il tick rate dell'header, chiama
+  `install_replay` e poi `check` (ADR-0051) con i binding del gioco.
 - Gli scenari (ADR-0072) installano uno `ScriptedInput` come replay; un `look_at` scrive
   `ViewAngles` fra due tick e la mira del tick dopo parte da lì.
 - Test (in `crates/ferro_input/tests/ecs.rs`, mondo guidato a mano con il protocollo di
   ADR-0013): visuale tick per tick da uno script, sessione dal vivo con eventi sub-tick
   registrata e riprodotta in un mondo nuovo con frame, mira e hash identici a ogni tick, visuale
-  ferma dopo la fine del replay, snapshot a metà ricaricato che continua identico. Un test fissa
-  l'impronta degli hash della sessione: è la stessa su Windows e su Linux, e un valore diverso
-  segnala un cambio di formato dello stato o un comportamento che dipende dalla piattaforma.
+  ferma dopo la fine del replay, snapshot a metà ricaricato che continua identico, sessione con
+  `LookSettings` equivalenti ma diverse a metà registrata fino a quel tick e riprodotta con gli
+  stessi hash, bot con valori non validi la cui sessione si ricarica da uno snapshot, si
+  registra e si riproduce identica. Un test fissa l'impronta degli hash della sessione e delle
+  mire dei suoi colpi (`forward` usa seno e coseno, con libm), che non sono stato simulato: è la
+  stessa su Windows e su Linux, e un valore diverso segnala un cambio di formato dello stato o
+  del calcolo della mira, o un comportamento che dipende dalla piattaforma.

@@ -115,6 +115,14 @@ impl InputRecording {
         }
     }
 
+    /// The problems [`InputRecording::validate`] would find in `frame` as the next frame of
+    /// this recording, apart from its tick (the recorder checks the order): values live input
+    /// cannot produce.
+    pub(crate) fn next_frame_problems(&self, frame: &InputFrame) -> Vec<Diagnostic> {
+        let mouse_action = self.mouse_motion_action.as_deref();
+        check::frame_alone(frame, self.frames.len(), mouse_action)
+    }
+
     /// Whether a simulation at `tick_rate` with `bindings` and `look` replays this recording
     /// identically; `file` names the recording in the diagnostics. Errors for a different tick
     /// rate, other look settings, another action driven by the mouse, and actions that are
