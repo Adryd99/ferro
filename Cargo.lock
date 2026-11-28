@@ -411,6 +411,7 @@ dependencies = [
  "tempfile",
  "thiserror",
  "tracing",
+ "tracing-subscriber",
  "wgpu",
 ]
 

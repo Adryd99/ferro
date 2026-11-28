@@ -480,6 +480,55 @@ fn bc_textures_decode_or_fail_with_a_clear_error() {
     );
 }
 
+/// An 8x8 texture of `format` with a full mip chain and `layers` layers, all bytes zero.
+fn blank_texture(format: TextureFormat, layers: u32, cube: bool) -> TextureData {
+    let mut texture = TextureData {
+        width: 8,
+        height: 8,
+        layers,
+        cube,
+        format,
+        mips: Vec::new(),
+    };
+    for level in 0..TextureData::full_mip_count(8, 8) {
+        let (w, h) = texture.level_extent(level);
+        texture
+            .mips
+            .push(vec![0; format.level_size(w, h) * layers as usize]);
+    }
+    texture
+}
+
+#[test]
+fn every_texture_format_uploads() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let bc = renderer.gpu().features().bc_textures;
+    let formats = [
+        TextureFormat::Rgba8Unorm,
+        TextureFormat::Rgba8UnormSrgb,
+        TextureFormat::Bc5RgUnorm,
+        TextureFormat::Bc7RgbaUnorm,
+        TextureFormat::Bc7RgbaUnormSrgb,
+        TextureFormat::Rgba16Float,
+        TextureFormat::Rgba32Float,
+    ];
+    for format in formats {
+        for (layers, cube) in [(1, false), (3, false), (6, true)] {
+            let result = renderer.add_texture("test/blank", &blank_texture(format, layers, cube));
+            match result {
+                Ok(_) => assert!(bc || !format.is_compressed(), "{format:?} without BC"),
+                Err(RenderError::Texture {
+                    source: TextureUploadError::MissingFeature { .. },
+                    ..
+                }) if !bc && format.is_compressed() => {}
+                Err(err) => panic!("{format:?}, {layers} layers: {err}"),
+            }
+        }
+    }
+}
+
 #[test]
 fn rendering_twice_gives_identical_bytes() {
     let Some(mut renderer) = renderer() else {

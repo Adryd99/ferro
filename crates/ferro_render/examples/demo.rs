@@ -6,7 +6,9 @@
 //! ```
 //!
 //! The adapter follows `WGPU_BACKEND` / `WGPU_ADAPTER_NAME` (ADR-0023); `--software` forces
-//! the fallback adapter (lavapipe, WARP). The default output folder is `target/demo`.
+//! the fallback adapter (lavapipe, WARP). The default output folder is `target/demo`. Logs
+//! (including wgpu's and the Vulkan validation layer's) go to stderr, filtered by `RUST_LOG`
+//! (default `warn`).
 
 use std::error::Error;
 use std::path::PathBuf;
@@ -52,6 +54,12 @@ fn options() -> Result<Option<Options>, Box<dyn Error>> {
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn"));
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .init();
     let Some(options) = options()? else {
         return Ok(());
     };
