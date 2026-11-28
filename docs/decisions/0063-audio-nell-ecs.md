@@ -31,17 +31,18 @@ chiede e ferma un suono, da dove viene l'ascoltatore, come un suono segue un'ent
 - **Componenti** registrati (stato simulato: li scrivono gioco e scene, l'audio li legge):
   - `AudioListener {}`: la `Transform` della prima entità (in ordine di entità) che lo ha è
     l'ascoltatore; senza nessuna, resta l'ultimo impostato. La `Transform` vale come
-    trasformazione nel mondo.
+    trasformazione nel mondo; una non finita è segnalata una volta e ignorata.
   - `AudioEmitter { sound, volume = 1, pitch = 1 }`: l'entità continua a suonare `sound` dalla
     sua `Transform` finché ha il componente. I sistemi avviano il suono, lo spostano con
     l'entità a ogni tick, lo riavviano quando finisce (un suono non in loop si ripete, con una
     nuova variazione), lo riavviano se il valore del componente cambia e lo fermano quando il
     componente sparisce o l'entità muore (il despawn si applica in `Commands`, quindi lo stop
     arriva al tick successivo e la sua riga ha `entity_id` senza nome). Un valore che il motore
-    rifiuta (suono sconosciuto, volume o pitch fuori intervallo) dà un avviso una volta sola e si
-    riprova solo quando il componente cambia. Quali voci appartengono a quali emettitori lo
-    ricorda una risorsa interna non registrata, controllata con l'emettitore e il suono della
-    voce: se il motore cambia o il mondo si ricarica da snapshot gli emettitori ripartono.
+    rifiuta (suono sconosciuto, volume o pitch fuori intervallo) è segnalato una volta e
+    riprovato a ogni tick: un suono caricato dopo (hot reload) parte appena esiste, e un play
+    rifiutato non cambia nulla nel motore. Quali voci appartengono a quali emettitori lo ricorda
+    una risorsa interna non registrata (`AudioState`), controllata con l'emettitore e il suono
+    della voce: se il motore cambia o il mondo si ricarica da snapshot gli emettitori ripartono.
 - **Richieste** (eventi `#[derive(Event)]` registrati, quindi nel log):
   - `PlaySound { sound, emitter?, position?, volume = 1, pitch = 1 }`, con `emitter` come
     `#[event(entity)]`: l'emettitore della variazione è `EmitterId::from(entity)` (ADR-0061);
@@ -68,7 +69,8 @@ chiede e ferma un suono, da dove viene l'ascoltatore, come un suono segue un'ent
   L'integratore li aggiunge tutti, in ordine, **dopo** i sistemi del gioco: `audio_begin_tick`
   gira così alla fine di `Input`, prima delle fasi in cui si chiedono i suoni, e gli altri vedono
   tutte le richieste del tick (una richiesta inviata da un sistema di `PostUpdate` aggiunto dopo
-  andrebbe persa). `register(world)` registra componenti ed eventi e crea la risorsa interna;
+  andrebbe persa; un sistema di `Input` che chiamasse il motore direttamente userebbe ancora il
+  tick precedente). `register(world)` registra componenti ed eventi e crea la risorsa interna;
   ha la firma delle funzioni di avvio (`builder.add_startup("audio", ferro_audio::register)`).
 - **Log condiviso.** I record di ADR-0061 sono essi stessi gli eventi ECS (`impl Event` scritto a
   mano, perché l'emettitore è un `EmitterId` e non un `Entity`): `kind` = `SoundPlayed`,
@@ -117,6 +119,9 @@ chiede e ferma un suono, da dove viene l'ascoltatore, come un suono segue un'ent
 - Gli scenari (ADR-0072) verificano `Event(kind: "SoundPlayed", entity: "bot_1")` per tick ed
   entità; le righe `PlaySound` mostrano cosa ha chiesto il gioco, le `SoundPlayed` cosa ha
   deciso il motore (variazione, distanza, pan).
+- Un replay in headless (M6) ha gli stessi hash della partita registrata solo se carica gli
+  stessi suoni e rifà gli stessi cambi di volume: le impostazioni di volume vanno applicate
+  prima del tick 0, oppure i loro cambi a partita in corso vanno registrati come input.
 - Per mescolare play e stop nell'ordine di invio `audio_requests` legge i numeri di sequenza da
   `World::event_records`, che converte in JSON gli eventi del tick: lo fa solo nei tick con
   entrambi i tipi di richiesta. Un accesso di `ferro_ecs` ai numeri di sequenza di un tipo

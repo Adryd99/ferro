@@ -47,7 +47,8 @@ pub fn update_listener(world: &mut World) {
 }
 
 /// `audio_requests` (phase `PostUpdate`): runs the [`PlaySound`] and [`StopSound`] requests of
-/// the tick in the order they were sent. A refused play is a warning in the `tracing` log.
+/// the tick in the order they were sent. A refused play is a warning in the `tracing` log (once
+/// per sound id, then at debug level).
 ///
 /// # Panics
 ///
@@ -64,15 +65,14 @@ pub fn process_requests(world: &mut World) {
     if plays.is_empty() && stops.is_empty() {
         return;
     }
+    ensure_state(world);
     let order = request_order(world, plays.len(), stops.len());
-    let emitter_voices = world
-        .get_resource::<AudioState>()
-        .map(|state| state.emitter_handles())
-        .unwrap_or_default();
     let mut engine = world.resource_mut::<AudioEngine>();
+    let mut state = world.resource_mut::<AudioState>();
+    let emitter_voices = state.emitter_voices(&engine);
     for request in order {
         match request {
-            Request::Play(index) => play(world, &mut engine, &plays[index]),
+            Request::Play(index) => play(world, &mut engine, &mut state, &plays[index]),
             Request::Stop(index) => stop(&mut engine, &stops[index], &emitter_voices),
         }
     }
@@ -197,7 +197,7 @@ fn request_order(world: &World, plays: usize, stops: usize) -> Vec<Request> {
 }
 
 /// Plays one request: from the emitter's position when the request gives none.
-fn play(world: &World, engine: &mut AudioEngine, request: &PlaySound) {
+fn play(world: &World, engine: &mut AudioEngine, state: &mut AudioState, request: &PlaySound) {
     let position = request.position.or_else(|| {
         let emitter = request.emitter?;
         world
@@ -211,13 +211,7 @@ fn play(world: &World, engine: &mut AudioEngine, request: &PlaySound) {
         pitch: request.pitch,
     };
     if let Err(err) = engine.play(&request.sound, params) {
-        tracing::warn!(
-            tick = engine.tick().0,
-            sound = request.sound.as_str(),
-            emitter = request.emitter.map(|entity| entity.to_string()),
-            error = %err,
-            "PlaySound refused; nothing plays"
-        );
+        state.refused_play(engine.tick(), request, &err);
     }
 }
 

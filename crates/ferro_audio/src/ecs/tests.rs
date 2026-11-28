@@ -3,6 +3,8 @@
 
 use std::cell::Ref;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use ferro_core::math::Vec3;
 use ferro_core::{AssetPath, SimTime, TickRate, Transform, WorldRng};
@@ -181,6 +183,47 @@ fn number(data: &Value, key: &str) -> f64 {
     data[key]
         .as_f64()
         .unwrap_or_else(|| panic!("no number `{key}` in {data}"))
+}
+
+/// A `tracing` subscriber that counts the warnings logged on this thread while it is the
+/// default.
+#[derive(Clone, Default)]
+struct WarningCounter(Arc<AtomicUsize>);
+
+impl tracing::Subscriber for WarningCounter {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+
+    fn event(&self, event: &tracing::Event<'_>) {
+        if *event.metadata().level() == tracing::Level::WARN {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    fn enter(&self, _: &tracing::span::Id) {}
+
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+/// Runs `f` and returns the number of warnings it logged on this thread.
+fn warnings(f: impl FnOnce()) -> usize {
+    // With a single registered dispatcher `tracing` caches the interest of a callsite from the
+    // thread that hits it first (another test, without subscriber): a second dispatcher that
+    // lives forever makes it ask every dispatcher, so no warning of `f` is filtered out.
+    static SECOND: OnceLock<tracing::Dispatch> = OnceLock::new();
+    SECOND.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::new()));
+    let counter = WarningCounter::default();
+    tracing::subscriber::with_default(counter.clone(), f);
+    counter.0.load(Ordering::SeqCst)
 }
 
 #[test]
@@ -644,4 +687,77 @@ fn an_engine_without_the_audio_types_is_a_setup_error() {
     world.insert_resource(SimTime::new(TickRate::DEFAULT));
     world.insert_resource(AudioEngine::null(AudioSettings::default()));
     process_requests(&mut world);
+}
+
+#[test]
+fn refused_requests_are_reported_once_per_sound() {
+    let mut tester = Tester::new();
+    let count = warnings(|| {
+        for _ in 0..3 {
+            let records = tester.tick(|world| {
+                world.send_event(PlaySound::new("sounds/nope.ron"));
+                world.send_event(PlaySound::new(SHOT).with_volume(9.0));
+            });
+            assert!(sounds(&records).is_empty(), "nothing plays: {records:?}");
+        }
+    });
+    assert_eq!(count, 2, "one warning per refused sound, not per request");
+}
+
+#[test]
+fn broken_emitters_and_listeners_are_reported_once_until_they_recover() {
+    let mut tester = Tester::new();
+    let player = tester.spawn("player", Vec3::ZERO);
+    let drone = tester.spawn("drone", Vec3::new(0.0, 0.0, -5.0));
+    let count = warnings(|| {
+        tester.tick(|world| {
+            world
+                .insert_bundle(
+                    player,
+                    (AudioListener {}, AudioEmitter::new("sounds/nope.ron")),
+                )
+                .expect("components");
+            world
+                .insert(drone, AudioEmitter::new(HUM))
+                .expect("emitter");
+        });
+        for _ in 0..3 {
+            tester.tick(|world| {
+                let nowhere = Vec3::new(f32::NAN, 0.0, 0.0);
+                world
+                    .get_mut::<Transform>(player)
+                    .expect("transform")
+                    .translation = nowhere;
+                world
+                    .get_mut::<Transform>(drone)
+                    .expect("transform")
+                    .translation = nowhere;
+            });
+        }
+    });
+    // The unknown sound once, then the listener and the drone's position once each.
+    assert_eq!(count, 3);
+    assert_eq!(tester.engine().listener().translation, Vec3::ZERO);
+    let recovered = warnings(|| {
+        tester.tick(|world| {
+            world
+                .get_mut::<Transform>(player)
+                .expect("transform")
+                .translation = Vec3::X;
+            world
+                .get_mut::<Transform>(drone)
+                .expect("transform")
+                .translation = Vec3::X;
+        });
+        tester.tick(|world| {
+            world
+                .get_mut::<Transform>(player)
+                .expect("transform")
+                .translation = Vec3::NAN;
+        });
+    });
+    assert_eq!(
+        recovered, 1,
+        "a listener that broke again is reported again"
+    );
 }

@@ -4,12 +4,14 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ferro_core::Transform;
 use ferro_core::math::Vec3;
+use ferro_core::{Tick, Transform};
 use ferro_ecs::{Entity, Resource};
 
 use super::components::AudioEmitter;
+use super::requests::PlaySound;
 use crate::engine::{AudioEngine, PlayParams};
+use crate::error::AudioError;
 use crate::event::{EmitterId, SoundHandle};
 
 /// An entity with an `AudioEmitter` this tick, with its position.
@@ -30,6 +32,8 @@ pub(crate) struct AudioState {
     emitters: BTreeMap<Entity, Started>,
     /// Whether a refused listener transform was reported (until one is accepted again).
     listener_warned: bool,
+    /// Sound ids of the play requests already reported as refused.
+    refused_sounds: BTreeSet<String>,
 }
 
 impl Resource for AudioState {
@@ -37,12 +41,36 @@ impl Resource for AudioState {
 }
 
 impl AudioState {
-    /// The handles of the voices started for emitters (requests must not stop them).
-    pub(crate) fn emitter_handles(&self) -> BTreeSet<SoundHandle> {
+    /// The voices of `engine` that play the sound of an emitter (requests must not stop them).
+    pub(crate) fn emitter_voices(&self, engine: &AudioEngine) -> BTreeSet<SoundHandle> {
         self.emitters
-            .values()
-            .filter_map(|started| started.handle)
+            .iter()
+            .filter_map(|(&entity, started)| started.playing(engine, entity))
             .collect()
+    }
+
+    /// Reports a play request the engine refused: a warning the first time for each sound id,
+    /// then at debug level, so a request repeated every tick does not flood the log.
+    pub(crate) fn refused_play(&mut self, tick: Tick, request: &PlaySound, err: &AudioError) {
+        let emitter = request.emitter.map(|entity| entity.to_string());
+        if self.refused_sounds.insert(request.sound.clone()) {
+            tracing::warn!(
+                tick = tick.0,
+                sound = request.sound.as_str(),
+                emitter,
+                error = %err,
+                "PlaySound refused, nothing plays; later refusals of this sound are logged at \
+                 debug level"
+            );
+        } else {
+            tracing::debug!(
+                tick = tick.0,
+                sound = request.sound.as_str(),
+                emitter,
+                error = %err,
+                "PlaySound refused"
+            );
+        }
     }
 
     /// Makes the transform of `entity` the listener; a refused one (non-finite) is reported

@@ -32,7 +32,50 @@
 //! In a tick: `audio_begin_tick` (end of `Input`) starts the engine's tick; gameplay sends
 //! [`PlaySound`] and [`StopSound`]; then, last in `PostUpdate`, the listener follows its entity,
 //! the requests run in the order they were sent, the emitters follow theirs and the engine's
-//! events of the tick become ECS events, which the app writes to `out/events.jsonl`.
+//! events of the tick become ECS events, which the app writes to `out/events.jsonl`:
+//!
+//! ```
+//! use std::collections::BTreeMap;
+//!
+//! use ferro_audio::{AudioEngine, AudioSettings, Clip, PlaySound, SYSTEMS, SoundDef};
+//! use ferro_audio::{SoundLibrary, SoundPlayed};
+//! use ferro_core::math::Vec3;
+//! use ferro_core::{AssetPath, SimTime, TickRate, Transform};
+//! use ferro_ecs::{Name, World};
+//!
+//! # fn main() -> Result<(), Box<dyn std::error::Error>> {
+//! let mut world = World::new();
+//! ferro_audio::register(&mut world)?;
+//! world.insert_resource(SimTime::new(TickRate::DEFAULT));
+//! let text = r#"SoundDef(files: ["sounds/shot.wav"], spatial: ())"#;
+//! let shot = SoundDef::from_ron(text, "sounds/shot.ron")?;
+//! let mut library = SoundLibrary::new();
+//! library.insert(AssetPath::parse("sounds/shot.ron")?, shot);
+//! let clip = Clip::from_mono(8000, &[0.0; 800]);
+//! let clips = BTreeMap::from([(AssetPath::parse("sounds/shot.wav")?, clip)]);
+//! let mut engine = AudioEngine::null(AudioSettings::for_world(&world));
+//! engine.load_clips(&library, clips)?;
+//! world.insert_resource(engine);
+//! let bot = Transform::from_translation(Vec3::new(3.0, 0.0, -4.0));
+//! let bot = world.spawn((Name::new("bot_1"), bot))?;
+//!
+//! // One tick as `ferro_app` runs it (the listener stays at the origin).
+//! let run = |world: &mut World, phase: &str| {
+//!     for system in SYSTEMS.iter().filter(|system| system.phase == phase) {
+//!         (system.run)(world);
+//!     }
+//! };
+//! run(&mut world, "Input");
+//! world.send_event(PlaySound::new("sounds/shot.ron").with_emitter(bot)); // gameplay
+//! run(&mut world, "PostUpdate");
+//!
+//! assert_eq!(world.events::<SoundPlayed>()[0].distance, Some(5.0));
+//! let records = world.event_records()?; // what `events.jsonl` gets
+//! let shot = &records[1];
+//! assert_eq!((shot.kind, shot.entity_name.as_deref()), ("SoundPlayed", Some("bot_1")));
+//! # Ok(())
+//! # }
+//! ```
 
 mod components;
 mod requests;
