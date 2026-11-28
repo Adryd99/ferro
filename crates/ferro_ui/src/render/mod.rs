@@ -194,55 +194,11 @@ impl UiRenderer {
                 found_height: texture.height(),
             });
         }
-        let mut stats = RenderStats::default();
-        let mut missing = BTreeSet::new();
-        let mut commands: Vec<Command<'_>> = Vec::new();
-        let mut batches: Vec<Vec<&TextItem>> = Vec::new();
-        let has_font = self.has_font();
-        self.instances.clear();
-        for item in &draw.items {
-            match item {
-                DrawItem::Quad(quad) => {
-                    let (image, color) = match &quad.image {
-                        Some(path) if self.images.contains_key(path) => (Some(path), quad.color),
-                        Some(path) => {
-                            missing.insert(path.clone());
-                            (None, Color::MISSING)
-                        }
-                        None => (None, quad.color),
-                    };
-                    let index = self.instances.len() as u32;
-                    self.instances.push(QuadInstance::new(quad.rect, color));
-                    match commands.last_mut() {
-                        Some(Command::Quads { image: last, range }) if *last == image => {
-                            range.end = index + 1;
-                        }
-                        _ => commands.push(Command::Quads {
-                            image,
-                            range: index..index + 1,
-                        }),
-                    }
-                    stats.quads += 1;
-                }
-                DrawItem::Text(text) => {
-                    if !has_font {
-                        stats.skipped_texts += 1;
-                        continue;
-                    }
-                    match commands.last() {
-                        Some(Command::Text { batch }) => batches[*batch].push(text),
-                        _ => {
-                            commands.push(Command::Text {
-                                batch: batches.len(),
-                            });
-                            batches.push(vec![text]);
-                        }
-                    }
-                    stats.texts += 1;
-                }
-            }
-        }
-        stats.missing_images = missing.into_iter().collect();
+        let Plan {
+            commands,
+            batches,
+            mut stats,
+        } = self.plan(draw);
         self.quads.upload(device, queue, draw.size, &self.instances);
         self.text.prepare(device, queue, draw.size, &batches)?;
 
@@ -282,6 +238,67 @@ impl UiRenderer {
         self.text.trim();
         Ok(stats)
     }
+
+    /// Turns the items of `draw` into quad instances (left in `self.instances`), instanced quad
+    /// draws merged by image, and text batches.
+    fn plan<'d>(&mut self, draw: &'d DrawList) -> Plan<'d> {
+        let mut plan = Plan {
+            commands: Vec::new(),
+            batches: Vec::new(),
+            stats: RenderStats::default(),
+        };
+        let mut missing = BTreeSet::new();
+        let has_font = self.has_font();
+        self.instances.clear();
+        for item in &draw.items {
+            match item {
+                DrawItem::Quad(quad) => {
+                    let (image, color) = match &quad.image {
+                        Some(path) if self.images.contains_key(path) => (Some(path), quad.color),
+                        Some(path) => {
+                            missing.insert(path.clone());
+                            (None, Color::MISSING)
+                        }
+                        None => (None, quad.color),
+                    };
+                    let index = self.instances.len() as u32;
+                    self.instances.push(QuadInstance::new(quad.rect, color));
+                    match plan.commands.last_mut() {
+                        Some(Command::Quads { image: last, range }) if *last == image => {
+                            range.end = index + 1;
+                        }
+                        _ => plan.commands.push(Command::Quads {
+                            image,
+                            range: index..index + 1,
+                        }),
+                    }
+                    plan.stats.quads += 1;
+                }
+                DrawItem::Text(_) if !has_font => plan.stats.skipped_texts += 1,
+                DrawItem::Text(text) => {
+                    match plan.commands.last() {
+                        Some(Command::Text { batch }) => plan.batches[*batch].push(text),
+                        _ => {
+                            plan.commands.push(Command::Text {
+                                batch: plan.batches.len(),
+                            });
+                            plan.batches.push(vec![text]);
+                        }
+                    }
+                    plan.stats.texts += 1;
+                }
+            }
+        }
+        plan.stats.missing_images = missing.into_iter().collect();
+        plan
+    }
+}
+
+/// The draw commands of one frame, in paint order.
+struct Plan<'d> {
+    commands: Vec<Command<'d>>,
+    batches: Vec<Vec<&'d TextItem>>,
+    stats: RenderStats,
 }
 
 /// The clear value storing `color` in a target of `format` (linear for sRGB formats).
