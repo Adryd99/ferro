@@ -259,3 +259,92 @@ pub fn base64(bytes: &[u8]) -> String {
 pub fn no_external(uri: &str) -> Result<Vec<u8>, String> {
     Err(format!("unexpected external reference `{uri}`"))
 }
+
+/// A bumpy unit sphere (`rings` × `segments`) with smooth normals and MikkTSpace tangents. The
+/// bumps vanish at the poles, so the surface stays well formed there. Built with `libm`.
+pub fn bumpy_sphere(rings: u32, segments: u32) -> MeshData {
+    let mut mesh = sphere(rings, segments);
+    for (position, uv) in mesh.positions.iter_mut().zip(&mesh.uvs) {
+        let theta = uv[1] * std::f32::consts::PI;
+        let phi = uv[0] * std::f32::consts::TAU;
+        let sin_t = libm::sinf(theta);
+        let bump = 1.0 + 0.03 * sin_t * sin_t * libm::sinf(8.0 * phi) * libm::sinf(6.0 * theta);
+        *position = position.map(|v| v * bump);
+    }
+    mesh.normals.clear();
+    mesh.generate_smooth_normals().expect("normals");
+    mesh.generate_tangents().expect("tangents");
+    mesh
+}
+
+/// A one-material model of `data` with base color, metallic-roughness, normal and occlusion
+/// textures of `size` × `size` (images 0 to 3), as a node scaled by `scale`.
+pub fn textured_model(data: MeshData, size: u32, scale: f32) -> Model {
+    let flat = |rgba: [u8; 4]| Rgba8Image::filled(size, size, rgba).expect("valid");
+    Model {
+        meshes: vec![Mesh {
+            name: Some("ball".to_owned()),
+            primitives: vec![Primitive {
+                data,
+                material: Some(0),
+            }],
+        }],
+        materials: vec![Material {
+            name: Some("Painted".to_owned()),
+            base_color_texture: Some(TextureRef {
+                image: 0,
+                tex_coord: 0,
+            }),
+            metallic_factor: 0.0,
+            roughness_factor: 0.8,
+            metallic_roughness_texture: Some(TextureRef {
+                image: 1,
+                tex_coord: 0,
+            }),
+            normal_texture: Some(TextureRef {
+                image: 2,
+                tex_coord: 0,
+            }),
+            occlusion_texture: Some(TextureRef {
+                image: 3,
+                tex_coord: 0,
+            }),
+            ..Material::default()
+        }],
+        images: vec![
+            ModelImage {
+                name: Some("albedo".to_owned()),
+                image: pattern(size, size),
+            },
+            ModelImage {
+                name: Some("mr".to_owned()),
+                image: flat([0, 200, 30, 255]),
+            },
+            ModelImage {
+                name: Some("normal".to_owned()),
+                image: flat([128, 128, 255, 255]),
+            },
+            ModelImage {
+                name: Some("ao".to_owned()),
+                image: flat([230, 230, 230, 255]),
+            },
+        ],
+        nodes: vec![Node {
+            name: Some("ball".to_owned()),
+            mesh: Some(0),
+            children: Vec::new(),
+            transform: Transform::IDENTITY.with_scale(Vec3::splat(scale)),
+        }],
+        scene: vec![0],
+    }
+}
+
+/// The license used by generated test assets.
+pub fn test_license() -> ferro_assets::License {
+    ferro_assets::License {
+        name: "CC0-1.0".to_owned(),
+        author: "Ferro tests".to_owned(),
+        source: "generated".to_owned(),
+        url: None,
+    }
+}

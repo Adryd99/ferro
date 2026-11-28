@@ -34,7 +34,12 @@ stesso strato di `ferro_assets` e non può dipenderne (ADR-0005): serve un forma
     parti), un `ConvexHull` per parte, con i punti della mesh originale;
   - `architecture`: un `TriMesh` del LOD0 con i vertici saldati per posizione.
 - parry3d con `enhanced-determinism` (la stessa istanza di Rapier): stesso input, stessi punti
-  su ogni piattaforma.
+  su ogni piattaforma. Il VHACD gira con `beta = 0`: la preferenza per gli assi di rivoluzione
+  usa autovalori che glamx calcola con `acos`/`cos` della libreria standard, i cui ultimi bit
+  cambiano tra MSVC e glibc (verificato: con `beta` di default le parti differivano tra
+  Windows e Linux). Anche il convex hull di parry parte da autovettori calcolati così: per ora
+  i punti coincidono sulle due piattaforme (test di determinismo), ma è un rischio residuo da
+  segnalare a monte.
 
 ## Alternative considerate
 

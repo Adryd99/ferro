@@ -19,9 +19,10 @@ Non fissa le formule, l'encoder BC, i canali né come si importano i materiali t
   (area della superficie in m², area UV in unità di texture), arrotondata alla potenza di due
   più vicina in scala logaritmica;
 - `hero_weapon` e `character`: il massimo del budget;
-- sempre tra 64 e il massimo del budget e mai oltre la potenza di due più vicina al lato
-  maggiore della texture sorgente (niente ingrandimenti inutili). Il report riporta la densità
-  ottenuta in px/m.
+- poi limitata tra 64 e il massimo del budget e, per ultimo, mai oltre la potenza di due più
+  vicina al lato maggiore della texture sorgente (niente ingrandimenti, nemmeno sotto i 64).
+  Il report riporta la densità ottenuta in px/m.
+- materiali tileable: la dimensione del sorgente (potenza di due più vicina), al massimo 2048.
 
 **Ruoli e formati** (tutti con catena di mip completa fino a 1×1):
 

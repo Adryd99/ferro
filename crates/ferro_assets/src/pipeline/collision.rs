@@ -175,6 +175,10 @@ fn decomposition(
         resolution: settings.resolution,
         concavity: settings.concavity,
         max_convex_hulls: settings.max_hulls,
+        // The revolution-axis bias needs eigenvalues that glamx computes with the standard
+        // library's `acos`/`cos`, whose last bits differ between platforms: without the bias
+        // the cut planes, and so the output, are the same everywhere.
+        beta: 0.0,
         ..VHACDParameters::default()
     };
     let decomposition = VHACD::decompose(&parameters, &vertices, &triangles, true);

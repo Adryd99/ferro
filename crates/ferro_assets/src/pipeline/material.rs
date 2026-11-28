@@ -259,8 +259,9 @@ pub fn import_material(
         Ok((bytes, image))
     };
     let (albedo_bytes, albedo) = load(&maps.albedo, false)?;
+    // The source size (as a power of two), never upscaled, at most the material budget.
     let size = nearest_power_of_two(f64::from(albedo.width().max(albedo.height())))
-        .clamp(config.min_texture_size, config.material_texture_size);
+        .min(config.material_texture_size);
     let linear = |image: &Rgba8Image, space: ColorSpace| image.to_linear(space).resized(size, size);
     let mut load_linear = |path: &Option<AssetPath>| -> Result<Option<LinearImage>, ImportError> {
         path.as_ref()

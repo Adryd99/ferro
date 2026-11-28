@@ -84,8 +84,9 @@ pub fn nearest_power_of_two(value: f64) -> u32 {
 }
 
 /// The square texture size for a material (ADR-0033): from `density` pixels per meter when the
-/// budget asks for it, else the budget maximum; clamped to `[min_size, budget]` and never past
-/// the power of two nearest to the source texture's longer edge.
+/// budget asks for it, else the budget maximum; clamped to `[min_size, budget]`, then never past
+/// the power of two nearest to the source texture's longer edge (no upscaling, even below
+/// `min_size`).
 pub fn texture_size(
     stats: SurfaceStats,
     budget: &Budget,
@@ -94,15 +95,16 @@ pub fn texture_size(
     source_edge: Option<u32>,
 ) -> u32 {
     let max = budget.texture_size.max(min_size);
-    let mut size = if budget.texel_density && stats.area > 0.0 && stats.uv_area > 0.0 {
+    let wanted = if budget.texel_density && stats.area > 0.0 && stats.uv_area > 0.0 {
         nearest_power_of_two(f64::from(density) * (stats.area / stats.uv_area).sqrt())
     } else {
         max
     };
-    if let Some(edge) = source_edge {
-        size = size.min(nearest_power_of_two(f64::from(edge)));
+    let size = wanted.clamp(min_size, max);
+    match source_edge {
+        Some(edge) => size.min(nearest_power_of_two(f64::from(edge))),
+        None => size,
     }
-    size.clamp(min_size, max)
 }
 
 #[cfg(test)]
@@ -166,6 +168,11 @@ mod tests {
         let weapon = Budget::of(ImportProfile::HeroWeapon);
         assert_eq!(texture_size(tiny, &weapon, 512.0, 64, None), 2048);
         assert_eq!(texture_size(tiny, &weapon, 512.0, 64, Some(1024)), 1024);
+        assert_eq!(
+            texture_size(tiny, &prop, 512.0, 64, Some(16)),
+            16,
+            "never upscaled"
+        );
         assert_eq!(
             texture_size(SurfaceStats::default(), &prop, 512.0, 64, None),
             1024,
