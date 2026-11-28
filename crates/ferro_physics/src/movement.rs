@@ -1,8 +1,8 @@
 //! Player movement model in the Quake/Source style of CS2, as pure functions (ADR-0041).
 //!
 //! One tick: [`plan_velocity`] turns input into a velocity, the caller moves the character by
-//! `velocity * dt` with [`crate::PhysicsWorld::move_character`], and [`resolve_move`] folds what
-//! the world allowed back into the velocity and the grounded flag.
+//! `velocity * dt` with [`crate::PhysicsWorld::move_character`], and [`resolve_move`] clips the
+//! velocity against the walls the move ran into and takes the grounded flag.
 
 use ferro_core::Diagnostic;
 use ferro_core::math::{Quat, Vec3};
@@ -114,8 +114,11 @@ pub struct MoveState {
     pub grounded: bool,
 }
 
-/// Horizontal moves shorter than requested by more than this (meters) count as blocked.
-const BLOCKED_EPSILON: f32 = 1.0e-5;
+/// A velocity pushes into a wall when its component along the normal is below minus this, m/s.
+const CLIP_TOLERANCE: f32 = 1.0e-4;
+/// Walking, a surface blocks horizontally only if its normal's horizontal part is at least this
+/// long: a ceiling flatter than about 0.6° never stops a walk under it.
+const MIN_WALL_HORIZONTAL: f32 = 0.01;
 
 /// The unit horizontal direction the input asks for, facing `yaw` radians (0 looks along -Z,
 /// positive turns towards -X, as [`ferro_core::Transform::from_yaw_degrees`]); zero if idle.
@@ -251,24 +254,64 @@ pub fn plan_velocity(
     )
 }
 
-/// Folds the controller's answer back into the state: a horizontal move the world shortened
-/// sets the horizontal velocity to what was achieved (sliding along walls, stopping against
-/// them); the vertical velocity is cleared on the ground and against ceilings. Grounded needs
-/// a non-rising velocity, so the take-off tick is not swallowed by the ground.
-pub fn resolve_move(planned: Vec3, desired: Vec3, moved: &CharacterMove, dt: f32) -> MoveState {
-    let mut velocity = planned;
-    let actual = moved.translation;
-    let shortened = Vec3::new(desired.x - actual.x, 0.0, desired.z - actual.z).length();
-    if shortened > BLOCKED_EPSILON && dt > 0.0 {
-        velocity.x = actual.x / dt;
-        velocity.z = actual.z / dt;
+/// Removes from `velocity` what pushes into the unit `normals`, like Quake's slide move: it
+/// slides along one plane if that frees it from all of them, else along the crease of two,
+/// else it stops. Normals it moves away from change nothing.
+pub fn clip_velocity(velocity: Vec3, normals: &[Vec3]) -> Vec3 {
+    let free = |v: Vec3| normals.iter().all(|n| v.dot(*n) >= -CLIP_TOLERANCE);
+    if free(velocity) {
+        return velocity;
     }
+    for normal in normals {
+        let into = velocity.dot(*normal);
+        if into < 0.0 {
+            let along = velocity - *normal * into;
+            if free(along) {
+                return along;
+            }
+        }
+    }
+    for (index, a) in normals.iter().enumerate() {
+        for b in &normals[index + 1..] {
+            if let Some(crease) = a.cross(*b).try_normalize() {
+                let along = crease * velocity.dot(crease);
+                if free(along) {
+                    return along;
+                }
+            }
+        }
+    }
+    Vec3::ZERO
+}
+
+/// Folds the controller's answer back into the state, like Source's `ClipVelocity`: the
+/// velocity loses what pushes into the walls the move ran into ([`CharacterMove::walls`]);
+/// ground, ramps and steps never slow it. Walking, only the horizontal velocity is clipped and
+/// every wall counts as vertical (a steep slope cannot be walked up, as in Unreal); in the air
+/// the true normals apply, so the character slides along steep slopes and a ceiling stops the
+/// rise. Grounded needs a non-rising velocity, so the take-off tick is not swallowed by the
+/// ground; on the ground the vertical velocity is zero.
+pub fn resolve_move(planned: Vec3, moved: &CharacterMove) -> MoveState {
     let grounded = moved.grounded && planned.y <= 0.0;
-    let bumped_ceiling = planned.y > 0.0 && actual.y < desired.y - BLOCKED_EPSILON;
-    if grounded || bumped_ceiling {
-        velocity.y = 0.0;
+    if !grounded {
+        return MoveState {
+            velocity: clip_velocity(planned, &moved.walls),
+            grounded,
+        };
     }
-    MoveState { velocity, grounded }
+    let walls: Vec<Vec3> = moved
+        .walls
+        .iter()
+        .filter_map(|normal| {
+            let horizontal = Vec3::new(normal.x, 0.0, normal.z);
+            (horizontal.length() >= MIN_WALL_HORIZONTAL).then(|| horizontal.normalize())
+        })
+        .collect();
+    let horizontal = clip_velocity(Vec3::new(planned.x, 0.0, planned.z), &walls);
+    MoveState {
+        velocity: Vec3::new(horizontal.x, 0.0, horizontal.z),
+        grounded,
+    }
 }
 
 #[cfg(test)]
@@ -279,8 +322,8 @@ mod tests {
 
     use super::{
         MoveInput, MoveState, MovementParams, accelerate, air_accelerate, apply_friction,
-        apply_gravity, counter_strafe_stop, jump, plan_velocity, resolve_move, wish_direction,
-        wish_speed,
+        apply_gravity, clip_velocity, counter_strafe_stop, jump, plan_velocity, resolve_move,
+        wish_direction, wish_speed,
     };
     use crate::character::CharacterMove;
 
@@ -526,51 +569,99 @@ mod tests {
         );
     }
 
+    fn moved(translation: Vec3, grounded: bool, walls: &[Vec3]) -> CharacterMove {
+        CharacterMove {
+            translation,
+            grounded,
+            walls: walls.to_vec(),
+        }
+    }
+
     #[test]
-    fn resolve_clips_blocked_moves_and_lands() {
+    fn clip_velocity_slides_along_planes_and_stops_in_corners() {
+        let v = Vec3::new(3.0, 0.0, 4.0);
+        assert_eq!(clip_velocity(v, &[]), v);
+        // Moving away from a plane changes nothing.
+        assert_eq!(clip_velocity(v, &[Vec3::X]), v);
+        // Head-on into a wall: stops; at an angle: keeps the tangential part.
+        assert_eq!(
+            clip_velocity(Vec3::new(3.0, 0.0, 0.0), &[Vec3::NEG_X]),
+            Vec3::ZERO
+        );
+        assert_eq!(clip_velocity(v, &[Vec3::NEG_X]), Vec3::new(0.0, 0.0, 4.0));
+        // Into a right-angle corner: nothing is left.
+        assert_eq!(clip_velocity(v, &[Vec3::NEG_X, Vec3::NEG_Z]), Vec3::ZERO);
+        // An obtuse corner (walls 135° apart) still lets it slide along the second wall.
+        let diagonal = Vec3::new(-1.0, 0.0, -1.0).normalize();
+        let slid = clip_velocity(Vec3::new(1.0, 0.0, 0.2), &[Vec3::NEG_X, diagonal]);
+        assert!(
+            slid.dot(Vec3::NEG_X) >= -1e-4 && slid.dot(diagonal) >= -1e-4,
+            "{slid}"
+        );
+        // Two planes in 3D: along their crease (a V-shaped gutter).
+        let left = Vec3::new(1.0, 1.0, 0.0).normalize();
+        let right = Vec3::new(-1.0, 1.0, 0.0).normalize();
+        let falling = Vec3::new(0.5, -3.0, 2.0);
+        assert!(clip_velocity(falling, &[left, right]).abs_diff_eq(Vec3::new(0.0, 0.0, 2.0), 1e-5));
+    }
+
+    #[test]
+    fn resolve_clips_against_walls_only() {
         let planned = Vec3::new(6.0, 0.0, 0.0);
         let desired = planned * DT;
         // Free move: velocity kept bit for bit.
-        let free = CharacterMove {
-            translation: desired,
-            grounded: true,
-        };
-        assert_eq!(resolve_move(planned, desired, &free, DT).velocity, planned);
-        // Against a wall: the horizontal velocity becomes what was achieved.
-        let wall = CharacterMove {
-            translation: Vec3::new(0.01, 0.0, 0.0),
-            ..free
-        };
-        let state = resolve_move(planned, desired, &wall, DT);
-        assert!((state.velocity.x - 0.01 / DT).abs() < 1e-4);
+        let free = moved(desired, true, &[]);
+        assert_eq!(resolve_move(planned, &free).velocity, planned);
+        // Climbing a ramp or a step shortens or lifts the move but never slows the velocity.
+        let ramp = moved(Vec3::new(0.035, 0.02, 0.0), true, &[]);
+        assert_eq!(resolve_move(planned, &ramp).velocity, planned);
+        // Head-on against a wall: stopped, even if the wall was reached mid-tick.
+        let wall = moved(Vec3::new(0.01, 0.0, 0.0), true, &[Vec3::NEG_X]);
+        let state = resolve_move(planned, &wall);
+        assert_eq!(state.velocity, Vec3::ZERO);
         assert!(state.grounded);
-        // Landing: the fall stops and the character is grounded.
-        let falling = Vec3::new(0.0, -5.0, 0.0);
-        let landed = CharacterMove {
-            translation: Vec3::new(0.0, -0.01, 0.0),
-            grounded: true,
-        };
-        let state = resolve_move(falling, falling * DT, &landed, DT);
+        // At an angle: the tangential speed is kept, not what the tick achieved.
+        let diagonal = Vec3::new(4.0, 0.0, 3.0);
+        let along = resolve_move(diagonal, &moved(Vec3::ZERO, true, &[Vec3::NEG_X]));
+        assert_eq!(along.velocity, Vec3::new(0.0, 0.0, 3.0));
+        // Walking, a steep slope counts as a vertical wall.
+        let steep = Vec3::new(-0.866, 0.5, 0.0);
+        let blocked = resolve_move(planned, &moved(Vec3::ZERO, true, &[steep]));
+        assert!(
+            blocked.velocity.abs_diff_eq(Vec3::ZERO, 1e-6),
+            "{blocked:?}"
+        );
+        // Landing: the fall stops and the horizontal speed survives.
+        let falling = Vec3::new(2.0, -5.0, 0.0);
+        let landed = moved(Vec3::new(0.016, -0.01, 0.0), true, &[]);
+        let state = resolve_move(falling, &landed);
         assert!(state.grounded);
-        assert_eq!(state.velocity.y, 0.0);
+        assert_eq!(state.velocity, Vec3::new(2.0, 0.0, 0.0));
         // Take-off tick: still touching the ground, but rising, so not grounded.
         let rising = Vec3::new(0.0, 5.6, 0.0);
-        let takeoff = CharacterMove {
-            translation: rising * DT,
-            grounded: true,
-        };
-        let state = resolve_move(rising, rising * DT, &takeoff, DT);
+        let state = resolve_move(rising, &moved(rising * DT, true, &[]));
         assert!(!state.grounded);
         assert_eq!(state.velocity.y, 5.6);
-        // Head against a ceiling: the rise stops.
-        let ceiling = CharacterMove {
-            translation: Vec3::ZERO,
-            grounded: false,
-        };
+        // Head against a ceiling: the rise stops, the horizontal speed stays.
+        let jump = Vec3::new(3.0, 5.6, 0.0);
+        let ceiling = moved(Vec3::new(0.02, 0.0, 0.0), false, &[Vec3::NEG_Y]);
         assert_eq!(
-            resolve_move(rising, rising * DT, &ceiling, DT).velocity.y,
-            0.0
+            resolve_move(jump, &ceiling).velocity,
+            Vec3::new(3.0, 0.0, 0.0)
         );
+        // In the air a steep slope deflects the velocity along it instead of stopping it.
+        let slid = resolve_move(
+            Vec3::new(0.0, -4.0, 0.0),
+            &moved(Vec3::ZERO, false, &[steep]),
+        );
+        assert!(slid.velocity.x < -1.0 && slid.velocity.y < 0.0, "{slid:?}");
+        assert!(slid.velocity.dot(steep).abs() < 1e-4);
+        // Walking under a ceiling sloping down ahead stops; a flat one never does.
+        let sloped_ceiling = Vec3::new(-0.2, -0.98, 0.0).normalize();
+        let under = resolve_move(planned, &moved(Vec3::ZERO, true, &[sloped_ceiling]));
+        assert_eq!(under.velocity, Vec3::ZERO);
+        let flat = resolve_move(planned, &moved(desired, true, &[Vec3::NEG_Y]));
+        assert_eq!(flat.velocity, planned);
     }
 
     #[test]

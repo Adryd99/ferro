@@ -38,7 +38,7 @@
 //! for _ in 0..128 {
 //!     let planned = movement::plan_velocity(state, &input, 0.0, &params, dt);
 //!     let moved = world.move_character(2, planned * dt, dt)?;
-//!     state = movement::resolve_move(planned, planned * dt, &moved, dt);
+//!     state = movement::resolve_move(planned, &moved);
 //!     world.step(dt)?;
 //! }
 //! let feet = world.pose(2).map(|pose| pose.translation);

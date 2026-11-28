@@ -22,11 +22,17 @@ partenza che ricordi Valorant e CS2 e che sia verificabile con test unitari.
   invertirebbe viene azzerata: ci si ferma esattamente a zero per almeno un tick, poi si accelera
   nell'altro verso. Disattivabile (`counter_strafe_stop: false` = Source puro).
 - **Un tick**: `plan_velocity` (input → velocità) → `PhysicsWorld::move_character` con
-  `velocità · dt` (collisioni, step, snap) → `resolve_move`: se il controller ha bloccato il
-  moto orizzontale la velocità orizzontale diventa spostamento reale / `dt` (come
-  `ClipVelocity`); la verticale si azzera a terra e contro il soffitto. Si è "a terra" solo se il
-  controller tocca il suolo e la velocità verticale non è positiva (come `CategorizePosition`):
-  il primo tick di un salto non viene riassorbito dal suolo.
+  `velocità · dt` (collisioni, step, snap) → `resolve_move`, che toglie alla velocità la parte
+  che entra nei muri toccati dal movimento (`CharacterMove::walls`), come `ClipVelocity` di
+  Source; con più piani scivola lungo uno solo se così non entra negli altri, altrimenti
+  lungo lo spigolo di due, altrimenti si ferma (`PM_SlideMove` di Quake). Terreno, rampe e
+  gradini non tolgono mai velocità. A terra conta solo la velocità orizzontale e ogni muro
+  vale come verticale (come Unreal: una pendenza ripida non si sale, sotto un soffitto che
+  scende non si passa); in aria valgono le normali vere: si scivola lungo i pendii ripidi e il
+  soffitto ferma la salita. Si è "a terra" solo se il controller tocca il suolo e la velocità
+  verticale non è positiva (come `CategorizePosition`): il primo tick di un salto non viene
+  riassorbito dal suolo; un atterraggio conserva la velocità orizzontale e azzera la
+  verticale.
 - **Valori di default** (metri, secondi). Le costanti adimensionali di CS2 si usano così come
   sono; le velocità in unità di CS2 si convertono in proporzione alla velocità di corsa (250
   unità/s con il coltello) o con 1 unità = 1,905 cm:
@@ -52,6 +58,10 @@ partenza che ricordi Valorant e CS2 e che sia verificabile con test unitari.
 - Misurati a 128 Hz (test unitari): dalla corsa piena il counter-strafe ferma in 16 tick
   (0,125 s), il rilascio dei tasti in 53 tick (0,41 s); da fermi si arriva al 95 % della corsa
   in 57 tick (0,45 s).
+- Misurati con l'intera pipeline del tick (test `ramps_and_stairs`): camminando (3,51 m/s) e
+  correndo (6,75 m/s), rampe di 20° e 40° e una scala di 8 gradini da 0,2 × 0,3 m si salgono e
+  si scendono nel tempo del piano, senza tick in aria, anche stando addosso a un muro laterale;
+  pendenze oltre i 45° fermano il giocatore al loro piede, a velocità zero.
 
 ## Alternative considerate
 
@@ -61,6 +71,13 @@ partenza che ricordi Valorant e CS2 e che sia verificabile con test unitari.
   shooter usano una gravità più alta.
 - Counter-strafe solo come effetto naturale dell'accelerazione (Source puro): la velocità salta
   oltre lo zero e il tick "fermo" non è garantito, male per un trainer che misura il primo colpo.
+- Velocità orizzontale = spostamento reale / `dt` ogni volta che il moto si accorcia (era la
+  prima versione, ed è ciò che fa Unreal): ogni accorciamento che non viene da un muro si somma
+  tick dopo tick. Su una rampa lo scivolamento di rapier conserva solo cos² del moto, e su uno
+  spigolo la capsula sale come su una pendenza: rampe da 20° si salivano a 0,45 m/s, rampe da
+  40° e scale da 0,2 m non si salivano affatto. Il taglio contro le normali dei muri non dipende
+  da come il controller ha seguito il terreno, e ferma subito anche contro un muro raggiunto a
+  metà tick.
 
 ## Conseguenze
 

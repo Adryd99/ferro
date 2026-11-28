@@ -77,10 +77,9 @@ impl Player {
     /// One tick of gameplay movement (the physics step is the caller's).
     pub fn tick(&mut self, world: &mut PhysicsWorld, input: &MoveInput, yaw: f32) {
         let planned = movement::plan_velocity(self.state, input, yaw, &self.params, DT);
-        let desired = planned * DT;
         let moved = world
-            .move_character(self.id, desired, DT)
+            .move_character(self.id, planned * DT, DT)
             .expect("move character");
-        self.state = movement::resolve_move(planned, desired, &moved, DT);
+        self.state = movement::resolve_move(planned, &moved);
     }
 }

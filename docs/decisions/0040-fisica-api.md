@@ -50,19 +50,36 @@ giocatore, non in quelle di fine tick.
   distanza vince il mondo.
 - **Character controller**: corpo cinematico con capsula verticale e origine ai piedi; collide
   solo con il layer `World`, mai con sensori né con sé stesso, e restituisce traslazione
-  corretta e `grounded`. Lo scivolamento su muri e pendenze è il `KinematicCharacterController`
-  di rapier; step e snap al suolo sono nostri, sopra di esso:
+  corretta, `grounded` e le normali dei muri toccati (`walls`: superfici non percorribili,
+  cioè muri, pendenze oltre il limite e soffitti; mai terreno, rampe o gradini saliti, né lo
+  spigolo su cui si atterra), su cui `resolve_move` taglia la velocità (ADR-0041). Lo
+  scivolamento su muri e pendenze è il `KinematicCharacterController` di rapier; step e snap
+  al suolo sono nostri, sopra di esso:
   - **step**: passaggio su/lato/giù come Quake e PhysX. L'autostep di rapier misura lo step
     `min_width` più avanti ma avanza solo dello spostamento del tick: a 128 Hz una capsula si
-    sposta di pochi centimetri, ricade sullo spigolo e scivola indietro. Il nostro passaggio
-    accetta l'atterraggio su terreno percorribile o sullo spigolo di un piano percorribile
+    sposta di pochi centimetri, ricade sullo spigolo e scivola indietro. Come lo `StepMove` di
+    Source, il passaggio si tenta ogni volta che a terra lo scivolamento accorcia il moto
+    (gradino, spigolo su cui la capsula rotonda sale come su una pendenza, rampa: su una
+    pendenza lo scivolamento di rapier conserva solo cos² dello spostamento) e vince solo se va
+    più lontano: rampe percorribili e scale si salgono con tutto lo spostamento orizzontale.
+    Accetta l'atterraggio su terreno percorribile o sullo spigolo di un piano percorribile
     (sonda poco oltre lo spigolo), mai su una rampa ripida, e mai più in alto di `step_height`
     rispetto ai piedi di inizio tick;
   - **snap al suolo**: i cast verso il basso partono 5 cm sopra la capsula. Lo snap di rapier
     parte dentro la skin e su box grandi l'errore di GJK si accumula tick dopo tick (misurato:
-    la capsula affonda di 13 cm in 27 s su un box di 400 m). Lo snap non solleva mai la capsula
-    di più di 1 mm per tick, così non si arrampica sui muri che sfiora. A terra la componente
-    verso il basso della traslazione richiesta si ignora: ci pensa lo snap.
+    la capsula affonda di 13 cm in 27 s su un box di 400 m). Lo snap solleva la capsula di al
+    più 1 mm per tick e solo da terreno percorribile (per annullare l'errore di GJK), mai da una
+    pendenza ripida. A terra la componente verso il basso della traslazione richiesta si ignora
+    (ci pensa lo snap) e lo scivolamento può far salire solo lungo una rampa percorribile: le
+    piccole spinte lungo la normale che rapier applica a ogni contatto (`normal_nudge_factor`,
+    0,1 mm) altrimenti si sommano e, spingendo contro il piede di un pendio di 50-60°, la
+    capsula lo risaliva di 1,5 m in 10 s;
+  - **muri sfiorati**: un muro a cui la capsula è appoggiata sta dentro la skin, quindi un cast
+    verticale (snap, sollevamento e atterraggio dello step) può fermarsi su di esso anche se non
+    blocca un moto verticale. Se la normale colpita è quasi perpendicolare al cast (entro 3°),
+    il cast si ripete una skin più in là dal muro (due volte in un angolo). Prima i piedi
+    oscillavano di 3-7 mm contro muri e angoli, e una scala percorsa stando addosso a un muro
+    richiedeva 2,5 volte il tempo, con un centinaio di tick in aria.
 - **Debug**: wireframe di collider e hitbox in `ferro_core::DebugLines`, in ordine di id, con un
   colore per tipo di corpo (statico, dinamico, cinematico, sensore, hitbox).
 
