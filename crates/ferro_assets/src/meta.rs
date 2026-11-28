@@ -523,6 +523,30 @@ mod tests {
     }
 
     #[test]
+    fn json_schema_describes_the_format() {
+        let schema = serde_json::to_value(schemars::schema_for!(AssetMeta)).expect("json");
+        let properties = schema["properties"].as_object().expect("properties");
+        for field in ["source", "source_hash", "settings", "license", "outputs"] {
+            assert!(
+                properties.contains_key(field),
+                "{field} missing from {schema}"
+            );
+        }
+        assert_eq!(
+            schema["additionalProperties"], false,
+            "unknown fields are rejected"
+        );
+        let required: Vec<&str> = schema["required"]
+            .as_array()
+            .expect("required")
+            .iter()
+            .filter_map(|v| v.as_str())
+            .collect();
+        assert!(!required.contains(&"settings"), "settings has a default");
+        assert!(schema.to_string().contains("xxh3:[0-9a-f]{16}"));
+    }
+
+    #[test]
     fn profiles_parse_from_their_cli_names() {
         for profile in ImportProfile::ALL {
             assert_eq!(profile.name().parse::<ImportProfile>(), Ok(profile));

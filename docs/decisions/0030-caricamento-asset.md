@@ -40,10 +40,14 @@ reload guidato da `ferro_app`).
   vertici nella stessa posizione saldati. Scostamento voluto dalla specifica glTF, che chiede
   normali piatte.
 - **Tangenti mancanti → MikkTSpace** con la crate `bevy_mikktspace` 1.0.0 (Rust sicuro, senza
-  dipendenze, identica byte per byte al codice C di riferimento) e `acos` di `libm`, perché
-  la funzione della libreria standard usa la libm della piattaforma e cambierebbe i bit tra
-  Windows e Linux. Un vertice si divide solo dove MikkTSpace assegna tangenti diverse allo
-  stesso indice. Senza UV si usa un tangente ortogonale qualsiasi alla normale.
+  dipendenze) con le feature `corrected-edge-sorting` e `corrected-vertex-welding` (correggono
+  due bug del codice C di riferimento, sull'ultimo triangolo e sui vertici NaN, e sono più
+  veloci) e `acos` di `libm`, perché la funzione della libreria standard usa la libm della
+  piattaforma e cambierebbe i bit tra Windows e Linux. I triangoli con posizioni coincidenti
+  non entrano nel calcolo (MikkTSpace li esclude comunque, ma poi cerca un vicino per ogni loro
+  vertice in tempo quadratico): prendono il tangente del loro vertice. Un vertice si divide
+  solo dove MikkTSpace assegna tangenti diverse allo stesso indice. Senza UV si usa un
+  tangente ortogonale qualsiasi alla normale.
 - **Convenzione del tangente** (contratto con lo shader): `w = ±1` e
   `bitangente = cross(normale, tangente.xyz) * w`, rivolta verso l'alto dell'immagine
   (v decrescente). È la convenzione glTF e quella delle normal map OpenGL che Blender produce.

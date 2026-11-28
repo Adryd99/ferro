@@ -17,8 +17,9 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 xxhash-rust.workspace = true
-# MikkTSpace tangents: safe Rust, no dependencies, byte-identical to the reference C code.
-bevy_mikktspace = "1.0.0"
+# MikkTSpace tangents: safe Rust, no dependencies. The corrected-* features fix two bugs of the
+# reference C code (edge sort of the last triangle, welding of NaN vertices) and are faster.
+bevy_mikktspace = { version = "1.0.0", features = ["corrected-edge-sorting", "corrected-vertex-welding"] }
 # Pure-Rust math (acos, powf) so results do not depend on the platform's C math library.
 libm = { version = "0.2.16", default-features = false }
 

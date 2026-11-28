@@ -71,17 +71,8 @@ pub enum AssetError {
         /// Kind of asset (`textures`, `glTF files`).
         what: &'static str,
     },
-    /// A reference inside an asset cannot be turned into a valid asset path.
-    #[error("`{path}` references `{reference}`, which {reason}")]
-    BadReference {
-        /// The asset holding the reference.
-        path: String,
-        /// The reference as written.
-        reference: String,
-        /// Why it is rejected.
-        reason: String,
-    },
-    /// The glTF file is invalid or uses unsupported features.
+    /// The glTF file is invalid, uses unsupported features, or references a file that cannot
+    /// be read (missing, or outside the content folder).
     #[error("glTF `{path}`: {error}")]
     Gltf {
         /// The asset path.
@@ -143,7 +134,6 @@ impl AssetError {
             | Self::CaseMismatch { path, .. }
             | Self::UnsupportedType { path, .. }
             | Self::UnexpectedLabel { path, .. }
-            | Self::BadReference { path, .. }
             | Self::Gltf { path, .. }
             | Self::Select { path, .. }
             | Self::Image { path, .. }

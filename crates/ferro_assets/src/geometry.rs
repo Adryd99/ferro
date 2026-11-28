@@ -47,13 +47,30 @@ impl MeshData {
 
     /// Replaces the tangents with MikkTSpace tangents in the glTF convention: `w = ±1` and
     /// `bitangent = cross(normal, tangent.xyz) * w` points toward decreasing `v` (image up).
-    /// A vertex gets split only where MikkTSpace gives the faces around it different tangents;
-    /// vertices with degenerate UVs get an arbitrary tangent perpendicular to the normal.
+    /// A vertex gets split only where MikkTSpace gives the faces around it different tangents.
+    /// Corners MikkTSpace leaves undefined (degenerate triangles, degenerate UVs) take the
+    /// tangent of their vertex, or an arbitrary tangent perpendicular to the normal.
     pub fn generate_tangents(&mut self) -> Result<(), MeshError> {
         self.tangents.clear();
         self.validate()?;
+        // MikkTSpace excludes triangles with coincident positions from the tangent computation
+        // and then searches every other triangle for each of their corners (quadratic): they
+        // are left out here and inherit their vertex's tangent instead, same result.
+        let faces: Vec<usize> = self
+            .indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .enumerate()
+            .filter(|(_, triangle)| {
+                let [a, b, c] = triangle.map(|i| self.positions[i as usize]);
+                a != b && b != c && c != a
+            })
+            .map(|(face, _)| face)
+            .collect();
         let mut geometry = MikkGeometry {
             mesh: self,
+            faces: &faces,
             corners: vec![None; self.indices.len()],
         };
         if bevy_mikktspace::generate_tangents::<_, LibmOps>(&mut geometry).is_err() {
@@ -65,9 +82,13 @@ impl MeshData {
         let mut chosen: Vec<Option<[f32; 4]>> = vec![None; vertex_count];
         let mut splits: BTreeMap<usize, Vec<([u32; 4], u32)>> = BTreeMap::new();
         let mut extra: Vec<(usize, [f32; 4])> = Vec::new();
-        for (corner, tangent) in corners.into_iter().enumerate() {
+        // Defined corners first, in order; then undefined ones inherit what their vertex got.
+        let defined = corners
+            .iter()
+            .enumerate()
+            .filter_map(|(corner, tangent)| tangent.map(|t| (corner, t)));
+        for (corner, tangent) in defined {
             let vertex = self.indices[corner] as usize;
-            let tangent = tangent.unwrap_or_else(|| fallback_tangent(self.normals[vertex]));
             let key = tangent.map(f32::to_bits);
             match chosen[vertex] {
                 None => chosen[vertex] = Some(tangent),
@@ -86,6 +107,12 @@ impl MeshData {
                     };
                     self.indices[corner] = index;
                 }
+            }
+        }
+        for (corner, tangent) in corners.iter().enumerate() {
+            let vertex = self.indices[corner] as usize;
+            if tangent.is_none() && chosen[vertex].is_none() {
+                chosen[vertex] = Some(fallback_tangent(self.normals[vertex]));
             }
         }
         self.tangents = chosen
@@ -166,21 +193,28 @@ impl Ops for LibmOps {
     }
 }
 
-/// MikkTSpace's view of an indexed triangle mesh; results are collected per face corner.
+/// MikkTSpace's view of the selected triangles of a mesh; results are collected per corner
+/// of the whole index list.
 struct MikkGeometry<'a> {
     mesh: &'a MeshData,
+    /// Triangles given to MikkTSpace, as indices of triangles in `mesh.indices`.
+    faces: &'a [usize],
     corners: Vec<Option<[f32; 4]>>,
 }
 
 impl MikkGeometry<'_> {
+    fn corner(&self, face: usize, vert: usize) -> usize {
+        self.faces[face] * 3 + vert
+    }
+
     fn vertex(&self, face: usize, vert: usize) -> usize {
-        self.mesh.indices[face * 3 + vert] as usize
+        self.mesh.indices[self.corner(face, vert)] as usize
     }
 }
 
 impl Geometry<LibmOps> for MikkGeometry<'_> {
     fn num_faces(&self) -> usize {
-        self.mesh.indices.len() / 3
+        self.faces.len()
     }
 
     fn num_vertices_of_face(&self, _face: usize) -> usize {
@@ -202,7 +236,8 @@ impl Geometry<LibmOps> for MikkGeometry<'_> {
     fn set_tangent(&mut self, tangent: Option<TangentSpace>, face: usize, vert: usize) {
         // MikkTSpace's bitangent follows increasing v; glTF's v grows downward while normal
         // maps store +Y as image-up, so the sign flips.
-        self.corners[face * 3 + vert] = tangent.map(|t| {
+        let corner = self.corner(face, vert);
+        self.corners[corner] = tangent.map(|t| {
             let [x, y, z, w] = t.tangent_encoded();
             [x, y, z, -w]
         });
@@ -381,6 +416,27 @@ pub(crate) mod tests {
         for &index in &mesh.indices[..6] {
             assert_eq!(mesh.tangents[index as usize][3], 1.0);
         }
+    }
+
+    #[test]
+    fn degenerate_triangles_inherit_their_vertex_tangent() {
+        let mut mesh = quad();
+        // Two zero-area triangles reusing the quad's vertices, and one on an unused vertex.
+        mesh.positions.push([5.0, 5.0, 0.0]);
+        mesh.normals.push([0.0, 1.0, 0.0]);
+        mesh.uvs.push([0.0, 0.0]);
+        mesh.indices.extend([1, 1, 2, 0, 3, 3, 4, 4, 4]);
+        mesh.generate_tangents().expect("tangents");
+        assert_eq!(mesh.vertex_count(), 5, "no split for degenerate corners");
+        for tangent in &mesh.tangents[..4] {
+            assert!(
+                (tangent[0] - 1.0).abs() < 1e-6 && tangent[3] == 1.0,
+                "{tangent:?}"
+            );
+        }
+        // The isolated vertex gets a tangent perpendicular to its normal (+Y).
+        assert_eq!(mesh.tangents[4][1], 0.0);
+        assert_eq!(mesh.validate(), Ok(()));
     }
 
     #[test]
