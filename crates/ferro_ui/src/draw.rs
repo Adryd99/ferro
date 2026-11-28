@@ -5,6 +5,7 @@
 
 use ferro_core::AssetPath;
 use serde::Serialize;
+use thiserror::Error;
 
 use crate::color::Color;
 use crate::layout::{PixelRect, ScreenSize};
@@ -20,6 +21,22 @@ pub struct DrawList {
     pub items: Vec<DrawItem>,
     /// Binding keys that had no value, sorted and without duplicates.
     pub missing_values: Vec<String>,
+    /// Binding keys whose value has the wrong type for its node (a bar bound to text or to a
+    /// boolean, drawn empty), sorted and without duplicates.
+    pub wrong_type_values: Vec<String>,
+}
+
+/// [`DrawList::append`] was given a list laid out for another target size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[error(
+    "cannot append a draw list laid out for {found} to one laid out for {expected}: lay out \
+     both screens for the same target size"
+)]
+pub struct SizeMismatch {
+    /// Size of the list appended to.
+    pub expected: ScreenSize,
+    /// Size of the list appended.
+    pub found: ScreenSize,
 }
 
 /// One primitive of a [`DrawList`].
@@ -76,25 +93,37 @@ impl DrawList {
             scale: size.scale(),
             items: Vec::new(),
             missing_values: Vec::new(),
+            wrong_type_values: Vec::new(),
         }
     }
 
-    /// Appends the items of `other` (drawn on top), e.g. a pause menu over the HUD.
-    pub fn append(&mut self, other: DrawList) {
+    /// Appends the items of `other` (drawn on top), e.g. a pause menu over the HUD; both lists
+    /// must be laid out for the same target size.
+    pub fn append(&mut self, other: DrawList) -> Result<(), SizeMismatch> {
+        if other.size != self.size {
+            return Err(SizeMismatch {
+                expected: self.size,
+                found: other.size,
+            });
+        }
         self.items.extend(other.items);
         for key in other.missing_values {
             self.note_missing(&key);
         }
+        for key in other.wrong_type_values {
+            self.note_wrong_type(&key);
+        }
+        Ok(())
     }
 
     /// Records that `key` had no value.
     pub fn note_missing(&mut self, key: &str) {
-        if let Err(at) = self
-            .missing_values
-            .binary_search_by(|k| k.as_str().cmp(key))
-        {
-            self.missing_values.insert(at, key.to_owned());
-        }
+        insert_sorted(&mut self.missing_values, key);
+    }
+
+    /// Records that the value of `key` has the wrong type for a node bound to it.
+    pub fn note_wrong_type(&mut self, key: &str) {
+        insert_sorted(&mut self.wrong_type_values, key);
     }
 
     /// The quads, in paint order.
@@ -126,9 +155,16 @@ impl DrawList {
     }
 }
 
+/// Inserts `key` into the sorted `keys` unless it is already there.
+fn insert_sorted(keys: &mut Vec<String>, key: &str) {
+    if let Err(at) = keys.binary_search_by(|k| k.as_str().cmp(key)) {
+        keys.insert(at, key.to_owned());
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::DrawList;
+    use super::{DrawList, SizeMismatch};
     use crate::layout::{ScreenSize, layout};
     use crate::validate::parse_screen;
     use crate::value::Values;
@@ -170,7 +206,34 @@ mod tests {
         assert_eq!(list.missing_values, ["a", "b", "c"]);
         let mut other = DrawList::new(ScreenSize::new(1920, 1080));
         other.note_missing("0");
-        list.append(other);
+        other.note_wrong_type("fx.flag");
+        list.append(other).expect("same size");
         assert_eq!(list.missing_values, ["0", "a", "b", "c"]);
+        assert_eq!(list.wrong_type_values, ["fx.flag"]);
+    }
+
+    #[test]
+    fn lists_of_another_size_are_not_appended() {
+        let mut hud = DrawList::new(ScreenSize::new(1920, 1080));
+        let mut menu = DrawList::new(ScreenSize::new(1280, 720));
+        menu.note_missing("settings.fov");
+        assert_eq!(
+            hud.append(menu),
+            Err(SizeMismatch {
+                expected: ScreenSize::new(1920, 1080),
+                found: ScreenSize::new(1280, 720)
+            })
+        );
+        assert!(hud.missing_values.is_empty(), "nothing was appended");
+        let err = SizeMismatch {
+            expected: ScreenSize::new(1920, 1080),
+            found: ScreenSize::new(1280, 720),
+        };
+        assert!(
+            err.to_string().starts_with(
+                "cannot append a draw list laid out for 1280x720 to one laid out for 1920x1080"
+            ),
+            "{err}"
+        );
     }
 }

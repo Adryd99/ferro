@@ -1,5 +1,5 @@
 //! Loading and checking UI screens: RON syntax errors and semantic errors, all as
-//! [`Diagnostic`]s with file, field path, what was expected and what was found.
+//! [`Diagnostic`]s with file, line, column, field path, what was expected and what was found.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -11,6 +11,14 @@ use crate::crosshair::{MAX_GAP, MAX_LENGTH, MAX_OUTLINE, MAX_THICKNESS};
 use crate::format::Format;
 use crate::menu::{Menu, MenuItem};
 use crate::model::{CrosshairStyle, Node, Screen, TextSource};
+use crate::source::{Pos, SourceMap};
+
+/// Largest offset magnitude and size, in reference pixels, that a screen may use: about five
+/// reference screens. Larger values are content mistakes.
+pub const MAX_EXTENT: f32 = 10_000.0;
+
+/// Largest font size, in reference pixels.
+pub const MAX_FONT_SIZE: f32 = 1000.0;
 
 /// A screen file that cannot be used, with every problem found.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -33,20 +41,108 @@ impl fmt::Display for ScreenError {
     }
 }
 
-/// Parses and validates the RON text of a screen; `file` is used in diagnostics.
+/// Parses and validates the RON text of a screen; `file` is used in diagnostics, which all carry
+/// the line and column of the offending field.
 pub fn parse_screen(text: &str, file: &str) -> Result<Screen, ScreenError> {
     let screen: Screen = ferro_core::from_ron(text, file).map_err(|diagnostic| ScreenError {
-        diagnostics: vec![diagnostic],
+        diagnostics: vec![explain_syntax_error(&SourceMap::new(text), diagnostic)],
     })?;
-    let diagnostics = screen.validate(file);
+    let mut diagnostics = screen.validate(file);
     if diagnostics.iter().any(Diagnostic::is_error) {
+        let map = SourceMap::new(text);
+        for diagnostic in &mut diagnostics {
+            if let (None, Some(field)) = (diagnostic.line, &diagnostic.field)
+                && let Some(Pos { line, column }) = map.locate(field)
+            {
+                diagnostic.line = Some(line);
+                diagnostic.column = Some(column);
+            }
+        }
         return Err(ScreenError { diagnostics });
     }
     Ok(screen)
 }
 
+/// Completes a RON error with the field path at its position, what that field accepts (for
+/// enum-valued fields, where RON only says "Expected identifier") and the text found there.
+fn explain_syntax_error(map: &SourceMap<'_>, mut diagnostic: Diagnostic) -> Diagnostic {
+    let (Some(line), Some(column)) = (diagnostic.line, diagnostic.column) else {
+        return diagnostic;
+    };
+    let pos = Pos { line, column };
+    let Some(path) = map.path_at(pos) else {
+        return diagnostic;
+    };
+    if diagnostic.expected.is_none()
+        && let Some(expected) = expected_value(&path)
+    {
+        diagnostic.expected = Some(expected.to_owned());
+        if diagnostic.found.is_none()
+            && let Some(token) = map.token_at(pos)
+        {
+            diagnostic.found = Some(format!("`{}`", shorten(token)));
+        }
+    }
+    if diagnostic.field.is_none() {
+        diagnostic.field = Some(path);
+    }
+    diagnostic
+}
+
+/// What a valid value of the enum-valued field at `path` looks like.
+fn expected_value(path: &str) -> Option<&'static str> {
+    const TEXT: &str = "`Literal(\"...\")` for fixed text or `Bind(key: \"...\", format: \"{}\")` \
+                        for a game value";
+    const ANCHOR: &str = "one of `TopLeft`, `Top`, `TopRight`, `Left`, `Center`, `Right`, \
+                          `BottomLeft`, `Bottom`, `BottomRight`";
+    const DIRECTION: &str = "one of `LeftToRight`, `RightToLeft`, `BottomToTop`, `TopToBottom`";
+    const ACTION: &str =
+        "`Play`, `Resume`, `Open(\"screen\")`, `Back`, `Quit` or `Custom(\"name\")`";
+    const VALUE: &str = "`Number(60)`, `Text(\"...\")` or `Bool(true)`";
+    let indexed = |segment: &str, name: &str| {
+        segment
+            .strip_prefix(name)
+            .is_some_and(|rest| rest.starts_with('[') && rest.ends_with(']'))
+    };
+    let segments: Vec<&str> = path.split('.').collect();
+    match segments.as_slice() {
+        [node, "text"] if indexed(node, "nodes") => Some(TEXT),
+        [node, "anchor"] if indexed(node, "nodes") => Some(ANCHOR),
+        ["menu", "anchor"] => Some(ANCHOR),
+        [node, "direction"] if indexed(node, "nodes") => Some(DIRECTION),
+        ["menu", item, "action"] if indexed(item, "items") => Some(ACTION),
+        ["menu", item, option, "value"] if indexed(item, "items") && indexed(option, "options") => {
+            Some(VALUE)
+        }
+        _ => None,
+    }
+}
+
+/// At most 40 characters of `text`, with `...` when cut.
+fn shorten(text: &str) -> String {
+    const MAX: usize = 40;
+    match text.char_indices().nth(MAX) {
+        Some((end, _)) => format!("{}...", &text[..end]),
+        None => text.to_owned(),
+    }
+}
+
+impl CrosshairStyle {
+    /// Checks the ranges of a crosshair, e.g. one loaded from the player's settings: `file` and
+    /// `field` (such as `crosshair`) prefix the diagnostics.
+    pub fn validate(&self, file: &str, field: &str) -> Vec<Diagnostic> {
+        let mut checker = Checker {
+            file,
+            diagnostics: Vec::new(),
+        };
+        checker.crosshair(field, self);
+        checker.diagnostics
+    }
+}
+
 impl Screen {
-    /// Checks everything the RON syntax cannot: formats, ranges, sizes, unique ids, keys.
+    /// Checks everything the RON syntax cannot: formats, ranges, sizes, unique ids, keys. The
+    /// diagnostics have a field path but no line: [`parse_screen`] adds it from the text.
     pub fn validate(&self, file: &str) -> Vec<Diagnostic> {
         let mut checker = Checker {
             file,
@@ -141,22 +237,25 @@ impl Checker<'_> {
     }
 
     fn size(&mut self, field: &str, size: [f32; 2]) {
-        if !size.iter().all(|v| v.is_finite() && *v >= 0.0) {
+        if !size.iter().all(|v| (0.0..=MAX_EXTENT).contains(v)) {
             self.error(
                 field,
                 "invalid size",
-                "two finite numbers at least 0 (reference pixels)",
+                &format!("two numbers from 0 to {MAX_EXTENT} (reference pixels)"),
                 format!("({}, {})", size[0], size[1]),
             );
         }
     }
 
     fn offset(&mut self, field: &str, offset: [f32; 2]) {
-        if !offset.iter().all(|v| v.is_finite()) {
+        if !offset
+            .iter()
+            .all(|v| (-MAX_EXTENT..=MAX_EXTENT).contains(v))
+        {
             self.error(
                 field,
                 "invalid offset",
-                "two finite numbers (reference pixels)",
+                &format!("two numbers from -{MAX_EXTENT} to {MAX_EXTENT} (reference pixels)"),
                 format!("({}, {})", offset[0], offset[1]),
             );
         }
@@ -171,7 +270,13 @@ impl Checker<'_> {
                 ..
             } => {
                 self.offset(&format!("{path}.offset"), *offset);
-                self.finite_at_least(&format!("{path}.font_size"), *font_size, 0.0, 1000.0, true);
+                self.finite_at_least(
+                    &format!("{path}.font_size"),
+                    *font_size,
+                    0.0,
+                    MAX_FONT_SIZE,
+                    true,
+                );
                 if let TextSource::Bind { key, format } = text {
                     self.key(&format!("{path}.text.key"), key);
                     self.format(&format!("{path}.text.format"), format);
@@ -247,8 +352,8 @@ impl Checker<'_> {
     fn menu(&mut self, menu: &Menu) {
         self.offset("menu.offset", menu.offset);
         self.size("menu.item_size", menu.item_size);
-        self.finite_at_least("menu.spacing", menu.spacing, 0.0, 10_000.0, false);
-        self.finite_at_least("menu.font_size", menu.font_size, 0.0, 1000.0, true);
+        self.finite_at_least("menu.spacing", menu.spacing, 0.0, MAX_EXTENT, false);
+        self.finite_at_least("menu.font_size", menu.font_size, 0.0, MAX_FONT_SIZE, true);
         if menu.items.is_empty() {
             self.error(
                 "menu.items",
@@ -462,6 +567,147 @@ mod tests {
                     "value out of range".to_owned()
                 ),
                 ("nodes[4].size".to_owned(), "invalid size".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn semantic_errors_point_at_their_line_and_column() {
+        let text = "Screen(\n  nodes: [\n    Bar(size: (10, 10), value: \"hp\",\n        min: 5, max: 5),\n    Rect(offset: (1e10, 0)),\n    Text(text: Literal(\"x\")),\n    Rect(size: (20000, 10)),\n  ],\n  menu: (items: []),\n)";
+        let err = parse_screen(text, "ui/hud.ron").expect_err("invalid");
+        let at: Vec<_> = err
+            .diagnostics
+            .iter()
+            .map(|d| (d.field.clone().unwrap_or_default(), d.line, d.column))
+            .collect();
+        assert_eq!(
+            at,
+            [
+                ("nodes[0].max".to_owned(), Some(4), Some(17)),
+                ("nodes[1].offset".to_owned(), Some(5), Some(10)),
+                ("nodes[3].size".to_owned(), Some(7), Some(10)),
+                ("menu.items".to_owned(), Some(9), Some(10)),
+            ]
+        );
+        assert!(
+            err.to_string()
+                .starts_with("ui/hud.ron:4:17: error: empty bar range"),
+            "{err}"
+        );
+        // `max` is left to its default (1): the error points at the bar that lacks it.
+        let err = parse_screen(
+            "Screen(nodes: [\n  Bar(size: (10, 10), value: \"hp\", min: 5),\n])",
+            "ui/hud.ron",
+        )
+        .expect_err("empty range");
+        let d = &err.diagnostics[0];
+        assert_eq!(
+            (d.field.as_deref(), d.line, d.column),
+            (Some("nodes[0].max"), Some(2), Some(3))
+        );
+    }
+
+    #[test]
+    fn extreme_offsets_and_sizes_are_rejected() {
+        let fields: Vec<_> = errors(
+            "Screen(nodes: [Crosshair(offset: (1e10, 0)), Bar(offset: (-1e10, 0), \
+             size: (2e10, 10), value: \"hp\")], menu: (offset: (0, 10001), item_size: (-1, 60), \
+             items: [Button(id: \"b\", label: \"B\", action: Back)]))",
+        )
+        .into_iter()
+        .map(|(field, _)| field)
+        .collect();
+        assert_eq!(
+            fields,
+            [
+                "nodes[0].offset",
+                "nodes[1].offset",
+                "nodes[1].size",
+                "menu.offset",
+                "menu.item_size"
+            ]
+        );
+        assert!(
+            parse_screen(
+                "Screen(nodes: [Rect(offset: (-10000, 10000), size: (10000, 0))])",
+                "ui/edge.ron"
+            )
+            .is_ok(),
+            "the limits themselves are valid"
+        );
+    }
+
+    #[test]
+    fn enum_fields_written_as_strings_explain_the_syntax() {
+        let err = parse_screen("Screen(nodes: [Text(text: \"ACCURACY\")])", "ui/hud.ron")
+            .expect_err("plain string");
+        let d = &err.diagnostics[0];
+        assert_eq!((d.line, d.column), (Some(1), Some(27)));
+        assert_eq!(d.field.as_deref(), Some("nodes[0].text"));
+        assert_eq!(d.found.as_deref(), Some("`\"ACCURACY\"`"));
+        let expected = d.expected.as_deref().unwrap_or_default();
+        assert!(
+            expected.contains("Literal(") && expected.contains("Bind(key:"),
+            "{d}"
+        );
+        let err = parse_screen(
+            "Screen(nodes: [Text(text: Bind(\"stats.accuracy\"))])",
+            "ui/hud.ron",
+        )
+        .expect_err("positional bind");
+        assert_eq!(err.diagnostics[0].field.as_deref(), Some("nodes[0].text"));
+        assert!(err.to_string().contains("Literal("), "{err}");
+        let err = parse_screen(
+            "Screen(menu: (items: [Button(id: \"p\", label: \"Play\", action: \"play\")]))",
+            "ui/start.ron",
+        )
+        .expect_err("string action");
+        assert_eq!(
+            err.diagnostics[0].field.as_deref(),
+            Some("menu.items[0].action")
+        );
+        assert!(err.to_string().contains("`Open(\"screen\")`"), "{err}");
+        // Errors that already say what was expected keep their explanation.
+        let err = parse_screen("Screen(nodes: [Rect(anchor: Middle)])", "ui/hud.ron")
+            .expect_err("bad variant");
+        assert!(err.to_string().contains("`BottomRight`"), "{err}");
+    }
+
+    #[test]
+    fn crosshair_styles_validate_on_their_own() {
+        use crate::model::{CrosshairOutline, CrosshairStyle};
+
+        assert!(
+            CrosshairStyle::default()
+                .validate("user/settings.ron", "crosshair")
+                .is_empty()
+        );
+        let bad = CrosshairStyle {
+            thickness: 0.0,
+            gap: f32::NAN,
+            outline: Some(CrosshairOutline {
+                thickness: 1.0,
+                opacity: 2.0,
+            }),
+            ..CrosshairStyle::default()
+        };
+        let fields: Vec<_> = bad
+            .validate("user/settings.ron", "crosshair")
+            .into_iter()
+            .map(|d| (d.file.unwrap_or_default(), d.field.unwrap_or_default()))
+            .collect();
+        assert_eq!(
+            fields,
+            [
+                (
+                    "user/settings.ron".to_owned(),
+                    "crosshair.thickness".to_owned()
+                ),
+                ("user/settings.ron".to_owned(), "crosshair.gap".to_owned()),
+                (
+                    "user/settings.ron".to_owned(),
+                    "crosshair.outline.opacity".to_owned()
+                ),
             ]
         );
     }

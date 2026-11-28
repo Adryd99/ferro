@@ -74,8 +74,10 @@ impl MenuStack {
     }
 
     /// Applies the navigation part of `event`: `Open` pushes a screen, `Back` (event or action)
-    /// pops one and `Resume` closes all. Returns the event when the game still has to handle it
-    /// (`Changed`, `Play`, `Quit`, `Custom`).
+    /// closes the top screen while another one is below it, and `Resume` closes all. Returns the
+    /// event when the game still has to handle it: `Changed`, `Play`, `Quit`, `Custom`, and
+    /// `Back` (as [`MenuEvent::Back`]) on the only open screen or with none open, which the game
+    /// resolves itself (resume from the pause menu, nothing on the start menu).
     pub fn apply(&mut self, event: MenuEvent) -> Option<MenuEvent> {
         match event {
             MenuEvent::Action(MenuAction::Open(screen)) => {
@@ -83,8 +85,12 @@ impl MenuStack {
                 None
             }
             MenuEvent::Back | MenuEvent::Action(MenuAction::Back) => {
-                self.back();
-                None
+                if self.depth() > 1 {
+                    self.back();
+                    None
+                } else {
+                    Some(MenuEvent::Back)
+                }
             }
             MenuEvent::Action(MenuAction::Resume) => {
                 self.close_all();
@@ -122,6 +128,24 @@ mod tests {
         assert_eq!(stack.apply(MenuEvent::Action(MenuAction::Resume)), None);
         assert!(!stack.is_open());
         assert!(!stack.back());
+    }
+
+    #[test]
+    fn back_on_the_root_screen_is_left_to_the_game() {
+        for root in ["start", "pause"] {
+            let mut stack = MenuStack::new();
+            stack.open(root);
+            for back in [MenuEvent::Back, MenuEvent::Action(MenuAction::Back)] {
+                assert_eq!(stack.apply(back), Some(MenuEvent::Back), "{root}");
+                assert_eq!((stack.current(), stack.depth()), (Some(root), 1));
+            }
+            stack.open("settings");
+            assert_eq!(stack.apply(MenuEvent::Back), None, "a nested screen closes");
+            assert_eq!(stack.current(), Some(root));
+        }
+        let mut closed = MenuStack::new();
+        assert_eq!(closed.apply(MenuEvent::Back), Some(MenuEvent::Back));
+        assert!(!closed.is_open());
     }
 
     #[test]

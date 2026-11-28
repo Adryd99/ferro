@@ -1,10 +1,11 @@
-// Start menu. `game.title` is provided by the game.
+// Start menu, the root screen: `Back` here goes to the game (`MenuStack::apply`), which ignores it.
+// `game.title` is provided by the game.
 Screen(
     nodes: [
         Rect(id: "backdrop", color: "#0B0F14F2"),
         Text(id: "title", anchor: Center, offset: (0, -250), text: Bind(key: "game.title", format: "{}"),
              font_size: 76, bold: true, shadow: "#000000B3"),
-        Text(id: "hint", anchor: Bottom, offset: (0, -48), text: Literal("UP / DOWN to move   ENTER to select   ESC to go back"),
+        Text(id: "hint", anchor: Bottom, offset: (0, -48), text: Literal("UP / DOWN to move   ENTER to select"),
              font_size: 20, color: "#9AA4AF"),
     ],
     menu: (

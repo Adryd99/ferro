@@ -1,4 +1,5 @@
-//! Text with glyphon: font loading, a shaping cache and one glyphon renderer per text batch.
+//! Text with glyphon: font loading, the glyph atlas, and per `render` call a viewport, one
+//! glyphon renderer per text batch and a shaping cache.
 //!
 //! Each [`TextItem`] is shaped once and reshaped only when its text, size or weight change.
 //! Its box (widest line × sum of line heights) is placed so that `pivot` sits on `position`,
@@ -15,7 +16,7 @@ use glyphon::{
 
 use super::UiError;
 use crate::draw::TextItem;
-use crate::layout::ScreenSize;
+use crate::layout::{MAX_PIXEL, ScreenSize};
 
 /// Line height as a multiple of the font size.
 pub const LINE_HEIGHT: f32 = 1.2;
@@ -77,15 +78,26 @@ impl SlotKey {
     }
 }
 
-/// Fonts, glyph atlas and glyphon renderers for one target format.
+/// Fonts and glyph atlas for one target format, shared by every `render` call.
 pub(crate) struct TextSystem {
     font: Option<LoadedFont>,
     swash: SwashCache,
+    cache: Cache,
     atlas: TextAtlas,
+}
+
+/// The viewport, glyphon renderers (one per text batch) and shaped texts of one `render` call.
+/// Calls recorded before the same submit each have their own, because glyphon writes vertices
+/// and viewport with `Queue::write_buffer`.
+pub(crate) struct TextBatches {
     viewport: Viewport,
     renderers: Vec<TextRenderer>,
     slots: Vec<Slot>,
 }
+
+/// Text further than this from the screen is invisible anyway; clamping keeps glyphon's pixel
+/// arithmetic far from `i32` overflow.
+const MAX_TEXT_POSITION: f32 = MAX_PIXEL as f32;
 
 impl TextSystem {
     /// Loads the font and creates the glyph atlas for targets of `format`.
@@ -103,14 +115,11 @@ impl TextSystem {
             ColorMode::Web
         };
         let atlas = TextAtlas::with_color_mode(device, queue, &cache, format, mode);
-        let viewport = Viewport::new(device, &cache);
         Ok(Self {
             font,
             swash: SwashCache::new(),
+            cache,
             atlas,
-            viewport,
-            renderers: Vec::new(),
-            slots: Vec::new(),
         })
     }
 
@@ -119,22 +128,32 @@ impl TextSystem {
         self.font.as_ref().map(|font| font.family.as_str())
     }
 
-    /// Shapes the texts of every batch and uploads their glyphs.
+    /// Text resources for one more `render` call of a frame.
+    pub fn batches(&self, device: &wgpu::Device) -> TextBatches {
+        TextBatches {
+            viewport: Viewport::new(device, &self.cache),
+            renderers: Vec::new(),
+            slots: Vec::new(),
+        }
+    }
+
+    /// Shapes the texts of every batch of one call and uploads their glyphs into `call`.
     pub fn prepare(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        call: &mut TextBatches,
         size: ScreenSize,
         batches: &[Vec<&TextItem>],
     ) -> Result<(), UiError> {
         let Self {
-            font,
-            swash,
-            atlas,
+            font, swash, atlas, ..
+        } = self;
+        let TextBatches {
             viewport,
             renderers,
             slots,
-        } = self;
+        } = call;
         let Some(LoadedFont { system, family }) = font else {
             return Ok(());
         };
@@ -177,8 +196,8 @@ impl TextSystem {
                 let [w, h] = slot.size;
                 TextArea {
                     buffer: &slot.buffer,
-                    left: (item.position[0] - item.pivot[0] * w).round(),
-                    top: (item.position[1] - item.pivot[1] * h).round(),
+                    left: text_position(item.position[0] - item.pivot[0] * w),
+                    top: text_position(item.position[1] - item.pivot[1] * h),
                     scale: 1.0,
                     bounds,
                     default_color: glyphon::Color::rgba(
@@ -196,17 +215,33 @@ impl TextSystem {
         Ok(())
     }
 
-    /// Draws text batch `index` (prepared by [`TextSystem::prepare`]) into `pass`.
-    pub fn render(&self, index: usize, pass: &mut wgpu::RenderPass<'_>) -> Result<(), UiError> {
-        match self.renderers.get(index) {
-            Some(renderer) => Ok(renderer.render(&self.atlas, &self.viewport, pass)?),
+    /// Draws text batch `index` of `call` (prepared by [`TextSystem::prepare`]) into `pass`.
+    pub fn render(
+        &self,
+        call: &TextBatches,
+        index: usize,
+        pass: &mut wgpu::RenderPass<'_>,
+    ) -> Result<(), UiError> {
+        match call.renderers.get(index) {
+            Some(renderer) => Ok(renderer.render(&self.atlas, &call.viewport, pass)?),
             None => Ok(()),
         }
     }
 
-    /// Lets the atlas evict glyphs not used by the last frame.
+    /// Lets the atlas evict glyphs not used since the last trim. Only safe once every pass
+    /// that drew them has been submitted.
     pub fn trim(&mut self) {
         self.atlas.trim();
+    }
+}
+
+/// A text box edge in pixels: rounded to a whole pixel and clamped to ±[`MAX_TEXT_POSITION`]
+/// (NaN gives 0).
+fn text_position(v: f32) -> f32 {
+    if v.is_nan() {
+        0.0
+    } else {
+        v.round().clamp(-MAX_TEXT_POSITION, MAX_TEXT_POSITION)
     }
 }
 
@@ -338,8 +373,16 @@ fn is_symbol_family(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{align_of, is_symbol_family};
+    use std::path::PathBuf;
+
     use glyphon::cosmic_text::Align;
+    use glyphon::fontdb;
+
+    use super::{
+        FontSource, MAX_TEXT_POSITION, SYSTEM_FAMILIES, align_of, is_symbol_family, load_font,
+        text_position,
+    };
+    use crate::render::UiError;
 
     #[test]
     fn alignment_follows_the_pivot() {
@@ -354,5 +397,76 @@ mod tests {
         assert!(is_symbol_family("Noto Color Emoji"));
         assert!(is_symbol_family("Wingdings"));
         assert!(!is_symbol_family("DejaVu Sans"));
+    }
+
+    #[test]
+    fn text_positions_are_whole_pixels_in_range() {
+        assert_eq!(text_position(10.5), 11.0);
+        assert_eq!(text_position(-10.5), -11.0);
+        assert_eq!(text_position(f32::NAN), 0.0);
+        assert_eq!(text_position(1e30), MAX_TEXT_POSITION);
+        assert_eq!(text_position(f32::NEG_INFINITY), -MAX_TEXT_POSITION);
+    }
+
+    /// An installed font file whose first face has one of the preferred families, with that
+    /// family; `None` on a system without such a font.
+    fn system_font_file() -> Option<(PathBuf, String)> {
+        let mut db = fontdb::Database::new();
+        db.load_system_fonts();
+        db.faces().find_map(|face| {
+            let path = match &face.source {
+                fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) => path.clone(),
+                fontdb::Source::Binary(_) => return None,
+            };
+            let family = &face.families.first()?.0;
+            (face.index == 0 && SYSTEM_FAMILIES.contains(&family.as_str()))
+                .then(|| (path, family.clone()))
+        })
+    }
+
+    #[test]
+    fn missing_font_files_are_reported_with_their_path() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("no-such-font.ttf");
+        let err = load_font(&FontSource::File(path.clone())).err();
+        assert!(
+            matches!(&err, Some(UiError::FontFile { path: p, .. }) if *p == path),
+            "{err:?}"
+        );
+        let message = err.map(|e| e.to_string()).unwrap_or_default();
+        assert!(message.contains("no-such-font.ttf"), "{message}");
+    }
+
+    #[test]
+    fn files_and_bytes_without_a_font_face_are_rejected() {
+        let not_a_font = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let err = load_font(&FontSource::File(not_a_font)).err();
+        assert!(
+            matches!(&err, Some(UiError::NoFontFace { what }) if what.ends_with("Cargo.toml")),
+            "{err:?}"
+        );
+        let err = load_font(&FontSource::Data(b"definitely not a font".to_vec())).err();
+        assert!(
+            matches!(&err, Some(UiError::NoFontFace { what }) if what == "21 bytes of font data"),
+            "{err:?}"
+        );
+        let err = load_font(&FontSource::Data(Vec::new())).err();
+        assert!(matches!(err, Some(UiError::NoFontFace { .. })), "{err:?}");
+    }
+
+    #[test]
+    fn font_files_and_bytes_give_their_first_family() {
+        let Some((path, family)) = system_font_file() else {
+            eprintln!("skipped: no system font file");
+            return;
+        };
+        let from_file = load_font(&FontSource::File(path.clone()))
+            .expect("the font file loads")
+            .expect("a font");
+        assert_eq!(from_file.family, family, "{}", path.display());
+        let bytes = std::fs::read(&path).expect("the font file is readable");
+        let from_data = load_font(&FontSource::Data(bytes))
+            .expect("the font bytes load")
+            .expect("a font");
+        assert_eq!(from_data.family, family);
     }
 }

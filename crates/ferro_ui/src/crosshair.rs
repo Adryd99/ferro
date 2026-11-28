@@ -6,8 +6,12 @@
 //! right line covers `x0 + t + g .. x0 + t + g + l`, the left one `x0 − g − l .. x0 − g`, and
 //! likewise vertically, so the four lines are symmetric around the center box; the dot is the
 //! box itself. The outline is the union of all rectangles grown by `o`, minus the fill. Both are
-//! computed on a small grid and split into disjoint rectangles, so every pixel is drawn exactly
-//! once and alpha stays exact even for translucent colors.
+//! split into disjoint rectangles, so every pixel is drawn exactly once and alpha stays exact
+//! even for translucent colors.
+//!
+//! The split works on a grid whose cells lie between the distinct edges of the at most ten
+//! rectangles involved (coordinate compression), so its cost does not depend on the size of the
+//! crosshair in pixels. Pixel arithmetic saturates: no input makes it overflow.
 
 use crate::layout::{PixelRect, snap};
 use crate::model::CrosshairStyle;
@@ -51,11 +55,7 @@ fn area(rects: &[PixelRect]) -> i64 {
 
 /// A positive length in reference pixels as whole screen pixels: at least 1, 0 stays 0.
 fn length_px(v: f32, scale: f32) -> i32 {
-    if v > 0.0 {
-        (v * scale).round().max(1.0) as i32
-    } else {
-        0
-    }
+    if v > 0.0 { snap(v * scale).max(1) } else { 0 }
 }
 
 /// The rectangles of the crosshair described by `style`, centered in `frame` (the screen) and
@@ -70,19 +70,31 @@ pub fn crosshair_geometry(
     let t = length_px(style.thickness.clamp(0.0, MAX_THICKNESS), scale).max(1);
     let len = length_px(style.length.clamp(0.0, MAX_LENGTH), scale);
     let gap = snap(style.gap.clamp(-MAX_GAP, MAX_GAP) * scale);
-    let x0 = frame.x0 + (frame.width() - t).div_euclid(2) + snap(offset[0] * scale);
-    let y0 = frame.y0 + (frame.height() - t).div_euclid(2) + snap(offset[1] * scale);
+    let center = |start: i32, size: i32, shift: f32| {
+        start
+            .saturating_add(size.saturating_sub(t).div_euclid(2))
+            .saturating_add(snap(shift * scale))
+    };
+    let x0 = center(frame.x0, frame.width(), offset[0]);
+    let y0 = center(frame.y0, frame.height(), offset[1]);
+    let add = i32::saturating_add;
+    // Columns (or rows) `from..to` relative to the box, as thick as the box.
+    let horizontal =
+        |from: i32, to: i32| PixelRect::new(add(x0, from), y0, add(x0, to), add(y0, t));
+    let vertical = |from: i32, to: i32| PixelRect::new(x0, add(y0, from), add(x0, t), add(y0, to));
 
     let mut lines = Vec::with_capacity(5);
     if len > 0 {
-        let near = t + gap;
-        lines.push(PixelRect::new(x0 + near, y0, x0 + near + len, y0 + t));
-        lines.push(PixelRect::new(x0 - gap - len, y0, x0 - gap, y0 + t));
-        lines.push(PixelRect::new(x0, y0 + near, x0 + t, y0 + near + len));
-        lines.push(PixelRect::new(x0, y0 - gap - len, x0 + t, y0 - gap));
+        // Right and bottom lines start `gap` after the box; left and top ones end `gap` before.
+        let near = add(t, gap);
+        let (far, back) = (add(near, len), add(gap, len));
+        lines.push(horizontal(near, far));
+        lines.push(horizontal(-back, -gap));
+        lines.push(vertical(near, far));
+        lines.push(vertical(-back, -gap));
     }
     if style.dot {
-        lines.push(PixelRect::new(x0, y0, x0 + t, y0 + t));
+        lines.push(horizontal(0, t));
     }
     lines.retain(|r| !r.is_empty());
     let outline = style.outline.map_or(0, |o| {
@@ -95,27 +107,20 @@ const EMPTY: u8 = 0;
 const OUTLINE: u8 = 1;
 const FILL: u8 = 2;
 
-/// Rasterizes `lines` (and their outline, if `outline > 0`) on a grid and splits each class
-/// into disjoint rectangles.
+/// Marks `lines` (and their outline, if `outline > 0`) on a compressed grid and splits each
+/// class into disjoint rectangles.
 fn split_disjoint(lines: &[PixelRect], outline: i32) -> CrosshairGeometry {
-    let Some(bounds) = lines.iter().map(|r| r.expand(outline)).reduce(|a, b| {
-        PixelRect::new(
-            a.x0.min(b.x0),
-            a.y0.min(b.y0),
-            a.x1.max(b.x1),
-            a.y1.max(b.y1),
-        )
-    }) else {
+    if lines.is_empty() {
         return CrosshairGeometry::default();
-    };
-    let mut grid = Grid::new(bounds);
-    if outline > 0 {
-        for line in lines {
-            grid.mark(line.expand(outline), OUTLINE);
-        }
     }
-    for line in lines {
-        grid.mark(*line, FILL);
+    let mut marks = Vec::with_capacity(lines.len() * 2);
+    if outline > 0 {
+        marks.extend(lines.iter().map(|line| (line.expand(outline), OUTLINE)));
+    }
+    marks.extend(lines.iter().map(|line| (*line, FILL)));
+    let mut grid = Grid::new(&marks);
+    for (rect, class) in &marks {
+        grid.mark(*rect, *class);
     }
     CrosshairGeometry {
         fill: grid.rects_of(FILL),
@@ -123,61 +128,74 @@ fn split_disjoint(lines: &[PixelRect], outline: i32) -> CrosshairGeometry {
     }
 }
 
-/// A grid of cell classes covering `bounds`, one cell per pixel.
+/// Cell classes of a grid whose columns and rows lie between the distinct edges of a few
+/// rectangles: every cell is uniformly covered or not by each of them.
 struct Grid {
-    bounds: PixelRect,
-    width: usize,
+    xs: Vec<i32>,
+    ys: Vec<i32>,
     cells: Vec<u8>,
 }
 
+/// The sorted distinct values.
+fn edges(values: impl Iterator<Item = i32>) -> Vec<i32> {
+    let mut edges: Vec<i32> = values.collect();
+    edges.sort_unstable();
+    edges.dedup();
+    edges
+}
+
 impl Grid {
-    fn new(bounds: PixelRect) -> Self {
-        let width = bounds.width() as usize;
-        Self {
-            bounds,
-            width,
-            cells: vec![EMPTY; width * bounds.height() as usize],
-        }
+    fn new(marks: &[(PixelRect, u8)]) -> Self {
+        let xs = edges(marks.iter().flat_map(|(r, _)| [r.x0, r.x1]));
+        let ys = edges(marks.iter().flat_map(|(r, _)| [r.y0, r.y1]));
+        let cells = vec![EMPTY; xs.len().saturating_sub(1) * ys.len().saturating_sub(1)];
+        Self { xs, ys, cells }
     }
 
-    /// Raises every cell of `rect` to at least `class`.
+    fn columns(&self) -> usize {
+        self.xs.len().saturating_sub(1)
+    }
+
+    /// Raises every cell of `rect` (whose edges are grid edges) to at least `class`.
     fn mark(&mut self, rect: PixelRect, class: u8) {
-        let r = rect.intersect(self.bounds);
-        for y in r.y0..r.y1 {
-            let row = (y - self.bounds.y0) as usize * self.width;
-            for x in r.x0..r.x1 {
-                let cell = &mut self.cells[row + (x - self.bounds.x0) as usize];
+        let index = |edges: &[i32], v: i32| edges.partition_point(|&e| e < v);
+        let (i0, i1) = (index(&self.xs, rect.x0), index(&self.xs, rect.x1));
+        let (j0, j1) = (index(&self.ys, rect.y0), index(&self.ys, rect.y1));
+        let columns = self.columns();
+        for j in j0..j1 {
+            for cell in &mut self.cells[j * columns + i0..j * columns + i1] {
                 *cell = (*cell).max(class);
             }
         }
     }
 
-    /// Maximal horizontal runs of `class`, merged with identical runs of the rows below.
+    /// Maximal horizontal runs of `class`, merged with identical runs of the band below.
     /// Sorted by top edge, then left edge.
     fn rects_of(&self, class: u8) -> Vec<PixelRect> {
         let mut done = Vec::new();
         let mut open: Vec<PixelRect> = Vec::new();
-        for (row_index, row) in self.cells.chunks(self.width.max(1)).enumerate() {
-            let y = self.bounds.y0 + row_index as i32;
+        let columns = self.columns();
+        for (j, band) in self.cells.chunks(columns.max(1)).enumerate() {
+            let (y0, y1) = (self.ys[j], self.ys[j + 1]);
             let mut next = Vec::new();
-            let mut x = 0;
-            while x < row.len() {
-                if row[x] != class {
-                    x += 1;
+            let mut i = 0;
+            while i < band.len() {
+                if band[i] != class {
+                    i += 1;
                     continue;
                 }
-                let start = x;
-                while x < row.len() && row[x] == class {
-                    x += 1;
+                let start = i;
+                while i < band.len() && band[i] == class {
+                    i += 1;
                 }
-                let (x0, x1) = (self.bounds.x0 + start as i32, self.bounds.x0 + x as i32);
+                let (x0, x1) = (self.xs[start], self.xs[i]);
                 match open.iter().position(|r| r.x0 == x0 && r.x1 == x1) {
-                    Some(i) => {
-                        let mut rect = open.swap_remove(i);
-                        rect.y1 = y + 1;
+                    Some(k) => {
+                        let mut rect = open.swap_remove(k);
+                        rect.y1 = y1;
                         next.push(rect);
                     }
-                    None => next.push(PixelRect::new(x0, y, x1, y + 1)),
+                    None => next.push(PixelRect::new(x0, y0, x1, y1)),
                 }
             }
             done.append(&mut open);
@@ -193,7 +211,9 @@ impl Grid {
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::{CrosshairGeometry, crosshair_geometry};
+    use super::{
+        CrosshairGeometry, MAX_GAP, MAX_LENGTH, MAX_OUTLINE, MAX_THICKNESS, crosshair_geometry,
+    };
     use crate::color::Color;
     use crate::layout::{PixelRect, ScreenSize};
     use crate::model::{CrosshairOutline, CrosshairStyle};
@@ -252,8 +272,12 @@ mod tests {
             ]
         );
         assert!(g.outline.is_empty());
-        // Symmetric around the screen center (960, 540): 4 px from the center to each line.
-        assert_eq!(960 - 956, 964 - 960);
+        // Symmetric around the screen center (960, 540): as far from it on every side.
+        let [top, left, right, bottom] = [g.fill[0], g.fill[1], g.fill[2], g.fill[3]];
+        assert_eq!(960 - left.x1, right.x0 - 960);
+        assert_eq!(540 - top.y1, bottom.y0 - 540);
+        assert_eq!(left.width(), right.width());
+        assert_eq!(top.height(), bottom.height());
     }
 
     #[test]
@@ -387,5 +411,36 @@ mod tests {
         );
         let nothing = at(&style(2.0, 0.0, 3.0, false, Some(1.0)), 1920, 1080);
         assert_eq!(nothing, CrosshairGeometry::default());
+    }
+
+    #[test]
+    fn the_largest_style_is_a_few_exact_rectangles() {
+        let s = style(MAX_THICKNESS, MAX_LENGTH, MAX_GAP, true, Some(MAX_OUTLINE));
+        // 4K, s = 2: t = 128, l = 1024, g = 1024, o = 32; grown lines and dot do not touch.
+        let g = at(&s, 3840, 2160);
+        assert_eq!(g.fill_area(), 4 * 1024 * 128 + 128 * 128);
+        assert_eq!(g.outline_area(), 4 * 1088 * 192 + 192 * 192 - g.fill_area());
+        assert!(g.fill.len() + g.outline.len() <= 32, "{g:?}");
+        assert!(pixels(&g.fill).is_disjoint(&pixels(&g.outline)));
+    }
+
+    #[test]
+    fn extreme_inputs_saturate_instead_of_overflowing() {
+        let s = style(MAX_THICKNESS, MAX_LENGTH, -MAX_GAP, true, Some(MAX_OUTLINE));
+        let everything = PixelRect::new(i32::MIN, i32::MIN, i32::MAX, i32::MAX);
+        for (offset, scale) in [
+            ([1e10, -1e10], 1e9),
+            ([f32::INFINITY, f32::NAN], 2.0),
+            ([0.0, 0.0], f32::MAX),
+        ] {
+            let g = crosshair_geometry(&s, offset, everything, scale);
+            assert!(!g.fill.is_empty(), "{offset:?} at {scale}");
+            for r in g.fill.iter().chain(&g.outline) {
+                assert!(r.x0 < r.x1 && r.y0 < r.y1, "{r:?}");
+            }
+        }
+        let corner = PixelRect::new(i32::MAX - 4, i32::MAX - 4, i32::MAX, i32::MAX);
+        let g = crosshair_geometry(&s, [1e10, 1e10], corner, 1.0);
+        assert!(g.fill.iter().all(|r| r.x0 <= r.x1 && r.y0 <= r.y1));
     }
 }

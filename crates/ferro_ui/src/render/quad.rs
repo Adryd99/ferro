@@ -53,17 +53,23 @@ struct Globals {
 
 const INITIAL_CAPACITY: u64 = 256;
 
-/// Pipeline, uniforms and instance buffer of the quads, for one target format.
+/// Pipeline, bind group layouts and shared bind groups of the quads, for one target format.
 pub(crate) struct QuadPipeline {
     pipeline: wgpu::RenderPipeline,
-    globals: wgpu::Buffer,
-    globals_bind_group: wgpu::BindGroup,
+    globals_layout: wgpu::BindGroupLayout,
     image_layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
     white: wgpu::BindGroup,
+    encode_srgb: bool,
+}
+
+/// The uniforms and instances of one `render` call. Calls recorded before the same submit each
+/// have their own, because `Queue::write_buffer` lands before every pass of that submit.
+pub(crate) struct QuadBuffers {
+    globals: wgpu::Buffer,
+    globals_bind_group: wgpu::BindGroup,
     instances: wgpu::Buffer,
     capacity: u64,
-    encode_srgb: bool,
 }
 
 impl QuadPipeline {
@@ -149,20 +155,6 @@ impl QuadPipeline {
             multiview_mask: None,
             cache: None,
         });
-        let globals = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("ferro_ui globals"),
-            size: size_of::<Globals>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let globals_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("ferro_ui globals"),
-            layout: &globals_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: globals.as_entire_binding(),
-            }],
-        });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("ferro_ui image sampler"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -191,17 +183,37 @@ impl QuadPipeline {
         );
         let white_view = white_texture.create_view(&wgpu::TextureViewDescriptor::default());
         let white = image_bind_group(device, &image_layout, &sampler, &white_view);
-        let instances = create_instance_buffer(device, INITIAL_CAPACITY);
         Self {
             pipeline,
-            globals,
-            globals_bind_group,
+            globals_layout,
             image_layout,
             sampler,
             white,
-            instances,
-            capacity: INITIAL_CAPACITY,
             encode_srgb: !format.is_srgb(),
+        }
+    }
+
+    /// Uniform and instance buffers for one more `render` call of a frame.
+    pub fn buffers(&self, device: &wgpu::Device) -> QuadBuffers {
+        let globals = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ferro_ui globals"),
+            size: size_of::<Globals>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let globals_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("ferro_ui globals"),
+            layout: &self.globals_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: globals.as_entire_binding(),
+            }],
+        });
+        QuadBuffers {
+            globals,
+            globals_bind_group,
+            instances: create_instance_buffer(device, INITIAL_CAPACITY),
+            capacity: INITIAL_CAPACITY,
         }
     }
 
@@ -219,11 +231,13 @@ impl QuadPipeline {
         &self.white
     }
 
-    /// Uploads uniforms for `size` and the instances of this frame, growing the buffer if needed.
+    /// Uploads into `buffers` the uniforms for `size` and the instances of one call, growing the
+    /// instance buffer if needed.
     pub fn upload(
-        &mut self,
+        &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        buffers: &mut QuadBuffers,
         size: ScreenSize,
         instances: &[QuadInstance],
     ) {
@@ -232,28 +246,29 @@ impl QuadPipeline {
             encode_srgb: u32::from(self.encode_srgb),
             pad: 0,
         };
-        queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&globals));
+        queue.write_buffer(&buffers.globals, 0, bytemuck::bytes_of(&globals));
         let needed = instances.len() as u64;
-        if needed > self.capacity {
-            self.capacity = needed.next_power_of_two();
-            self.instances = create_instance_buffer(device, self.capacity);
+        if needed > buffers.capacity {
+            buffers.capacity = needed.next_power_of_two();
+            buffers.instances = create_instance_buffer(device, buffers.capacity);
         }
         if !instances.is_empty() {
-            queue.write_buffer(&self.instances, 0, bytemuck::cast_slice(instances));
+            queue.write_buffer(&buffers.instances, 0, bytemuck::cast_slice(instances));
         }
     }
 
-    /// Draws the uploaded instances in `range` with `bind_group` as the image.
+    /// Draws the instances in `range` of `buffers` with `bind_group` as the image.
     pub fn draw(
         &self,
         pass: &mut wgpu::RenderPass<'_>,
+        buffers: &QuadBuffers,
         bind_group: &wgpu::BindGroup,
         range: Range<u32>,
     ) {
         pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &self.globals_bind_group, &[]);
+        pass.set_bind_group(0, &buffers.globals_bind_group, &[]);
         pass.set_bind_group(1, bind_group, &[]);
-        pass.set_vertex_buffer(0, self.instances.slice(..));
+        pass.set_vertex_buffer(0, buffers.instances.slice(..));
         pass.draw(0..4, range);
     }
 }

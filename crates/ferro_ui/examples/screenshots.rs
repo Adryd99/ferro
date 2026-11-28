@@ -77,11 +77,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     let values = sample_values();
 
     let mut draw = layout(&backdrop, size, &values, None);
-    draw.append(layout(&hud, size, &values, None));
+    draw.append(layout(&hud, size, &values, None))?;
     save(&gpu, &mut ui, &target, &draw, &out_dir.join("m8-hud.png"))?;
 
     let focus = MenuState { focus: 1 };
-    draw.append(layout(&settings, size, &values, Some(&focus)));
+    draw.append(layout(&settings, size, &values, Some(&focus)))?;
     save(
         &gpu,
         &mut ui,
@@ -129,6 +129,7 @@ fn save(
         Some(Color::BLACK),
     )?;
     gpu.queue.submit([encoder.finish()]);
+    ui.end_frame();
     let pixels = target.read_rgba8(&gpu.device, &gpu.queue)?;
     let size = target.size();
     image::save_buffer(

@@ -1,25 +1,33 @@
 //! GPU tests: screens rendered offscreen with a headless device, compared pixel by pixel with a
-//! CPU rasterization of the same draw list. Without a GPU adapter every test prints `skipped`
-//! and passes; text checks also skip when no font is available.
+//! CPU rasterization of the same draw list. Without any GPU adapter every test prints `skipped`
+//! and passes; a broken setup (a `WGPU_ADAPTER_NAME` that matches nothing, a device that cannot
+//! be created) fails. Text checks also skip when no font is available.
+
+use std::path::PathBuf;
 
 use ferro_assets::{TextureData, TextureFormat};
 use ferro_core::AssetPath;
 use ferro_ui::color::{linear_to_srgb, srgb_to_linear};
+use ferro_ui::render::SYSTEM_FAMILIES;
 use ferro_ui::{
-    Color, DrawList, FontSource, HeadlessGpu, NoValues, OffscreenTarget, RenderStats, Screen,
-    ScreenSize, UiError, UiRenderer, ValueSource, Values, crosshair_geometry, layout, parse_screen,
+    Color, DrawList, FontSource, HeadlessError, HeadlessGpu, MAX_RENDERS_PER_FRAME, NoValues,
+    OffscreenTarget, RenderStats, Screen, ScreenSize, UiError, UiRenderer, ValueSource, Values,
+    crosshair_geometry, layout, parse_screen,
 };
+use glyphon::fontdb;
 
 const SRGB: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const UNORM: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
+/// The headless device, or `None` (test skipped) when the machine has no adapter at all.
 fn gpu() -> Option<HeadlessGpu> {
     match HeadlessGpu::new() {
         Ok(gpu) => Some(gpu),
-        Err(err) => {
+        Err(err @ HeadlessError::NoAdapter(_)) => {
             eprintln!("skipped: {err}");
             None
         }
+        Err(err) => panic!("the GPU test setup is broken: {err}"),
     }
 }
 
@@ -54,7 +62,7 @@ fn rgb(color: Color) -> [u8; 3] {
     [color.r, color.g, color.b]
 }
 
-/// Renders `draw` over `background` and reads the target back.
+/// Renders `draw` over `background` as one frame and reads the target back.
 fn render_list(
     gpu: &HeadlessGpu,
     ui: &mut UiRenderer,
@@ -74,16 +82,17 @@ fn render_list(
         Some(background),
     )?;
     gpu.queue.submit([encoder.finish()]);
-    let data = target
-        .read_rgba8(&gpu.device, &gpu.queue)
-        .expect("readback");
-    Ok((
-        Pixels {
-            data,
-            size: draw.size,
-        },
-        stats,
-    ))
+    ui.end_frame();
+    Ok((read(gpu, &target), stats))
+}
+
+fn read(gpu: &HeadlessGpu, target: &OffscreenTarget) -> Pixels {
+    Pixels {
+        data: target
+            .read_rgba8(&gpu.device, &gpu.queue)
+            .expect("readback"),
+        size: target.size(),
+    }
 }
 
 fn renderer(gpu: &HeadlessGpu, format: wgpu::TextureFormat) -> UiRenderer {
@@ -309,6 +318,208 @@ fn images_are_tinted_and_missing_ones_are_magenta() {
 }
 
 #[test]
+fn images_wgpu_would_reject_are_errors_not_panics() {
+    let Some(gpu) = gpu() else { return };
+    let mut ui = renderer(&gpu, SRGB);
+    let path = AssetPath::parse("ui/odd.png").expect("path");
+    let format = TextureFormat::Bc7RgbaUnormSrgb;
+    let odd = TextureData {
+        width: 30,
+        height: 30,
+        layers: 1,
+        cube: false,
+        format,
+        mips: vec![vec![0; format.level_size(30, 30)]],
+    };
+    assert_eq!(odd.validate(), Ok(()));
+    let err = ui
+        .set_image(&gpu.device, &gpu.queue, path.clone(), &odd)
+        .expect_err("30 is not a multiple of the BC7 block");
+    assert!(
+        matches!(&err, UiError::UnsupportedImage { reason, .. } if reason.contains("32x32")),
+        "{err}"
+    );
+    let max = gpu.device.limits().max_texture_dimension_2d;
+    let wide = TextureData {
+        width: max + 1,
+        height: 1,
+        format: TextureFormat::Rgba8UnormSrgb,
+        mips: vec![vec![0; (max as usize + 1) * 4]],
+        ..odd
+    };
+    let err = ui
+        .set_image(&gpu.device, &gpu.queue, path.clone(), &wide)
+        .expect_err("wider than the device allows");
+    assert!(matches!(err, UiError::UnsupportedImage { .. }), "{err}");
+    assert!(!ui.has_image(&path));
+    // A valid image still uploads after the refusals.
+    ui.set_image(
+        &gpu.device,
+        &gpu.queue,
+        path.clone(),
+        &solid_image([255; 4], 30),
+    )
+    .expect("RGBA8 has no block constraint");
+    assert!(ui.has_image(&path));
+}
+
+#[test]
+fn two_lists_recorded_before_one_submit_keep_their_own_data() {
+    let Some(gpu) = gpu() else { return };
+    let mut ui = renderer(&gpu, SRGB);
+    let red = parse_screen(
+        r##"Screen(nodes: [Rect(anchor: TopLeft, size: (960, 1080), color: "#FF0000")])"##,
+        "tests/a.ron",
+    )
+    .expect("valid");
+    let green = parse_screen(
+        r##"Screen(nodes: [Rect(anchor: TopRight, size: (960, 1080), color: "#00FF00")])"##,
+        "tests/b.ron",
+    )
+    .expect("valid");
+    let a = layout(&red, ScreenSize::new(64, 64), &NoValues, None);
+    let b = layout(&green, ScreenSize::new(128, 128), &NoValues, None);
+    // Square targets: s = W / 1920, so the rectangles are half as wide and 9/16 as tall.
+    let [pixels_a, pixels_b] = render_frame(&gpu, &mut ui, [&a, &b]);
+    assert_eq!(pixels_a.rgb(8, 8), [255, 0, 0], "left half of A is red");
+    assert_eq!(pixels_a.rgb(48, 8), [0, 0, 0], "right half of A is empty");
+    assert_eq!(pixels_b.rgb(8, 8), [0, 0, 0], "left half of B is empty");
+    assert_eq!(
+        pixels_b.rgb(100, 8),
+        [0, 255, 0],
+        "right half of B is green"
+    );
+    // The next frame reuses the buffers of this one, in the same order.
+    let [pixels_b, pixels_a] = render_frame(&gpu, &mut ui, [&b, &a]);
+    assert_eq!(pixels_a.rgb(8, 8), [255, 0, 0]);
+    assert_eq!(pixels_a.rgb(48, 8), [0, 0, 0]);
+    assert_eq!(pixels_b.rgb(8, 8), [0, 0, 0]);
+    assert_eq!(pixels_b.rgb(100, 8), [0, 255, 0]);
+}
+
+/// Records every list of `draws` into one encoder, each on its own target, submits once, ends
+/// the frame and reads the targets back.
+fn render_frame<const N: usize>(
+    gpu: &HeadlessGpu,
+    ui: &mut UiRenderer,
+    draws: [&DrawList; N],
+) -> [Pixels; N] {
+    let targets = draws.map(|draw| OffscreenTarget::new(&gpu.device, draw.size, ui.format()));
+    let mut encoder = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    for (target, draw) in targets.iter().zip(draws) {
+        ui.render(
+            &gpu.device,
+            &gpu.queue,
+            &mut encoder,
+            target.view(),
+            draw,
+            Some(Color::BLACK),
+        )
+        .expect("render");
+    }
+    assert_eq!(ui.renders_in_frame(), N);
+    gpu.queue.submit([encoder.finish()]);
+    ui.end_frame();
+    targets.map(|target| read(gpu, &target))
+}
+
+/// Pixels brighter than 128 in each quarter of the image: top-left, top-right, bottom-left,
+/// bottom-right.
+fn bright_quarters(pixels: &Pixels) -> [u32; 4] {
+    let (w, h) = (pixels.size.width as i32, pixels.size.height as i32);
+    let mut counts = [0; 4];
+    for y in 0..h {
+        for x in 0..w {
+            if pixels.rgb(x, y).iter().any(|&c| c > 128) {
+                counts[usize::from(x >= w / 2) + 2 * usize::from(y >= h / 2)] += 1;
+            }
+        }
+    }
+    counts
+}
+
+#[test]
+fn texts_of_two_lists_recorded_before_one_submit_stay_apart() {
+    let Some(gpu) = gpu() else { return };
+    let mut ui = renderer(&gpu, SRGB);
+    if !ui.has_font() {
+        eprintln!("skipped: no font available");
+        return;
+    }
+    let text = |anchor: &str, offset: &str, label: &str| {
+        parse_screen(
+            &format!(
+                r##"Screen(nodes: [Text(anchor: {anchor}, offset: {offset}, font_size: 120,
+                    bold: true, text: Literal("{label}"), color: "#FFFFFF")])"##
+            ),
+            "tests/text.ron",
+        )
+        .expect("valid")
+    };
+    let left = layout(
+        &text("TopLeft", "(40, 40)", "LEFT"),
+        ScreenSize::new(640, 360),
+        &NoValues,
+        None,
+    );
+    let right = layout(
+        &text("BottomRight", "(-40, -40)", "RIGHT"),
+        ScreenSize::new(320, 180),
+        &NoValues,
+        None,
+    );
+    for _ in 0..2 {
+        let [a, b] = render_frame(&gpu, &mut ui, [&left, &right]);
+        let [a_top_left, _, _, a_bottom_right] = bright_quarters(&a);
+        let [b_top_left, _, _, b_bottom_right] = bright_quarters(&b);
+        assert!(
+            a_top_left > 50 && a_bottom_right == 0,
+            "A: {:?}",
+            bright_quarters(&a)
+        );
+        assert!(
+            b_bottom_right > 20 && b_top_left == 0,
+            "B: {:?}",
+            bright_quarters(&b)
+        );
+    }
+}
+
+#[test]
+fn a_missing_end_frame_is_reported() {
+    let Some(gpu) = gpu() else { return };
+    let mut ui = renderer(&gpu, SRGB);
+    let draw = layout(&Screen::default(), ScreenSize::new(8, 8), &NoValues, None);
+    let target = OffscreenTarget::new(&gpu.device, draw.size, SRGB);
+    let mut encoder = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let render = |ui: &mut UiRenderer, encoder: &mut wgpu::CommandEncoder| {
+        ui.render(&gpu.device, &gpu.queue, encoder, target.view(), &draw, None)
+    };
+    for _ in 0..MAX_RENDERS_PER_FRAME {
+        render(&mut ui, &mut encoder).expect("within one frame");
+    }
+    let err = render(&mut ui, &mut encoder).expect_err("end_frame is missing");
+    assert!(
+        matches!(err, UiError::FrameNotEnded { renders } if renders == MAX_RENDERS_PER_FRAME),
+        "{err}"
+    );
+    assert!(err.to_string().contains("UiRenderer::end_frame"), "{err}");
+    gpu.queue.submit([encoder.finish()]);
+    ui.end_frame();
+    assert_eq!(ui.renders_in_frame(), 0);
+    let mut encoder = gpu
+        .device
+        .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    render(&mut ui, &mut encoder).expect("a new frame");
+    gpu.queue.submit([encoder.finish()]);
+    ui.end_frame();
+}
+
+#[test]
 fn a_resized_target_is_rejected() {
     let Some(gpu) = gpu() else { return };
     let mut ui = renderer(&gpu, SRGB);
@@ -420,6 +631,47 @@ fn texts_are_drawn_where_their_anchor_says() {
     let (x0, y0, x1, y1) = bright_bounds(&pixels, 128).expect("text pixels");
     assert!(((x0 + x1) / 2 - 320).abs() <= 2, "{family}: {x0}..{x1}");
     assert!(((y0 + y1) / 2 - 180).abs() <= 3, "{family}: {y0}..{y1}");
+}
+
+/// An installed font file whose first face has one of the preferred families, with that family.
+fn system_font_file() -> Option<(PathBuf, String)> {
+    let mut db = fontdb::Database::new();
+    db.load_system_fonts();
+    db.faces().find_map(|face| {
+        let path = match &face.source {
+            fontdb::Source::File(path) | fontdb::Source::SharedFile(path, _) => path.clone(),
+            fontdb::Source::Binary(_) => return None,
+        };
+        let family = &face.families.first()?.0;
+        (face.index == 0 && SYSTEM_FAMILIES.contains(&family.as_str()))
+            .then(|| (path, family.clone()))
+    })
+}
+
+#[test]
+fn a_font_file_given_by_the_caller_draws_text() {
+    let Some(gpu) = gpu() else { return };
+    let Some((path, family)) = system_font_file() else {
+        eprintln!("skipped: no font file available");
+        return;
+    };
+    let mut ui = UiRenderer::new(&gpu.device, &gpu.queue, SRGB, &FontSource::File(path))
+        .expect("renderer with a font file");
+    assert_eq!(ui.font_family(), Some(family.as_str()));
+    let values = Values::new().with("stats.accuracy", 72.4);
+    let draw = layout(
+        &text_screen("Center", "(0, 0)", "{:.0}%"),
+        ScreenSize::new(640, 360),
+        &values,
+        None,
+    );
+    let (pixels, stats) = render_list(&gpu, &mut ui, &draw, Color::BLACK).expect("render");
+    assert_eq!((stats.texts, stats.skipped_texts), (1, 0));
+    let (x0, y0, x1, y1) = bright_bounds(&pixels, 128).expect("text pixels");
+    assert!(
+        ((x0 + x1) / 2 - 320).abs() <= 2 && ((y0 + y1) / 2 - 180).abs() <= 3,
+        "{family}: {x0},{y0}..{x1},{y1}"
+    );
 }
 
 /// Leftmost and rightmost bright columns in the rows `y0..y1`.

@@ -3,6 +3,13 @@
 //!
 //! Quads and texts are drawn in list order: consecutive quads with the same image share one
 //! instanced draw, consecutive texts share one glyphon batch.
+//!
+//! wgpu applies `Queue::write_buffer` at the next `Queue::submit`, before every command buffer
+//! of that submit. So each [`UiRenderer::render`] call of a frame writes into its own buffers
+//! (quad instances and uniforms, glyphon vertices and viewport), and the glyph atlas evicts
+//! nothing until [`UiRenderer::end_frame`]: any number of lists, on one target or several, can
+//! be recorded before one submit. The buffers of a frame are reused by the calls of the next
+//! frame, in the same order.
 
 mod image;
 mod quad;
@@ -24,8 +31,12 @@ pub use quad::QUAD_SHADER;
 pub use text::{FontSource, LINE_HEIGHT, SYSTEM_FAMILIES};
 
 use self::image::GpuImage;
-use self::quad::{QuadInstance, QuadPipeline};
-use self::text::TextSystem;
+use self::quad::{QuadBuffers, QuadInstance, QuadPipeline};
+use self::text::{TextBatches, TextSystem};
+
+/// Most [`UiRenderer::render`] calls between two [`UiRenderer::end_frame`] calls: more means
+/// `end_frame` is missing, which would otherwise grow the per-call buffers without bound.
+pub const MAX_RENDERS_PER_FRAME: usize = 16;
 
 /// Why the UI could not load a resource or draw a frame.
 #[derive(Debug, Error)]
@@ -52,13 +63,21 @@ pub enum UiError {
         /// What is wrong with it.
         source: TextureError,
     },
-    /// The image cannot be drawn by the UI.
+    /// The image cannot be drawn by the UI on this device.
     #[error("image `{path}` cannot be drawn: {reason}")]
     UnsupportedImage {
         /// The image.
         path: AssetPath,
-        /// Why, and what to use instead.
-        reason: &'static str,
+        /// Why, and what to do instead.
+        reason: String,
+    },
+    /// wgpu refused to create the texture of the image.
+    #[error("image `{path}` cannot be uploaded: {message}")]
+    ImageUpload {
+        /// The image.
+        path: AssetPath,
+        /// The wgpu error.
+        message: String,
     },
     /// The target view does not have the size the draw list was laid out for.
     #[error(
@@ -74,6 +93,15 @@ pub enum UiError {
         found_width: u32,
         /// Height of the target.
         found_height: u32,
+    },
+    /// `render` was called too many times without `end_frame`.
+    #[error(
+        "{renders} draw lists were rendered since the last `end_frame`: call \
+         `UiRenderer::end_frame` once per frame, after `Queue::submit`"
+    )]
+    FrameNotEnded {
+        /// Calls since the last `end_frame`.
+        renders: usize,
     },
     /// Glyphon could not fit the glyphs of this frame in its atlas.
     #[error("text glyphs do not fit in the atlas: {0}")]
@@ -99,12 +127,25 @@ pub struct RenderStats {
 }
 
 /// Draws UI draw lists onto render targets of one texture format.
+///
+/// Per frame: any number of [`UiRenderer::render`] calls (up to [`MAX_RENDERS_PER_FRAME`]),
+/// `Queue::submit` of their encoders, then [`UiRenderer::end_frame`].
 pub struct UiRenderer {
     format: wgpu::TextureFormat,
     quads: QuadPipeline,
     text: TextSystem,
     images: BTreeMap<AssetPath, GpuImage>,
     instances: Vec<QuadInstance>,
+    /// GPU resources of each `render` call of a frame, in call order, kept for the next frames.
+    calls: Vec<CallResources>,
+    /// Calls made since the last `end_frame`.
+    used: usize,
+}
+
+/// The buffers one `render` call writes; no other call of the same frame touches them.
+struct CallResources {
+    quads: QuadBuffers,
+    text: TextBatches,
 }
 
 enum Command<'a> {
@@ -132,6 +173,8 @@ impl UiRenderer {
             text: TextSystem::new(device, queue, format, font)?,
             images: BTreeMap::new(),
             instances: Vec::new(),
+            calls: Vec::new(),
+            used: 0,
         })
     }
 
@@ -151,7 +194,7 @@ impl UiRenderer {
     }
 
     /// Uploads `data` as the image drawn by `Image` nodes with `image: path`, replacing any
-    /// previous one.
+    /// previous one. Images wgpu cannot create are refused with an error, never a panic.
     pub fn set_image(
         &mut self,
         device: &wgpu::Device,
@@ -174,8 +217,15 @@ impl UiRenderer {
         self.images.contains_key(path)
     }
 
+    /// Number of `render` calls since the last [`UiRenderer::end_frame`].
+    pub fn renders_in_frame(&self) -> usize {
+        self.used
+    }
+
     /// Records the drawing of `draw` onto `target` in `encoder`, keeping what the target holds
-    /// (or clearing it to `clear`). The caller submits the encoder.
+    /// (or clearing it to `clear`). The caller submits the encoder, then calls
+    /// [`UiRenderer::end_frame`]. Several calls may be recorded before one submit, into one
+    /// encoder or several: each uses its own buffers.
     pub fn render(
         &mut self,
         device: &wgpu::Device,
@@ -185,6 +235,9 @@ impl UiRenderer {
         draw: &DrawList,
         clear: Option<Color>,
     ) -> Result<RenderStats, UiError> {
+        if self.used >= MAX_RENDERS_PER_FRAME {
+            return Err(UiError::FrameNotEnded { renders: self.used });
+        }
         let texture = target.texture();
         if (texture.width(), texture.height()) != (draw.size.width, draw.size.height) {
             return Err(UiError::TargetSize {
@@ -199,8 +252,18 @@ impl UiRenderer {
             batches,
             mut stats,
         } = self.plan(draw);
-        self.quads.upload(device, queue, draw.size, &self.instances);
-        self.text.prepare(device, queue, draw.size, &batches)?;
+        if self.calls.len() == self.used {
+            self.calls.push(CallResources {
+                quads: self.quads.buffers(device),
+                text: self.text.batches(device),
+            });
+        }
+        let call = &mut self.calls[self.used];
+        self.quads
+            .upload(device, queue, &mut call.quads, draw.size, &self.instances);
+        self.text
+            .prepare(device, queue, &mut call.text, draw.size, &batches)?;
+        let call = &self.calls[self.used];
 
         let load = match clear {
             Some(color) => wgpu::LoadOp::Clear(clear_value(color, self.format)),
@@ -228,15 +291,24 @@ impl UiRenderer {
                     let bind_group = image
                         .and_then(|path| self.images.get(path))
                         .map_or(self.quads.white(), |image| &image.bind_group);
-                    self.quads.draw(&mut pass, bind_group, range.clone());
+                    self.quads
+                        .draw(&mut pass, &call.quads, bind_group, range.clone());
                 }
-                Command::Text { batch } => self.text.render(*batch, &mut pass)?,
+                Command::Text { batch } => self.text.render(&call.text, *batch, &mut pass)?,
             }
             stats.draw_calls += 1;
         }
         drop(pass);
-        self.text.trim();
+        self.used += 1;
         Ok(stats)
+    }
+
+    /// Ends the frame: the next `render` calls reuse the buffers of this frame's calls, and the
+    /// glyph atlas may evict glyphs they used. Call it once per frame, after `Queue::submit` of
+    /// every encoder passed to `render` since the previous `end_frame`.
+    pub fn end_frame(&mut self) {
+        self.used = 0;
+        self.text.trim();
     }
 
     /// Turns the items of `draw` into quad instances (left in `self.instances`), instanced quad

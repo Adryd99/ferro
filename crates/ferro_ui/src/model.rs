@@ -14,7 +14,8 @@
 //! )
 //! ```
 //!
-//! Sizes and offsets are in reference pixels of a 1920×1080 screen (see [`crate::layout`]).
+//! Sizes and offsets are in reference pixels of a 1920×1080 screen (see
+//! [`crate::layout`](mod@crate::layout)).
 
 use ferro_core::AssetPath;
 use schemars::JsonSchema;
@@ -373,12 +374,53 @@ impl Screen {
         self.nodes.iter().find(|node| node.id() == Some(id))
     }
 
-    /// Replaces the style of every crosshair (e.g. with the player's crosshair settings).
+    /// Replaces the style of every crosshair (e.g. with the player's crosshair settings, checked
+    /// first with [`CrosshairStyle::validate`]; out-of-range values are clamped when drawn).
     pub fn set_crosshair_style(&mut self, new_style: &CrosshairStyle) {
         for node in &mut self.nodes {
             if let Node::Crosshair { style, .. } = node {
                 style.clone_from(new_style);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CrosshairStyle, Node};
+    use crate::color::Color;
+    use crate::validate::parse_screen;
+
+    #[test]
+    fn crosshair_settings_replace_every_crosshair_and_nothing_else() {
+        let mut screen = parse_screen(
+            r##"Screen(nodes: [
+                Crosshair(id: "a", style: (color: "#00FFFF", gap: 4)),
+                Rect(id: "panel", size: (10, 10), color: "#112233"),
+                Crosshair(id: "b", offset: (0, 40), style: (dot: true)),
+            ])"##,
+            "ui/test.ron",
+        )
+        .expect("valid");
+        let before = screen.clone();
+        let player = CrosshairStyle {
+            color: Color::rgb(255, 255, 0),
+            gap: -1.0,
+            outline: None,
+            ..CrosshairStyle::default()
+        };
+        screen.set_crosshair_style(&player);
+        for id in ["a", "b"] {
+            assert!(
+                matches!(screen.node(id), Some(Node::Crosshair { style, .. }) if *style == player),
+                "{id}"
+            );
+        }
+        assert!(
+            matches!(screen.node("b"), Some(Node::Crosshair { offset, .. }) if *offset == [0.0, 40.0]),
+            "the offset is the screen's, not the style's"
+        );
+        assert_eq!(screen.node("panel"), before.node("panel"));
+        assert_eq!(screen.nodes.len(), before.nodes.len());
     }
 }

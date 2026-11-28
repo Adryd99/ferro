@@ -6,10 +6,11 @@
 //!
 //! A frame goes through two steps:
 //!
-//! 1. [`layout`] turns a [`Screen`] (parsed with [`parse_screen`]), the target size and the game
-//!    values ([`ValueSource`]) into a [`DrawList`]: pixel-exact quads and anchored texts. This
-//!    step is pure and needs no GPU.
-//! 2. [`UiRenderer::render`] draws the list onto the caller's texture view.
+//! 1. [`layout()`] turns a [`Screen`] (parsed with [`parse_screen`]), the target size and the
+//!    game values ([`ValueSource`]) into a [`DrawList`]: pixel-exact quads and anchored texts.
+//!    This step is pure and needs no GPU.
+//! 2. [`UiRenderer::render`] draws the list onto the caller's texture view; after submitting,
+//!    [`UiRenderer::end_frame`] lets the next frame reuse the buffers.
 //!
 //! ```no_run
 //! # fn frame(device: &wgpu::Device, queue: &wgpu::Queue, view: &wgpu::TextureView)
@@ -23,6 +24,7 @@
 //! let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
 //! ui.render(device, queue, &mut encoder, view, &draw, None)?;
 //! queue.submit([encoder.finish()]);
+//! ui.end_frame();
 //! # Ok(()) }
 //! ```
 //!
@@ -38,22 +40,24 @@ pub mod layout;
 pub mod menu;
 pub mod model;
 pub mod render;
+mod source;
 pub mod validate;
 pub mod value;
 
 pub use color::{Color, ColorError};
 pub use crosshair::{CrosshairGeometry, crosshair_geometry};
-pub use draw::{DrawItem, DrawList, Quad, TextItem};
+pub use draw::{DrawItem, DrawList, Quad, SizeMismatch, TextItem};
 pub use format::{Format, FormatError, MISSING_VALUE};
 pub use headless::{HeadlessError, HeadlessGpu, OffscreenTarget};
 pub use layout::{
-    Frame, PixelRect, REFERENCE_HEIGHT, REFERENCE_WIDTH, ScreenSize, bar_fill, fraction, layout,
+    Frame, MAX_PIXEL, PixelRect, REFERENCE_HEIGHT, REFERENCE_WIDTH, ScreenSize, bar_fill, fraction,
+    layout,
 };
 pub use menu::{
     ChoiceOption, Menu, MenuAction, MenuEvent, MenuGeometry, MenuInput, MenuItem, MenuStack,
     MenuState, MenuStyle,
 };
 pub use model::{Anchor, BarDirection, CrosshairOutline, CrosshairStyle, Node, Screen, TextSource};
-pub use render::{FontSource, RenderStats, UiError, UiRenderer};
-pub use validate::{ScreenError, parse_screen};
+pub use render::{FontSource, MAX_RENDERS_PER_FRAME, RenderStats, UiError, UiRenderer};
+pub use validate::{MAX_EXTENT, MAX_FONT_SIZE, ScreenError, parse_screen};
 pub use value::{NoValues, Value, ValueSource, Values};

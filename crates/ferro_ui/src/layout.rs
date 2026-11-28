@@ -7,6 +7,11 @@
 //! nearest pixel (halves away from zero), which keeps adjacent elements seamless. Wider than
 //! 16:9 the scale follows the height and anchored nodes follow the real screen edges; narrower,
 //! it follows the width so the HUD stays on screen.
+//!
+//! Layout never panics: pixel coordinates are clamped to ±[`MAX_PIXEL`] and pixel arithmetic
+//! saturates, whatever the values (validation keeps content far inside these limits).
+
+use std::fmt;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -25,6 +30,9 @@ use crate::value::{Value, ValueSource};
 pub const REFERENCE_WIDTH: f32 = 1920.0;
 /// Height of the reference screen that UI sizes are written for.
 pub const REFERENCE_HEIGHT: f32 = 1080.0;
+/// Largest pixel coordinate magnitude layout produces (2^24, far beyond any GPU target): sums
+/// and differences of a few coordinates stay inside `i32`.
+pub const MAX_PIXEL: i32 = 1 << 24;
 
 /// Size of the render target in physical pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -47,6 +55,13 @@ impl ScreenSize {
     }
 }
 
+impl fmt::Display for ScreenSize {
+    /// `1920x1080`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}x{}", self.width, self.height)
+    }
+}
+
 /// A rectangle of whole pixels, half-open: it covers `x0 <= x < x1` and `y0 <= y < y1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, JsonSchema)]
 pub struct PixelRect {
@@ -66,14 +81,14 @@ impl PixelRect {
         Self { x0, y0, x1, y1 }
     }
 
-    /// Width in pixels (0 if empty).
+    /// Width in pixels (0 if empty, saturating at `i32::MAX`).
     pub fn width(self) -> i32 {
-        (self.x1 - self.x0).max(0)
+        self.x1.saturating_sub(self.x0).max(0)
     }
 
-    /// Height in pixels (0 if empty).
+    /// Height in pixels (0 if empty, saturating at `i32::MAX`).
     pub fn height(self) -> i32 {
-        (self.y1 - self.y0).max(0)
+        self.y1.saturating_sub(self.y0).max(0)
     }
 
     /// True if the rectangle covers no pixel.
@@ -91,9 +106,14 @@ impl PixelRect {
         x >= self.x0 && x < self.x1 && y >= self.y0 && y < self.y1
     }
 
-    /// The rectangle grown by `d` pixels on every side.
+    /// The rectangle grown by `d` pixels on every side (saturating).
     pub fn expand(self, d: i32) -> Self {
-        Self::new(self.x0 - d, self.y0 - d, self.x1 + d, self.y1 + d)
+        Self::new(
+            self.x0.saturating_sub(d),
+            self.y0.saturating_sub(d),
+            self.x1.saturating_add(d),
+            self.y1.saturating_add(d),
+        )
     }
 
     /// The part of the rectangle inside `other`.
@@ -175,9 +195,10 @@ impl Frame {
     }
 }
 
-/// Rounds a pixel coordinate to the nearest whole pixel (halves away from zero).
+/// Rounds a pixel coordinate to the nearest whole pixel (halves away from zero), clamped to
+/// ±[`MAX_PIXEL`]; NaN gives 0.
 pub fn snap(v: f32) -> i32 {
-    v.round() as i32
+    (v.round() as i32).clamp(-MAX_PIXEL, MAX_PIXEL)
 }
 
 /// Lays out `screen` for a target of `size` pixels, reading bound values from `values`.
@@ -310,9 +331,13 @@ impl<'a> LayoutContext<'a> {
             } => {
                 let rect = frame.place(*anchor, *offset, *size, scale).snap();
                 self.push_quad(id.clone(), rect, *background, None);
-                if let Some(v) = self.read(value).and_then(|v| v.as_number()) {
-                    let filled = bar_fill(rect, *direction, fraction(v as f32, *min, *max));
-                    self.push_quad(id, filled, *fill, None);
+                match self.read(value) {
+                    Some(Value::Number(v)) => {
+                        let filled = bar_fill(rect, *direction, fraction(v as f32, *min, *max));
+                        self.push_quad(id, filled, *fill, None);
+                    }
+                    Some(Value::Text(_) | Value::Bool(_)) => self.list.note_wrong_type(value),
+                    None => {}
                 }
             }
             Node::Crosshair { offset, style, .. } => {
@@ -377,32 +402,46 @@ pub fn fraction(value: f32, min: f32, max: f32) -> f32 {
     if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) }
 }
 
-/// The filled part of a bar: `t` of its length, rounded to whole pixels, from the start edge.
+/// The filled part of a bar: `t` (0..=1) of its length, rounded to whole pixels, from the start
+/// edge.
 pub fn bar_fill(rect: PixelRect, direction: BarDirection, t: f32) -> PixelRect {
-    let along = |len: i32| (len as f32 * t).round() as i32;
+    let t = if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) };
+    let along = |len: i32| ((len as f32 * t).round() as i32).clamp(0, len);
     match direction {
-        BarDirection::LeftToRight => {
-            PixelRect::new(rect.x0, rect.y0, rect.x0 + along(rect.width()), rect.y1)
-        }
-        BarDirection::RightToLeft => {
-            PixelRect::new(rect.x1 - along(rect.width()), rect.y0, rect.x1, rect.y1)
-        }
-        BarDirection::TopToBottom => {
-            PixelRect::new(rect.x0, rect.y0, rect.x1, rect.y0 + along(rect.height()))
-        }
-        BarDirection::BottomToTop => {
-            PixelRect::new(rect.x0, rect.y1 - along(rect.height()), rect.x1, rect.y1)
-        }
+        BarDirection::LeftToRight => PixelRect::new(
+            rect.x0,
+            rect.y0,
+            rect.x0.saturating_add(along(rect.width())),
+            rect.y1,
+        ),
+        BarDirection::RightToLeft => PixelRect::new(
+            rect.x1.saturating_sub(along(rect.width())),
+            rect.y0,
+            rect.x1,
+            rect.y1,
+        ),
+        BarDirection::TopToBottom => PixelRect::new(
+            rect.x0,
+            rect.y0,
+            rect.x1,
+            rect.y0.saturating_add(along(rect.height())),
+        ),
+        BarDirection::BottomToTop => PixelRect::new(
+            rect.x0,
+            rect.y1.saturating_sub(along(rect.height())),
+            rect.x1,
+            rect.y1,
+        ),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Frame, PixelRect, ScreenSize, bar_fill, fraction, layout};
+    use super::{Frame, MAX_PIXEL, PixelRect, ScreenSize, bar_fill, fraction, layout, snap};
     use crate::color::Color;
     use crate::draw::DrawItem;
-    use crate::model::{Anchor, BarDirection, Node, Screen, TextSource};
-    use crate::value::{NoValues, Values};
+    use crate::model::{Anchor, BarDirection, CrosshairStyle, Node, Screen, TextSource};
+    use crate::value::{NoValues, Value, Values};
 
     fn rect_node(anchor: Anchor, offset: [f32; 2], size: [f32; 2]) -> Screen {
         Screen {
@@ -665,6 +704,103 @@ mod tests {
         let list = layout(&bar(BarDirection::LeftToRight), size, &NoValues, None);
         assert_eq!(list.quads_of("hp").count(), 1, "background only");
         assert_eq!(list.missing_values, ["player.health"]);
+    }
+
+    #[test]
+    fn bars_report_values_of_the_wrong_type() {
+        let screen = Screen {
+            nodes: vec![Node::Bar {
+                id: Some("hp".into()),
+                anchor: Anchor::TopLeft,
+                offset: [0.0, 0.0],
+                size: [100.0, 10.0],
+                value: "fx.flag".into(),
+                min: 0.0,
+                max: 1.0,
+                direction: BarDirection::LeftToRight,
+                fill: Color::WHITE,
+                background: Color::BLACK,
+                visible: None,
+            }],
+            menu: None,
+        };
+        let size = ScreenSize::new(1920, 1080);
+        for value in [Value::Bool(true), Value::Text("full".into())] {
+            let values = Values::new().with("fx.flag", value);
+            let list = layout(&screen, size, &values, None);
+            assert_eq!(list.quads_of("hp").count(), 1, "background only");
+            assert_eq!(list.wrong_type_values, ["fx.flag"]);
+            assert!(list.missing_values.is_empty());
+        }
+        let list = layout(&screen, size, &Values::new().with("fx.flag", 1.0), None);
+        assert_eq!(list.quads_of("hp").count(), 2);
+        assert!(list.wrong_type_values.is_empty());
+    }
+
+    #[test]
+    fn extreme_values_clamp_instead_of_overflowing() {
+        let screen = Screen {
+            nodes: vec![
+                Node::Bar {
+                    id: Some("bar".into()),
+                    anchor: Anchor::TopLeft,
+                    offset: [-1e10, 0.0],
+                    size: [2e10, 10.0],
+                    value: "hp".into(),
+                    min: 0.0,
+                    max: 1.0,
+                    direction: BarDirection::RightToLeft,
+                    fill: Color::WHITE,
+                    background: Color::BLACK,
+                    visible: None,
+                },
+                Node::Crosshair {
+                    id: Some("crosshair".into()),
+                    offset: [1e10, -1e10],
+                    style: CrosshairStyle::default(),
+                    visible: None,
+                },
+                Node::Rect {
+                    id: Some("rect".into()),
+                    anchor: Anchor::BottomRight,
+                    offset: [f32::INFINITY, f32::NAN],
+                    size: Some([f32::MAX, 1e30]),
+                    color: Color::WHITE,
+                    visible: None,
+                },
+            ],
+            menu: None,
+        };
+        let values = Values::new().with("hp", 0.5);
+        for size in [
+            ScreenSize::new(1920, 1080),
+            ScreenSize::new(u32::MAX, u32::MAX),
+            ScreenSize::new(0, 0),
+        ] {
+            let list = layout(&screen, size, &values, None);
+            for quad in list.quads() {
+                assert!(quad.rect.x0 <= quad.rect.x1 && quad.rect.y0 <= quad.rect.y1);
+            }
+        }
+        let list = layout(&screen, ScreenSize::new(1920, 1080), &values, None);
+        let bar: Vec<_> = list.quads_of("bar").map(|q| q.rect).collect();
+        assert_eq!(
+            bar,
+            [
+                PixelRect::new(-MAX_PIXEL, 0, MAX_PIXEL, 10),
+                PixelRect::new(0, 0, MAX_PIXEL, 10)
+            ],
+            "edges clamped, the fill still half of the bar"
+        );
+        assert!(
+            list.quads_of("crosshair")
+                .all(|q| q.rect.x0 > MAX_PIXEL / 2)
+        );
+        assert_eq!(snap(f32::NAN), 0);
+        assert_eq!(snap(-1e20), -MAX_PIXEL);
+        let huge = PixelRect::new(i32::MIN, i32::MIN, i32::MAX, i32::MAX);
+        assert_eq!((huge.width(), huge.height()), (i32::MAX, i32::MAX));
+        assert_eq!(huge.expand(5), huge);
     }
 
     #[test]

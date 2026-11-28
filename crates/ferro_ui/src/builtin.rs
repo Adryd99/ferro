@@ -1,6 +1,7 @@
 //! Built-in screens in RON, shipped with the engine and validated by its tests: a sample HUD and
-//! the v1 menus (start, pause, settings). Games use them as they are or copy them into their
-//! `content/ui/` folder to restyle them.
+//! the v1 menus (start, pause, settings). They are engine samples with English labels, used by
+//! tests and tools and as templates: a game ships its own copies in its `content/ui/` folder
+//! with its player-facing texts (in Italian for the angle trainer, ADR-0004).
 
 use crate::model::Screen;
 use crate::validate::{ScreenError, parse_screen};
