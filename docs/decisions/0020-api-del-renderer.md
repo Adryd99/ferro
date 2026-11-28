@@ -5,6 +5,8 @@
 - Milestone: M3
 - Precisata da: [ADR-0027](0027-overlay-del-frame.md) (overlay del chiamante, l'HUD, prima
   del readback: `capture_with`)
+- Precisata da: [ADR-0101](0101-modelli-materiale-evidenziazione-culling.md) (modelli e campi
+  nuovi di `MaterialDesc`, evidenziazione per istanza)
 
 ## Contesto
 

@@ -3,6 +3,8 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M3 (base per M4)
+- Precisata da: [ADR-0028](0028-passate-del-frame.md) (elenco delle passate di M4, depth
+  prepass, risoluzione MSAA nella passata `transparent`)
 
 ## Contesto
 

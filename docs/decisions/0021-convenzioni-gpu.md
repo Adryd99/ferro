@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M3
+- Precisata da: [ADR-0029](0029-ombre-del-sole.md) (shadow map reverse-Z)
 
 ## Contesto
 

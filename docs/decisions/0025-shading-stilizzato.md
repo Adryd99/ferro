@@ -3,6 +3,8 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M3 (base per M4)
+- Precisata da: [ADR-0029](0029-ombre-del-sole.md) (ombre e stile delle ombre sul termine del
+  sole), [ADR-0100](0100-luci-locali-cluster.md) (luci locali con lo stesso shading)
 
 ## Contesto
 
