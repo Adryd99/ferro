@@ -283,7 +283,7 @@ mod tests {
         };
         assert_eq!(args.recording, "recordings/a.input.ron");
         assert_eq!(args.scene, "scenes/fps_course.ron");
-        assert_eq!(args.check, Some(PathBuf::from("ref/hashes.jsonl")));
+        assert_eq!(args.check.as_deref(), Some("ref/hashes.jsonl"));
         assert_eq!((args.seed, args.hash_every), (Some(3), Some(1)));
         assert_eq!(args.out, PathBuf::from("out"));
         assert!(

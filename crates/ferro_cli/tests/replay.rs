@@ -1,8 +1,9 @@
 //! End-to-end tests of `ferro replay` (ADR-0122): the session of M6 replays on every platform with
 //! the state hash its Windows run had at every tick; a replay writes the run files of `ferro sim
-//! --input`; the first tick that differs from the reference exits 2 with both hashes and leaves
-//! the state of that tick in `snapshot.json`; recordings, references and scenes that do not fit
-//! exit 1 with what is wrong.
+//! --input`; the first tick that differs from the reference exits 2 with both hashes, leaves the
+//! state of that tick in `snapshot.json` and its hash at the end of `hashes.jsonl`, says why in
+//! `run.json`, and suggests a `ferro sim` that writes the same state; recordings, references
+//! and scenes that do not fit exit 1 with what is wrong.
 
 mod common;
 
@@ -17,24 +18,61 @@ use serde_json::Value;
 /// The session of M6 in the trainer's content folder.
 const SESSION: &str = "recordings/course_session.input.ron";
 
+/// The hashes of its replay on Windows, as a content path.
+const HASHES: &str = "recordings/course_session.hashes.jsonl";
+
 /// The course it was made on.
 const COURSE: &str = "scenes/fps_course.ron";
 
 /// Ticks of the session.
 const TICKS: u64 = 768;
 
-/// The state hash after every tick of the session's replay on Windows.
+/// The state hash after every tick of the session's replay on Windows, as a file on disk.
 fn reference() -> PathBuf {
-    common::trainer_content().join("recordings/course_session.hashes.jsonl")
+    common::trainer_content().join(HASHES)
+}
+
+/// `hashes` as the text of a hashes.jsonl, with the hash of `tick` replaced.
+fn with_changed_hash(hashes: &[TickHash], tick: u64) -> String {
+    hashes
+        .iter()
+        .map(|line| {
+            let hash = if line.tick.0 == tick {
+                "0123456789abcdef".to_owned()
+            } else {
+                line.hash.to_string()
+            };
+            format!("{{\"tick\":{},\"hash\":\"{hash}\"}}\n", line.tick.0)
+        })
+        .collect()
+}
+
+/// The lines of the hashes.jsonl `file`.
+fn hash_lines(file: &Path) -> Vec<TickHash> {
+    read(file)
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("a line of hashes.jsonl"))
+        .collect()
+}
+
+/// The words of the command line `line`, split at spaces outside double quotes.
+fn words(line: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    let (mut word, mut quoted) = (String::new(), false);
+    for c in line.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            ' ' if !quoted => words.push(std::mem::take(&mut word)),
+            _ => word.push(c),
+        }
+    }
+    words.push(word);
+    words
 }
 
 /// The lines of the reference.
 fn reference_hashes() -> Vec<TickHash> {
-    fs::read_to_string(reference())
-        .expect("the reference is committed")
-        .lines()
-        .map(|line| serde_json::from_str(line).expect("a line of hashes.jsonl"))
-        .collect()
+    hash_lines(&reference())
 }
 
 fn read(file: &Path) -> String {
@@ -53,6 +91,7 @@ fn events(out: &Path, kind: &str) -> Vec<Value> {
 #[test]
 fn the_session_of_m6_replays_with_the_hash_of_its_windows_run_at_every_tick() {
     let out = temp_dir("ferro_replay", "m6");
+    // The reference next to the recording, named as the recording is: a content path.
     let data = success(
         "replay",
         &[
@@ -60,13 +99,14 @@ fn the_session_of_m6_replays_with_the_hash_of_its_windows_run_at_every_tick() {
             "--scene",
             COURSE,
             "--check",
-            arg(&reference()),
+            HASHES,
             "--out",
             arg(&out),
         ],
     );
     assert_eq!(data["recording"], SESSION);
     assert_eq!(data["scene"], COURSE);
+    assert_eq!(data["check"]["reference"], HASHES);
     assert_eq!(
         (data["ticks"].as_u64(), data["recording_ticks"].as_u64()),
         (Some(TICKS), Some(TICKS))
@@ -166,18 +206,7 @@ fn the_first_differing_tick_exits_2_with_both_hashes_and_the_state_of_that_tick(
     let dir = temp_dir("ferro_replay", "diverges");
     let hashes = reference_hashes();
     let original = hashes[100].hash;
-    let changed: String = hashes
-        .iter()
-        .map(|line| {
-            let hash = if line.tick.0 == 100 {
-                "0123456789abcdef".to_owned()
-            } else {
-                line.hash.to_string()
-            };
-            format!("{{\"tick\":{},\"hash\":\"{hash}\"}}\n", line.tick.0)
-        })
-        .collect();
-    write(&dir, "hashes.jsonl", changed);
+    write(&dir, "hashes.jsonl", with_changed_hash(&hashes, 100));
     let reference = dir.join("hashes.jsonl");
     let out = dir.join("out");
     let line = [
@@ -197,14 +226,16 @@ fn the_first_differing_tick_exits_2_with_both_hashes_and_the_state_of_that_tick(
     let error = &doc["error"];
     assert_eq!(error["kind"], "test_failed");
     let message = error["message"].as_str().expect("a message");
+    let snapshot_path = arg(&out.join("snapshot.json")).replace('\\', "/");
     for part in [
         "differs from",
         "at tick 100: expected hash 0123456789abcdef, found ",
         &original.to_string(),
         "(100 earlier hashes identical)",
-        "`ferro sim scenes/fps_course.ron --input recordings/course_session.input.ron --ticks \
-         101 --out <dir>`",
-        "`ferro diff <dir>/snapshot.json ",
+        &format!("The state at tick 100 is in {snapshot_path};"),
+        "`ferro sim scenes/fps_course.ron --input recordings/course_session.input.ron --seed 7 \
+         --ticks 101 --out <dir>`",
+        &format!("`ferro diff <dir>/snapshot.json {snapshot_path}`"),
     ] {
         assert!(message.contains(part), "`{part}` in {message}");
     }
@@ -220,6 +251,49 @@ fn the_first_differing_tick_exits_2_with_both_hashes_and_the_state_of_that_tick(
     let snapshot = Snapshot::load(&out.join("snapshot.json")).expect("snapshot.json");
     assert_eq!(snapshot.hash(), original);
 
+    // The run folder says why it stopped: the hash of tick 100 ends hashes.jsonl (written
+    // without --hash-every too), and the last error of run.json names the tick and both hashes.
+    let written = hash_lines(&out.join("hashes.jsonl"));
+    assert_eq!(
+        written.last().map(|line| (line.tick.0, line.hash)),
+        Some((100, original))
+    );
+    let run: Value = serde_json::from_str(&read(&out.join("run.json"))).expect("run.json");
+    assert_eq!(
+        (&run["completed"], &run["completed_ticks"]),
+        (&Value::Bool(false), &Value::from(101))
+    );
+    let why = run["errors"].as_array().and_then(|errors| errors.last());
+    let why = why.expect("why the run stopped");
+    assert_eq!(
+        (&why["kind"], &why["tick"]),
+        (&Value::from("unfinished"), &Value::from(100))
+    );
+    let why = why["message"].as_str().expect("a message");
+    for part in [
+        "the replay differs from `",
+        "at tick 100: expected hash 0123456789abcdef, found ",
+        &original.to_string(),
+        "after 101 of 768 ticks",
+    ] {
+        assert!(why.contains(part), "`{part}` in {why}");
+    }
+    // Those hashes stop at tick 100: they cannot be the reference of a whole replay.
+    let stopped = failure(
+        1,
+        &[
+            "replay",
+            SESSION,
+            "--scene",
+            COURSE,
+            "--check",
+            arg(&out.join("hashes.jsonl")),
+            "--out",
+            arg(&dir.join("again")),
+        ],
+    );
+    assert_eq!(stopped["kind"], "validation");
+
     // Without --json: the summary on stdout, the error on stderr.
     let human = ferro(&line[..line.len() - 1]);
     assert_eq!(code(&human), Some(2));
@@ -229,6 +303,80 @@ fn the_first_differing_tick_exits_2_with_both_hashes_and_the_state_of_that_tick(
         stdout(&human)
     );
     assert!(stderr(&human).contains("error: the replay of `recordings/course_session.input.ron`"));
+}
+
+#[test]
+fn the_suggested_command_writes_the_state_of_the_tick_that_differs() {
+    // A replay with its own seed and content folder: the command of the message must run the
+    // same game, content, recording and seed, or `ferro diff` would list their differences.
+    let dir = temp_dir("ferro_replay", "suggested");
+    let content = common::trainer_content();
+    let seeded = |out: &Path, extra: &[&str]| {
+        let mut line = vec![
+            "replay",
+            SESSION,
+            "--scene",
+            COURSE,
+            "--seed",
+            "99",
+            "--content",
+            arg(&content),
+            "--out",
+            arg(out),
+        ];
+        line.extend_from_slice(extra);
+        line.push("--json");
+        ferro(&line)
+    };
+    let first = seeded(&dir.join("first"), &["--hash-every", "1"]);
+    assert_eq!(code(&first), Some(0), "{}", stderr(&first));
+    write(
+        &dir,
+        "hashes.jsonl",
+        with_changed_hash(&hash_lines(&dir.join("first/hashes.jsonl")), 40),
+    );
+    let reference = dir.join("hashes.jsonl");
+    let replay = seeded(&dir.join("replay"), &["--check", arg(&reference)]);
+    assert_eq!(code(&replay), Some(2), "{}", stderr(&replay));
+    let doc = json_stdout(&replay);
+    let message = doc["error"]["message"].as_str().expect("a message");
+    let sim = message
+        .split('`')
+        .find(|part| part.starts_with("ferro ") && part.contains(" sim "))
+        .unwrap_or_else(|| panic!("a ferro sim command in {message}"));
+    assert!(
+        sim.contains(" --seed 99 ") && sim.contains(" --content "),
+        "{sim}"
+    );
+
+    // Run it as the message says, then compare the two states as it says.
+    let theirs = dir.join("theirs");
+    let mut words = words(sim);
+    assert_eq!(words.remove(0), "ferro");
+    let at = words
+        .iter()
+        .position(|word| word == "<dir>")
+        .expect("an output folder to choose");
+    words[at] = arg(&theirs).to_owned();
+    words.push("--json".to_owned());
+    let line: Vec<&str> = words.iter().map(String::as_str).collect();
+    let run = ferro(&line);
+    assert_eq!(code(&run), Some(0), "{line:?}\n{}", stderr(&run));
+    let ours = dir.join("replay/snapshot.json");
+    let same = ferro(&[
+        "diff",
+        arg(&theirs.join("snapshot.json")),
+        arg(&ours),
+        "--check",
+        "--json",
+    ]);
+    assert_eq!(code(&same), Some(0), "{}", stdout(&same));
+    assert_eq!(
+        Snapshot::load(&theirs.join("snapshot.json"))
+            .expect("their snapshot")
+            .hash(),
+        Snapshot::load(&ours).expect("our snapshot").hash()
+    );
 }
 
 /// A recording with an action the trainer does not have (`Sprint`, frame of tick 2).
@@ -303,6 +451,60 @@ fn references_that_cannot_be_compared_exit_1_before_the_replay() {
         ],
     );
     assert_eq!(missing["kind"], "not_found");
+    assert!(
+        missing["message"].as_str().is_some_and(|m| m
+            .contains("are neither a file of the content folder")
+            && m.contains(
+                "nor a file on disk (a relative path starts from the current directory)"
+            )),
+        "{missing}"
+    );
+    // A content path with a typo: the content folder suggests the file.
+    let typo = failure(
+        1,
+        &[
+            "replay",
+            SESSION,
+            "--scene",
+            COURSE,
+            "--check",
+            "recordings/course_sesion.hashes.jsonl",
+        ],
+    );
+    assert_eq!(typo["kind"], "not_found");
+    assert!(
+        typo["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("did you mean `recordings/course_session.hashes.jsonl`?")),
+        "{typo}"
+    );
+
+    // The first hashes of the session: a run that stopped early checks only a part of it.
+    let first_five: String = read(&reference())
+        .lines()
+        .take(5)
+        .map(|line| format!("{line}\n"))
+        .collect();
+    write(&dir, "truncated.jsonl", first_five);
+    let truncated = failure(
+        1,
+        &[
+            "replay",
+            SESSION,
+            "--scene",
+            COURSE,
+            "--check",
+            arg(&dir.join("truncated.jsonl")),
+        ],
+    );
+    assert_eq!(truncated["kind"], "validation");
+    assert_eq!(truncated["diagnostics"][0]["line"], 5, "{truncated}");
+    assert!(
+        truncated["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("ends at tick 4, before the end of the recording")),
+        "{truncated}"
+    );
 
     // The folder of a run is not its hashes.
     std::fs::create_dir_all(dir.join("run")).expect("a folder");

@@ -39,23 +39,36 @@ codici d'uscita.
 
 **`--check FILE`**: FILE è il `hashes.jsonl` di un'esecuzione precedente della stessa
 registrazione nella stessa scena (di norma `ferro replay --hash-every 1` su un'altra macchina).
+Si trova come la registrazione: un percorso di contenuto (`recordings/a.hashes.jsonl`, accanto
+alla registrazione) se il file esiste nella cartella dei contenuti, altrimenti un file su disco
+(un percorso relativo parte dalla cartella corrente).
 
 - Si legge prima del replay: righe che non sono `{"tick":N,"hash":"<16 cifre>"}`, tick non
   crescenti o un file senza hash sono errori `validation` con file e riga; un tick oltre la fine
-  della registrazione pure (quegli hash non sono di un replay di questa registrazione). Un file
-  che manca è `not_found`; una cartella (quella di un'esecuzione) è un errore `usage` che nomina
-  il suo `hashes.jsonl`.
+  della registrazione pure (quegli hash non sono di un replay di questa registrazione), e così un
+  riferimento senza l'hash dell'ultimo tick della registrazione: è quello di un'esecuzione
+  fermata prima (una divergenza, un'interruzione) o più corta, che controllerebbe solo una parte
+  del replay e darebbe codice 0 per il resto. Ogni esecuzione completa scrive l'hash dell'ultimo
+  tick, qualunque sia `--hash-every`. Un file che non è né nella cartella dei contenuti né su
+  disco è `not_found` (con il "forse intendevi" della cartella dei contenuti); una cartella
+  (quella di un'esecuzione) è un errore `usage` che nomina il suo `hashes.jsonl`.
 - Durante il replay, dopo ogni tick di cui il riferimento ha l'hash, si calcola l'hash dello stato
   e si confronta, qualunque sia `--hash-every` (che decide solo cosa scrive `hashes.jsonl`).
 - Tutti uguali: codice 0 e `data.check` con `reference`, `hashes`, `identical`, `first_tick` e
   `last_tick`.
 - **Alla prima differenza il replay si ferma** a quel tick e scrive i suoi file:
-  `snapshot.json` è lo stato al tick che differisce. Codice 2 (`test_failed`) con il tick, i due
-  hash e i comandi che mostrano la causa: sulla macchina del riferimento `ferro sim <scena>
-  --input <registrazione> --ticks N+1 --out <dir>` scrive lo stesso stato in
-  `<dir>/snapshot.json`, e `ferro diff` fra i due snapshot elenca i campi diversi. Con `--json`
-  il `data` dell'errore è il riepilogo del replay con `check.divergence` (`tick`, `expected`,
-  `found`).
+  `snapshot.json` è lo stato al tick che differisce, `hashes.jsonl` finisce con il suo hash (anche
+  senza `--hash-every`) e l'ultimo errore di `run.json` (`unfinished`, l'esecuzione finita prima
+  della fine) ha quel tick e un messaggio con i due hash; la cartella dell'esecuzione dice da sola
+  perché si è fermata. Se la differenza è all'ultimo tick l'esecuzione è completa e `run.json` lo
+  dice: il suo hash finale è quello diverso. Codice 2 (`test_failed`) con il tick, i due hash e i
+  comandi che mostrano la causa: sulla macchina del riferimento `ferro [--game G] [--content C]
+  sim <scena> --input <registrazione> --seed S --ticks N+1 --out <dir>` scrive lo stesso stato in
+  `<dir>/snapshot.json` (gioco e cartella dei contenuti se erano dati, sempre il seed del replay,
+  anche quando è quello della scena), e `ferro diff <dir>/snapshot.json <out>/snapshot.json`
+  elenca i campi diversi. I percorsi del messaggio usano `/`; un argomento con spazi o caratteri
+  della shell è fra virgolette. Con `--json` il `data` dell'errore è il riepilogo del replay con
+  `check.divergence` (`tick`, `expected`, `found`).
 
 **Uscita** (`--json`): `data` ha `scene`, `recording`, `seed`, `tick_rate`, `recording_ticks`,
 `ticks` (eseguiti), `final_hash` (dello stato in cui il replay è finito), `duration_ms`,
@@ -94,8 +107,16 @@ sessione giocata dall'utente con `ferro run --record`, dell'onda del runtime) è
 
 - `crates/ferro_cli/src/commands/replay/` (argomenti ed esecuzione, `reference.rs` per il file
   degli hash, `check.rs` per il confronto); test end-to-end in `crates/ferro_cli/tests/replay.rs`
-  (sessione di M6 identica agli hash di Windows, stessi file di `ferro sim --input`, divergenza
-  con codice 2 e snapshot del tick, registrazioni e riferimenti sbagliati con codice 1).
+  (sessione di M6 identica agli hash di Windows con il riferimento come percorso di contenuto,
+  stessi file di `ferro sim --input`, divergenza con codice 2, snapshot, ultimo hash e `run.json`
+  del tick, il comando suggerito eseguito con seed e cartella dei contenuti propri e `ferro diff
+  --check` senza differenze, registrazioni e riferimenti sbagliati, troncati o mancanti con
+  codice 1).
+- `HeadlessRun` non sa ancora fermarsi con un motivo suo: `ferro replay` interrompe il ciclo dei
+  tick, poi scrive la riga di `hashes.jsonl` e riscrive `run.json` dopo `finish`, e il log di
+  `HeadlessRun` dice ancora "the run was finished after N of M ticks". Quando `ferro_app` avrà un
+  arresto con motivo (`IssueKind::Diverged` con tick e hash, richiesta), il comando lo userà e
+  `run.json` avrà quel tipo invece di `unfinished`.
 - Quando `ferro inspect` riceverà `--input`, il suggerimento della divergenza potrà nominarlo.
 - Quando `ferro run --record` (onda del runtime) scriverà anche gli hash della sessione dal
   vivo, `ferro replay --check` confronterà direttamente la partita dell'utente con il replay.
