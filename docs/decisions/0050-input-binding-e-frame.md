@@ -72,9 +72,20 @@ Bindings(
   chiamante passa a ogni tick solo gli eventi che gli appartengono.
 - Una pressione dello stesso ingresso già premuto (ripetizione) e il rilascio di un ingresso non
   premuto si ignorano. Uno scatto intero di rotella è una pressione seguita da un rilascio
-  immediato (gli scatti frazionari si sommano finché non fanno uno scatto). La perdita del focus
-  rilascia tutti gli ingressi digitali e azzera gli assi; lo scollegamento di un gamepad fa lo
-  stesso per i soli ingressi del gamepad (tutti i gamepad contano come uno solo).
+  immediato (gli scatti frazionari si sommano finché non fanno uno scatto, un cambio di direzione
+  azzera la parte frazionaria, al massimo 16 scatti per evento). La perdita del focus rilascia
+  tutti gli ingressi digitali e azzera gli assi; lo scollegamento di un gamepad fa lo stesso per i
+  soli ingressi del gamepad (tutti i gamepad contano come uno solo).
+- Le azioni `Axis1` valgono lo stato a fine tick (somma in ordine canonico dei binding attivi,
+  limitata a [-1, 1]): un tocco più breve di un tick non muove.
+- Traduzione winit (feature `window`): `DeviceEvent::MouseMotion` per il mouse raw;
+  `WindowEvent::KeyboardInput` per tasto fisico, senza ripetizioni (gli eventi sintetici di winit
+  al cambio di focus si tengono: allineano lo stato alla tastiera); `WindowEvent::MouseInput`
+  (pulsanti oltre i cinque nominati ignorati); `WindowEvent::MouseWheel` verticale, con 100 pixel
+  di touchpad per scatto (`DeviceEvent::MouseWheel` ignorato per non contare due volte);
+  `WindowEvent::Focused(false)`. Traduzione gilrs (feature `gamepad`): `ButtonPressed`,
+  `ButtonReleased`, `AxisChanged` (dopo i filtri di default di gilrs) e `Disconnected`; i valori
+  analogici dei pulsanti (`ButtonChanged`) si ignorano.
 
 ### Frame di input
 
