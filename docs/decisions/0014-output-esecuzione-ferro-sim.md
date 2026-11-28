@@ -7,6 +7,8 @@
   `seq` è il numero di eventi del mondo inviati prima, senza consumarne) e da
   [ADR-0099](0099-comandi-della-cli-per-i-contenuti.md) (scene da file, `--from`, `--set`,
   `snapshot.json`)
+- Precisata da: [ADR-0111](0111-comandi-di-render-offscreen.md) (`run.json` elenca anche le immagini
+  scritte da `ferro render`, `ferro shot` e `ferro sheet`)
 
 ## Contesto
 

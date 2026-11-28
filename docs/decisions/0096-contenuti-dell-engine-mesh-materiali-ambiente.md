@@ -3,6 +3,8 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M2
+- Precisata da: [ADR-0110](0110-camera-luci-ed-estrazione.md) (componenti `Camera`, `PointLight` e
+  `SpotLight`; conversione dei materiali e dell'ambiente nell'estrazione)
 
 ## Contesto
 

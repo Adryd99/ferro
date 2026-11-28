@@ -3,6 +3,8 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M2 (usata da `ferro run`, M3)
+- Precisata da: [ADR-0110](0110-camera-luci-ed-estrazione.md) (ricarica nel renderer: `reload` e
+  `world_rebuilt` dell'estrazione)
 
 ## Contesto
 
