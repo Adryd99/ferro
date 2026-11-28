@@ -34,8 +34,11 @@ impl Default for Camera {
 }
 
 impl Camera {
-    /// A default camera at `eye` looking at `target` (+Y up). If `target` is straight above or
-    /// below `eye`, the camera looks along -Z.
+    /// A default camera at `eye` looking at `target`, without roll (+Y up on screen).
+    ///
+    /// If `target` equals `eye` the camera looks along -Z. If `target` is straight above or
+    /// below `eye` the camera looks at it with the roll of the shortest rotation from -Z: screen
+    /// up is then -Z looking down and +Z looking up.
     pub fn look_at(eye: Vec3, target: Vec3) -> Self {
         let forward = (target - eye).normalize_or(Vec3::NEG_Z);
         let rotation = match forward.cross(Vec3::Y).try_normalize() {
@@ -102,11 +105,18 @@ impl Camera {
             ));
         }
         let t = &self.transform;
-        if !(t.translation.is_finite() && t.rotation.is_finite() && t.rotation.length() > 1e-6) {
+        if !t.translation.is_finite() {
             return Err(invalid(
-                "camera.transform",
-                "a finite position and a non-zero rotation",
-                format!("{:?} {:?}", t.translation, t.rotation),
+                "camera.transform.translation",
+                "a finite position",
+                format!("{:?}", t.translation),
+            ));
+        }
+        if !(t.rotation.is_finite() && t.rotation.length() > 1e-6) {
+            return Err(invalid(
+                "camera.transform.rotation",
+                "a finite, non-zero quaternion",
+                format!("{:?}", t.rotation),
             ));
         }
         Ok(())
@@ -248,17 +258,38 @@ pub struct RenderScene {
     pub instances: Vec<RenderInstance>,
 }
 
-/// True if every channel and the intensity are finite and not negative.
-fn valid_light(color: [f32; 3], intensity: f32) -> bool {
-    color
-        .iter()
-        .chain([&intensity])
-        .all(|v| v.is_finite() && *v >= 0.0)
+/// What [`check_non_negative`] and [`check_color`] accept.
+const NON_NEGATIVE: &str = "a finite value >= 0";
+
+fn is_non_negative(value: f32) -> bool {
+    value.is_finite() && value >= 0.0
+}
+
+/// Fails with `field` unless `value` is finite and not negative.
+fn check_non_negative(field: &str, value: f32) -> Result<(), RenderError> {
+    if is_non_negative(value) {
+        Ok(())
+    } else {
+        Err(invalid(field, NON_NEGATIVE, value))
+    }
+}
+
+/// Fails with the offending channel (`sky.ground[1]`) unless every channel of `color` is
+/// finite and not negative.
+fn check_color(field: &str, color: [f32; 3]) -> Result<(), RenderError> {
+    match color.iter().position(|&value| !is_non_negative(value)) {
+        None => Ok(()),
+        Some(channel) => Err(invalid(
+            format!("{field}[{channel}]"),
+            NON_NEGATIVE,
+            color[channel],
+        )),
+    }
 }
 
 impl RenderScene {
     /// Checks camera, lights, sky and instance transforms (handles are checked by the
-    /// renderer).
+    /// renderer); errors name the offending field.
     pub fn validate(&self) -> Result<(), RenderError> {
         self.camera.validate()?;
         if !(self.sun.direction.is_finite() && self.sun.direction.length() > 1e-6) {
@@ -268,22 +299,14 @@ impl RenderScene {
                 format!("{:?}", self.sun.direction),
             ));
         }
-        let lights = [
-            ("sun", self.sun.color, self.sun.intensity),
-            ("ambient", self.ambient.color, self.ambient.intensity),
-            ("sky.zenith", self.sky.zenith, self.sky.intensity),
-            ("sky.horizon", self.sky.horizon, self.sky.intensity),
-            ("sky.ground", self.sky.ground, self.sky.intensity),
-        ];
-        for (field, color, intensity) in lights {
-            if !valid_light(color, intensity) {
-                return Err(invalid(
-                    field,
-                    "a finite color and intensity, all >= 0",
-                    format!("{color:?} x {intensity}"),
-                ));
-            }
-        }
+        check_color("sun.color", self.sun.color)?;
+        check_non_negative("sun.intensity", self.sun.intensity)?;
+        check_color("ambient.color", self.ambient.color)?;
+        check_non_negative("ambient.intensity", self.ambient.intensity)?;
+        check_color("sky.zenith", self.sky.zenith)?;
+        check_color("sky.horizon", self.sky.horizon)?;
+        check_color("sky.ground", self.sky.ground)?;
+        check_non_negative("sky.intensity", self.sky.intensity)?;
         if let Some((index, instance)) = self
             .instances
             .iter()
@@ -303,10 +326,11 @@ impl RenderScene {
 #[cfg(test)]
 mod tests {
     use ferro_core::Transform;
-    use ferro_core::math::{Vec3, Vec4};
+    use ferro_core::math::{Mat4, Quat, Vec3, Vec4};
 
-    use super::{Camera, RenderScene, Sky, Sun};
+    use super::{Camera, RenderInstance, RenderScene, Sky, Sun};
     use crate::error::RenderError;
+    use crate::handle::{MaterialHandle, MeshHandle};
 
     fn project(camera: &Camera, point: Vec3) -> Vec3 {
         let clip = camera.view_projection(16.0 / 9.0) * point.extend(1.0);
@@ -368,10 +392,18 @@ mod tests {
         assert!(camera.transform.right().y.abs() < 1e-5, "no roll");
         let down = Camera::look_at(Vec3::new(0.0, 5.0, 0.0), Vec3::ZERO);
         assert!(down.transform.forward().abs_diff_eq(Vec3::NEG_Y, 1e-5));
+        assert!(down.transform.up().abs_diff_eq(Vec3::NEG_Z, 1e-5));
         let view_origin = down
             .view_matrix()
             .transform_point3(Vec3::new(0.0, 5.0, 0.0));
         assert!(view_origin.abs_diff_eq(Vec3::ZERO, 1e-5));
+        let up = Camera::look_at(Vec3::ZERO, Vec3::new(0.0, 2.0, 0.0));
+        assert!(up.transform.forward().abs_diff_eq(Vec3::Y, 1e-5));
+        assert!(up.transform.up().abs_diff_eq(Vec3::Z, 1e-5));
+        // Without a direction the camera keeps the default orientation.
+        let same = Camera::look_at(Vec3::ONE, Vec3::ONE);
+        assert!(same.transform.forward().abs_diff_eq(Vec3::NEG_Z, 1e-5));
+        assert!(same.transform.up().abs_diff_eq(Vec3::Y, 1e-5));
     }
 
     #[test]
@@ -393,7 +425,9 @@ mod tests {
         assert_eq!(field(Camera { far: 0.01, ..base }), "camera.far");
         let mut broken = base;
         broken.transform = Transform::from_translation(Vec3::new(f32::NAN, 0.0, 0.0));
-        assert_eq!(field(broken), "camera.transform");
+        assert_eq!(field(broken), "camera.transform.translation");
+        broken.transform = Transform::from_rotation(Quat::from_xyzw(0.0, 0.0, 0.0, 0.0));
+        assert_eq!(field(broken), "camera.transform.rotation");
     }
 
     fn invalid_field(scene: &RenderScene) -> String {
@@ -404,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn scene_validation_finds_bad_lights_and_instances() {
+    fn scene_validation_names_the_offending_field() {
         let base = RenderScene::default();
         assert!(base.validate().is_ok());
         let mut scene = base.clone();
@@ -412,20 +446,59 @@ mod tests {
         assert_eq!(invalid_field(&scene), "sun.direction");
         let mut scene = base.clone();
         scene.sun.intensity = -1.0;
-        assert_eq!(invalid_field(&scene), "sun");
+        assert_eq!(invalid_field(&scene), "sun.intensity");
+        let mut scene = base.clone();
+        scene.sun.color[2] = f32::NAN;
+        assert_eq!(invalid_field(&scene), "sun.color[2]");
         let mut scene = base.clone();
         scene.ambient.color[1] = f32::INFINITY;
-        assert_eq!(invalid_field(&scene), "ambient");
+        assert_eq!(invalid_field(&scene), "ambient.color[1]");
+        let mut scene = base.clone();
+        scene.ambient.intensity = -0.5;
+        assert_eq!(invalid_field(&scene), "ambient.intensity");
         let mut scene = base.clone();
         scene.sky.ground = [0.1, -0.2, 0.1];
-        assert_eq!(invalid_field(&scene), "sky.ground");
-        let mut scene = base;
+        assert_eq!(invalid_field(&scene), "sky.ground[1]");
+        let mut scene = base.clone();
         scene.sky.intensity = f32::NAN;
-        assert_eq!(invalid_field(&scene), "sky.zenith");
+        assert_eq!(invalid_field(&scene), "sky.intensity");
+        let mut scene = base;
+        scene.instances.push(RenderInstance {
+            mesh: MeshHandle::new(0),
+            material: MaterialHandle::new(0),
+            transform: Mat4::from_scale(Vec3::splat(f32::INFINITY)),
+        });
+        assert_eq!(invalid_field(&scene), "instances[0].transform");
+        match scene.validate() {
+            Err(err) => assert!(
+                err.to_string()
+                    .starts_with("render scene: field `instances[0].transform`: expected"),
+                "{err}"
+            ),
+            Ok(()) => panic!("an infinite transform is invalid"),
+        }
         assert!(
             Sun::default().to_sun().y > 0.0,
             "the default sun shines from above"
         );
+    }
+
+    #[test]
+    fn light_errors_report_the_bad_value() {
+        let mut scene = RenderScene::default();
+        scene.sky.horizon[0] = -3.0;
+        match scene.validate() {
+            Err(RenderError::InvalidScene {
+                field,
+                expected,
+                found,
+            }) => {
+                assert_eq!(field, "sky.horizon[0]");
+                assert_eq!(expected, "a finite value >= 0");
+                assert_eq!(found, "-3");
+            }
+            other => panic!("expected an invalid scene, got {other:?}"),
+        }
     }
 
     #[test]

@@ -70,6 +70,29 @@ impl FrameUniform {
     }
 }
 
+#[cfg(test)]
+impl FrameUniform {
+    /// Every field with its byte offset, in declaration order: the layout test compares them
+    /// with the members of the WGSL `Frame` struct (ADR-0021).
+    pub(crate) fn field_offsets() -> Vec<(&'static str, usize)> {
+        use std::mem::offset_of;
+        vec![
+            ("view_proj", offset_of!(Self, view_proj)),
+            ("inv_view_proj", offset_of!(Self, inv_view_proj)),
+            ("camera_position", offset_of!(Self, camera_position)),
+            ("sun_direction", offset_of!(Self, sun_direction)),
+            ("sun_color", offset_of!(Self, sun_color)),
+            ("ambient", offset_of!(Self, ambient)),
+            ("sky_zenith", offset_of!(Self, sky_zenith)),
+            ("sky_horizon", offset_of!(Self, sky_horizon)),
+            ("sky_ground", offset_of!(Self, sky_ground)),
+            ("viewport", offset_of!(Self, viewport)),
+            ("post", offset_of!(Self, post)),
+            ("options", offset_of!(Self, options)),
+        ]
+    }
+}
+
 /// Per-instance vertex data (112 bytes; WGSL `InstanceInput`).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]

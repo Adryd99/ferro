@@ -1,6 +1,6 @@
 //! The renderer: owns GPU resources and turns a [`RenderScene`] into a frame (opaque, sky and
 //! tonemap passes, ADR-0024), captured offscreen (ADR-0020) or presented to a window
-//! (ADR-0026).
+//! (ADR-0026), optionally with the caller's overlay (the HUD) on top (ADR-0027).
 
 use std::collections::BTreeMap;
 
@@ -13,6 +13,7 @@ use crate::gpu::{AdapterInfo, Gpu, catch_errors};
 use crate::handle::{MaterialHandle, MeshHandle, TextureHandle};
 use crate::material::{GpuMaterial, MaterialDesc, MaterialError, MaterialModel, TextureSlot};
 use crate::mesh::{self, GpuMesh};
+use crate::overlay::FrameOutput;
 use crate::pipeline::{self, CAPTURE_FORMAT, DEPTH_CLEAR, Layouts};
 use crate::readback::map_read;
 use crate::scene::RenderScene;
@@ -47,6 +48,15 @@ fn pass_counters(index: usize, draw_calls: u32, triangles: u64) -> PassMetrics {
         triangles,
         gpu_ms: None,
     }
+}
+
+/// The image a frame ends in: a capture texture or a window's surface texture.
+struct Output<'a> {
+    view: &'a wgpu::TextureView,
+    format: wgpu::TextureFormat,
+    size: (u32, u32),
+    /// The tonemap pipeline writing into `format`.
+    tonemap: &'a wgpu::RenderPipeline,
 }
 
 /// Textures bound to material slots left empty.
@@ -336,6 +346,39 @@ impl Renderer {
         width: u32,
         height: u32,
     ) -> Result<Capture, RenderError> {
+        self.capture_with(scene, settings, width, height, |_| {})
+    }
+
+    /// [`Self::capture`] with `overlay` drawing on top of the finished image before it is read
+    /// back: the HUD of `ferro shot` (design §6, pass 9; ADR-0027).
+    ///
+    /// The overlay is called once and records its passes into the frame's encoder (see
+    /// [`FrameOutput`]); wgpu errors they cause are returned as [`RenderError::Gpu`] and leave
+    /// the renderer usable. It returns nothing, so a caller whose drawing can fail keeps the
+    /// result in a variable:
+    ///
+    /// ```no_run
+    /// # use ferro_render::{AdapterRequest, FrameOutput, Gpu, RenderScene, RenderSettings, Renderer};
+    /// # fn draw_hud(_: FrameOutput<'_>) -> Result<(), String> { Ok(()) }
+    /// # let mut renderer = Renderer::new(Gpu::new(&AdapterRequest::from_env())?)?;
+    /// # let (scene, settings) = (RenderScene::default(), RenderSettings::default());
+    /// let mut hud = Ok(());
+    /// let capture = renderer.capture_with(&scene, &settings, 960, 540, |output| {
+    ///     hud = draw_hud(output);
+    /// })?;
+    /// if let Err(err) = hud {
+    ///     eprintln!("HUD not drawn: {err}");
+    /// }
+    /// # Ok::<(), ferro_render::RenderError>(())
+    /// ```
+    pub fn capture_with(
+        &mut self,
+        scene: &RenderScene,
+        settings: &RenderSettings,
+        width: u32,
+        height: u32,
+        overlay: impl FnOnce(FrameOutput<'_>),
+    ) -> Result<Capture, RenderError> {
         let frame = self.prepare(scene, settings, width, height)?;
         // Cached GPU objects are taken out while the frame is in flight; after an error they
         // are recreated by the next capture.
@@ -350,7 +393,12 @@ impl Renderer {
         let tonemap_index = self.tonemap_pipeline(CAPTURE_FORMAT)?;
         self.write_frame_uniform(scene, settings, width, height);
 
-        let tonemap = &self.pipelines.tonemap[tonemap_index].1;
+        let output = Output {
+            view: &target.output_view,
+            format: CAPTURE_FORMAT,
+            size: (width, height),
+            tonemap: &self.pipelines.tonemap[tonemap_index].1,
+        };
         let timer = self.timer.as_ref();
         let (submission, mut passes) = catch_errors(&device, "rendering a frame", || {
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -361,9 +409,10 @@ impl Renderer {
                 &frame,
                 &target.scene,
                 &instances,
-                (&target.output_view, tonemap),
+                &output,
                 timer,
             );
+            self.run_overlay(&mut encoder, &output, overlay);
             target.copy_to_readback(&mut encoder);
             if let Some(timer) = timer {
                 timer.resolve(&mut encoder);
@@ -371,8 +420,10 @@ impl Renderer {
             (self.gpu.queue().submit([encoder.finish()]), passes)
         })?;
 
-        let mut buffers = vec![&target.readback];
-        buffers.extend(timer.map(GpuTimer::readback));
+        // On failure `map_read` leaves no buffer mapped: the timer stays usable and the capture
+        // target is recreated by the next capture.
+        let mut buffers = vec![("capture image", &target.readback)];
+        buffers.extend(timer.map(|timer| ("pass timestamps", timer.readback())));
         map_read(&device, submission, &buffers)?;
         let pixels = target.read_mapped_pixels();
         let timings = match timer {
@@ -408,12 +459,25 @@ impl Renderer {
     /// Returns the frame's counters (without GPU timings, which would block every frame), or
     /// `None` if the surface had no texture to draw into (window occluded, minimized, or a
     /// timeout): try again with the next frame. [`RenderError::SurfaceLost`] means the caller
-    /// must create a new surface.
+    /// must drop `surface` and create a new one.
     pub fn render_to_surface(
         &mut self,
         surface: &WindowSurface<'_>,
         scene: &RenderScene,
         settings: &RenderSettings,
+    ) -> Result<Option<FrameMetrics>, RenderError> {
+        self.render_to_surface_with(surface, scene, settings, |_| {})
+    }
+
+    /// [`Self::render_to_surface`] with `overlay` drawing on top of the finished frame before it
+    /// is presented: the HUD (design §6, pass 9; ADR-0027). The overlay works as in
+    /// [`Self::capture_with`] and is not called when the frame is skipped (`Ok(None)`).
+    pub fn render_to_surface_with(
+        &mut self,
+        surface: &WindowSurface<'_>,
+        scene: &RenderScene,
+        settings: &RenderSettings,
+        overlay: impl FnOnce(FrameOutput<'_>),
     ) -> Result<Option<FrameMetrics>, RenderError> {
         let (width, height) = surface.size();
         let frame = self.prepare(scene, settings, width, height)?;
@@ -443,17 +507,18 @@ impl Renderer {
                     format: Some(surface.format()),
                     ..Default::default()
                 });
+            let output = Output {
+                view: &view,
+                format: surface.format(),
+                size: (width, height),
+                tonemap,
+            };
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("window frame"),
             });
-            let passes = self.encode_frame(
-                &mut encoder,
-                &frame,
-                &targets,
-                &instances,
-                (&view, tonemap),
-                None,
-            );
+            let passes =
+                self.encode_frame(&mut encoder, &frame, &targets, &instances, &output, None);
+            self.run_overlay(&mut encoder, &output, overlay);
             self.gpu.queue().submit([encoder.finish()]);
             self.gpu.queue().present(acquired.texture);
             passes
@@ -553,15 +618,15 @@ impl Renderer {
         Ok(buffer)
     }
 
-    /// Records the passes of one frame; the tonemap pass writes into `output` (a view and the
-    /// pipeline for its format). Returns the counters of each pass.
+    /// Records the passes of one frame; the tonemap pass writes into `output`. Returns the
+    /// counters of each pass.
     fn encode_frame(
         &self,
         encoder: &mut wgpu::CommandEncoder,
         frame: &FramePlan,
         targets: &SceneTargets,
         instances: &wgpu::Buffer,
-        output: (&wgpu::TextureView, &wgpu::RenderPipeline),
+        output: &Output<'_>,
         timer: Option<&GpuTimer>,
     ) -> Vec<PassMetrics> {
         vec![
@@ -569,6 +634,24 @@ impl Renderer {
             self.encode_sky(encoder, targets, timer),
             self.encode_tonemap(encoder, targets, output, timer),
         ]
+    }
+
+    /// Hands the finished frame to the caller's `overlay`, right after the tonemap pass and
+    /// before anything else is recorded (design §6, pass 9).
+    fn run_overlay(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        output: &Output<'_>,
+        overlay: impl FnOnce(FrameOutput<'_>),
+    ) {
+        overlay(FrameOutput {
+            device: self.gpu.device(),
+            queue: self.gpu.queue(),
+            encoder,
+            view: output.view,
+            format: output.format,
+            size: output.size,
+        });
     }
 
     /// Opaque pass: clears the multisampled color and depth, then one draw call per batch.
@@ -669,13 +752,13 @@ impl Renderer {
         &self,
         encoder: &mut wgpu::CommandEncoder,
         targets: &SceneTargets,
-        (view, pipeline): (&wgpu::TextureView, &wgpu::RenderPipeline),
+        output: &Output<'_>,
         timer: Option<&GpuTimer>,
     ) -> PassMetrics {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some(PASSES[TONEMAP]),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view,
+                view: output.view,
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -688,7 +771,7 @@ impl Renderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_pipeline(pipeline);
+        pass.set_pipeline(output.tonemap);
         pass.set_bind_group(0, &self.frame_bind_group, &[]);
         pass.set_bind_group(1, &targets.post_bind_group, &[]);
         pass.draw(0..3, 0..1);

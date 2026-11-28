@@ -502,16 +502,50 @@ mod tests {
         ));
     }
 
-    /// Size in bytes of the WGSL struct `name`, computed by naga's layouter.
-    fn wgsl_struct_size(module: &naga::Module, name: &str) -> u32 {
+    /// Layout of the WGSL struct `name` as naga computes it: each member's name and byte
+    /// offset in order, and the size of the whole struct.
+    fn wgsl_struct_layout(module: &naga::Module, name: &str) -> (Vec<(String, usize)>, usize) {
         let mut layouter = naga::proc::Layouter::default();
         layouter.update(module.to_ctx()).expect("layout");
-        let (handle, _) = module
+        let (handle, ty) = module
             .types
             .iter()
             .find(|(_, ty)| ty.name.as_deref() == Some(name))
             .unwrap_or_else(|| panic!("struct `{name}` not found"));
-        layouter[handle].size
+        let naga::TypeInner::Struct { members, .. } = &ty.inner else {
+            panic!("`{name}` is not a struct");
+        };
+        let members = members
+            .iter()
+            .map(|member| {
+                let name = member.name.clone().unwrap_or_default();
+                (name, member.offset as usize)
+            })
+            .collect();
+        (members, layouter[handle].size as usize)
+    }
+
+    /// How the WGSL struct `name` and its Rust mirror differ, if they do: fields (name and
+    /// offset, in order) and size must be equal.
+    fn layout_mismatch(
+        module: &naga::Module,
+        name: &str,
+        rust_fields: &[(&str, usize)],
+        rust_size: usize,
+    ) -> Option<String> {
+        let (wgsl_fields, wgsl_size) = wgsl_struct_layout(module, name);
+        let rust_fields: Vec<(String, usize)> = rust_fields
+            .iter()
+            .map(|&(field, offset)| (field.to_owned(), offset))
+            .collect();
+        if wgsl_fields != rust_fields {
+            return Some(format!(
+                "fields (name, offset) of WGSL `{name}`: {wgsl_fields:?}\nof its Rust mirror: \
+                 {rust_fields:?}"
+            ));
+        }
+        (wgsl_size != rust_size)
+            .then(|| format!("WGSL `{name}` has {wgsl_size} bytes, its Rust mirror {rust_size}"))
     }
 
     /// Value of the WGSL `u32` constant `name`.
@@ -530,21 +564,44 @@ mod tests {
     #[test]
     fn uniform_structs_match_their_rust_mirrors() {
         let (_, module) = parse_and_validate("forward.wgsl").expect("valid");
-        assert_eq!(
-            wgsl_struct_size(&module, "Material") as usize,
+        let material = layout_mismatch(
+            &module,
+            "Material",
+            &MaterialUniform::field_offsets(),
             size_of::<MaterialUniform>(),
-            "WGSL `Material` and its Rust mirror differ in size"
         );
+        assert_eq!(material, None);
         // Every pass binds the same frame uniform.
         for program in ShaderProgram::ALL {
             let (_, module) = parse_and_validate(program.file).expect("valid");
-            assert_eq!(
-                wgsl_struct_size(&module, "Frame") as usize,
+            let frame = layout_mismatch(
+                &module,
+                "Frame",
+                &FrameUniform::field_offsets(),
                 size_of::<FrameUniform>(),
-                "WGSL `Frame` in `{}` and its Rust mirror differ in size",
-                program.file
             );
+            assert_eq!(frame, None, "in `{}`", program.file);
         }
+    }
+
+    #[test]
+    fn layout_check_catches_swapped_and_missing_fields() {
+        let (_, module) = parse_and_validate("forward.wgsl").expect("valid");
+        let size = size_of::<MaterialUniform>();
+        // Swapping two vec4 fields on one side keeps the size: the offsets tell them apart.
+        let mut swapped = MaterialUniform::field_offsets();
+        swapped.swap(1, 2);
+        let swapped_offsets: Vec<(&str, usize)> = swapped
+            .iter()
+            .zip(MaterialUniform::field_offsets())
+            .map(|(&(name, _), (_, offset))| (name, offset))
+            .collect();
+        assert!(layout_mismatch(&module, "Material", &swapped_offsets, size).is_some());
+        let mut missing = MaterialUniform::field_offsets();
+        missing.pop();
+        assert!(layout_mismatch(&module, "Material", &missing, size).is_some());
+        let fields = MaterialUniform::field_offsets();
+        assert!(layout_mismatch(&module, "Material", &fields, size + 16).is_some());
     }
 
     #[test]

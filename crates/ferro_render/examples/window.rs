@@ -86,7 +86,8 @@ enum Flow {
 /// Everything that exists once the window is open.
 struct Running {
     window: Arc<Window>,
-    surface: WindowSurface<'static>,
+    /// `None` only while a lost surface is being replaced.
+    surface: Option<WindowSurface<'static>>,
     renderer: Renderer,
     scene: RenderScene,
     vsync: bool,
@@ -124,7 +125,7 @@ impl Running {
         let scene = demo::build(&mut renderer)?;
         Ok(Self {
             window,
-            surface,
+            surface: Some(surface),
             renderer,
             scene,
             vsync: options.vsync,
@@ -145,9 +146,10 @@ impl Running {
             ..Camera::look_at(eye, Vec3::new(0.0, 0.8, 0.0))
         };
         let settings = RenderSettings::default();
+        let surface = self.surface.as_ref().ok_or("the window has no surface")?;
         match self
             .renderer
-            .render_to_surface(&self.surface, &self.scene, &settings)
+            .render_to_surface(surface, &self.scene, &settings)
         {
             Ok(Some(metrics)) => {
                 let now = Instant::now();
@@ -170,18 +172,23 @@ impl Running {
         Ok(Flow::Continue)
     }
 
-    /// Replaces a lost surface with a new one from the same window (ADR-0026).
+    /// Replaces a lost surface with a new one from the same window (ADR-0026). The old surface
+    /// is dropped first: Vulkan and DXGI refuse a second swapchain on a window that still has
+    /// one.
     fn recreate_surface(&mut self) -> Result<(), Box<dyn Error>> {
+        drop(self.surface.take());
         let gpu = self.renderer.gpu();
         let surface = gpu.instance().create_surface(Arc::clone(&self.window))?;
         let size = self.window.inner_size();
-        self.surface = WindowSurface::new(gpu, surface, size.width, size.height, self.vsync)?;
+        let surface = WindowSurface::new(gpu, surface, size.width, size.height, self.vsync)?;
+        self.surface = Some(surface);
         Ok(())
     }
 
     fn resize(&mut self, size: PhysicalSize<u32>) -> Result<Flow, Box<dyn Error>> {
-        self.surface
-            .resize(self.renderer.gpu(), size.width, size.height)?;
+        if let Some(surface) = &mut self.surface {
+            surface.resize(self.renderer.gpu(), size.width, size.height)?;
+        }
         Ok(Flow::Continue)
     }
 

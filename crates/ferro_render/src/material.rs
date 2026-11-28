@@ -289,6 +289,23 @@ impl MaterialUniform {
     }
 }
 
+#[cfg(test)]
+impl MaterialUniform {
+    /// Every field with its byte offset, in declaration order: the layout test compares them
+    /// with the members of the WGSL `Material` struct (ADR-0021).
+    pub(crate) fn field_offsets() -> Vec<(&'static str, usize)> {
+        use std::mem::offset_of;
+        vec![
+            ("albedo_tint", offset_of!(Self, albedo_tint)),
+            ("emissive", offset_of!(Self, emissive)),
+            ("uv_normal", offset_of!(Self, uv_normal)),
+            ("surface", offset_of!(Self, surface)),
+            ("style", offset_of!(Self, style)),
+            ("flags", offset_of!(Self, flags)),
+        ]
+    }
+}
+
 /// A material on the GPU (the bind group keeps its uniform buffer alive).
 #[derive(Debug)]
 pub(crate) struct GpuMaterial {

@@ -10,9 +10,9 @@ use crate::error::RenderError;
 pub struct AdapterRequest {
     /// Backends to enumerate.
     pub backends: wgpu::Backends,
-    /// Use the first adapter whose name contains this text, ignoring case.
+    /// Keep only adapters whose name contains this text, ignoring case.
     pub adapter_name: Option<String>,
-    /// Preferred adapter class when several match.
+    /// Preferred adapter class among the adapters left; ties go to the first enumerated.
     pub power_preference: wgpu::PowerPreference,
     /// Keep only software adapters (lavapipe on Linux, WARP on Windows).
     pub force_fallback_adapter: bool,
@@ -55,7 +55,10 @@ impl AdapterRequest {
         }
     }
 
-    /// Index of the adapter this request selects among `adapters`, in wgpu's preference order.
+    /// Index of the adapter this request selects among `adapters` (in enumeration order): the
+    /// name and software filters first, then the power preference in wgpu's order, then the
+    /// first enumerated. Unlike wgpu's `initialize_adapter_from_env`, which takes the first
+    /// name match, `radeon` picks the discrete Radeon over a Radeon iGPU (ADR-0023).
     fn choose(&self, adapters: &[AdapterInfo]) -> Option<usize> {
         let wanted = self.adapter_name.as_deref().map(str::to_lowercase);
         adapters
@@ -479,6 +482,27 @@ mod tests {
             ..AdapterRequest::default()
         };
         assert_eq!(missing.choose(&machine()), None);
+    }
+
+    #[test]
+    fn power_preference_decides_among_name_matches() {
+        // A Ryzen iGPU enumerated before the discrete card, both named "Radeon".
+        let adapters = [
+            adapter("AMD Radeon(TM) Graphics", GpuDeviceType::IntegratedGpu),
+            adapter("AMD Radeon RX 9070 XT", GpuDeviceType::DiscreteGpu),
+            adapter("llvmpipe (LLVM 20.1.2, 256 bits)", GpuDeviceType::Cpu),
+        ];
+        let radeon = |power_preference| AdapterRequest {
+            adapter_name: Some("radeon".to_owned()),
+            power_preference,
+            ..AdapterRequest::default()
+        };
+        let high = radeon(wgpu::PowerPreference::HighPerformance);
+        assert_eq!(high.choose(&adapters), Some(1));
+        let low = radeon(wgpu::PowerPreference::LowPower);
+        assert_eq!(low.choose(&adapters), Some(0));
+        let none = radeon(wgpu::PowerPreference::None);
+        assert_eq!(none.choose(&adapters), Some(0), "first match, like wgpu");
     }
 
     #[test]

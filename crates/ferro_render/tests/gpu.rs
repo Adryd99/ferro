@@ -1,26 +1,66 @@
 //! GPU tests of the renderer: small offscreen frames checked by pixel properties (not golden
-//! images, see `ferro_testkit`). Without a usable adapter every test prints `skipped: ...`
-//! and passes (ADR-0023).
+//! images, see `ferro_testkit`). Without a usable adapter every test writes `skipped ...` on
+//! the process stderr and passes; with `FERRO_GPU_REQUIRE=1` it fails instead (ADR-0023).
+
+use std::cell::Cell;
+use std::fmt::Display;
+use std::io::Write;
 
 use ferro_assets::{TextureData, TextureFormat};
 use ferro_core::Transform;
 use ferro_core::math::{Mat3, Mat4, Quat, Vec3};
 use ferro_render::{
-    AdapterRequest, Camera, DebugView, Gpu, MaterialDesc, MaterialHandle, MaterialModel,
-    MeshHandle, RenderError, RenderInstance, RenderScene, RenderSettings, Renderer, Sky,
-    StyleParams, Sun, TextureUploadError, Tonemapper, demo, procedural,
+    AdapterRequest, Camera, DebugView, FrameOutput, Gpu, MaterialDesc, MaterialHandle,
+    MaterialModel, MeshHandle, RenderError, RenderInstance, RenderScene, RenderSettings, Renderer,
+    Sky, StyleParams, Sun, TextureUploadError, Tonemapper, demo, procedural, wgpu,
 };
 
 const WIDTH: u32 = 320;
 const HEIGHT: u32 = 180;
 
-/// A renderer on the adapter chosen by the environment, or `None` (with a printed line) if
-/// the machine has no usable adapter.
+/// `FERRO_GPU_REQUIRE`: `1` or `true` turns skips into failures (CI jobs with lavapipe); `0`,
+/// `false`, empty or unset keeps them; anything else is a mistake worth failing on.
+fn gpu_required() -> bool {
+    match std::env::var("FERRO_GPU_REQUIRE") {
+        Err(std::env::VarError::NotPresent) => false,
+        Ok(value) => match value.trim() {
+            "1" | "true" => true,
+            "" | "0" | "false" => false,
+            other => {
+                panic!("FERRO_GPU_REQUIRE must be 1, true, 0, false or empty, found `{other}`")
+            }
+        },
+        Err(err) => panic!("FERRO_GPU_REQUIRE: {err}"),
+    }
+}
+
+/// Reports what a test could not check on this machine. The line goes straight to the process
+/// stderr: libtest captures `println!` of passing tests, so a skip would look like a pass.
+fn report_skip(reason: &dyn Display) {
+    let test = std::thread::current()
+        .name()
+        .unwrap_or("a GPU test")
+        .to_owned();
+    // A failed write to stderr has nowhere else to go.
+    let _ = writeln!(std::io::stderr(), "skipped {test}: {reason}");
+}
+
+/// Skips a test that found no usable adapter, or fails it if `FERRO_GPU_REQUIRE` is set.
+fn no_adapter(err: &RenderError) {
+    assert!(
+        !gpu_required(),
+        "FERRO_GPU_REQUIRE is set, but no adapter is usable: {err}"
+    );
+    report_skip(err);
+}
+
+/// A renderer on the adapter chosen by the environment, or `None` (after reporting the skip)
+/// if the machine has no usable adapter.
 fn renderer() -> Option<Renderer> {
     match Gpu::new(&AdapterRequest::from_env()) {
         Ok(gpu) => Some(Renderer::new(gpu).expect("renderer on a working adapter")),
         Err(err) if err.is_no_adapter() => {
-            println!("skipped: {err}");
+            no_adapter(&err);
             None
         }
         Err(err) => panic!("GPU setup failed: {err}"),
@@ -250,6 +290,50 @@ fn depth_test_keeps_the_nearest_surface_in_any_draw_order() {
             capture.info.metrics.pass("opaque").map(|p| p.draw_calls),
             Some(2)
         );
+    }
+}
+
+#[test]
+fn equal_mesh_and_material_share_one_instanced_draw_call() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let cube = renderer
+        .add_mesh("test/cube", &procedural::cube(1.0))
+        .expect("mesh");
+    let red = unlit(&mut renderer, [1.0, 0.0, 0.0]);
+    let background = [0.0, 0.0, 0.3];
+    // Three cubes in a row, each with its own transform (the middle one smaller and turned).
+    let transforms = [
+        Transform::from_translation(Vec3::new(-1.5, 0.0, 0.0)),
+        Transform::from_rotation(Quat::from_rotation_y(0.5)).with_scale(Vec3::splat(0.6)),
+        Transform::from_translation(Vec3::new(1.5, 0.0, 0.0)),
+    ];
+    let instances = transforms
+        .iter()
+        .map(|&transform| instance(cube, red, transform))
+        .collect();
+    let scene = RenderScene {
+        sky: Sky::uniform(background),
+        ..scene(Vec3::new(0.0, 0.0, 5.0), Vec3::ZERO, instances)
+    };
+    let capture = renderer
+        .capture(&scene, &linear(), WIDTH, HEIGHT)
+        .expect("capture");
+    let metrics = &capture.info.metrics;
+    let opaque = metrics.pass("opaque").expect("opaque pass");
+    assert_eq!(
+        (opaque.draw_calls, metrics.instances, opaque.triangles),
+        (1, 3, 36)
+    );
+    // Every instance is drawn at its own place, with background between them.
+    for transform in &transforms {
+        let (x, y) = pixel_of(&scene, transform.translation);
+        assert_rgb_near(capture.image.pixel(x, y), [255, 0, 0], 1);
+    }
+    for gap in [-0.67, 0.67, 2.7] {
+        let (x, y) = pixel_of(&scene, Vec3::new(gap, 0.0, 0.0));
+        assert_rgb_near(capture.image.pixel(x, y), background.map(srgb_byte), 1);
     }
 }
 
@@ -606,10 +690,16 @@ fn normals_view_encodes_world_normals() {
 
 /// A plane facing +Z (the camera) that fills the frame, with U to the right and V down.
 fn wall(renderer: &mut Renderer, material: MaterialHandle) -> RenderScene {
+    scaled_wall(renderer, material, Vec3::ONE)
+}
+
+/// [`wall`] with `scale` applied in the plane's own space (X: along U; -1 mirrors it).
+fn scaled_wall(renderer: &mut Renderer, material: MaterialHandle, scale: Vec3) -> RenderScene {
     let plane = renderer
         .add_mesh("test/wall", &procedural::plane(2.0, 2.0))
         .expect("mesh");
-    let facing_camera = Transform::from_rotation(Quat::from_rotation_x(90f32.to_radians()));
+    let facing_camera =
+        Transform::from_rotation(Quat::from_rotation_x(90f32.to_radians())).with_scale(scale);
     scene(
         Vec3::new(0.0, 0.0, 1.5),
         Vec3::ZERO,
@@ -638,11 +728,21 @@ fn normal_maps_tilt_along_tangent_and_bitangent() {
     // Tangent-space normals tilted towards +U (right) and towards up in the image (+V up).
     let tilt = 0.5_f32;
     let z = (1.0 - tilt * tilt).sqrt();
+    let (red, green) = (
+        [normal_byte(tilt), 128, normal_byte(z)],
+        [128, normal_byte(tilt), normal_byte(z)],
+    );
+    // Mirrored along U the image is flipped left to right: +U now points to world -X, while
+    // the image's up is still world +Y (the bitangent sign follows the determinant, ADR-0021).
+    let plain = Vec3::ONE;
+    let mirrored = Vec3::new(-1.0, 1.0, 1.0);
     let cases = [
-        ([normal_byte(tilt), 128, normal_byte(z)], [tilt, 0.0, z]),
-        ([128, normal_byte(tilt), normal_byte(z)], [0.0, tilt, z]),
+        (plain, red, [tilt, 0.0, z]),
+        (plain, green, [0.0, tilt, z]),
+        (mirrored, red, [-tilt, 0.0, z]),
+        (mirrored, green, [0.0, tilt, z]),
     ];
-    for (encoded, expected) in cases {
+    for (scale, encoded, expected) in cases {
         let [r, g, b] = encoded;
         let map = renderer
             .add_texture(
@@ -659,14 +759,18 @@ fn normal_maps_tilt_along_tangent_and_bitangent() {
                 },
             )
             .expect("material");
-        let scene = wall(&mut renderer, material);
+        let scene = scaled_wall(&mut renderer, material, scale);
         let capture = renderer
             .capture(&scene, &settings, WIDTH, HEIGHT)
             .expect("capture");
-        assert_rgb_near(
-            capture.image.pixel(WIDTH / 2, HEIGHT / 2),
-            expected.map(normal_byte),
-            3,
+        let pixel = capture.image.pixel(WIDTH / 2, HEIGHT / 2);
+        let close = pixel[..3]
+            .iter()
+            .zip(expected.map(normal_byte))
+            .all(|(a, e)| a.abs_diff(e) <= 3);
+        assert!(
+            close,
+            "scale {scale}, map {encoded:?}: pixel {pixel:?}, expected normal {expected:?}"
         );
     }
 }
@@ -1031,7 +1135,7 @@ fn bc_textures_decode_or_fail_with_a_clear_error() {
             }) => assert_eq!(fallback, TextureFormat::Rgba8UnormSrgb),
             other => panic!("expected a missing-feature error, got {other:?}"),
         }
-        println!("skipped: the adapter has no BC texture support (error checked)");
+        report_skip(&"the adapter has no BC texture support (the error was checked)");
         return;
     }
     let albedo = albedo.expect("BC7 upload");
@@ -1353,6 +1457,173 @@ fn empty_scenes_and_size_changes_work() {
     }
 }
 
+/// A fullscreen triangle of the color in a uniform buffer: the stand-in for a HUD in the
+/// overlay tests.
+const OVERLAY_SHADER: &str = r"
+@group(0) @binding(0) var<uniform> color: vec4<f32>;
+
+@vertex
+fn vs_fullscreen(@builtin(vertex_index) index: u32) -> @builtin(position) vec4<f32> {
+    let uv = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));
+    return vec4<f32>(uv * 2.0 - 1.0, 0.0, 1.0);
+}
+
+@fragment
+fn fs_color() -> @location(0) vec4<f32> {
+    return color;
+}
+";
+
+/// Records a pass over `output` that paints the `size` pixels at its top-left corner magenta
+/// and keeps the rest, with a pipeline built for `pipeline_format`. The color reaches the
+/// shader through `queue.write_buffer`, as the UI's data does (ADR-0027): the buffer starts
+/// zeroed, so a write applied after the frame would paint black.
+fn paint_corner(output: FrameOutput<'_>, size: (u32, u32), pipeline_format: wgpu::TextureFormat) {
+    let device = output.device;
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("test overlay"),
+        source: wgpu::ShaderSource::Wgsl(OVERLAY_SHADER.into()),
+    });
+    let magenta: Vec<u8> = [1.0_f32, 0.0, 1.0, 1.0]
+        .iter()
+        .flat_map(|v| v.to_ne_bytes())
+        .collect();
+    let color = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("test overlay color"),
+        size: magenta.len() as u64,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    output.queue.write_buffer(&color, 0, &magenta);
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("test overlay"),
+        layout: None,
+        vertex: wgpu::VertexState {
+            module: &module,
+            entry_point: Some("vs_fullscreen"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            buffers: &[],
+        },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fs_color"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            targets: &[Some(pipeline_format.into())],
+        }),
+        multiview_mask: None,
+        cache: None,
+    });
+    let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("test overlay color"),
+        layout: &pipeline.get_bind_group_layout(0),
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: color.as_entire_binding(),
+        }],
+    });
+    let mut pass = output
+        .encoder
+        .begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("test overlay"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: output.view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Load,
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+    pass.set_pipeline(&pipeline);
+    pass.set_bind_group(0, &bind_group, &[]);
+    pass.set_scissor_rect(0, 0, size.0, size.1);
+    pass.draw(0..3, 0..1);
+}
+
+#[test]
+fn overlays_draw_on_top_of_the_finished_frame() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let cube = renderer
+        .add_mesh("test/cube", &procedural::cube(1.0))
+        .expect("mesh");
+    let red = unlit(&mut renderer, [1.0, 0.0, 0.0]);
+    let background = [0.3, 0.45, 0.7];
+    let scene = RenderScene {
+        sky: Sky::uniform(background),
+        ..scene(
+            Vec3::new(0.0, 0.0, 3.0),
+            Vec3::ZERO,
+            vec![instance(cube, red, Transform::IDENTITY)],
+        )
+    };
+    let corner = (40, 30);
+    let calls = Cell::new(0);
+    let capture = renderer
+        .capture_with(&scene, &linear(), WIDTH, HEIGHT, |output| {
+            calls.set(calls.get() + 1);
+            assert_eq!(output.size, (WIDTH, HEIGHT));
+            assert!(output.format.is_srgb(), "{:?}", output.format);
+            let format = output.format;
+            paint_corner(output, corner, format);
+        })
+        .expect("capture with an overlay");
+    assert_eq!(calls.get(), 1, "the overlay runs once per frame");
+    let image = &capture.image;
+    assert_rgb_near(image.pixel(0, 0), [255, 0, 255], 0);
+    assert_rgb_near(image.pixel(corner.0 - 1, corner.1 - 1), [255, 0, 255], 0);
+
+    // Everywhere else the frame is the one rendered without the overlay.
+    let plain = renderer
+        .capture(&scene, &linear(), WIDTH, HEIGHT)
+        .expect("capture");
+    assert_rgb_near(plain.image.pixel(WIDTH / 2, HEIGHT / 2), [255, 0, 0], 1);
+    for y in 0..HEIGHT {
+        for x in 0..WIDTH {
+            if x >= corner.0 || y >= corner.1 {
+                assert_eq!(image.pixel(x, y), plain.image.pixel(x, y), "({x}, {y})");
+            }
+        }
+    }
+    // The overlay's passes are not counted in the metrics.
+    let counters = |metrics: &ferro_render::FrameMetrics| {
+        (metrics.draw_calls, metrics.triangles, metrics.passes.len())
+    };
+    assert_eq!(
+        counters(&capture.info.metrics),
+        counters(&plain.info.metrics)
+    );
+
+    // A broken overlay (a pipeline for another format) is a GPU error, not a panic, and the
+    // renderer stays usable.
+    let broken = renderer.capture_with(&scene, &linear(), WIDTH, HEIGHT, |output| {
+        paint_corner(output, corner, wgpu::TextureFormat::Rgba16Float);
+    });
+    // wgpu's message names the overlay's own pipeline.
+    assert!(
+        matches!(&broken, Err(RenderError::Gpu { message, .. }) if message.contains("test overlay")),
+        "{broken:?}"
+    );
+    let after = renderer
+        .capture(&scene, &linear(), WIDTH, HEIGHT)
+        .expect("capture after a failed overlay");
+    assert!(
+        after.image == plain.image,
+        "the frame after a failed overlay differs"
+    );
+    let timed = after.info.metrics.passes.iter().all(|p| p.gpu_ms.is_some());
+    assert_eq!(timed, renderer.gpu().features().timestamp_queries);
+}
+
 #[test]
 fn forced_software_adapter_is_a_cpu_adapter() {
     match Gpu::new(&AdapterRequest::from_env().software()) {
@@ -1364,7 +1635,7 @@ fn forced_software_adapter_is_a_cpu_adapter() {
                 .expect("capture");
             assert_eq!(capture.image.width(), 8);
         }
-        Err(err) if err.is_no_adapter() => println!("skipped: {err}"),
+        Err(err) if err.is_no_adapter() => no_adapter(&err),
         Err(err) => panic!("software adapter setup failed: {err}"),
     }
 }
