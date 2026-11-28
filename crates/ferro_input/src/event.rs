@@ -27,6 +27,7 @@ impl RawEvent {
 
 /// What the platform reported, independent of the window library.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub enum RawInput {
     /// A key or button went down.
     Pressed(ButtonInput),
@@ -112,6 +113,11 @@ mod tests {
         assert_eq!(
             RawInput::mouse_up(MouseButton::Left),
             RawInput::Released(ButtonInput::Mouse(MouseButton::Left))
+        );
+        assert!(
+            serde_json::from_str::<RawInput>(r#"{"MouseMotion":{"dx":1.0,"dy":2.0,"dz":3.0}}"#)
+                .is_err(),
+            "unknown fields are rejected"
         );
     }
 }

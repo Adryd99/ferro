@@ -109,6 +109,7 @@ impl Sensitivity {
 /// Sensitivity as written in a settings file: imported from a game or in engine units, e.g.
 /// `Valorant(0.4)`, `Cs2(1.25)`, `DegreesPerCount(0.028)`, `CmPer360(cm: 40.8, dpi: 800)`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub enum SensitivitySetting {
     /// Valorant in-game sensitivity (0.07° per count × value).
     Valorant(f64),
@@ -219,6 +220,12 @@ mod tests {
 
     #[test]
     fn settings_parse_from_ron() {
+        let err = ferro_core::from_ron::<SensitivitySetting>(
+            "CmPer360(cm: 40.8, dpi: 800, dpl: 400)",
+            "settings.ron",
+        )
+        .expect_err("unknown field");
+        assert_eq!(err.found.as_deref(), Some("`dpl`"));
         let setting: SensitivitySetting =
             ferro_core::from_ron("CmPer360(cm: 40.8, dpi: 800)", "settings.ron").expect("valid");
         assert_eq!(
