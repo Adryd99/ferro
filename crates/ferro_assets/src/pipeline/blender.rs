@@ -115,14 +115,31 @@ pub struct Blender {
 impl Blender {
     /// Finds Blender: `FERRO_BLENDER`, then `blender` on `PATH`, then [`DEFAULT_BLENDER`].
     pub fn locate() -> Result<Self, BlenderError> {
-        let mut searched = Vec::new();
-        for candidate in candidates(std::env::var_os(BLENDER_ENV), std::env::var_os("PATH")) {
-            searched.push(candidate.display().to_string());
+        let env = std::env::var_os(BLENDER_ENV).filter(|value| !value.is_empty());
+        if let Some(explicit) = &env {
+            // An explicit choice that does not exist is a mistake, not a reason to look elsewhere.
+            let explicit = PathBuf::from(explicit);
+            if !explicit.is_file() {
+                return Err(BlenderError::NotBlender {
+                    reason: format!("{BLENDER_ENV} names a file that does not exist"),
+                    executable: explicit,
+                });
+            }
+            return Self::at(explicit);
+        }
+        let env_note = format!("{BLENDER_ENV} (not set)");
+        for candidate in candidates(env, std::env::var_os("PATH")) {
             if candidate.is_file() {
                 return Self::at(candidate);
             }
         }
-        Err(BlenderError::NotFound { searched })
+        Err(BlenderError::NotFound {
+            searched: vec![
+                env_note,
+                "`blender` on PATH".to_owned(),
+                DEFAULT_BLENDER.to_owned(),
+            ],
+        })
     }
 
     /// The Blender at `executable`, after checking its version.

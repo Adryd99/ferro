@@ -65,9 +65,10 @@ quella del codice che lo chiama. Si eseguono con
 niente preferenze o add-on dell'utente, errore Python → codice di uscita non nullo. Parametri
 e risultati viaggiano in JSON; le immagini bakeate tornano come float RGBA grezzi
 (little-endian, righe dall'alto), senza formati di file né gestione del colore di mezzo.
-Ricerca di Blender: `FERRO_BLENDER`, poi `blender` nel `PATH`, poi
-`C:\Program Files\Blender Foundation\Blender 5.2\blender.exe` (o `/usr/bin/blender`). Gli
-script usano l'API Python di Blender 5.x.
+Ricerca di Blender: `FERRO_BLENDER` (se è impostata il file deve esistere, altrimenti è un
+errore), poi `blender` nel `PATH`, poi
+`C:\Program Files\Blender Foundation\Blender 5.2\blender.exe` (o `/usr/bin/blender`); serve
+una versione 5.x o successiva. Gli script usano l'API Python di Blender 5.x.
 
 **Strumenti integrati.** Senza Blender, e solo se chiesto esplicitamente
 (`MeshTools::Builtin`, per test e CI), la pulizia e la decimazione si fanno in Rust
