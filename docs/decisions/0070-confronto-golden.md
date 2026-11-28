@@ -24,8 +24,8 @@ nomi dei file, il comportamento del bless, i controlli esatti sull'adapter e com
   passa se `pixel diversi / pixel totali ≤ max_differing_ratio` (frazione 0..=1). Default
   `max_delta_e = 2.3` (soglia di percettibilità di CIE76) e `max_differing_ratio = 0.0001`
   (0,01 %, 51 pixel a 960×540); ogni test può cambiarle. Dimensioni diverse = fallimento.
-- **Immagine di differenza**: copia in grigi del riferimento attenuata al 30 %, pixel sopra
-  soglia in rosso pieno, pixel cambiati ma entro soglia in ambra scura. Il risultato
+- **Immagine di differenza**: copia in grigi del riferimento attenuata al 40 %, pixel sopra
+  soglia in rosso pieno, pixel cambiati ma entro soglia in ambra. Il risultato
   serializzabile riporta dimensioni, pixel cambiati e diversi, rapporto, ΔE massimo, riquadro
   dei pixel diversi, tolleranza ed esito.
 - **File**: riferimento in `content/golden/<scena>/<camera>_<tick>.png`, con `<scena>` = nome
