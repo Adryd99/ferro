@@ -30,8 +30,9 @@ caricamento della scena (`SceneData::dependencies`, ADR-0094):
 - materiale, stile o altri file usati (modelli, texture, HDRI, probe) → **solo il renderer** li
   ricarica; il mondo e la simulazione non cambiano;
 - file che la scena non usa → ignorati (`unused`), così una scena diversa non si ricarica per
-  errore. Se l'ultimo caricamento è fallito non ci sono dipendenze valide: qualunque cambiamento
-  riprova a caricare la scena.
+  errore. Se l'ultimo caricamento è fallito non ci sono dipendenze valide (`LoadError` non le
+  porta): `ReloadPlan::after_failed_load(cambiati)` mette ogni cambiamento in `world`, cioè
+  qualunque cambiamento riprova a caricare la scena.
 
 Il watcher vive fuori dalla simulazione: riguarda solo `ferro run` (finestra) e non entra mai in
 `ferro sim` o negli scenari, quindi tempi ed eventi del file system non toccano lo stato hashato.

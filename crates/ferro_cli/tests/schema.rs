@@ -66,10 +66,27 @@ fn without_a_type_every_format_and_registered_type_is_listed() {
         text.contains("\ncomponents (game angle_trainer):\n"),
         "{text}"
     );
+    // The width of the name column follows the longest registered name.
+    let bot_brain = text
+        .lines()
+        .find(|line| line.starts_with("  BotBrain "))
+        .unwrap_or_else(|| panic!("BotBrain is listed: {text}"));
     assert!(
-        text.contains("  BotBrain         A bot's behaviour:"),
+        bot_brain
+            .trim_start_matches("  BotBrain ")
+            .trim_start()
+            .starts_with("A bot's behaviour:"),
         "descriptions from the doc comments: {text}"
     );
+    // The engine's subsystems are part of every game (ADR-0140).
+    for line in [
+        "  Collider ",
+        "  ViewAngles ",
+        "  AudioEmitter ",
+        "  PhysicsConfig ",
+    ] {
+        assert!(text.contains(line), "{line} in {text}");
+    }
 }
 
 #[test]

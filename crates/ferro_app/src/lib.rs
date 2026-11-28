@@ -21,6 +21,10 @@
 //!   types and the `propagate_transforms` system come before the game's setup (ADR-0097).
 //! - [`App::restore`] continues from a snapshot with the same per-tick hashes as the original
 //!   run; [`ContentWatcher`] and [`ReloadPlan`] are hot reload (ADR-0098).
+//! - [`engine`] wires physics, input and audio into every game's app (ADR-0140): their types
+//!   and systems in a documented order, the input-to-physics bridge, the input source and the
+//!   audio backend of [`EngineOptions`] ([`Game::scene_app_with`]), and [`event_lines`], the
+//!   event log of a tick with its sound lines.
 //!
 //! ```
 //! use ferro_app::{App, Phase, RunOptions, run_headless};
@@ -43,6 +47,7 @@ mod app;
 mod builder;
 #[doc(hidden)]
 pub mod demo;
+pub mod engine;
 mod fixed_step;
 mod game;
 mod headless;
@@ -54,13 +59,14 @@ mod watch;
 
 pub use app::{App, RestoreError, TickProfile, TickReport};
 pub use builder::{AppBuilder, BuildError, SetupError};
+pub use engine::{AudioOutput, EngineError, EngineInput, EngineOptions, Replay, event_lines};
 pub use fixed_step::{FixedStep, FrameSteps};
 pub use game::{Game, PROPAGATE_TRANSFORMS, SceneApp, SceneAppError, SceneId, add_scene_content};
 pub use headless::{
     HeadlessRun, IssueKind, RunIssue, RunOptions, RunReport, SystemSummary, run_headless,
 };
 pub use output::{EventLine, MetricsLine, OutputError, TickHash};
-pub use phase::Phase;
+pub use phase::{Phase, UnknownPhase};
 pub use scene::{BUILTIN_PREFIX, BuiltinScene, find_builtin};
 pub use schedule::{APPLY_COMMANDS, SystemInfo};
 pub use watch::{ContentWatcher, ReloadPlan, WatchError};

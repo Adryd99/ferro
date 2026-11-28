@@ -4,6 +4,7 @@
 - Data: 2026-11-28
 - Milestone: M1
 - Precisata da: [ADR-0095](0095-figli-e-propagazione-delle-trasformazioni.md) (`propagate_transforms` in testa a `PostUpdate`), [ADR-0097](0097-giochi-e-app-da-file-di-scena.md) (tipi dell'app registrati alla creazione del builder, app da file di scena, ripristino da snapshot)
+- Precisata da: [ADR-0140](0140-sottosistemi-nelle-app-dei-giochi.md) (`DebugLines` svuotato a ogni tick, `Phase::from_name`, mondo fisico ricostruito dopo l'avvio e dopo un ripristino, righe sonore nel log)
 
 ## Contesto
 

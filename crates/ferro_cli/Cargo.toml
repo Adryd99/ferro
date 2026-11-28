@@ -15,7 +15,7 @@ default = ["window", "audio-device"]
 # Windowed runner (`ferro run`). Headless builds use `--no-default-features` (ADR-0001).
 window = ["ferro_app/window", "ferro_input/window"]
 # Real audio output (kira + cpal); without it only the null backend exists.
-audio-device = ["ferro_audio/audio-device"]
+audio-device = ["ferro_app/audio-device", "ferro_audio/audio-device"]
 
 [dependencies]
 # The games the binary links (ADR-0005: the CLI sits above games/*).

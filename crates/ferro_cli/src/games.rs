@@ -56,27 +56,51 @@ impl Project {
         }
     }
 
-    /// `arg` as a path in the content folder: a content path (`scenes/range_a.ron`), or a path
-    /// of the file system that lies inside the content folder. A content path that names
-    /// nothing is returned as written, so that the caller reports it with a "did you mean".
-    pub fn content_path(&self, arg: &str) -> Result<AssetPath, Failure> {
+    /// What `arg` names in the content folder: a content path (`scenes/range_a.ron`; a trailing
+    /// `/` or `\` is ignored, as shell completion adds it to folders), a path of the file
+    /// system that lies inside the content folder, or the content folder itself (its path, or
+    /// `.` inside it). A content path that names nothing is returned as written, so that the
+    /// caller reports it with a "did you mean".
+    pub fn content_arg(&self, arg: &str) -> Result<ContentArg, Failure> {
         let root = self.content()?;
-        let parsed = AssetPath::parse(arg);
+        let trimmed = arg.trim_end_matches(['/', '\\']);
+        let parsed = AssetPath::parse(if trimmed.is_empty() { arg } else { trimmed });
         if let Ok(path) = &parsed
             && exists(root, path)
         {
-            return Ok(path.clone());
+            return Ok(ContentArg::Path(path.clone()));
         }
-        if let Some(path) = inside(root.path(), Path::new(arg)) {
-            return Ok(path);
+        if let Some(found) = inside(root.path(), Path::new(arg)) {
+            return Ok(found);
         }
-        parsed.map_err(|err| {
+        parsed.map(ContentArg::Path).map_err(|err| {
             Failure::usage(format!(
                 "`{arg}` is not a path in the content folder `{}`: {err}",
                 root.path().display()
             ))
         })
     }
+
+    /// `arg` as a path in the content folder ([`Project::content_arg`]); the content folder
+    /// itself is a usage error.
+    pub fn content_path(&self, arg: &str) -> Result<AssetPath, Failure> {
+        match self.content_arg(arg)? {
+            ContentArg::Path(path) => Ok(path),
+            ContentArg::Root => Err(Failure::usage(format!(
+                "`{arg}` is the content folder itself; name a file in it, such as \
+                 `scenes/range_a.ron`"
+            ))),
+        }
+    }
+}
+
+/// What a path on the command line names in the content folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ContentArg {
+    /// The content folder itself.
+    Root,
+    /// A file or folder in it (or a content path that names nothing).
+    Path(AssetPath),
 }
 
 /// Whether `path` names a file or a folder under `root`, with this letter case.
@@ -87,11 +111,17 @@ fn exists(root: &ContentRoot, path: &AssetPath) -> bool {
     )
 }
 
-/// The content path of `file`, a path of the file system, if it lies inside the folder `root`.
-fn inside(root: &Path, file: &Path) -> Option<AssetPath> {
+/// What `file`, a path of the file system, is in the folder `root`: the folder itself, or a
+/// content path; `None` outside it.
+fn inside(root: &Path, file: &Path) -> Option<ContentArg> {
     let root = std::fs::canonicalize(root).ok()?;
     let file: PathBuf = std::fs::canonicalize(file).ok()?;
-    ContentRoot::new(root).asset_path_of(&file)
+    if file == root {
+        return Some(ContentArg::Root);
+    }
+    ContentRoot::new(root)
+        .asset_path_of(&file)
+        .map(ContentArg::Path)
 }
 
 /// The linked game called `name`.
@@ -130,7 +160,7 @@ fn only_game() -> Result<Game, Failure> {
 mod tests {
     use std::path::PathBuf;
 
-    use super::{GAMES, Project};
+    use super::{ContentArg, GAMES, Project};
     use crate::cli::{GlobalArgs, LogLevel};
 
     fn global(game: Option<&str>, content: Option<PathBuf>) -> GlobalArgs {
@@ -178,6 +208,34 @@ mod tests {
         let missing = project.content_path("scenes/nope.ron").expect("as written");
         assert_eq!(missing.path(), "scenes/nope.ron");
         assert!(project.content_path("../outside.ron").is_err());
+        for folder in ["scenes/", "scenes\\", "scenes//"] {
+            assert_eq!(
+                project
+                    .content_path(folder)
+                    .expect("a trailing separator")
+                    .path(),
+                "scenes",
+                "{folder}"
+            );
+        }
+        assert!(project.content_path("/").is_err(), "not the content root");
+        let itself = root.path().to_str().expect("UTF-8 path");
+        assert_eq!(
+            project.content_arg(itself).expect("the folder"),
+            ContentArg::Root
+        );
+        let with_slash = format!("{itself}/");
+        assert_eq!(
+            project.content_arg(&with_slash).expect("the folder"),
+            ContentArg::Root
+        );
+        let failure = project.content_path(itself).expect_err("not a file");
+        assert_eq!(failure.kind, "usage");
+        assert!(
+            failure.message.contains("is the content folder itself"),
+            "{}",
+            failure.message
+        );
     }
 
     #[test]

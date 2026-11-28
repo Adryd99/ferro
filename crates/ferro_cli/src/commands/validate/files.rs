@@ -3,7 +3,7 @@
 use ferro_audio::{AudioEngine, AudioError, AudioSettings, SoundLibrary};
 use ferro_core::{AssetPath, ContentError, ContentRoot, Diagnostic};
 
-use crate::games::Project;
+use crate::games::{ContentArg, Project};
 use crate::output::Failure;
 
 /// The files to check: the RON files of the selection, sorted and without duplicates, plus the
@@ -23,17 +23,21 @@ pub struct Selection {
 
 impl Selection {
     /// The files named by `args` (content paths of files or folders, or paths of the file
-    /// system inside the content folder), or every RON file of `root` without arguments.
+    /// system inside the content folder), or every RON file of `root` without arguments or
+    /// when one of them is the content folder itself.
     pub fn of(project: &Project, root: &ContentRoot, args: &[String]) -> Result<Self, Failure> {
-        let mut selection = Self {
-            everything: args.is_empty(),
-            ..Self::default()
-        };
+        let mut selection = Self::default();
         if args.is_empty() {
             selection.add_folder(root, None)?;
         }
         for arg in args {
-            let path = project.content_path(arg)?;
+            let path = match project.content_arg(arg)? {
+                ContentArg::Root => {
+                    selection.add_folder(root, None)?;
+                    continue;
+                }
+                ContentArg::Path(path) => path,
+            };
             match root.resolve(&path) {
                 Ok(_) if is_ron(&path) => selection.files.push(path),
                 Ok(_) => selection.other(path.path(), "only RON files are validated"),
@@ -56,12 +60,14 @@ impl Selection {
         }
     }
 
-    /// Adds every RON file under `folder` (the whole content folder for `None`).
+    /// Adds every RON file under `folder` (the whole content folder for `None`, which also
+    /// makes the selection [`Selection::everything`]).
     fn add_folder(
         &mut self,
         root: &ContentRoot,
         folder: Option<&AssetPath>,
     ) -> Result<(), Failure> {
+        self.everything |= folder.is_none();
         let listing = root.list(folder, Some("ron")).map_err(|error| {
             Failure::io(format!(
                 "cannot list the content folder `{}`: {error}",
