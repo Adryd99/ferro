@@ -230,19 +230,26 @@ fn at(tick: u64, entity: &str, check: &Expr, record: &RunRecord) -> Checked {
             actual,
         ),
         Ok(false) => {
-            let shown = values
-                .iter()
-                .map(|(path, value)| format!("{path} = {value}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let message = format!("`{check}` is false for `{entity}` at tick {tick} ({shown})");
+            let mut message = format!("`{check}` is false for `{entity}` at tick {tick}");
+            if !values.is_empty() {
+                let shown: Vec<String> = values
+                    .iter()
+                    .map(|(path, value)| format!("{path} = {value}"))
+                    .collect();
+                message.push_str(&format!(" ({})", shown.join(", ")));
+            }
             checked(Outcome::Failed, message, actual)
         }
-        Err(err) => checked(
-            Outcome::Failed,
-            format!("cannot evaluate `{check}` for `{entity}` at tick {tick}: {err}"),
-            actual,
-        ),
+        Err(err) => {
+            // Missing data is a gameplay outcome; a type error is a mistake in the check.
+            let outcome = if err.is_missing() {
+                Outcome::Failed
+            } else {
+                Outcome::Error
+            };
+            let message = format!("cannot evaluate `{check}` for `{entity}` at tick {tick}: {err}");
+            checked(outcome, message, actual)
+        }
     }
 }
 

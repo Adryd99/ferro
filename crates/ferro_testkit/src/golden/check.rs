@@ -271,6 +271,10 @@ impl GoldenContext {
         }
         tolerance.validate()?;
         let out = &self.settings.output_root;
+        // Failure outputs of an earlier run would be mistaken for this one's.
+        for stale in [OutputFile::Diff, OutputFile::Expected, OutputFile::Compare] {
+            remove_if_present(&id.output_path(out, stale))?;
+        }
         let actual_path = id.output_path(out, OutputFile::Actual);
         save_png(&actual_path, actual)?;
         let mut report = GoldenReport::new(id, &self.gate, id.reference_path(&self.content_root));
@@ -406,4 +410,15 @@ fn write_report(path: &Path, report: &GoldenReport) -> Result<(), GoldenError> {
     let mut json = serde_json::to_string_pretty(report).map_err(|e| to_error(e.into()))?;
     json.push('\n');
     std::fs::write(path, json).map_err(to_error)
+}
+
+fn remove_if_present(path: &Path) -> Result<(), GoldenError> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(source) => Err(GoldenError::Io {
+            path: path.to_path_buf(),
+            source,
+        }),
+    }
 }

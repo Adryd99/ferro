@@ -170,7 +170,14 @@ fn parse_reference(scene: &str, file: &Path) -> Result<GoldenId, GoldenError> {
         .ok_or_else(bad_name)?;
     let (camera, tick) = stem.rsplit_once('_').ok_or_else(bad_name)?;
     let tick = tick.parse::<u64>().map_err(|_| bad_name())?;
-    GoldenId::new(scene, camera, tick).map_err(|_| bad_name())
+    let id = GoldenId::new(scene, camera, tick).map_err(|_| bad_name())?;
+    // Only the canonical spelling (no `.PNG`, `_012` or `_+12`) maps back to this file.
+    let canonical = format!("{}.png", id.file_stem());
+    if file.file_name().and_then(|n| n.to_str()) == Some(canonical.as_str()) {
+        Ok(id)
+    } else {
+        Err(bad_name())
+    }
 }
 
 fn read_dir(dir: &Path) -> Result<Vec<PathBuf>, GoldenError> {
@@ -291,9 +298,19 @@ mod tests {
             names,
             ["range_a/main@2", "range_a/main@12", "range_a/side_cam@0"]
         );
-        fs::write(scene.join("main.png"), b"x").expect("write");
-        let err = discover_references(content).expect_err("misnamed reference");
-        assert!(err.to_string().contains("main.png"), "{err}");
+        for bad in [
+            "main.png",
+            "main_012.png",
+            "main_x.png",
+            "main_3.PNG",
+            "a b_1.png",
+        ] {
+            let path = scene.join(bad);
+            fs::write(&path, b"x").expect("write");
+            let err = discover_references(content).expect_err("misnamed reference");
+            assert!(err.to_string().contains(bad), "{err}");
+            fs::remove_file(&path).expect("remove");
+        }
     }
 
     #[test]

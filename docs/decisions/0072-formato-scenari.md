@@ -38,8 +38,9 @@ cosa può fare uno script e quali dati il runner passa alla valutazione.
   valore}}}`; eventi come le righe di `events.jsonl` (`tick`, `kind`, `entity`, `by` e altri
   campi liberi); errori (`tick` opzionale, `message`); screenshot (tick → percorso).
 - **Report**: per ogni aspettativa stato `passed`, `failed` (il gioco non fa ciò che si
-  aspettava: controllo falso, entità o componente mancante, evento assente) o `error` (problema
-  dello scenario o del runner: espressione invalida, snapshot mancante), con tick, messaggio,
+  aspettava: controllo falso, entità, componente o campo mancante, evento assente) o `error`
+  (problema dello scenario o del runner: controllo di tipo sbagliato, per esempio un numero
+  confrontato con una stringa, oppure snapshot mancante), con tick, messaggio,
   valori reali (i percorsi del controllo, gli eventi dello stesso tipo, gli errori) e lo
   screenshot del tick (o il primo dentro la finestra dell'evento). Lo scenario passa solo se
   tutte passano.

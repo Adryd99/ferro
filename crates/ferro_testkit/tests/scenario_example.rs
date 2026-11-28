@@ -231,6 +231,21 @@ fn missing_entities_and_snapshots_are_explained() {
         "{}",
         at.message
     );
+
+    // A check of the wrong type is a mistake in the scenario, not a gameplay failure.
+    let mut text = record(0, 12);
+    text.snapshots[0]
+        .entities
+        .insert("bot_1".to_owned(), json!({"Health": {"current": "zero"}}));
+    let at = &evaluate(&example(), &text).expectations[0];
+    assert_eq!(at.outcome, Outcome::Error);
+    assert_eq!(at.actual, Some(json!({"Health.current": "zero"})));
+    assert!(
+        at.message
+            .ends_with("`==` cannot compare string \"zero\" with number 0"),
+        "{}",
+        at.message
+    );
 }
 
 #[test]

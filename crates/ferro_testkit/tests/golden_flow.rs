@@ -128,7 +128,8 @@ fn a_changed_render_fails_with_diff_expected_and_side_by_side_images() {
     assert_eq!(json["gate"]["decision"], "run");
     assert_eq!(json["comparison"]["differing_bounds"]["width"], 10);
 
-    // A looser tolerance accepts the same change.
+    // A looser tolerance accepts the same change, and the failure outputs of the previous run
+    // are gone so they cannot be mistaken for this one's.
     let tolerance = ImageTolerance {
         max_differing_ratio: 0.01,
         ..ImageTolerance::default()
@@ -137,6 +138,9 @@ fn a_changed_render_fails_with_diff_expected_and_side_by_side_images() {
         .check(&id(), &changed, &tolerance)
         .expect("check runs");
     assert_eq!(loose.status, GoldenStatus::Passed);
+    for stale in [OutputFile::Diff, OutputFile::Expected, OutputFile::Compare] {
+        assert!(!id().output_path(&f.output, stale).exists(), "{stale:?}");
+    }
 }
 
 #[test]

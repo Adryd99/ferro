@@ -75,8 +75,8 @@ pub enum GoldenError {
         /// Its value.
         value: String,
     },
-    /// A folder could not be read.
-    #[error("cannot read `{}`", path.display())]
+    /// A folder could not be listed or a stale output not removed.
+    #[error("cannot access `{}`", path.display())]
     Io {
         /// The folder or file.
         path: PathBuf,

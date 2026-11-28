@@ -1,9 +1,10 @@
 //! Contact sheets (design §6, §7): several images in one labeled grid, so the agent sees many
 //! cameras, views or asset previews in a single read.
 //!
-//! Cells are as large as the largest (optionally downscaled) image; each image is centered at
-//! the top of its cell with its label centered below, drawn with the built-in [`font`].
-//! Transparent images are blended over the background.
+//! Cells are as large as the largest (optionally downscaled) image, and wide enough for labels
+//! of up to [`MIN_LABEL_CHARS`] characters; each image is centered at the top of its cell with
+//! its label centered below, drawn with the built-in [`font`]. Transparent images are blended
+//! over the background.
 
 pub mod font;
 
@@ -13,6 +14,8 @@ use thiserror::Error;
 
 /// Largest width or height of a sheet in pixels.
 pub const MAX_SIDE: u32 = 16_384;
+/// Labels up to this many characters widen their cell instead of being cut.
+pub const MIN_LABEL_CHARS: usize = 24;
 
 /// One image of a sheet and its label.
 #[derive(Debug, Clone, Copy)]
@@ -95,76 +98,117 @@ pub fn contact_sheet(
             "columns and max_cell must be at least 1",
         ));
     }
-    let count =
-        u32::try_from(cells.len()).map_err(|_| SheetError::InvalidOptions("too many cells"))?;
-    let columns = options
-        .columns
-        .unwrap_or_else(|| square_columns(count))
-        .min(count);
-    let rows = count.div_ceil(columns);
     let thumbs: Vec<RgbaImage> = cells
         .iter()
         .map(|cell| fit(cell.image, options.max_cell))
         .collect();
-    let cell_width = thumbs.iter().map(RgbaImage::width).max().unwrap_or(0);
-    let cell_height = thumbs.iter().map(RgbaImage::height).max().unwrap_or(0);
-    let scale = options.label_scale.max(1);
-    let label_band = font::text_height(scale) + options.padding / 2;
-    let title_band = if options.title.is_some() {
-        font::text_height(scale) + options.padding
-    } else {
-        0
-    };
-    let pad = u64::from(options.padding);
-    let width = pad + u64::from(columns) * (u64::from(cell_width) + pad);
-    let height = u64::from(title_band)
-        + pad
-        + u64::from(rows) * (u64::from(cell_height) + u64::from(label_band) + pad);
-    let too_large = || SheetError::TooLarge { width, height };
-    let sheet_width = u32::try_from(width)
-        .ok()
-        .filter(|w| *w <= MAX_SIDE)
-        .ok_or_else(too_large)?;
-    let sheet_height = u32::try_from(height)
-        .ok()
-        .filter(|h| *h <= MAX_SIDE)
-        .ok_or_else(too_large)?;
-
-    let mut sheet = RgbaImage::from_pixel(sheet_width, sheet_height, Rgba(options.background));
+    let layout = Layout::new(cells, &thumbs, options)?;
+    let mut sheet = RgbaImage::from_pixel(layout.width, layout.height, Rgba(options.background));
     let color = Rgba(options.label_color);
+    let scale = options.label_scale.max(1);
     if let Some(title) = &options.title {
-        let text = fit_text(
-            title,
-            sheet_width.saturating_sub(2 * options.padding),
-            scale,
-        );
-        let x = i64::from(options.padding);
+        let text = fit_text(title, layout.width - 2 * layout.padding, scale);
+        let at = i64::from(layout.padding);
+        font::draw_text(&mut sheet, at, at, &text, scale, color);
+    }
+    for ((index, cell), thumb) in (0_u32..).zip(cells).zip(&thumbs) {
+        let (left, top) = layout.cell_origin(index);
+        let image_x = left + (layout.cell_width - thumb.width()) / 2;
+        imageops::overlay(&mut sheet, thumb, i64::from(image_x), i64::from(top));
+        let label = fit_text(cell.label, layout.cell_width, scale);
+        let label_x = left + (layout.cell_width - font::text_width(&label, scale)) / 2;
+        let label_y = top + layout.cell_height + layout.padding / 2;
         font::draw_text(
             &mut sheet,
-            x,
-            i64::from(options.padding),
-            &text,
+            i64::from(label_x),
+            i64::from(label_y),
+            &label,
             scale,
             color,
         );
     }
-    for ((index, cell), thumb) in (0_u32..).zip(cells).zip(&thumbs) {
-        let (column, row) = (index % columns, index / columns);
-        let left = pad + u64::from(column) * (u64::from(cell_width) + pad);
-        let top = u64::from(title_band)
-            + pad
-            + u64::from(row) * (u64::from(cell_height) + u64::from(label_band) + pad);
-        // All offsets are below MAX_SIDE, so they fit in i64.
-        let (left, top) = (left as i64, top as i64);
-        let image_x = left + i64::from((cell_width - thumb.width()) / 2);
-        imageops::overlay(&mut sheet, thumb, image_x, top);
-        let label = fit_text(cell.label, cell_width, scale);
-        let label_x =
-            left + i64::from((cell_width.saturating_sub(font::text_width(&label, scale))) / 2);
-        let label_y = top + i64::from(cell_height) + i64::from(options.padding / 2);
-        font::draw_text(&mut sheet, label_x, label_y, &label, scale, color);
-    }
     Ok(sheet)
+}
+
+/// Pixel geometry of a sheet, validated against [`MAX_SIDE`] before anything is drawn (so
+/// every coordinate below fits easily in `u32`).
+struct Layout {
+    columns: u32,
+    padding: u32,
+    cell_width: u32,
+    cell_height: u32,
+    label_band: u32,
+    title_band: u32,
+    width: u32,
+    height: u32,
+}
+
+impl Layout {
+    fn new(
+        cells: &[SheetCell<'_>],
+        thumbs: &[RgbaImage],
+        options: &SheetOptions,
+    ) -> Result<Self, SheetError> {
+        let count =
+            u32::try_from(cells.len()).map_err(|_| SheetError::InvalidOptions("too many cells"))?;
+        let columns = options
+            .columns
+            .unwrap_or_else(|| square_columns(count))
+            .min(count);
+        let rows = u64::from(count.div_ceil(columns));
+        let scale = options.label_scale.max(1);
+        let label_width = |label: &str| {
+            let shown: String = label.chars().take(MIN_LABEL_CHARS).collect();
+            font::text_width(&shown, scale)
+        };
+        let cell_width = thumbs
+            .iter()
+            .map(RgbaImage::width)
+            .chain(cells.iter().map(|cell| label_width(cell.label)))
+            .max()
+            .unwrap_or(0);
+        let cell_height = thumbs.iter().map(RgbaImage::height).max().unwrap_or(0);
+        // u64 with saturation: absurd options must give `TooLarge`, never an overflow.
+        let line = u64::from(font::text_height(scale));
+        let pad = u64::from(options.padding);
+        let label_band = line + pad / 2;
+        let title_band = if options.title.is_some() {
+            line + pad
+        } else {
+            0
+        };
+        let width = pad.saturating_add(
+            u64::from(columns).saturating_mul(u64::from(cell_width).saturating_add(pad)),
+        );
+        let row_height = u64::from(cell_height) + label_band + pad;
+        let height = (title_band + pad).saturating_add(rows.saturating_mul(row_height));
+        let fits = |n: u64| u32::try_from(n).ok().filter(|n| *n <= MAX_SIDE);
+        let (Some(sheet_width), Some(sheet_height)) = (fits(width), fits(height)) else {
+            return Err(SheetError::TooLarge { width, height });
+        };
+        // Every part is at most the total, which fits.
+        let part = |n: u64| u32::try_from(n).unwrap_or(MAX_SIDE);
+        Ok(Self {
+            columns,
+            padding: options.padding,
+            cell_width,
+            cell_height,
+            label_band: part(label_band),
+            title_band: part(title_band),
+            width: sheet_width,
+            height: sheet_height,
+        })
+    }
+
+    /// Top-left corner of cell `index`.
+    fn cell_origin(&self, index: u32) -> (u32, u32) {
+        let (column, row) = (index % self.columns, index / self.columns);
+        let left = self.padding + column * (self.cell_width + self.padding);
+        let top = self.title_band
+            + self.padding
+            + row * (self.cell_height + self.label_band + self.padding);
+        (left, top)
+    }
 }
 
 /// Columns of the smallest grid with at least `count` cells and at most one empty row.
@@ -237,19 +281,31 @@ mod tests {
         ];
         let options = SheetOptions::default();
         let sheet = contact_sheet(&cells, &options).expect("sheet");
-        // 2 columns (square grid for 3), cells 40x30, label band 16 + 4.
-        assert_eq!(sheet.width(), 8 + 2 * (40 + 8));
+        // 2 columns (square grid for 3); cells 58 wide (the label "front" at scale 2 is
+        // 5 * 12 - 2 pixels, wider than the images) and 30 high; label band 16 + 4.
+        assert_eq!(sheet.width(), 8 + 2 * (58 + 8));
         assert_eq!(sheet.height(), 8 + 2 * (30 + 20 + 8));
-        // The first image sits at the padding, the second one centered in its cell.
-        assert_eq!(*sheet.get_pixel(8, 8), Rgba([255, 0, 0, 255]));
-        assert_eq!(*sheet.get_pixel(8 + 48 + 5, 8), Rgba([0, 0, 255, 255]));
-        assert_eq!(*sheet.get_pixel(8 + 48 + 4, 8), Rgba(options.background));
-        // Labels are drawn below the images.
+        // Images are centered in their cells: 40 wide at 8 + 9, 30 wide at 74 + 14.
+        assert_eq!(*sheet.get_pixel(17, 8), Rgba([255, 0, 0, 255]));
+        assert_eq!(*sheet.get_pixel(16, 8), Rgba(options.background));
+        assert_eq!(*sheet.get_pixel(88, 8), Rgba([0, 0, 255, 255]));
+        assert_eq!(*sheet.get_pixel(87, 8), Rgba(options.background));
+        // Labels are drawn below the images; "front" fills its whole cell.
+        let ink = |x: u32, y: u32| *sheet.get_pixel(x, y) == Rgba(options.label_color);
         let label_rows = 8 + 30 + 4..8 + 30 + 4 + 16;
-        let has_label = label_rows
-            .into_iter()
-            .any(|y| (8..48).any(|x| *sheet.get_pixel(x, y) == Rgba(options.label_color)));
-        assert!(has_label);
+        assert!(label_rows.clone().any(|y| ink(8, y) || ink(9, y)));
+        assert!(label_rows.into_iter().any(|y| ink(64, y) || ink(65, y)));
+    }
+
+    #[test]
+    fn short_labels_of_tiny_images_are_not_cut() {
+        let icon = solid(4, 4, [0, 255, 0, 255]);
+        let options = SheetOptions {
+            label_scale: 1,
+            ..SheetOptions::default()
+        };
+        let sheet = contact_sheet(&[SheetCell::new("wireframe", &icon)], &options).expect("ok");
+        assert_eq!(sheet.width(), 8 + 53 + 8); // 9 characters at 6 pixels, minus spacing.
     }
 
     #[test]
@@ -293,14 +349,23 @@ mod tests {
             Err(SheetError::InvalidOptions(_))
         ));
         let dot = solid(1, 1, [0; 4]);
-        let wide = SheetOptions {
-            padding: 20_000,
-            ..SheetOptions::default()
-        };
-        assert!(matches!(
-            contact_sheet(&[SheetCell::new("x", &dot)], &wide),
-            Err(SheetError::TooLarge { .. })
-        ));
+        for absurd in [
+            SheetOptions {
+                padding: 20_000,
+                ..SheetOptions::default()
+            },
+            SheetOptions {
+                padding: u32::MAX,
+                label_scale: u32::MAX,
+                title: Some("t".to_owned()),
+                ..SheetOptions::default()
+            },
+        ] {
+            assert!(matches!(
+                contact_sheet(&[SheetCell::new("x", &dot)], &absurd),
+                Err(SheetError::TooLarge { .. })
+            ));
+        }
     }
 
     #[test]

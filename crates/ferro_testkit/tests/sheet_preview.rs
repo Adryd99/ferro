@@ -59,7 +59,7 @@ fn scene(box_x: u32) -> RgbaImage {
 
 #[test]
 #[ignore = "writes a preview image to look at; run with --ignored"]
-fn preview_golden_diff() {
+fn preview_image_diff() {
     use ferro_testkit::compare::{ImageTolerance, compare_images};
 
     let expected = scene(200);
