@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M6
+- Precisata da: [ADR-0052](0052-input-nell-ecs.md) (sorgente e registratore come risorse, registrazione dal tick 0, `LookSettings` dall'header)
 
 ## Contesto
 
