@@ -47,7 +47,7 @@ pub struct ImportOptions<'a> {
     pub work: &'a Path,
     /// Threads for texture compression (the output does not depend on it).
     pub threads: usize,
-    /// Renders the contact sheet, if given.
+    /// Renders the contact sheet of a model; `None` skips it without a warning (ADR-0133).
     pub preview: Option<&'a dyn PreviewRenderer>,
 }
 

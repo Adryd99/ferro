@@ -48,7 +48,7 @@ pub use audit::{audit_manifest, budget_problems};
 pub use blender::{Blender, BlenderError};
 pub use budget::{budget_checks, lod_warnings, texture_check, triangle_check};
 pub use collision::{COLLISION_SUFFIX, CollisionAsset, CollisionError, CollisionShape};
-pub use compress::{BcFormat, compress_levels};
+pub use compress::{BcFormat, DecompressError, compress_levels, decompress_level};
 pub use config::{
     BakeSettings, Budget, BudgetPatch, CONFIG_FILE, CleanupSettings, CollisionKind,
     DecompositionSettings, DelightSettings, ImportConfig, PaletteColor, ProfilePatches,

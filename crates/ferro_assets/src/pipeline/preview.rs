@@ -1,14 +1,14 @@
-//! Step 8 of a model import (design §7, ADR-0032): the contact sheet hook. The renderer sits a
-//! layer above this crate, so the caller (the CLI) passes an implementation of
-//! [`PreviewRenderer`]; the pipeline asks it for a PNG and writes it to
-//! `processed/previews/`. Previews depend on GPU and driver, so they are not manifest outputs.
+//! Step 8 of a model import (design §7, ADR-0032, ADR-0133): the contact sheet hook. The renderer
+//! sits a layer above this crate, so the caller (the CLI) passes an implementation of
+//! [`PreviewRenderer`]; the pipeline asks it for a PNG and writes it to `processed/previews/`.
+//! Previews depend on GPU and driver, so they are not manifest outputs.
 
 use ferro_core::{AssetPath, ContentRoot};
 use serde::Serialize;
 
 use crate::pipeline::report::TextureRole;
 
-/// One view of the contact sheet.
+/// One view of the contact sheet (design §7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PreviewView {
@@ -36,17 +36,33 @@ impl PreviewView {
         Self::Wireframe,
         Self::Albedo,
     ];
+
+    /// The name in JSON and on the sheet: `front`, `side`, `back`, `three_quarter`,
+    /// `wireframe`, `albedo`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Front => "front",
+            Self::Side => "side",
+            Self::Back => "back",
+            Self::ThreeQuarter => "three_quarter",
+            Self::Wireframe => "wireframe",
+            Self::Albedo => "albedo",
+        }
+    }
 }
 
-/// What to render: the imported model and its textures, in content paths.
+/// What to render: the imported model and its textures, in content paths. The sheet shows the
+/// views, then every mesh of the GLB (its levels of detail), then the textures (ADR-0133).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PreviewRequest {
-    /// The processed GLB; mesh 0 is LOD0.
+    /// The processed GLB; mesh `k` is LOD `k`.
     pub model: AssetPath,
     /// The KTX2 textures by material index (`None`: primitives without material) and role.
     pub textures: Vec<(Option<usize>, TextureRole, AssetPath)>,
     /// The views, in sheet order.
     pub views: Vec<PreviewView>,
+    /// The line above the grid: the output, its profile, LOD0 and the budget verdict.
+    pub title: String,
     /// Where the pipeline writes the PNG.
     pub output: AssetPath,
 }
@@ -81,6 +97,14 @@ mod tests {
             preview_path(&AssetPath::parse("raw/a.glb").expect("valid")),
             None
         );
+    }
+
+    #[test]
+    fn views_are_named_as_in_json() {
         assert_eq!(PreviewView::ALL.len(), 6);
+        for view in PreviewView::ALL {
+            let json = serde_json::to_string(&view).expect("json");
+            assert_eq!(json, format!("\"{}\"", view.name()));
+        }
     }
 }

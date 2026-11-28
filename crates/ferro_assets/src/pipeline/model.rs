@@ -302,15 +302,6 @@ pub fn import_model(
     };
     let committed = commit(root, &request.output, meta, outputs)?;
 
-    // 8. Preview.
-    let preview = render_preview(
-        root,
-        options,
-        &request.output,
-        &texture_reports,
-        &mut warnings,
-    );
-
     let lod_reports: Vec<LodReport> = lods
         .iter()
         .enumerate()
@@ -321,6 +312,26 @@ pub fn import_model(
         })
         .collect();
     let checks = budget_report(&budget, &lod_reports, &texture_reports, &mut warnings);
+
+    // 8. Preview, titled with the budget verdict.
+    let verdict = if checks.iter().all(|check| check.ok) {
+        "within budget"
+    } else {
+        "OVER BUDGET"
+    };
+    let title = format!(
+        "{} - profile {profile} - lod0 {} triangles - {verdict}",
+        request.output,
+        lod_reports.first().map_or(0, |lod| lod.triangles)
+    );
+    let preview = render_preview(
+        root,
+        options,
+        &request.output,
+        title,
+        &texture_reports,
+        &mut warnings,
+    );
     Ok(ImportReport {
         source: request.source.clone(),
         manifest: committed.manifest,
@@ -439,17 +450,18 @@ fn asset(text: &str) -> Result<AssetPath, ImportError> {
     AssetPath::parse(text).map_err(|error| ImportError::internal("output path", error.to_string()))
 }
 
+/// Step 8: the contact sheet from the caller's renderer, written to `processed/previews/`. No
+/// renderer means the caller skips the preview (`ferro import --no-preview`); a renderer that
+/// fails gives a warning, never a failed import (ADR-0133).
 fn render_preview(
     root: &ContentRoot,
     options: &ImportOptions<'_>,
     output: &AssetPath,
+    title: String,
     textures: &[TextureReport],
     warnings: &mut Vec<String>,
 ) -> Option<AssetPath> {
-    let Some(renderer) = options.preview else {
-        warnings.push("no preview renderer: the contact sheet was not produced".to_owned());
-        return None;
-    };
+    let renderer = options.preview?;
     let path = preview_path(output)?;
     let request = PreviewRequest {
         model: output.clone(),
@@ -458,6 +470,7 @@ fn render_preview(
             .map(|t| (t.material, t.role, t.path.clone()))
             .collect(),
         views: PreviewView::ALL.to_vec(),
+        title,
         output: path.clone(),
     };
     match renderer

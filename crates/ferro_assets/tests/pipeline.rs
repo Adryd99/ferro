@@ -183,8 +183,10 @@ fn a_prop_comes_out_within_budget_with_every_output() {
         ]
     );
     assert_eq!(manifest.outputs, report.outputs);
+    // Without a renderer the caller skipped the preview: no sheet and no warning (ADR-0133).
+    assert_eq!(report.preview, None);
     assert!(
-        report.warnings.iter().any(|w| w.contains("preview")),
+        !report.warnings.iter().any(|w| w.contains("preview")),
         "{:?}",
         report.warnings
     );
@@ -338,11 +340,25 @@ fn stylize_and_config_files_change_and_record_the_import() {
 
 struct FakeRenderer {
     requests: RefCell<Vec<PreviewRequest>>,
+    /// Fails every render with this reason, if set.
+    failure: Option<&'static str>,
+}
+
+impl FakeRenderer {
+    fn new(failure: Option<&'static str>) -> Self {
+        Self {
+            requests: RefCell::new(Vec::new()),
+            failure,
+        }
+    }
 }
 
 impl PreviewRenderer for FakeRenderer {
     fn render(&self, _: &ContentRoot, request: &PreviewRequest) -> Result<Vec<u8>, String> {
         self.requests.borrow_mut().push(request.clone());
+        if let Some(reason) = self.failure {
+            return Err(reason.to_owned());
+        }
         Ok(png(
             &Rgba8Image::filled(4, 4, [255, 0, 255, 255]).expect("valid")
         ))
@@ -354,24 +370,54 @@ fn the_preview_hook_gets_the_model_and_its_textures() {
     let (dir, root) = content(12, 24, 32);
     let config = ImportConfig::default();
     let tools = MeshTools::Builtin;
-    let renderer = FakeRenderer {
-        requests: RefCell::new(Vec::new()),
-    };
+    let renderer = FakeRenderer::new(None);
     let work = dir.path().join("work");
     let mut options = ImportOptions::new(&config, &tools, &work);
     options.preview = Some(&renderer);
     let report = import_model(&root, &request(ImportProfile::Prop), &options).expect("import");
-    let preview = report.preview.expect("a preview");
+    let preview = report.preview.clone().expect("a preview");
     assert_eq!(preview, asset("processed/previews/props/ball.png"));
     assert!(root.exists(&preview));
     let requests = renderer.requests.borrow();
     assert_eq!(requests[0].model, asset("processed/props/ball.glb"));
     assert_eq!(requests[0].textures.len(), 3);
     assert_eq!(requests[0].views.len(), 6);
+    assert_eq!(requests[0].output, preview);
+    // The title carries the output, the profile, LOD0 and the budget verdict.
+    assert_eq!(
+        requests[0].title,
+        format!(
+            "processed/props/ball.glb - profile prop - lod0 {} triangles - within budget",
+            report.lods[0].triangles
+        )
+    );
     assert!(
         report.outputs.iter().all(|o| o.path != preview),
         "previews are not manifest outputs"
     );
+}
+
+#[test]
+fn a_preview_that_fails_is_a_warning() {
+    let (dir, root) = content(12, 24, 32);
+    let config = ImportConfig::default();
+    let tools = MeshTools::Builtin;
+    let renderer = FakeRenderer::new(Some("no GPU adapter"));
+    let work = dir.path().join("work");
+    let mut options = ImportOptions::new(&config, &tools, &work);
+    options.preview = Some(&renderer);
+    let report = import_model(&root, &request(ImportProfile::Prop), &options).expect("import");
+    assert_eq!(report.preview, None);
+    assert!(
+        report
+            .warnings
+            .contains(&"the contact sheet could not be rendered: no GPU adapter".to_owned()),
+        "{:?}",
+        report.warnings
+    );
+    assert!(!root.exists(&asset("processed/previews/props/ball.png")));
+    let manifest = AssetMeta::load(&root, &report.manifest).expect("manifest");
+    assert_eq!(manifest.verify(&root, report.manifest.path()), vec![]);
 }
 
 #[test]
