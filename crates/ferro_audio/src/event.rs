@@ -10,12 +10,19 @@
 //!  "end_tick":184}
 //! ```
 //!
-//! In the ECS event log (`{tick, seq, kind, entity, name, data}` lines, ADR-0061) the same
-//! event has `kind` = [`SoundEvent::name`] (`SoundPlayed`), the entity decoded from
-//! [`SoundEvent::emitter`] and the inner record ([`SoundPlayed`]) as `data`.
+//! The records are also the ECS events of the shared log (ADR-0061, ADR-0063): the
+//! `audio_log` system sends them, and an `events.jsonl` line (ADR-0014) has `kind` =
+//! [`SoundEvent::name`] (`SoundPlayed`, the event's `NAME`), `entity` and `entity_id` = the
+//! emitter's entity ([`EmitterId::entity`]) and the record without `kind` as `data`:
+//!
+//! ```json
+//! {"tick":120,"seq":57,"kind":"SoundPlayed","entity":"bot_1","entity_id":"7v0",
+//!  "data":{"attenuation":0.1724138,"bus":"Sfx","distance":10.0,"emitter":7,...}}
+//! ```
 
 use ferro_core::math::Vec3;
 use ferro_core::{AssetPath, Tick};
+use ferro_ecs::{Entity, Event};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -56,6 +63,17 @@ impl EmitterId {
     pub const fn generation(self) -> u32 {
         (self.0 >> 32) as u32
     }
+
+    /// The ECS entity this id encodes.
+    pub const fn entity(self) -> Entity {
+        Entity::from_raw(self.index(), self.generation())
+    }
+}
+
+impl From<Entity> for EmitterId {
+    fn from(entity: Entity) -> Self {
+        Self::from_entity(entity.index(), entity.generation())
+    }
 }
 
 /// One entry of the sound event log, tagged by `kind`.
@@ -81,21 +99,22 @@ impl SoundEvent {
     }
 
     /// Name of the event kind in the ECS event log: `SoundPlayed`, `SoundStopped` or
-    /// `BusVolumeChanged` (the `kind` tag of this record, in the ECS's naming).
+    /// `BusVolumeChanged` (the [`Event::NAME`] of the inner record, which is the ECS event).
     pub fn name(&self) -> &'static str {
         match self {
-            Self::SoundPlayed(_) => "SoundPlayed",
-            Self::SoundStopped(_) => "SoundStopped",
-            Self::BusVolumeChanged(_) => "BusVolumeChanged",
+            Self::SoundPlayed(_) => SoundPlayed::NAME,
+            Self::SoundStopped(_) => SoundStopped::NAME,
+            Self::BusVolumeChanged(_) => BusVolumeChanged::NAME,
         }
     }
 
-    /// The entity the event is about: the emitter of a `sound_played`. A `sound_stopped` names
-    /// its voice by `handle`, whose `sound_played` names the emitter; bus changes have none.
+    /// The entity the event is about: the emitter of the voice that started or stopped; bus
+    /// changes have none.
     pub fn emitter(&self) -> Option<EmitterId> {
         match self {
             Self::SoundPlayed(event) => event.emitter,
-            Self::SoundStopped(_) | Self::BusVolumeChanged(_) => None,
+            Self::SoundStopped(event) => event.emitter,
+            Self::BusVolumeChanged(_) => None,
         }
     }
 }
@@ -153,6 +172,9 @@ pub struct SoundStopped {
     pub handle: SoundHandle,
     /// Id of the sound event.
     pub sound: String,
+    /// Entity that played the voice, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emitter: Option<EmitterId>,
 }
 
 /// The volume of a bus changed.
@@ -166,10 +188,34 @@ pub struct BusVolumeChanged {
     pub volume: f32,
 }
 
+// The records are the ECS events of the shared log (ADR-0063). Written by hand because the
+// entity of a play or stop is its emitter, an `EmitterId` that encodes the entity.
+
+impl Event for SoundPlayed {
+    const NAME: &'static str = "SoundPlayed";
+
+    fn entity(&self) -> Option<Entity> {
+        self.emitter.map(EmitterId::entity)
+    }
+}
+
+impl Event for SoundStopped {
+    const NAME: &'static str = "SoundStopped";
+
+    fn entity(&self) -> Option<Entity> {
+        self.emitter.map(EmitterId::entity)
+    }
+}
+
+impl Event for BusVolumeChanged {
+    const NAME: &'static str = "BusVolumeChanged";
+}
+
 #[cfg(test)]
 mod tests {
     use ferro_core::math::Vec3;
     use ferro_core::{AssetPath, Tick};
+    use ferro_ecs::{Entity, Event};
     use serde_json::json;
 
     use super::{BusVolumeChanged, EmitterId, SoundEvent, SoundHandle, SoundPlayed, SoundStopped};
@@ -238,6 +284,7 @@ mod tests {
                 tick: Tick(130),
                 handle: SoundHandle(3),
                 sound: "sounds/rifle_shot.ron".into(),
+                emitter: Some(EmitterId(7)),
             }),
             SoundEvent::BusVolumeChanged(BusVolumeChanged {
                 tick: Tick(0),
@@ -256,9 +303,14 @@ mod tests {
             tick: Tick(1),
             handle: SoundHandle(2),
             sound: "s.ron".into(),
+            emitter: None,
         }))
         .expect("json");
-        assert_eq!(stopped["kind"], "sound_stopped");
+        assert_eq!(
+            stopped,
+            json!({"kind": "sound_stopped", "tick": 1, "handle": 2, "sound": "s.ron"}),
+            "a voice without emitter stops without one"
+        );
     }
 
     #[test]
@@ -277,6 +329,18 @@ mod tests {
             (extreme.index(), extreme.generation()),
             (u32::MAX, u32::MAX)
         );
+        for entity in [
+            Entity::from_raw(3, 0),
+            Entity::from_raw(3, 2),
+            Entity::from_raw(u32::MAX, u32::MAX),
+        ] {
+            let id = EmitterId::from(entity);
+            assert_eq!(
+                id,
+                EmitterId::from_entity(entity.index(), entity.generation())
+            );
+            assert_eq!(id.entity(), entity, "the id decodes to the same entity");
+        }
     }
 
     #[test]
@@ -290,8 +354,12 @@ mod tests {
             tick: Tick(1),
             handle: SoundHandle(3),
             sound: "sounds/rifle_shot.ron".into(),
+            emitter: Some(EmitterId::from_entity(7, 1)),
         });
-        assert_eq!((stopped.name(), stopped.emitter()), ("SoundStopped", None));
+        assert_eq!(
+            (stopped.name(), stopped.emitter()),
+            ("SoundStopped", Some(EmitterId::from_entity(7, 1)))
+        );
         let bus = SoundEvent::BusVolumeChanged(BusVolumeChanged {
             tick: Tick(1),
             bus: Bus::Music,
@@ -304,6 +372,39 @@ mod tests {
         };
         let data = serde_json::to_value(record).expect("json");
         assert!(data.get("kind").is_none() && data["emitter"] == 7, "{data}");
+    }
+
+    #[test]
+    fn records_are_ecs_events_about_their_emitter() {
+        assert_eq!(
+            [
+                SoundPlayed::NAME,
+                SoundStopped::NAME,
+                BusVolumeChanged::NAME
+            ],
+            ["SoundPlayed", "SoundStopped", "BusVolumeChanged"]
+        );
+        let record = played();
+        assert_eq!(Event::entity(&record), Some(Entity::from_raw(7, 0)));
+        assert_eq!(Event::by(&record), None);
+        let anonymous = SoundPlayed {
+            emitter: None,
+            ..played()
+        };
+        assert_eq!(Event::entity(&anonymous), None);
+        let stopped = SoundStopped {
+            tick: Tick(2),
+            handle: SoundHandle(3),
+            sound: "sounds/rifle_shot.ron".into(),
+            emitter: Some(EmitterId::from_entity(4, 2)),
+        };
+        assert_eq!(Event::entity(&stopped), Some(Entity::from_raw(4, 2)));
+        let bus = BusVolumeChanged {
+            tick: Tick(2),
+            bus: Bus::Sfx,
+            volume: 0.5,
+        };
+        assert_eq!(Event::entity(&bus), None);
     }
 
     #[test]

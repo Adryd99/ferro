@@ -291,6 +291,7 @@ fn stop_logs_once_and_ignores_ended_voices() {
             tick: Tick(3),
             handle: music,
             sound: MUSIC.into(),
+            emitter: None,
         }))
     );
     assert!(engine.backend().voice(music).is_none());
@@ -299,6 +300,66 @@ fn stop_logs_once_and_ignores_ended_voices() {
     engine.update(Tick(1000));
     assert!(!engine.stop(step), "it ended long ago");
     assert_eq!(engine.events().len(), 3);
+}
+
+#[test]
+fn stops_name_the_emitter_of_their_voice() {
+    let mut engine = engine(0);
+    let bot = EmitterId::from_entity(4, 1);
+    let shot = engine
+        .play(SHOT, PlayParams::at(Vec3::X).with_emitter(bot))
+        .expect("shot");
+    assert!(engine.stop(shot));
+    let Some(SoundEvent::SoundStopped(stopped)) = engine.events().last() else {
+        panic!("a stop was logged: {:?}", engine.events());
+    };
+    assert_eq!(stopped.emitter, Some(bot));
+    assert_eq!(
+        engine.events().last().and_then(SoundEvent::emitter),
+        Some(bot)
+    );
+}
+
+#[test]
+fn voices_lists_the_playing_sounds_in_play_order() {
+    let mut engine = engine(3);
+    engine.update(Tick(10));
+    let bot = EmitterId(2);
+    let music = engine.play(MUSIC, PlayParams::default()).expect("music");
+    let shot = engine
+        .play(
+            SHOT,
+            PlayParams::at(Vec3::new(12.0, 0.0, 0.0)).with_emitter(bot),
+        )
+        .expect("shot");
+    let listed: Vec<(SoundHandle, &str, Option<EmitterId>)> = engine
+        .voices()
+        .map(|voice| (voice.handle, voice.sound, voice.emitter))
+        .collect();
+    assert_eq!(listed, [(music, MUSIC, None), (shot, SHOT, Some(bot))]);
+
+    let record = last_played(&engine);
+    let voice = engine.voice(shot).expect("playing");
+    assert_eq!(voice.position, Some(Vec3::new(12.0, 0.0, 0.0)));
+    assert_eq!((voice.volume, voice.pan), (record.volume, record.pan));
+    assert_eq!(voice.end_tick, record.end_tick);
+    assert_eq!(engine.voice(music).map(|voice| voice.end_tick), Some(None));
+
+    // A move is stored at once and heard from the next update.
+    engine
+        .set_position(shot, Vec3::new(-12.0, 0.0, 0.0))
+        .expect("move");
+    let moved = engine.voice(shot).expect("playing");
+    assert_eq!(
+        (moved.position, moved.pan),
+        (Some(Vec3::new(-12.0, 0.0, 0.0)), 1.0)
+    );
+    engine.update(Tick(11));
+    assert_eq!(engine.voice(shot).map(|voice| voice.pan), Some(-1.0));
+
+    assert!(engine.stop(music));
+    assert!(engine.voice(music).is_none());
+    assert_eq!(engine.voices().count(), 1);
 }
 
 #[test]

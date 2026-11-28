@@ -105,10 +105,32 @@ struct LoadedSound {
     key: u64,
 }
 
+/// A playing sound, as [`AudioEngine::voices`] lists it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ActiveVoice<'a> {
+    /// Handle of the voice.
+    pub handle: SoundHandle,
+    /// Id of the sound event.
+    pub sound: &'a str,
+    /// Entity that played it, if any.
+    pub emitter: Option<EmitterId>,
+    /// World position, if any: the latest one given to
+    /// [`set_position`](AudioEngine::set_position).
+    pub position: Option<Vec3>,
+    /// Linear gain last sent to the backend, attenuation included (a move is heard, and
+    /// counted here, from the next [`update`](AudioEngine::update)).
+    pub volume: f32,
+    /// Stereo position last sent to the backend, in `[-1, 1]`.
+    pub pan: f32,
+    /// Tick at which the voice ends by itself; `None` for a looping sound.
+    pub end_tick: Option<Tick>,
+}
+
 /// What the engine remembers about a playing sound.
 #[derive(Debug, Clone)]
 struct Voice {
     sound: String,
+    emitter: Option<EmitterId>,
     spatial: Option<Spatial>,
     position: Option<Vec3>,
     /// Linear gain before the distance attenuation.
@@ -363,6 +385,7 @@ impl<B: AudioBackend> AudioEngine<B> {
         }
         let voice = Voice {
             sound: record.sound.clone(),
+            emitter: params.emitter,
             spatial,
             position: params.position,
             gain,
@@ -384,6 +407,7 @@ impl<B: AudioBackend> AudioEngine<B> {
             tick: self.tick,
             handle,
             sound: voice.sound,
+            emitter: voice.emitter,
         };
         if let Err(err) = self.backend.stop(&record) {
             self.backend_failed("stop", &err);
@@ -489,6 +513,20 @@ impl<B: AudioBackend> AudioEngine<B> {
         self.voices.len()
     }
 
+    /// The playing sounds in play order (by handle).
+    pub fn voices(&self) -> impl Iterator<Item = ActiveVoice<'_>> {
+        self.voices
+            .iter()
+            .map(|(&handle, voice)| active_voice(handle, voice))
+    }
+
+    /// The playing sound `handle`, or `None` once it ended or was stopped.
+    pub fn voice(&self, handle: SoundHandle) -> Option<ActiveVoice<'_>> {
+        self.voices
+            .get(&handle)
+            .map(|voice| active_voice(handle, voice))
+    }
+
     /// Ids of the loaded sounds, in order.
     pub fn sound_ids(&self) -> impl Iterator<Item = &str> {
         self.sounds.keys().map(String::as_str)
@@ -545,6 +583,18 @@ impl<B: AudioBackend> fmt::Debug for AudioEngine<B> {
             .field("voices", &self.voices.len())
             .field("pending_events", &self.events.len())
             .finish_non_exhaustive()
+    }
+}
+
+fn active_voice(handle: SoundHandle, voice: &Voice) -> ActiveVoice<'_> {
+    ActiveVoice {
+        handle,
+        sound: &voice.sound,
+        emitter: voice.emitter,
+        position: voice.position,
+        volume: voice.volume,
+        pan: voice.pan,
+        end_tick: voice.end_tick,
     }
 }
 

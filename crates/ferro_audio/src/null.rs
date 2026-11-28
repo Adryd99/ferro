@@ -207,6 +207,7 @@ mod tests {
             tick: Tick(6),
             handle: SoundHandle(1),
             sound: "sounds/a.ron".into(),
+            emitter: None,
         };
         backend.stop(&stop).expect("stop");
         backend.release(SoundHandle(2));
@@ -256,6 +257,7 @@ mod tests {
             tick: Tick(7),
             handle: SoundHandle(1),
             sound: "sounds/a.ron".into(),
+            emitter: None,
         };
         backend.stop(&stop).expect("stop");
         assert_eq!(backend.voices().count(), 0);
