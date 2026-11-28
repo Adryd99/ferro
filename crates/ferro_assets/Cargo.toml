@@ -7,7 +7,23 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+ferro_core.workspace = true
+gltf.workspace = true
+half = "2.7.1"
+image.workspace = true
+ktx2.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+xxhash-rust.workspace = true
+# MikkTSpace tangents: safe Rust, no dependencies, byte-identical to the reference C code.
+bevy_mikktspace = "1.0.0"
+# Pure-Rust math (acos, powf) so results do not depend on the platform's C math library.
+libm = { version = "0.2.16", default-features = false }
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [lints]
 workspace = true

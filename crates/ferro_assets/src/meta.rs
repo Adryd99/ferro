@@ -1,0 +1,534 @@
+//! `.meta.ron` manifests of imported assets (design §5, ADR-0031): source and its hash, import
+//! settings, license, and the produced files with their hashes.
+//!
+//! ```ron
+//! AssetMeta(
+//!     source: "raw/props/crate.glb",
+//!     source_hash: "xxh3:9f2c4e1a7b3d5f60",
+//!     settings: ImportSettings(profile: prop, height: 0.8),
+//!     license: License(name: "CC0-1.0", author: "Ferro", source: "Tripo"),
+//!     outputs: [OutputFile(path: "processed/props/crate.glb", hash: "xxh3:0123456789abcdef")],
+//! )
+//! ```
+
+use std::collections::BTreeSet;
+use std::fmt;
+use std::str::FromStr;
+
+use ferro_core::{AssetPath, Diagnostic, from_ron, to_ron};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::error::AssetError;
+use crate::hash::ContentHash;
+use crate::root::ContentRoot;
+
+/// Suffix of manifest files.
+pub const MANIFEST_SUFFIX: &str = ".meta.ron";
+
+/// The manifest of one import: what went in, how, under which license, and what came out.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AssetMeta {
+    /// The raw source file inside the content folder (usually under `raw/`).
+    pub source: AssetPath,
+    /// Hash of the source bytes at import time.
+    pub source_hash: ContentHash,
+    /// Settings the import ran with.
+    #[serde(default)]
+    pub settings: ImportSettings,
+    /// License and provenance of the source.
+    pub license: License,
+    /// Every file the import produced, in the order it wrote them.
+    pub outputs: Vec<OutputFile>,
+}
+
+/// Settings of `ferro import`; fields added later get defaults so old manifests stay valid.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ImportSettings {
+    /// Budget profile (design §7); none for assets without one (HDRIs, tileable materials).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<ImportProfile>,
+    /// Target height in meters (`--height`), overriding the profile's scale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub height: Option<f32>,
+    /// Stylization pass for tileable materials (`--stylize`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub stylize: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+
+/// The asset profiles of design §7, with the names `ferro import --profile` accepts.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportProfile {
+    /// First-person weapon: 15k–25k triangles, textures up to 2048, no collision.
+    HeroWeapon,
+    /// Character: 15k–30k triangles, textures up to 2048, hitboxes from the prefab.
+    Character,
+    /// Prop: 500–5k triangles, textures up to 1024, convex collision.
+    Prop,
+    /// Large prop: 5k–15k triangles, textures up to 2048, convex decomposition.
+    PropLarge,
+    /// Modular architecture: free budget, tileable materials, trimesh collision.
+    Architecture,
+}
+
+impl ImportProfile {
+    /// Every profile, in the order of the design's table.
+    pub const ALL: [Self; 5] = [
+        Self::HeroWeapon,
+        Self::Character,
+        Self::Prop,
+        Self::PropLarge,
+        Self::Architecture,
+    ];
+
+    /// The profile's name (`hero_weapon`, `prop_large`, ...).
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::HeroWeapon => "hero_weapon",
+            Self::Character => "character",
+            Self::Prop => "prop",
+            Self::PropLarge => "prop_large",
+            Self::Architecture => "architecture",
+        }
+    }
+}
+
+impl fmt::Display for ImportProfile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+impl FromStr for ImportProfile {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|profile| profile.name() == text)
+            .ok_or_else(|| {
+                let names: Vec<&str> = Self::ALL.iter().map(|p| p.name()).collect();
+                format!(
+                    "unknown profile `{text}`; expected one of {}",
+                    names.join(", ")
+                )
+            })
+    }
+}
+
+/// License and provenance of an asset, for `ferro assets licenses`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct License {
+    /// SPDX identifier (`CC0-1.0`, `CC-BY-4.0`) or the license's name if it has none.
+    pub name: String,
+    /// Author or rights holder.
+    pub author: String,
+    /// Where the asset comes from (`Tripo`, `ambientCG`, `Poly Haven`, ...).
+    pub source: String,
+    /// Page the asset was obtained from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+/// A file produced by an import, with its hash.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OutputFile {
+    /// Path inside the content folder (usually under `processed/`).
+    pub path: AssetPath,
+    /// Hash of the bytes written.
+    pub hash: ContentHash,
+}
+
+/// The manifest path of an imported asset: its path plus `.meta.ron`, label dropped
+/// (`processed/props/crate.glb` → `processed/props/crate.glb.meta.ron`).
+pub fn manifest_path(asset: &AssetPath) -> AssetPath {
+    AssetPath::parse(&format!("{}{MANIFEST_SUFFIX}", asset.path()))
+        .unwrap_or_else(|_| asset.without_label())
+}
+
+impl AssetMeta {
+    /// Parses a manifest; `file` is used in the diagnostic.
+    pub fn from_ron(text: &str, file: &str) -> Result<Self, Diagnostic> {
+        from_ron(text, file)
+    }
+
+    /// The manifest as RON with LF line endings on every platform and a final newline.
+    pub fn to_ron(&self) -> Result<String, Diagnostic> {
+        let mut text = to_ron(self)?.replace("\r\n", "\n");
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+        Ok(text)
+    }
+
+    /// Reads and parses the manifest at `manifest`.
+    pub fn load(root: &ContentRoot, manifest: &AssetPath) -> Result<Self, Diagnostic> {
+        let text = root
+            .read_to_string(manifest)
+            .map_err(|error| error.to_diagnostic())?;
+        Self::from_ron(&text, manifest.path())
+    }
+
+    /// Writes the manifest to `manifest`.
+    pub fn save(&self, root: &ContentRoot, manifest: &AssetPath) -> Result<(), AssetError> {
+        let text = self.to_ron().map_err(|diagnostic| AssetError::Serialize {
+            path: manifest.to_string(),
+            message: diagnostic.message,
+        })?;
+        root.write(manifest, text.as_bytes())
+    }
+
+    /// Structural checks that need no files; `file` is the manifest's path for diagnostics.
+    pub fn validate(&self, file: &str) -> Vec<Diagnostic> {
+        let mut problems = Vec::new();
+        let mut error = |field: &str, expected: &str, found: String, message: &str| {
+            problems.push(
+                Diagnostic::error(message)
+                    .in_file(file)
+                    .field(field)
+                    .expected(expected)
+                    .found(found),
+            );
+        };
+        if self.source.label().is_some() {
+            error(
+                "source",
+                "a file path without `#label`",
+                format!("`{}`", self.source),
+                "the source must be a whole file",
+            );
+        }
+        let license = &self.license;
+        for (field, value, expected) in [
+            (
+                "license.name",
+                &license.name,
+                "an SPDX identifier such as `CC0-1.0`, or the license name",
+            ),
+            (
+                "license.author",
+                &license.author,
+                "the author or rights holder",
+            ),
+            (
+                "license.source",
+                &license.source,
+                "where the asset comes from (`Tripo`, `ambientCG`, `Poly Haven`, ...)",
+            ),
+        ] {
+            if value.trim().is_empty() {
+                error(
+                    field,
+                    expected,
+                    "an empty string".to_owned(),
+                    "license field is empty",
+                );
+            }
+        }
+        if let Some(url) = &license.url
+            && !(url.starts_with("https://") || url.starts_with("http://"))
+        {
+            error(
+                "license.url",
+                "an http(s) URL",
+                format!("`{url}`"),
+                "license URL is not a web address",
+            );
+        }
+        if let Some(height) = self.settings.height
+            && !(height.is_finite() && height > 0.0)
+        {
+            error(
+                "settings.height",
+                "a positive height in meters",
+                height.to_string(),
+                "invalid import height",
+            );
+        }
+        if self.outputs.is_empty() {
+            error(
+                "outputs",
+                "at least one output file",
+                "an empty list".to_owned(),
+                "the import produced no files",
+            );
+        }
+        let mut seen = BTreeSet::new();
+        for (i, output) in self.outputs.iter().enumerate() {
+            let field = format!("outputs[{i}].path");
+            if output.path.label().is_some() {
+                error(
+                    &field,
+                    "a file path without `#label`",
+                    format!("`{}`", output.path),
+                    "outputs are whole files",
+                );
+            }
+            if output.path == self.source {
+                error(
+                    &field,
+                    "a path different from the source",
+                    format!("`{}`", output.path),
+                    "an output would overwrite the source",
+                );
+            }
+            if !seen.insert(output.path.path()) {
+                error(
+                    &field,
+                    "each output listed once",
+                    format!("`{}` twice", output.path),
+                    "duplicate output",
+                );
+            }
+        }
+        problems
+    }
+
+    /// Compares the hashes with the files on disk: a changed or missing source is a warning
+    /// (re-import), a changed or missing output an error.
+    pub fn verify(&self, root: &ContentRoot, file: &str) -> Vec<Diagnostic> {
+        let mut problems = Vec::new();
+        match root.read(&self.source) {
+            Ok(bytes) => {
+                let hash = ContentHash::of(&bytes);
+                if hash != self.source_hash {
+                    problems.push(
+                        Diagnostic::warning(
+                            "the source changed since the import; run `ferro import` again",
+                        )
+                        .in_file(file)
+                        .field("source_hash")
+                        .expected(self.source_hash.to_string())
+                        .found(hash.to_string()),
+                    );
+                }
+            }
+            Err(read_error) => problems.push(
+                Diagnostic::warning(format!(
+                    "the source cannot be read, so the asset cannot be re-imported: {read_error}"
+                ))
+                .in_file(file)
+                .field("source"),
+            ),
+        }
+        for (i, output) in self.outputs.iter().enumerate() {
+            let field = format!("outputs[{i}]");
+            match root.read(&output.path) {
+                Ok(bytes) => {
+                    let hash = ContentHash::of(&bytes);
+                    if hash != output.hash {
+                        problems.push(
+                            Diagnostic::error(format!(
+                                "`{}` was modified after the import; run `ferro import` again",
+                                output.path
+                            ))
+                            .in_file(file)
+                            .field(format!("{field}.hash"))
+                            .expected(output.hash.to_string())
+                            .found(hash.to_string()),
+                        );
+                    }
+                }
+                Err(read_error) => problems.push(
+                    Diagnostic::error(format!("an imported file is missing: {read_error}"))
+                        .in_file(file)
+                        .field(format!("{field}.path")),
+                ),
+            }
+        }
+        problems
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ferro_core::AssetPath;
+
+    use super::{AssetMeta, ImportProfile, ImportSettings, License, OutputFile, manifest_path};
+    use crate::hash::ContentHash;
+    use crate::root::ContentRoot;
+
+    fn asset(text: &str) -> AssetPath {
+        AssetPath::parse(text).expect("valid asset path")
+    }
+
+    pub(crate) fn sample() -> AssetMeta {
+        AssetMeta {
+            source: asset("raw/props/crate.glb"),
+            source_hash: ContentHash::of(b"raw crate"),
+            settings: ImportSettings {
+                profile: Some(ImportProfile::PropLarge),
+                height: Some(0.8),
+                stylize: false,
+            },
+            license: License {
+                name: "CC0-1.0".to_owned(),
+                author: "Ferro".to_owned(),
+                source: "Tripo".to_owned(),
+                url: None,
+            },
+            outputs: vec![
+                OutputFile {
+                    path: asset("processed/props/crate.glb"),
+                    hash: ContentHash::of(b"crate glb"),
+                },
+                OutputFile {
+                    path: asset("processed/props/crate_albedo.ktx2"),
+                    hash: ContentHash::of(b"crate albedo"),
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn round_trips_through_ron_with_lf_line_endings() {
+        let meta = sample();
+        let text = meta.to_ron().expect("serialize");
+        assert!(!text.contains('\r'), "{text:?}");
+        assert!(text.ends_with('\n'));
+        assert!(text.starts_with("AssetMeta("), "{text}");
+        assert!(text.contains("profile: prop_large"), "{text}");
+        assert!(
+            !text.contains("url"),
+            "absent optional fields are omitted: {text}"
+        );
+        assert!(!text.contains("stylize"), "false flags are omitted: {text}");
+        assert_eq!(
+            AssetMeta::from_ron(&text, "m.meta.ron").expect("parse"),
+            meta
+        );
+        assert_eq!(meta.validate("m.meta.ron"), vec![]);
+    }
+
+    #[test]
+    fn hand_written_manifests_parse() {
+        let text = r#"
+            // Written by hand: implicit Some, no struct names, settings omitted.
+            (
+                source: "raw/hdri/noon.exr",
+                source_hash: "xxh3:00000000000000ff",
+                license: (name: "CC0-1.0", author: "Poly Haven", source: "Poly Haven",
+                          url: "https://polyhaven.com/a/noon"),
+                outputs: [(path: "processed/hdri/noon.ktx2", hash: "xxh3:0000000000000001")],
+            )
+        "#;
+        let meta = AssetMeta::from_ron(text, "processed/hdri/noon.ktx2.meta.ron").expect("parse");
+        assert_eq!(meta.settings, ImportSettings::default());
+        assert_eq!(
+            meta.license.url.as_deref(),
+            Some("https://polyhaven.com/a/noon")
+        );
+        assert_eq!(meta.source_hash, ContentHash::new(0xff));
+    }
+
+    #[test]
+    fn parse_errors_point_at_the_field() {
+        let text = "AssetMeta(\n  source: \"raw/a.glb\",\n  source_hash: \"xxh3:00000000000000ff\",\n  licence: (),\n)";
+        let error = AssetMeta::from_ron(text, "a.meta.ron").expect_err("typo");
+        assert_eq!(error.file.as_deref(), Some("a.meta.ron"));
+        assert_eq!(error.line, Some(4));
+        assert_eq!(error.found.as_deref(), Some("`licence`"));
+
+        let text = "(source: \"raw/a.glb\", source_hash: \"md5:12\", license: (name: \"x\", author: \"y\", source: \"z\"), outputs: [])";
+        let error = AssetMeta::from_ron(text, "a.meta.ron").expect_err("bad hash");
+        assert!(error.message.contains("xxh3:"), "{error}");
+
+        let text = "(source: \"raw/a.glb\", source_hash: \"xxh3:00000000000000ff\", settings: (profile: big_prop), license: (name: \"x\", author: \"y\", source: \"z\"), outputs: [])";
+        let error = AssetMeta::from_ron(text, "a.meta.ron").expect_err("bad profile");
+        assert!(
+            error
+                .expected
+                .as_deref()
+                .is_some_and(|e| e.contains("`prop_large`")),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn validation_reports_each_problem_with_its_field() {
+        let mut meta = sample();
+        meta.license.author = "  ".to_owned();
+        meta.license.url = Some("polyhaven.com".to_owned());
+        meta.settings.height = Some(-1.0);
+        meta.outputs.push(meta.outputs[0].clone());
+        meta.outputs.push(OutputFile {
+            path: meta.source.clone(),
+            hash: ContentHash::new(1),
+        });
+        let fields: Vec<String> = meta
+            .validate("m.meta.ron")
+            .into_iter()
+            .filter_map(|d| d.field)
+            .collect();
+        assert_eq!(
+            fields,
+            [
+                "license.author",
+                "license.url",
+                "settings.height",
+                "outputs[2].path",
+                "outputs[3].path"
+            ]
+        );
+        let mut empty = sample();
+        empty.outputs.clear();
+        assert_eq!(empty.validate("m")[0].field.as_deref(), Some("outputs"));
+    }
+
+    #[test]
+    fn verify_compares_hashes_with_the_files() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let root = ContentRoot::new(dir.path());
+        let mut meta = sample();
+        root.write(&meta.source, b"raw crate").expect("write");
+        root.write(&meta.outputs[0].path, b"crate glb")
+            .expect("write");
+        root.write(&meta.outputs[1].path, b"crate albedo")
+            .expect("write");
+        assert_eq!(meta.verify(&root, "m"), vec![]);
+
+        let manifest = manifest_path(&meta.outputs[0].path);
+        assert_eq!(manifest.path(), "processed/props/crate.glb.meta.ron");
+        meta.save(&root, &manifest).expect("save");
+        assert_eq!(AssetMeta::load(&root, &manifest).expect("load"), meta);
+
+        root.write(&meta.source, b"raw crate v2").expect("write");
+        root.write(&meta.outputs[1].path, b"edited by hand")
+            .expect("write");
+        meta.outputs[0].path = AssetPath::parse("processed/props/gone.glb").expect("valid");
+        let problems = meta.verify(&root, "m");
+        let summary: Vec<(bool, Option<String>)> = problems
+            .iter()
+            .map(|d| (d.is_error(), d.field.clone()))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (false, Some("source_hash".to_owned())),
+                (true, Some("outputs[0].path".to_owned())),
+                (true, Some("outputs[1].hash".to_owned())),
+            ]
+        );
+    }
+
+    #[test]
+    fn profiles_parse_from_their_cli_names() {
+        for profile in ImportProfile::ALL {
+            assert_eq!(profile.name().parse::<ImportProfile>(), Ok(profile));
+            assert_eq!(profile.to_string(), profile.name());
+        }
+        let error = "huge".parse::<ImportProfile>().expect_err("unknown");
+        assert!(error.contains("hero_weapon, character, prop, prop_large, architecture"));
+    }
+}
