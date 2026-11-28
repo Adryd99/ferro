@@ -48,4 +48,4 @@ pub use headless::{IssueKind, RunIssue, RunOptions, RunReport, SystemSummary, ru
 pub use output::{EventLine, MetricsLine, OutputError, TickHash};
 pub use phase::Phase;
 pub use scene::{BUILTIN_PREFIX, BuiltinScene, find_builtin};
-pub use schedule::{APPLY_COMMANDS, BoxedSystem, SystemInfo};
+pub use schedule::{APPLY_COMMANDS, SystemInfo};

@@ -251,6 +251,22 @@ impl AppBuilder {
     }
 }
 
+impl fmt::Debug for AppBuilder {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let systems: Vec<&SystemInfo> = self.systems.iter().map(|(info, _)| info).collect();
+        let startup: Vec<&str> = self.startup.iter().map(|(name, _)| name.as_str()).collect();
+        f.debug_struct("AppBuilder")
+            .field("world", &self.world)
+            .field("systems", &systems)
+            .field("startup", &startup)
+            .field("tick_rate", &self.tick_rate)
+            .field("seed", &self.seed)
+            .field("max_catch_up", &self.max_catch_up)
+            .field("errors", &self.errors)
+            .finish()
+    }
+}
+
 /// Checks names (valid, unique, not reserved) and phases of the systems.
 fn check_systems(systems: &[(SystemInfo, BoxedSystem)], errors: &mut Vec<SetupError>) {
     let mut seen = BTreeSet::from([APPLY_COMMANDS]);

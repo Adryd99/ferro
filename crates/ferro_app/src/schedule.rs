@@ -11,7 +11,7 @@ use crate::phase::Phase;
 pub const APPLY_COMMANDS: &str = "apply_commands";
 
 /// A system as stored by the app: any `FnMut(&mut World)`, including a plain `fn`.
-pub type BoxedSystem = Box<dyn FnMut(&mut World) + Send>;
+pub(crate) type BoxedSystem = Box<dyn FnMut(&mut World) + Send>;
 
 /// What a schedule entry runs.
 pub(crate) enum Run {

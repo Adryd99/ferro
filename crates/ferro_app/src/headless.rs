@@ -180,7 +180,7 @@ impl Timings {
     }
 }
 
-/// Runs `options.ticks` ticks of `app` at full speed without `Extract`, recording events,
+/// Runs `options.ticks` ticks of `app` at full speed (turning `Extract` off), recording events,
 /// metrics and state hashes, and writes the run files if `options.out_dir` is set.
 ///
 /// A panicking system or a serialization failure stops the run: the report then has
