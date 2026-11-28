@@ -81,7 +81,7 @@ pub enum RenderError {
     /// A render setting is invalid.
     #[error("render settings: field `{field}`: expected {expected}, found {found}")]
     InvalidSettings {
-        /// Field name (e.g. `clear_color`).
+        /// Field name (e.g. `exposure_ev`).
         field: &'static str,
         /// What a valid value looks like.
         expected: String,
