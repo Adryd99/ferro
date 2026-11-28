@@ -18,7 +18,9 @@
 //! - Literals: numbers, strings in `"` or `'`, `true`, `false`, `null`.
 //! - Operators, loosest first: `||`, `&&`, `!`, then `== != < <= > >=` (not chainable);
 //!   parentheses group.
-//! - Missing components, fields or indices are errors listing what exists, never `false`.
+//! - Arrays and objects compare only with `null` (`Target.pos != null`: is it set?).
+//! - Missing components, fields or indices, and steps into `null`, are errors listing what
+//!   exists, never `false` ([`EvalError::is_missing`] tells them apart from type errors).
 
 mod eval;
 mod lexer;
@@ -74,14 +76,15 @@ pub struct EvalError {
 }
 
 impl EvalError {
-    /// True when a component, field or index does not exist (a query can treat the entity as
-    /// not matching).
+    /// True when a component, field or index does not exist, or a path steps into `null` (an
+    /// optional value that is not set): a query can treat the entity as not matching.
     pub fn is_missing(&self) -> bool {
         matches!(
             self.kind,
             EvalErrorKind::MissingComponent { .. }
                 | EvalErrorKind::MissingField { .. }
                 | EvalErrorKind::IndexOutOfRange { .. }
+                | EvalErrorKind::NullValue { .. }
         )
     }
 }
@@ -117,7 +120,15 @@ pub enum EvalErrorKind {
         /// Length of the array.
         len: usize,
     },
-    /// A field or index was applied to a value that has none.
+    /// A field or index was applied to `null` (an optional value that is not set).
+    #[error("`{path}` is null, so it has no {step}")]
+    NullValue {
+        /// Path of the null value.
+        path: String,
+        /// The step that could not be taken.
+        step: String,
+    },
+    /// A field or index was applied to a number, string or boolean.
     #[error("`{path}` is {found}, so it has no {step}")]
     NotAContainer {
         /// Path of the value.
@@ -127,7 +138,7 @@ pub enum EvalErrorKind {
         /// The step that could not be taken.
         step: String,
     },
-    /// An array or object was used in a comparison.
+    /// An array or object was compared with something other than `null`.
     #[error("`{path}` is {found}: compare one element, e.g. `{hint}`")]
     Composite {
         /// Path of the value.
@@ -283,8 +294,14 @@ impl<'de> Deserialize<'de> for Expr {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let source = String::deserialize(deserializer)?;
         Self::parse(&source)
-            .map_err(|err| serde::de::Error::custom(format!("invalid check `{source}`: {err}")))
+            .map_err(|err| serde::de::Error::custom(invalid_check_message(&source, &err)))
     }
+}
+
+/// The deserialization error of an invalid expression (`Scenario::parse` recognizes it to
+/// add the field, what was expected and what was found).
+pub(crate) fn invalid_check_message(source: &str, err: &ParseError) -> String {
+    format!("invalid check `{source}`: {err}")
 }
 
 impl JsonSchema for Expr {
@@ -425,6 +442,56 @@ mod tests {
             .check(&bot())
             .expect_err("types");
         assert!(!err.is_missing());
+    }
+
+    #[test]
+    fn stepping_into_null_is_missing_data() {
+        let err = Expr::parse("Health.regen.x > 0")
+            .expect("valid")
+            .check(&bot())
+            .expect_err("null");
+        assert_eq!(
+            err.to_string(),
+            "column 14: `Health.regen` is null, so it has no field `x`"
+        );
+        assert!(err.is_missing(), "an unset optional value is missing data");
+        assert_eq!(
+            eval_error("Health.regen[0] == 1"),
+            "column 13: `Health.regen` is null, so it has no index `[0]`"
+        );
+        let scalar = Expr::parse("Health.current.x == 0")
+            .expect("valid")
+            .check(&bot())
+            .expect_err("number");
+        assert!(
+            !scalar.is_missing(),
+            "a field of a number is a mistake in the check"
+        );
+    }
+
+    #[test]
+    fn arrays_and_objects_compare_with_null_only() {
+        let data = json!({
+            "Target": {"aim": [1.0, 2.0, 3.0], "info": {"name": "bot_1"}, "pos": null},
+        });
+        let check = |source: &str| Expr::parse(source).expect("valid").check(&data);
+        assert_eq!(check("Target.aim != null"), Ok(true));
+        assert_eq!(check("Target.aim == null"), Ok(false));
+        assert_eq!(check("null != Target.info"), Ok(true));
+        assert_eq!(check("Target.info == null"), Ok(false));
+        assert_eq!(check("Target.pos == null"), Ok(true));
+        assert_eq!(check("Target.pos == null || Target.pos.x > 0"), Ok(true));
+        for source in [
+            "Target.aim == Target.aim",
+            "Target.info != 1",
+            "Target.aim < null",
+        ] {
+            let err = check(source).expect_err("composite");
+            assert!(
+                matches!(err.kind, EvalErrorKind::Composite { .. }),
+                "{source}: {err}"
+            );
+        }
     }
 
     #[test]

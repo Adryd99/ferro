@@ -38,8 +38,13 @@ pub(super) fn eval<'a>(node: &Node, data: &'a Value) -> Result<Cow<'a, Value>, E
         } => {
             let l = eval(left, data)?;
             let r = eval(right, data)?;
-            for (node, value) in [(left, &l), (right, &r)] {
-                composite_check(node, value)?;
+            // `== null` and `!= null` tell whether an optional value is set, whatever its
+            // type; any other comparison of an array or an object is an error.
+            let null_test = op.is_equality() && (l.is_null() || r.is_null());
+            if !null_test {
+                for (node, value) in [(left, &l), (right, &r)] {
+                    composite_check(node, value)?;
+                }
             }
             compare(*op, &l, &r)
                 .map(|holds| Cow::Owned(Value::Bool(holds)))
@@ -65,7 +70,7 @@ fn truth(node: &Node, data: &Value, op: &str) -> Result<bool, EvalError> {
     }
 }
 
-/// Arrays and objects (only paths produce them) cannot be compared: point at an element.
+/// Arrays and objects (only paths produce them) compare only with `null`: point at an element.
 fn composite_check(node: &Node, value: &Value) -> Result<(), EvalError> {
     let Node::Path(path) = node else {
         return Ok(());
@@ -177,20 +182,32 @@ pub(super) fn resolve<'a>(path: &Path, data: &'a Value) -> Result<&'a Value, Eva
             (Step::Index(index), Value::Array(items)) => {
                 element(path, i, items, *index).map_err(error)?
             }
+            // An optional value that is not set: the data is missing, not of the wrong type.
+            (step, Value::Null) => {
+                return Err(error(EvalErrorKind::NullValue {
+                    path: path.prefix(i),
+                    step: describe_step(step),
+                }));
+            }
             (step, other) => {
                 return Err(error(EvalErrorKind::NotAContainer {
                     path: path.prefix(i),
                     found: describe(other),
-                    step: match step {
-                        Step::Field(name) => format!("field `{name}`"),
-                        Step::Index(index) => format!("index `[{index}]`"),
-                        Step::Key(key) => format!("key `[{key:?}]`"),
-                    },
+                    step: describe_step(step),
                 }));
             }
         };
     }
     Ok(current)
+}
+
+/// `` field `x` ``, `` index `[2]` `` or `` key `["k"]` `` for error messages.
+fn describe_step(step: &Step) -> String {
+    match step {
+        Step::Field(name) => format!("field `{name}`"),
+        Step::Index(index) => format!("index `[{index}]`"),
+        Step::Key(key) => format!("key `[{key:?}]`"),
+    }
 }
 
 /// `.x .y .z .w` on an array are `[0] [1] [2] [3]`.

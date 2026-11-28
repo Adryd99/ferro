@@ -27,8 +27,9 @@ cosa può fare uno script e quali dati il runner passa alla valutazione.
 - **Tick**: si contano da 0; `run_ticks: 60` simula i tick 0..=59. Lo **stato al tick N** è il
   mondo dopo la fine del tick N (dopo la fase `Commands`): lì si prendono snapshot e
   screenshot. Un input con `tick: N` vale nella fase `Input` del tick N; un evento ha il tick in
-  cui è stato emesso. `within_ticks: (a, b)` è inclusivo. Ogni tick citato deve essere
-  `< run_ticks`.
+  cui è stato emesso. `within_ticks: (a, b)` è inclusivo, con `a <= b`. Ogni tick citato deve
+  essere `< run_ticks`. `Scenario::validate` controlla questi vincoli; la valutazione non
+  presuppone che siano stati controllati (una finestra vuota è un `error` dello scenario).
 - **Aspettative**: `At(tick, entity, check)` valuta un'espressione (ADR-0071) sui componenti
   dell'entità in quello stato; `Event(kind, by, entity, within_ticks)` chiede almeno un evento
   del tipo dato (filtri `by`, `entity`, finestra opzionali); `NoErrors` chiede che il run non
@@ -38,12 +39,14 @@ cosa può fare uno script e quali dati il runner passa alla valutazione.
   valore}}}`; eventi come le righe di `events.jsonl` (`tick`, `kind`, `entity`, `by` e altri
   campi liberi); errori (`tick` opzionale, `message`); screenshot (tick → percorso).
 - **Report**: per ogni aspettativa stato `passed`, `failed` (il gioco non fa ciò che si
-  aspettava: controllo falso, entità, componente o campo mancante, evento assente) o `error`
-  (problema dello scenario o del runner: controllo di tipo sbagliato, per esempio un numero
-  confrontato con una stringa, oppure snapshot mancante), con tick, messaggio,
-  valori reali (i percorsi del controllo, gli eventi dello stesso tipo, gli errori) e lo
-  screenshot del tick (o il primo dentro la finestra dell'evento). Lo scenario passa solo se
-  tutte passano.
+  aspettava: controllo falso, entità, componente o campo mancante, valore `null` attraversato,
+  evento assente) o `error` (non si è potuto controllare), con tick, messaggio, valori reali
+  (i percorsi del controllo, gli eventi dello stesso tipo, gli errori) e lo screenshot del
+  tick (o il primo dentro la finestra dell'evento). Un `error` ha `error_source`: `scenario`
+  (lo corregge chi scrive lo scenario: controllo di tipo sbagliato, per esempio un numero
+  confrontato con una stringa, o finestra di tick vuota) oppure `runner` (lo corregge il
+  runner: snapshot mancante, dati di un'entità che non sono un oggetto di componenti). Lo
+  scenario passa solo se tutte passano.
 
 ## Alternative considerate
 
@@ -55,6 +58,8 @@ cosa può fare uno script e quali dati il runner passa alla valutazione.
 ## Conseguenze
 
 - Il runner (con `ferro_app`) deve rispettare la semantica dei tick e produrre un `RunRecord`;
-  `ferro scenario` stampa il report: codice 1 se lo scenario non è valido, 2 se un'aspettativa
-  è `failed`, 3 se ci sono solo `error` del runner (ADR-0002).
+  `ferro scenario` stampa il report ed esce, nell'ordine (ADR-0002): 1 se lo scenario non è
+  valido (diagnostica di `parse` o `validate`, oppure un `error` con `error_source: scenario`),
+  altrimenti 2 se un'aspettativa è `failed`, altrimenti 3 se resta un `error` con
+  `error_source: runner`, altrimenti 0.
 - Il formato di `events.jsonl` deve avere almeno `tick` e `kind` per ogni riga.

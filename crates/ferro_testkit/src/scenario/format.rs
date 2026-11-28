@@ -138,9 +138,11 @@ impl fmt::Display for Expectation {
 }
 
 impl Scenario {
-    /// Parses a scenario file; `file` is used in the diagnostic.
+    /// Parses a scenario file; `file` is used in the diagnostic. An invalid `check` is
+    /// reported with its field (`expect[i].check`), what was expected and what was found.
     pub fn parse(text: &str, file: &str) -> Result<Self, Diagnostic> {
         ferro_core::from_ron(text, file)
+            .map_err(|diagnostic| super::check_error::locate(diagnostic, text, file))
     }
 
     /// Checks what the format cannot express (tick ranges, step order, empty names); the
@@ -380,13 +382,16 @@ mod tests {
             FILE,
         )
         .expect_err("bad check");
-        assert!(
-            err.message.contains(
-                "invalid check `Health.current = 0`: column 16: expected `==` (a single `=` is \
-                 not an operator), found `=`"
-            ),
-            "{err}"
+        assert_eq!(
+            err.message,
+            "invalid check `Health.current = 0` at column 16 of the check"
         );
+        assert_eq!(err.field.as_deref(), Some("expect[0].check"));
+        assert_eq!(
+            err.expected.as_deref(),
+            Some("`==` (a single `=` is not an operator)")
+        );
+        assert_eq!(err.found.as_deref(), Some("`=`"));
         assert!(Scenario::parse("(scene: \"../a.ron\", seed: 1, run_ticks: 5)", FILE).is_err());
         assert!(
             Scenario::parse(

@@ -37,15 +37,18 @@ arrivano dal dump JSON del registro di reflection: `Transform` è serializzato c
   (gli apici singoli evitano gli escape dentro una stringa RON), `true`, `false`, `null`.
 - **Tipi**: `==` e `!=` confrontano valori dello stesso tipo (numero, stringa, booleano) oppure
   qualsiasi valore con `null`; `<`, `<=`, `>`, `>=` solo numeri. Gli interi si confrontano
-  esatti, gli altri numeri come `f64`. Array e oggetti non si confrontano (l'errore suggerisce
-  un indice). `&&`, `||` e `!` vogliono booleani e cortocircuitano; un controllo deve
-  produrre un booleano.
+  esatti, gli altri numeri come `f64`. Array e oggetti si confrontano solo con `null`
+  (`Target.pos != null` dice se un campo opzionale è impostato); in ogni altro confronto
+  l'errore suggerisce un indice. `&&`, `||` e `!` vogliono booleani e cortocircuitano; un
+  controllo deve produrre un booleano.
 - **Errori**: colonna 1-based (in caratteri) nell'espressione, cosa ci si aspettava e cosa si è
   trovato (per `Health.current <`: ``column 17: expected a number or a path after `<`, found
   end of input``). Anche gli
   errori di valutazione portano la colonna della sottoespressione; componente, campo o indice
-  mancante elencano i nomi disponibili. Un dato mancante è un errore, mai `false`:
-  `ferro query` può trattarlo come "non corrisponde" con `EvalError::is_missing`.
+  mancante elencano i nomi disponibili. Un dato mancante (componente, campo o indice assente,
+  oppure un passo dentro un valore `null`, cioè un `Option` non impostato) è un errore, mai
+  `false`: `ferro query` può trattarlo come "non corrisponde" con `EvalError::is_missing`. Un
+  campo chiesto a un numero, una stringa o un booleano è invece un errore del controllo.
 - Niente aritmetica, funzioni o confronto approssimato in v1: si scrivono intervalli
   (`A.x > 0.99 && A.x < 1.01`).
 
@@ -61,4 +64,6 @@ arrivano dal dump JSON del registro di reflection: `Transform` è serializzato c
 
 - `ferro_testkit::expr` è l'unico parser delle espressioni: scenari e `ferro query` usano lo
   stesso codice e gli stessi messaggi.
-- `ferro validate` (via `Scenario::validate`) segnala le espressioni invalide prima di eseguire.
+- `ferro validate` segnala le espressioni invalide prima di eseguire: `Scenario::parse` le
+  riporta come gli altri errori di contenuto, con campo (`expect[i].check`), atteso, trovato e
+  colonna del problema nel file (quella della stringa se contiene escape).

@@ -43,6 +43,15 @@ pub enum OutputFile {
 }
 
 impl OutputFile {
+    /// Every output file of a golden.
+    pub const ALL: [Self; 5] = [
+        Self::Actual,
+        Self::Diff,
+        Self::Expected,
+        Self::Compare,
+        Self::Report,
+    ];
+
     fn suffix(self) -> &'static str {
         match self {
             Self::Actual => ".png",
@@ -133,31 +142,39 @@ fn check_name(what: &'static str, name: &str) -> Result<(), GoldenError> {
 
 /// Every reference under `<content_root>/golden`, sorted by scene, camera and tick.
 ///
-/// Non-PNG files are ignored; a PNG whose name is not `<camera>_<tick>.png` is an error, so a
-/// misnamed reference never goes unnoticed.
+/// Non-PNG files are ignored; a PNG directly in `golden/` (outside a scene folder) or whose
+/// name is not `<camera>_<tick>.png` is an error, so a misplaced or misnamed reference never
+/// goes unnoticed.
 pub fn discover_references(content_root: &Path) -> Result<Vec<GoldenId>, GoldenError> {
     let root = content_root.join(GOLDEN_DIR);
     if !root.is_dir() {
         return Ok(Vec::new());
     }
     let mut ids = Vec::new();
-    for scene_dir in read_dir(&root)? {
-        if !scene_dir.is_dir() {
+    for entry in read_dir(&root)? {
+        if !entry.is_dir() {
+            if is_png_file(&entry) {
+                return Err(GoldenError::MisplacedReference { path: entry });
+            }
             continue;
         }
-        let scene = file_name(&scene_dir)?;
-        for file in read_dir(&scene_dir)? {
-            let is_png = file
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("png"));
-            if !file.is_file() || !is_png {
-                continue;
+        let scene = file_name(&entry)?;
+        for file in read_dir(&entry)? {
+            if is_png_file(&file) {
+                ids.push(parse_reference(&scene, &file)?);
             }
-            ids.push(parse_reference(&scene, &file)?);
         }
     }
     ids.sort();
     Ok(ids)
+}
+
+/// A file with the `png` extension, in any case.
+fn is_png_file(path: &Path) -> bool {
+    path.is_file()
+        && path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
 }
 
 fn parse_reference(scene: &str, file: &Path) -> Result<GoldenId, GoldenError> {
@@ -311,6 +328,24 @@ mod tests {
             assert!(err.to_string().contains(bad), "{err}");
             fs::remove_file(&path).expect("remove");
         }
+        // A reference outside a scene folder would never be checked.
+        let loose = content.join("golden").join("main_3.png");
+        fs::write(&loose, b"x").expect("write");
+        let err = discover_references(content).expect_err("misplaced reference");
+        assert!(matches!(err, GoldenError::MisplacedReference { .. }));
+        assert!(
+            err.to_string()
+                .contains("references go in `golden/<scene>/<camera>_<tick>.png`"),
+            "{err}"
+        );
+        fs::remove_file(&loose).expect("remove");
+        fs::write(content.join("golden").join("README.txt"), b"x").expect("write");
+        assert_eq!(
+            discover_references(content)
+                .expect("text files are fine")
+                .len(),
+            3
+        );
     }
 
     #[test]

@@ -34,12 +34,18 @@ nomi dei file, il comportamento del bless, i controlli esatti sull'adapter e com
   `<camera>_<tick>.json` (report); se i pixel differiscono anche `.diff.png`, `.expected.png`
   e `.compare.png` (riferimento, render e differenza affiancati con etichette, da aprire in una
   sola lettura). Questi tre file di un'esecuzione precedente vengono cancellati all'inizio del
-  confronto, così non si guarda mai una differenza vecchia. Un golden saltato non scrive nulla.
+  confronto, così non si guarda mai una differenza vecchia. Un golden saltato non scrive nulla
+  e cancella tutti i suoi file rimasti da un'esecuzione precedente (render, differenze e
+  report), così la cartella mostra solo l'ultima esecuzione. Un PNG direttamente in `golden/`
+  o con un nome diverso da `<camera>_<tick>.png` è un errore. Un riferimento che è un
+  puntatore Git LFS (clone senza `git lfs`) è un errore che chiede `git lfs pull`.
   La cartella `target` è l'antenato dell'eseguibile (test o CLI) che contiene `CACHEDIR.TAG`,
   quindi rispetta `CARGO_TARGET_DIR`; altrimenti `CARGO_TARGET_DIR`, altrimenti `./target`.
 - **Bless** (`FERRO_GOLDEN_BLESS=1`): scrive il riferimento solo se manca o se i pixel
-  cambiano (nessun file LFS riscritto a vuoto), e solo nell'ambiente canonico: con `force` o
-  su un adapter diverso il bless fallisce con l'elenco delle differenze di ambiente.
+  cambiano (nessun file LFS riscritto a vuoto, e mai sopra un puntatore LFS), e solo
+  nell'ambiente canonico: con `force` o su un adapter diverso il bless fallisce con l'elenco
+  delle differenze di ambiente, anche quando il gate salterebbe i golden (un bless rifiutato
+  non è mai uno `skipped`).
 - **Gate dell'ambiente**: funzione pura su nome, driver, info del driver e backend
   dell'adapter wgpu, più il valore di `GALLIUM_OVERRIDE_CPU_CAPS` e il flag `force`. Canonico:
   backend `vulkan`, driver `llvmpipe`, `Mesa 25.2.8-0ubuntu0.24.04.5`, `LLVM 20.1.2`,

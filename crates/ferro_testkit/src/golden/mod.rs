@@ -16,7 +16,7 @@
 //! let report = if golden.should_render() {
 //!     golden.check(&id, &render(), &ImageTolerance::default())?
 //! } else {
-//!     golden.skipped(&id)
+//!     golden.skipped(&id)? // `failed` instead when blessing or with FERRO_GOLDEN_REQUIRE=1
 //! };
 //! report.assert_ok();
 //! # Ok(())
@@ -65,6 +65,16 @@ pub enum GoldenError {
     #[error("golden reference `{}` is not named `<camera>_<tick>.png`", path.display())]
     BadReferenceName {
         /// The misnamed file.
+        path: PathBuf,
+    },
+    /// A PNG lies directly in the golden folder instead of a scene folder.
+    #[error(
+        "golden reference `{}` is not in a scene folder: references go in \
+         `golden/<scene>/<camera>_<tick>.png`",
+        path.display()
+    )]
+    MisplacedReference {
+        /// The misplaced file.
         path: PathBuf,
     },
     /// A `FERRO_GOLDEN_*` variable has a value that is neither on nor off.

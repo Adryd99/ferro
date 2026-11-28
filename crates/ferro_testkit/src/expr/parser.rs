@@ -134,13 +134,11 @@ pub(super) fn parse(source: &str) -> Result<Node, ParseError> {
     if next.kind == TokenKind::End {
         return Ok(node);
     }
-    let chained = matches!(next.kind, TokenKind::Cmp(_)) && matches!(node, Node::Compare { .. });
-    let expected = if chained {
-        "`&&` or `||` between comparisons (they cannot be chained)"
-    } else {
-        "an operator (`==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`) or the end of the expression"
-    };
-    Err(ParseError::new(next.column, expected, next.describe()))
+    Err(ParseError::new(
+        next.column,
+        "an operator (`==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`) or the end of the expression",
+        next.describe(),
+    ))
 }
 
 struct Parser {
@@ -210,6 +208,15 @@ impl Parser {
             "a number or a path"
         };
         let right = self.primary(format!("{operand} after `{}`", token.text))?;
+        // `0 < A.x < 1`, wherever it appears: say why instead of listing valid operators.
+        let next = self.peek();
+        if matches!(next.kind, TokenKind::Cmp(_)) {
+            return Err(ParseError::new(
+                next.column,
+                "`&&` or `||` between comparisons (they cannot be chained)",
+                next.describe(),
+            ));
+        }
         Ok(Node::Compare {
             op,
             left: Box::new(left),
@@ -380,6 +387,26 @@ mod tests {
             "column 9: expected `&&` or `||` between comparisons (they cannot be chained), \
              found `<`"
         );
+        // Chains are recognized inside logic, after `!` and inside parentheses too.
+        for (source, column) in [
+            ("A.x == 1 && 0 < B.y < 1", 21),
+            ("!A.x == 1 == 2", 11),
+            ("(0 < A.x < 1)", 10),
+        ] {
+            assert_eq!(
+                error(source),
+                format!(
+                    "column {column}: expected `&&` or `||` between comparisons (they cannot \
+                     be chained), found {}",
+                    if source.contains("== 2") {
+                        "`==`"
+                    } else {
+                        "`<`"
+                    }
+                ),
+                "{source}"
+            );
+        }
         assert_eq!(
             error("Health.current 0"),
             "column 16: expected an operator (`==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`) or \

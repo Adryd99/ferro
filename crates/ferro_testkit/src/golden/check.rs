@@ -12,7 +12,7 @@ use super::gate::GateDecision;
 use super::layout::{GoldenId, OutputFile};
 use super::{AdapterIdentity, GoldenError, GoldenSettings};
 use crate::compare::{CompareError, ImageComparison, ImageTolerance, compare_images};
-use crate::image_io::{create_parent, load_rgba, save_png};
+use crate::image_io::{ImageIoError, create_parent, load_rgba, save_png};
 use crate::sheet::{SheetCell, SheetOptions, contact_sheet};
 
 /// Outcome of one golden check.
@@ -232,11 +232,18 @@ impl GoldenContext {
     }
 
     /// The report of a golden that is not compared on this machine: `skipped`, or `failed`
-    /// with `FERRO_GOLDEN_REQUIRE=1`.
-    pub fn skipped(&self, id: &GoldenId) -> GoldenReport {
+    /// in bless mode (only the canonical environment blesses) or with
+    /// `FERRO_GOLDEN_REQUIRE=1`. The outputs of `id` left by an earlier run are removed, so
+    /// none of them is mistaken for this run's; nothing is written.
+    pub fn skipped(&self, id: &GoldenId) -> Result<GoldenReport, GoldenError> {
+        for file in OutputFile::ALL {
+            remove_if_present(&id.output_path(&self.settings.output_root, file))?;
+        }
         let report = GoldenReport::new(id, &self.gate, id.reference_path(&self.content_root));
         let mismatches = self.gate.mismatches().join("; ");
-        if self.settings.require {
+        let report = if self.settings.bless {
+            report.with(GoldenStatus::Failed, refuse_bless(&mismatches))
+        } else if self.settings.require {
             report.with(
                 GoldenStatus::Failed,
                 format!(
@@ -254,12 +261,13 @@ impl GoldenContext {
                     super::FORCE_VAR
                 ),
             )
-        }
+        };
+        Ok(report)
     }
 
     /// Checks `actual` against the reference of `id` (or blesses it), writes the outputs and
     /// the JSON report under the output root, and returns the report. Without a running gate
-    /// it returns [`Self::skipped`] and writes nothing.
+    /// it returns [`Self::skipped`].
     pub fn check(
         &self,
         id: &GoldenId,
@@ -267,7 +275,7 @@ impl GoldenContext {
         tolerance: &ImageTolerance,
     ) -> Result<GoldenReport, GoldenError> {
         if !self.gate.runs() {
-            return Ok(self.skipped(id));
+            return self.skipped(id);
         }
         tolerance.validate()?;
         let out = &self.settings.output_root;
@@ -299,18 +307,17 @@ impl GoldenContext {
     fn bless(&self, report: GoldenReport, actual: &RgbaImage) -> Result<GoldenReport, GoldenError> {
         if !self.gate.is_canonical() {
             let mismatches = self.gate.mismatches().join("; ");
-            return Ok(report.with(
-                GoldenStatus::Failed,
-                format!(
-                    "refusing to bless outside the canonical environment ({mismatches}); bless \
-                     on Linux + lavapipe (ADR-0008)"
-                ),
-            ));
+            return Ok(report.with(GoldenStatus::Failed, refuse_bless(&mismatches)));
         }
         let reference = report.reference.clone();
         // An unreadable reference is simply replaced: blessing means "this render is right".
-        let unchanged =
-            reference.is_file() && load_rgba(&reference).is_ok_and(|image| image == *actual);
+        // A Git LFS pointer is not: without the LFS objects every reference would be
+        // rewritten, changed or not.
+        let unchanged = match reference.is_file().then(|| load_rgba(&reference)) {
+            Some(Ok(image)) => image == *actual,
+            Some(Err(err @ ImageIoError::LfsPointer { .. })) => return Err(err.into()),
+            Some(Err(_)) | None => false,
+        };
         if unchanged {
             let message = format!("reference `{}` is unchanged", reference.display());
             return Ok(report.with(GoldenStatus::Passed, message));
@@ -399,6 +406,14 @@ impl GoldenContext {
         report.diff = Some(diff_path);
         Ok(report.with(GoldenStatus::Failed, message))
     }
+}
+
+/// Why a golden is not blessed outside the canonical environment.
+fn refuse_bless(mismatches: &str) -> String {
+    format!(
+        "refusing to bless outside the canonical environment ({mismatches}); bless on Linux + \
+         lavapipe (ADR-0008)"
+    )
 }
 
 fn write_report(path: &Path, report: &GoldenReport) -> Result<(), GoldenError> {

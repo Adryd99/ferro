@@ -4,8 +4,8 @@
 use std::path::PathBuf;
 
 use ferro_testkit::scenario::{
-    ActionName, EventRecord, Expectation, Outcome, RunError, RunRecord, Scenario, ScenarioInput,
-    Snapshot, evaluate,
+    ActionName, ErrorSource, EventRecord, Expectation, Outcome, RunError, RunRecord, Scenario,
+    ScenarioInput, Snapshot, evaluate,
 };
 use serde_json::json;
 
@@ -216,6 +216,10 @@ fn missing_entities_and_snapshots_are_explained() {
     not_captured.snapshots.clear();
     let report = evaluate(&example(), &not_captured);
     assert_eq!(report.expectations[0].outcome, Outcome::Error);
+    assert_eq!(
+        report.expectations[0].error_source,
+        Some(ErrorSource::Runner)
+    );
     assert_eq!(report.counts.errors, 1);
     assert!(!report.passed);
 
@@ -239,6 +243,7 @@ fn missing_entities_and_snapshots_are_explained() {
         .insert("bot_1".to_owned(), json!({"Health": {"current": "zero"}}));
     let at = &evaluate(&example(), &text).expectations[0];
     assert_eq!(at.outcome, Outcome::Error);
+    assert_eq!(at.error_source, Some(ErrorSource::Scenario));
     assert_eq!(at.actual, Some(json!({"Health.current": "zero"})));
     assert!(
         at.message

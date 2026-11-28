@@ -9,12 +9,15 @@
 //!    at the end of every tick in [`Scenario::shot_ticks`] take a screenshot;
 //! 4. collect game events and logged errors into a [`RunRecord`] and call [`evaluate`].
 
+mod check_error;
 mod evaluate;
 mod format;
 mod names;
 mod record;
 
-pub use evaluate::{ExpectationReport, Outcome, OutcomeCounts, ScenarioReport, evaluate};
+pub use evaluate::{
+    ErrorSource, ExpectationReport, Outcome, OutcomeCounts, ScenarioReport, evaluate,
+};
 pub use format::{Expectation, Scenario, ScenarioInput, ScriptStep};
 pub use names::{ActionName, EntityPath, NameError};
 pub use record::{EventRecord, RunError, RunRecord, Snapshot, events_from_jsonl};

@@ -1,16 +1,31 @@
 //! The golden workflow end to end on temporary folders: missing reference, bless, pass,
-//! failure with diff outputs, size mismatch, and the environment gate (skip, require, force).
+//! failure with diff outputs, size mismatch, the environment gate (skip, require, force,
+//! bless refusal), stale outputs and Git LFS pointers.
 
 use std::path::Path;
 
 use ferro_testkit::compare::ImageTolerance;
 use ferro_testkit::golden::{
-    AdapterIdentity, GateDecision, GoldenContext, GoldenId, GoldenReport, GoldenSettings,
-    GoldenStatus, GoldenSummary, OutputFile,
+    AdapterIdentity, GateDecision, GoldenContext, GoldenError, GoldenId, GoldenReport,
+    GoldenSettings, GoldenStatus, GoldenSummary, OutputFile,
 };
-use ferro_testkit::image_io::{load_rgba, save_png};
+use ferro_testkit::image_io::{ImageIoError, load_rgba, save_png};
 use ferro_testkit::{Rgba, RgbaImage};
 use tempfile::TempDir;
+
+/// The first lines of a Git LFS pointer file.
+const LFS_POINTER: &str = "version https://git-lfs.github.com/spec/v1\n\
+                           oid sha256:4d7a214614ab2935c943f9e0ff69d22eadbb8f32b1258daaa5e2ca24d17e2393\n\
+                           size 4242\n";
+
+fn nvidia() -> AdapterIdentity {
+    AdapterIdentity {
+        name: "NVIDIA GeForce RTX 4090".to_owned(),
+        driver: "NVIDIA".to_owned(),
+        driver_info: "581.57".to_owned(),
+        backend: "vulkan".to_owned(),
+    }
+}
 
 struct Folders {
     _root: TempDir,
@@ -174,12 +189,7 @@ fn a_render_of_another_size_fails_with_both_sizes() {
 #[test]
 fn outside_the_canonical_environment_goldens_are_skipped_not_passed() {
     let f = folders();
-    let gpu = AdapterIdentity {
-        name: "NVIDIA GeForce RTX 4090".to_owned(),
-        driver: "NVIDIA".to_owned(),
-        driver_info: "581.57".to_owned(),
-        backend: "vulkan".to_owned(),
-    };
+    let gpu = nvidia();
     let ctx = GoldenContext::new(&f.content, GoldenSettings::new(&f.output), &gpu);
     assert!(!ctx.should_render());
     let skipped = check(&ctx, &render());
@@ -191,13 +201,15 @@ fn outside_the_canonical_environment_goldens_are_skipped_not_passed() {
     );
     assert!(!f.output.exists(), "a skipped golden writes nothing");
     skipped.assert_ok(); // Prints `golden SKIPPED ...` on stderr, does not panic.
-    assert_eq!(ctx.skipped(&id()), skipped);
+    assert_eq!(ctx.skipped(&id()).expect("skip"), skipped);
 
     let required = GoldenSettings {
         require: true,
         ..GoldenSettings::new(&f.output)
     };
-    let strict = GoldenContext::new(&f.content, required, &gpu).skipped(&id());
+    let strict = GoldenContext::new(&f.content, required, &gpu)
+        .skipped(&id())
+        .expect("skip");
     assert_eq!(strict.status, GoldenStatus::Failed);
     assert!(
         strict.message.contains("FERRO_GOLDEN_REQUIRE=1"),
@@ -254,4 +266,76 @@ fn the_canonical_adapter_runs_and_forcing_never_blesses() {
         "{}",
         compared.message
     );
+}
+
+#[test]
+fn blessing_on_a_skipped_adapter_fails_instead_of_skipping() {
+    let f = folders();
+    let bless = GoldenSettings {
+        bless: true,
+        ..GoldenSettings::new(&f.output)
+    };
+    let ctx = GoldenContext::new(&f.content, bless, &nvidia());
+    assert!(
+        !ctx.should_render(),
+        "nothing to render: the bless is refused"
+    );
+    for report in [
+        ctx.skipped(&id()).expect("skip path"),
+        check(&ctx, &render()),
+    ] {
+        assert_eq!(report.status, GoldenStatus::Failed);
+        assert!(
+            report.message.starts_with(
+                "refusing to bless outside the canonical environment (adapter `NVIDIA GeForce \
+                 RTX 4090` (driver `NVIDIA`) is not `llvmpipe` (lavapipe)); bless on Linux + \
+                 lavapipe (ADR-0008)"
+            ),
+            "{}",
+            report.message
+        );
+    }
+    assert!(!id().reference_path(&f.content).exists());
+    let refused = std::panic::catch_unwind(|| check(&ctx, &render()).assert_ok());
+    assert!(refused.is_err(), "a refused bless fails the test");
+}
+
+#[test]
+fn a_skipped_run_removes_the_outputs_of_an_earlier_run() {
+    let f = folders();
+    save_png(&id().reference_path(&f.content), &render()).expect("reference");
+    let black = RgbaImage::from_pixel(64, 36, Rgba([0, 0, 0, 255]));
+    let failed = check(&context(&f, false, GateDecision::Run), &black);
+    assert_eq!(failed.status, GoldenStatus::Failed);
+    for file in OutputFile::ALL {
+        assert!(id().output_path(&f.output, file).is_file(), "{file:?}");
+    }
+    let skip = GateDecision::Skip {
+        mismatches: vec!["backend `dx12`, expected `vulkan`".to_owned()],
+    };
+    let skipped = check(&context(&f, false, skip), &black);
+    assert_eq!(skipped.status, GoldenStatus::Skipped);
+    for file in OutputFile::ALL {
+        assert!(!id().output_path(&f.output, file).exists(), "{file:?}");
+    }
+}
+
+#[test]
+fn git_lfs_pointers_are_reported_as_such() {
+    let f = folders();
+    let reference = id().reference_path(&f.content);
+    std::fs::create_dir_all(reference.parent().expect("scene folder")).expect("dirs");
+    std::fs::write(&reference, LFS_POINTER).expect("pointer");
+    for bless in [false, true] {
+        let err = context(&f, bless, GateDecision::Run)
+            .check(&id(), &render(), &ImageTolerance::default())
+            .expect_err("a pointer is not a reference");
+        assert!(
+            matches!(err, GoldenError::Image(ImageIoError::LfsPointer { .. })),
+            "{err}"
+        );
+        assert!(err.to_string().contains("git lfs pull"), "{err}");
+    }
+    let text = std::fs::read_to_string(&reference).expect("still the pointer");
+    assert_eq!(text, LFS_POINTER, "bless does not overwrite a pointer");
 }

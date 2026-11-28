@@ -36,7 +36,8 @@ impl ImageTolerance {
         max_differing_ratio: 0.0001,
     };
 
-    /// Pixel-exact comparison: any change fails.
+    /// No tolerance: any visible change fails (fully transparent pixels still compare equal
+    /// whatever their color, see the module docs).
     pub const EXACT: Self = Self {
         max_delta_e: 0.0,
         max_differing_ratio: 0.0,
@@ -338,6 +339,22 @@ mod tests {
             p[0] == p[1] && p[1] == p[2] && p[3] == 255 && p[0] < 103,
             "{p:?}"
         );
+    }
+
+    #[test]
+    fn exact_fails_on_any_visible_change_only() {
+        let clear_red = solid(2, 2, [255, 0, 0, 0]);
+        let clear_blue = solid(2, 2, [0, 0, 255, 0]);
+        let cmp =
+            compare_images(&clear_red, &clear_blue, &ImageTolerance::EXACT).expect("same size");
+        assert!(cmp.result.passed);
+        assert_eq!(cmp.result.changed_pixels, 0);
+        let gray = solid(2, 2, [100, 100, 100, 255]);
+        let mut nudged = gray.clone();
+        nudged.put_pixel(1, 1, Rgba([100, 100, 101, 255]));
+        let cmp = compare_images(&gray, &nudged, &ImageTolerance::EXACT).expect("same size");
+        assert!(!cmp.result.passed);
+        assert_eq!(cmp.result.differing_pixels, 1);
     }
 
     #[test]
