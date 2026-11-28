@@ -11,14 +11,20 @@
 //!   `out/events.jsonl`, identical with a device or with the [`NullBackend`].
 //! - **Backends**: [`NullBackend`] always; `KiraBackend` with the `audio-device` feature
 //!   (default, ADR-0001). Without it no system audio library is needed.
+//! - **ECS** (ADR-0063, [`ecs`]): the engine is a resource that is not registered; gameplay
+//!   sends [`PlaySound`] and [`StopSound`] events; [`AudioListener`] and [`AudioEmitter`]
+//!   components give the listener and the sounds that follow entities; the systems of
+//!   [`SYSTEMS`] run them and keep the engine's records in the [`SoundLog`], which
+//!   [`event_records`] merges into the lines the app writes to `out/events.jsonl`. Audio never
+//!   writes the simulated state and never changes the state hash.
 //!
-//! Integration: create the engine with [`device_or_null`] for a windowed run or
-//! [`AudioEngine::null`] for a headless one, both with the seed derived from the world seed;
-//! load `SoundLibrary::load_dir(content)` with [`AudioEngine::load`]; call
-//! [`AudioEngine::update`] at the start of every tick, before the systems that play sounds;
-//! name emitters with [`EmitterId::from_entity`]; append [`AudioEngine::take_events`] to
-//! `out/events.jsonl` ([`SoundEvent::name`] and [`SoundEvent::emitter`] give the `kind` and the
-//! entity of the shared ECS log, ADR-0061).
+//! Integration in an app: load `SoundLibrary::load_dir(content)` into [`AudioEngine::null`]
+//! (headless) or `AudioEngine::new(device_or_null(), ..)` (windowed) with
+//! [`AudioEngine::load`] before building it, insert the engine, add [`register`] as a startup
+//! function and every system of [`SYSTEMS`] after the game's own, and write
+//! [`event_records`] after every tick (see [`ecs`]). Without the ECS, call
+//! [`AudioEngine::update`] at the start of every tick and write [`AudioEngine::take_events`]
+//! yourself, as below.
 //!
 //! ```
 //! use std::collections::BTreeMap;
@@ -54,6 +60,7 @@ mod backend;
 mod bus;
 mod clip;
 mod definition;
+pub mod ecs;
 mod engine;
 mod error;
 mod event;
@@ -75,7 +82,11 @@ pub use clip::Clip;
 pub use definition::{
     AUDIO_EXTENSIONS, MAX_PITCH, MIN_PITCH, Rolloff, SoundDef, Spatial, ValueRange,
 };
-pub use engine::{AudioEngine, AudioSettings, PlayParams};
+pub use ecs::{
+    AudioEmitter, AudioListener, AudioSystem, PlaySound, SYSTEMS, SoundLine, SoundLog, StopSound,
+    event_records, register,
+};
+pub use engine::{ActiveVoice, AudioEngine, AudioSettings, PlayParams};
 pub use error::AudioError;
 pub use event::{BusVolumeChanged, EmitterId, SoundEvent, SoundHandle, SoundPlayed, SoundStopped};
 #[cfg(feature = "audio-device")]

@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use ferro_core::math::Vec3;
 use ferro_core::{AssetPath, Diagnostic, Tick, TickRate, Transform};
@@ -26,11 +27,15 @@ use crate::variation::{Variation, VariationKey, sound_key};
 /// Smallest gain or pan change worth sending to the backend when a voice is re-spatialized.
 const UPDATE_THRESHOLD: f32 = 1e-4;
 
+/// The [`AudioEngine::instance`] number of the next engine.
+static NEXT_INSTANCE: AtomicU64 = AtomicU64::new(1);
+
 /// Settings of an [`AudioEngine`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub struct AudioSettings {
-    /// Seed of every random variation; the integrator derives it from the world seed.
+    /// Seed of every random variation: in the ECS the world seed, which the audio systems give
+    /// the engine at every tick (`AudioSettings::for_world`, ADR-0063).
     pub seed: u64,
     /// Simulation tick rate, used to turn sound durations into ticks.
     pub tick_rate: TickRate,
@@ -105,10 +110,32 @@ struct LoadedSound {
     key: u64,
 }
 
+/// A playing sound, as [`AudioEngine::voices`] lists it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ActiveVoice<'a> {
+    /// Handle of the voice.
+    pub handle: SoundHandle,
+    /// Id of the sound event.
+    pub sound: &'a str,
+    /// Entity that played it, if any.
+    pub emitter: Option<EmitterId>,
+    /// World position, if any: the latest one given to
+    /// [`set_position`](AudioEngine::set_position).
+    pub position: Option<Vec3>,
+    /// Linear gain last sent to the backend, attenuation included (a move is heard, and
+    /// counted here, from the next [`update`](AudioEngine::update)).
+    pub volume: f32,
+    /// Stereo position last sent to the backend, in `[-1, 1]`.
+    pub pan: f32,
+    /// Tick at which the voice ends by itself; `None` for a looping sound.
+    pub end_tick: Option<Tick>,
+}
+
 /// What the engine remembers about a playing sound.
 #[derive(Debug, Clone)]
 struct Voice {
     sound: String,
+    emitter: Option<EmitterId>,
     spatial: Option<Spatial>,
     position: Option<Vec3>,
     /// Linear gain before the distance attenuation.
@@ -128,6 +155,7 @@ struct Voice {
 /// same whatever the backend: the device only executes what the engine decided.
 pub struct AudioEngine<B: AudioBackend = Box<dyn AudioBackend>> {
     backend: B,
+    instance: u64,
     settings: AudioSettings,
     sounds: BTreeMap<String, LoadedSound>,
     durations: BTreeMap<AssetPath, f64>,
@@ -157,6 +185,7 @@ impl<B: AudioBackend> AudioEngine<B> {
     pub fn new(backend: B, settings: AudioSettings) -> Self {
         Self {
             backend,
+            instance: NEXT_INSTANCE.fetch_add(1, Ordering::Relaxed),
             settings,
             sounds: BTreeMap::new(),
             durations: BTreeMap::new(),
@@ -363,6 +392,7 @@ impl<B: AudioBackend> AudioEngine<B> {
         }
         let voice = Voice {
             sound: record.sound.clone(),
+            emitter: params.emitter,
             spatial,
             position: params.position,
             gain,
@@ -384,6 +414,7 @@ impl<B: AudioBackend> AudioEngine<B> {
             tick: self.tick,
             handle,
             sound: voice.sound,
+            emitter: voice.emitter,
         };
         if let Err(err) = self.backend.stop(&record) {
             self.backend_failed("stop", &err);
@@ -474,9 +505,22 @@ impl<B: AudioBackend> AudioEngine<B> {
         self.tick
     }
 
-    /// The settings the engine was created with.
+    /// The current settings.
     pub fn settings(&self) -> &AudioSettings {
         &self.settings
+    }
+
+    /// Replaces the seed and the tick rate used from the next play on; playing voices keep
+    /// their end tick. In the ECS `audio_begin_tick` gives the engine the world's at every
+    /// tick (ADR-0063).
+    pub fn set_settings(&mut self, settings: AudioSettings) {
+        self.settings = settings;
+    }
+
+    /// A number that tells this engine apart from every other engine of the process, so that
+    /// the audio systems notice a replaced engine. Never logged and never part of a decision.
+    pub fn instance(&self) -> u64 {
+        self.instance
     }
 
     /// True while the sound plays (it was not stopped and its end tick is not reached).
@@ -487,6 +531,20 @@ impl<B: AudioBackend> AudioEngine<B> {
     /// Number of playing sounds.
     pub fn active_voices(&self) -> usize {
         self.voices.len()
+    }
+
+    /// The playing sounds in play order (by handle).
+    pub fn voices(&self) -> impl Iterator<Item = ActiveVoice<'_>> {
+        self.voices
+            .iter()
+            .map(|(&handle, voice)| active_voice(handle, voice))
+    }
+
+    /// The playing sound `handle`, or `None` once it ended or was stopped.
+    pub fn voice(&self, handle: SoundHandle) -> Option<ActiveVoice<'_>> {
+        self.voices
+            .get(&handle)
+            .map(|voice| active_voice(handle, voice))
     }
 
     /// Ids of the loaded sounds, in order.
@@ -545,6 +603,18 @@ impl<B: AudioBackend> fmt::Debug for AudioEngine<B> {
             .field("voices", &self.voices.len())
             .field("pending_events", &self.events.len())
             .finish_non_exhaustive()
+    }
+}
+
+fn active_voice(handle: SoundHandle, voice: &Voice) -> ActiveVoice<'_> {
+    ActiveVoice {
+        handle,
+        sound: &voice.sound,
+        emitter: voice.emitter,
+        position: voice.position,
+        volume: voice.volume,
+        pan: voice.pan,
+        end_tick: voice.end_tick,
     }
 }
 
