@@ -25,7 +25,8 @@ golden, come si producono screenshot, contact sheet e tempi, e cosa diventa il t
   (`names[i]` è `scene.instances[i]`). Usa solo API pubbliche (mesh di `procedural`, texture
   generate dal modulo con hash interi, `MaterialDesc`, luci, `Environment`), così l'onda di
   integrazione la trascrive in `scenes/style_reference.ron` con materiali e prefab senza
-  indovinare nulla. `sun()`, `lights()`, `cameras()` e `sky_image(width)` sono funzioni pure,
+  indovinare nulla. `sun()`, `lights()`, `cameras()`, `sky_colors()`, `sky_image(width)` e
+  `textures()` (le texture generate, da scrivere come file dei contenuti) sono funzioni pure,
   testate senza GPU. Nuove mesh procedurali pubbliche: `block` (scatola con UV in metri, per muri
   e blockout di qualsiasi misura con la stessa densità di texture), `capsule` e `cylinder`.
 - **Contenuto** (design §2): un cortile di 24 × 24 m con pavimento a piastrelle pulite da 1 m
@@ -92,7 +93,7 @@ golden, come si producono screenshot, contact sheet e tempi, e cosa diventa il t
 ## Conseguenze
 
 - `cargo test -p ferro_render -- --ignored golden` in WSL (variabili di ADR-0008) confronta
-  undici immagini; su Windows e sulle GPU reali risultano `skipped`.
+  nove immagini; su Windows e sulle GPU reali risultano `skipped`.
 - Un cambiamento del renderer che muove i pixel nell'ambiente canonico richiede un bless motivato
   (immagini aperte, differenza voluta) nello stesso commit.
 - L'onda di integrazione scrive `scenes/style_reference.ron` dal codice di `reference::build`; le

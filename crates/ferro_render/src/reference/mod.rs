@@ -38,7 +38,7 @@ use crate::lights::{Light, PointLight, SpotLight};
 use crate::material::{MaterialDesc, MaterialModel, StyleParams};
 use crate::procedural;
 use crate::renderer::Renderer;
-use crate::scene::{Camera, Environment, Highlight, RenderInstance, RenderScene, Sun};
+use crate::scene::{Camera, Environment, Highlight, RenderInstance, RenderScene, Sky, Sun};
 
 pub use sky::{SUN_DISC_DEGREES, SUN_DISC_RADIANCE};
 
@@ -109,8 +109,14 @@ pub fn sun() -> Sun {
     }
 }
 
-/// The sky of the scene as an equirectangular HDR image `width` texels wide: the default sky
-/// gradient with a moderate sun disc and a halo in the direction of [`sun`].
+/// The gradient of the scene's sky (also its `RenderScene::sky`, the fallback without the HDR
+/// map): a clear blue day whose lower half stands for the warm light bounced by the floor.
+pub fn sky_colors() -> Sky {
+    sky::colors()
+}
+
+/// The sky of the scene as an equirectangular HDR image `width` texels wide: the gradient of
+/// [`sky_colors`] with a moderate sun disc and a halo in the direction of [`sun`].
 pub fn sky_image(width: u32) -> TextureData {
     sky::image(&sun(), width)
 }
@@ -183,6 +189,36 @@ const PROP_STYLE: StyleParams = StyleParams {
     saturation: 1.0,
 };
 
+/// The textures of the scene, generated in code (sRGB albedos with mips and one linear normal
+/// map), for whoever writes the scene as content files.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReferenceTextures {
+    /// Floor tiles, 4 x 4 per repeat (4 m).
+    pub floor: TextureData,
+    /// Normal map of the floor tiles' bevels.
+    pub floor_normal: TextureData,
+    /// Two-tone painted wall panels, one repeat per 4 m x 3.6 m.
+    pub wall: TextureData,
+    /// The painted site letter "A", opaque only on its strokes (a transparent decal).
+    pub letter: TextureData,
+    /// Crate faces.
+    pub crate_planks: TextureData,
+    /// The direction sign (arrow and "A" on a dark panel), lit by its emission.
+    pub sign: TextureData,
+}
+
+/// Generates the textures of the scene.
+pub fn textures() -> ReferenceTextures {
+    ReferenceTextures {
+        floor: textures::floor_tiles(512, 4),
+        floor_normal: procedural::tile_normal_map(512, 4, 0.02),
+        wall: textures::wall_panels(512, 512),
+        letter: textures::painted_letter(512),
+        crate_planks: textures::crate_planks(256),
+        sign: textures::sign_panel(512, 128),
+    }
+}
+
 /// Materials of the scene.
 struct Materials {
     floor: MaterialHandle,
@@ -200,19 +236,14 @@ struct Materials {
 
 impl Materials {
     fn upload(renderer: &mut Renderer) -> Result<Self, RenderError> {
-        let floor_albedo =
-            renderer.add_texture("reference/floor", &textures::floor_tiles(512, 4))?;
-        let floor_normal = renderer.add_texture(
-            "reference/floor_normal",
-            &procedural::tile_normal_map(512, 4, 0.02),
-        )?;
-        let wall_albedo =
-            renderer.add_texture("reference/wall", &textures::wall_panels(512, 512))?;
-        let letter_albedo =
-            renderer.add_texture("reference/letter", &textures::painted_letter(512))?;
-        let crate_albedo = renderer.add_texture("reference/crate", &textures::crate_planks(256))?;
-        let sign_albedo =
-            renderer.add_texture("reference/sign", &textures::sign_panel(512, 128))?;
+        let generated = textures();
+        let floor_albedo = renderer.add_texture("reference/floor", &generated.floor)?;
+        let floor_normal =
+            renderer.add_texture("reference/floor_normal", &generated.floor_normal)?;
+        let wall_albedo = renderer.add_texture("reference/wall", &generated.wall)?;
+        let letter_albedo = renderer.add_texture("reference/letter", &generated.letter)?;
+        let crate_albedo = renderer.add_texture("reference/crate", &generated.crate_planks)?;
+        let sign_albedo = renderer.add_texture("reference/sign", &generated.sign)?;
 
         let solid = |rgb, roughness_scale, style| MaterialDesc {
             roughness_scale,
@@ -544,7 +575,7 @@ pub fn build(renderer: &mut Renderer) -> Result<ReferenceScene, RenderError> {
         scene: RenderScene {
             camera: cameras[0].camera,
             sun: sun(),
-            sky: sky::colors(),
+            sky: sky_colors(),
             environment: Some(Environment::new(sky)),
             probes: None,
             lights: lights(),
@@ -557,7 +588,9 @@ pub fn build(renderer: &mut Renderer) -> Result<ReferenceScene, RenderError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{EYE_HEIGHT, cameras, lights, sky_image, sun};
+    use ferro_assets::TextureFormat;
+
+    use super::{EYE_HEIGHT, cameras, lights, sky_colors, sky_image, sun, textures};
     use crate::scene::RenderScene;
 
     #[test]
@@ -594,5 +627,39 @@ mod tests {
         let sky = sky_image(64);
         assert_eq!((sky.width, sky.height), (64, 32));
         assert_eq!(sky.validate(), Ok(()));
+    }
+
+    #[test]
+    fn the_sky_colors_are_a_clear_day_over_a_warm_floor() {
+        let sky = sky_colors();
+        assert!(
+            sky.zenith[2] > sky.zenith[0] * 2.0,
+            "a blue zenith: {:?}",
+            sky.zenith
+        );
+        assert!(
+            sky.ground[0] > sky.ground[2],
+            "a warm bounce: {:?}",
+            sky.ground
+        );
+        assert!(sky.horizon.iter().sum::<f32>() > sky.zenith.iter().sum::<f32>());
+    }
+
+    #[test]
+    fn the_textures_are_srgb_albedos_and_a_linear_normal_map() {
+        let generated = textures();
+        for albedo in [
+            &generated.floor,
+            &generated.wall,
+            &generated.letter,
+            &generated.crate_planks,
+            &generated.sign,
+        ] {
+            assert_eq!(albedo.validate(), Ok(()));
+            assert_eq!(albedo.format, TextureFormat::Rgba8UnormSrgb);
+        }
+        assert_eq!(generated.floor_normal.validate(), Ok(()));
+        assert_eq!(generated.floor_normal.format, TextureFormat::Rgba8Unorm);
+        assert_eq!((generated.sign.width, generated.sign.height), (512, 128));
     }
 }
