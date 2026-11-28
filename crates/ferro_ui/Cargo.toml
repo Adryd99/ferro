@@ -7,6 +7,19 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+bytemuck.workspace = true
+ferro_assets.workspace = true
+ferro_core.workspace = true
+glyphon.workspace = true
+pollster.workspace = true
+schemars.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+image.workspace = true
+serde_json.workspace = true
 
 [lints]
 workspace = true

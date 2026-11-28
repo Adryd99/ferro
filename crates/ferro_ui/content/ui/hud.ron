@@ -1,0 +1,47 @@
+// Sample HUD of an aim trainer: session stats, timer, kills, health, ammo and the crosshair.
+// Sizes are reference pixels of a 1920x1080 screen (ADR-0080); bound keys are provided by the game.
+Screen(
+    nodes: [
+        // Top left: session stats on a translucent panel.
+        Rect(id: "stats_panel", anchor: TopLeft, offset: (24, 24), size: (336, 116), color: "#0B0F14B8"),
+        Text(id: "accuracy_label", anchor: TopLeft, offset: (44, 38), text: Literal("ACCURACY"), font_size: 18, color: "#9AA4AF"),
+        Text(id: "accuracy", anchor: TopLeft, offset: (44, 62), text: Bind(key: "stats.accuracy", format: "{:.0}%"),
+             font_size: 44, bold: true, shadow: "#00000099"),
+        Text(id: "reaction_label", anchor: TopLeft, offset: (196, 38), text: Literal("REACTION"), font_size: 18, color: "#9AA4AF"),
+        Text(id: "reaction", anchor: TopLeft, offset: (196, 62), text: Bind(key: "stats.reaction_ms", format: "{:.0} ms"),
+             font_size: 44, bold: true, shadow: "#00000099"),
+
+        // Top center: time left in the session.
+        Bar(id: "time_bar", anchor: Top, offset: (0, 24), size: (480, 8), value: "session.time_left", min: 0, max: 60,
+            fill: "#FF4655", background: "#FFFFFF33"),
+        Text(id: "time", anchor: Top, offset: (0, 40), text: Bind(key: "session.time_left", format: "{:.1}"),
+             font_size: 36, bold: true, shadow: "#00000099"),
+
+        // Top right: kills and headshot rate.
+        Text(id: "kills", anchor: TopRight, offset: (-32, 32), text: Bind(key: "stats.kills", format: "{} KILLS"),
+             font_size: 32, bold: true, shadow: "#00000099"),
+        Text(id: "headshots", anchor: TopRight, offset: (-32, 74), text: Bind(key: "stats.headshot_rate", format: "{:.0}% HEADSHOTS"),
+             font_size: 20, color: "#C8CDD2", shadow: "#00000099"),
+
+        // Bottom left: health.
+        Rect(id: "health_panel", anchor: BottomLeft, offset: (24, -24), size: (392, 72), color: "#0B0F14B8"),
+        Text(id: "health", anchor: BottomLeft, offset: (44, -34), text: Bind(key: "player.health", format: "{:.0}"),
+             font_size: 48, bold: true),
+        Bar(id: "health_bar", anchor: BottomLeft, offset: (140, -52), size: (252, 16), value: "player.health", min: 0, max: 100,
+            fill: "#4CD964", background: "#FFFFFF26"),
+
+        // Bottom right: ammo.
+        Rect(id: "ammo_panel", anchor: BottomRight, offset: (-24, -24), size: (232, 72), color: "#0B0F14B8"),
+        Text(id: "ammo", anchor: BottomRight, offset: (-104, -34), text: Bind(key: "weapon.ammo", format: "{}"),
+             font_size: 48, bold: true),
+        Text(id: "reserve", anchor: BottomRight, offset: (-44, -42), text: Bind(key: "weapon.reserve", format: "/ {}"),
+             font_size: 24, color: "#9AA4AF"),
+
+        // Center: headshot marker above the crosshair while the game sets `fx.headshot`, then the
+        // crosshair on top of everything.
+        Text(id: "headshot_marker", anchor: Center, offset: (0, -76), text: Literal("HEADSHOT"), font_size: 22, bold: true,
+             color: "#FF4655", shadow: "#000000B3", visible: "fx.headshot"),
+        Crosshair(id: "crosshair", style: (color: "#00FFFF", thickness: 2, length: 7, gap: 4, dot: true,
+                  outline: (thickness: 1, opacity: 0.65))),
+    ],
+)
