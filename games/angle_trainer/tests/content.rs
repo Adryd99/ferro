@@ -1,5 +1,6 @@
 //! The trainer's content is valid (what `ferro validate` checks for scenes, prefabs, materials,
-//! bindings and recordings), every file of it is used, and its broken examples give the expected
+//! bindings and recordings), every file of it is used, its scenes hold what their tests use, the
+//! bots' hitboxes are the volumes drawn for them, and its broken examples give the expected
 //! diagnostics.
 
 use std::collections::BTreeSet;
@@ -7,9 +8,9 @@ use std::path::Path;
 
 use angle_trainer::GAME;
 use ferro_app::{Replay, engine};
-use ferro_core::math::Vec3;
+use ferro_core::math::{Quat, Vec3};
 use ferro_core::{AssetPath, ContentRoot, Diagnostic};
-use ferro_physics::{Hitboxes, PrimitiveShape};
+use ferro_physics::{Hitboxes, HitscanTarget, Pose, PrimitiveShape, Ray, hitscan};
 use ferro_scene::ContentKind;
 
 fn listing(diagnostics: &[Diagnostic]) -> String {
@@ -149,19 +150,27 @@ fn fps_course_has_the_player_a_floor_a_wall_a_ledge_and_a_bot() {
         .as_f64()
         .expect("a number") as f32;
     assert_eq!(eye.local.translation, Vec3::new(0.0, height, 0.0));
-    // The bot's head hitbox is the sphere drawn as its head.
+    let bot = scene.entity("bot_1").expect("bot");
+    assert!(bot.components.contains_key("Hitboxes"), "a target");
+}
+
+/// The corners `(min, max)` of the axis-aligned box `center ± half`.
+fn corners(center: Vec3, half: Vec3) -> (Vec3, Vec3) {
+    (center - half, center + half)
+}
+
+#[test]
+fn the_bot_is_hit_where_it_is_drawn() {
+    let root = GAME.content_root();
+    let scene = GAME
+        .load_scene(
+            &root,
+            &AssetPath::parse("scenes/fps_course.ron").expect("path"),
+        )
+        .unwrap_or_else(|error| panic!("{}", listing(&error.diagnostics)));
     let bot = scene.entity("bot_1").expect("bot");
     let hitboxes: Hitboxes =
         serde_json::from_value(bot.components["Hitboxes"].clone()).expect("hitboxes");
-    let head = hitboxes.get("head").expect("a head hitbox");
-    let drawn = scene.entity("bot_1/head").expect("head");
-    assert_eq!(head.shape, PrimitiveShape::Sphere { radius: 0.14 });
-    assert_eq!(head.offset.translation, drawn.local.translation);
-    assert_eq!(
-        drawn.local.scale,
-        Vec3::splat(0.28),
-        "a sphere of radius 0.14"
-    );
     assert_eq!(
         hitboxes
             .parts
@@ -170,6 +179,87 @@ fn fps_course_has_the_player_a_floor_a_wall_a_ledge_and_a_bot() {
             .collect::<Vec<_>>(),
         [("head", 4.0), ("body", 1.0), ("legs", 0.75)]
     );
+    for part in &hitboxes.parts {
+        assert_eq!(
+            part.offset.rotation,
+            Quat::IDENTITY,
+            "{} is upright",
+            part.name
+        );
+    }
+
+    // The head is the sphere drawn as the head (1 m across before its scale).
+    let head = hitboxes.get("head").expect("a head hitbox");
+    let drawn_head = scene.entity("bot_1/head").expect("a drawn head");
+    assert_eq!(drawn_head.components["MeshRenderer"]["primitive"], "Sphere");
+    let scale = drawn_head.local.scale;
+    assert!(scale.x == scale.y && scale.y == scale.z, "round: {scale}");
+    assert_eq!(
+        head.shape,
+        PrimitiveShape::Sphere {
+            radius: scale.x / 2.0
+        }
+    );
+    assert_eq!(head.offset.translation, drawn_head.local.translation);
+
+    // The legs and the body split the box drawn as the body (1 m edges before its scale) at the
+    // hips: together they are that box, no more and no less.
+    let drawn_body = scene.entity("bot_1/body").expect("a drawn body");
+    assert_eq!(drawn_body.components["MeshRenderer"]["primitive"], "Cube");
+    let (low, high) = corners(drawn_body.local.translation, drawn_body.local.scale / 2.0);
+    let box_of = |name: &str| {
+        let part = hitboxes
+            .get(name)
+            .unwrap_or_else(|| panic!("no {name} hitbox"));
+        match part.shape {
+            PrimitiveShape::Box { half_extents } => corners(part.offset.translation, half_extents),
+            other => panic!("the {name} hitbox is {other:?}, not a box"),
+        }
+    };
+    let (legs_low, legs_high) = box_of("legs");
+    let (body_low, body_high) = box_of("body");
+    let hips = legs_high.y;
+    let same = |a: Vec3, b: Vec3| a.abs_diff_eq(b, 1e-6);
+    assert!(low.y < hips && hips < high.y, "hips at {hips}");
+    assert!(
+        same(legs_low, low) && same(legs_high, Vec3::new(high.x, hips, high.z)),
+        "legs {legs_low}..{legs_high}, drawn body {low}..{high}"
+    );
+    assert!(
+        same(body_low, Vec3::new(low.x, hips, low.z)) && same(body_high, high),
+        "body {body_low}..{body_high}, drawn body {low}..{high}"
+    );
+
+    // Shots straight at the bot from the player's side: the part hit is the drawn primitive the
+    // shot meets first. The body box hides the bottom of the head sphere, so the visible chin is
+    // head and the top of the body is body.
+    let pose = Pose::from(&bot.world);
+    let targets = [HitscanTarget {
+        id: 1,
+        pose,
+        hitboxes: &hitboxes,
+    }];
+    let shoot = |sideways: f32, height: f32| {
+        let at = pose.translation;
+        let ray = Ray::new(Vec3::new(at.x + sideways, height, at.z + 5.0), Vec3::NEG_Z);
+        hitscan(ray, 100.0, &targets, None).map(|hit| hit.hitbox)
+    };
+    for (sideways, height, part) in [
+        (0.0, 1.70, Some("head")),
+        (0.0, 1.51, Some("head")), // the chin, just above the body
+        (0.0, 1.49, Some("body")), // the top of the body, in front of the bottom of the head
+        (0.1, 1.51, None),         // beside the chin, above the body: nothing is drawn
+        (0.21, 1.2, Some("body")), // the edge of the body
+        (0.21, 0.5, Some("legs")), // the edge of the legs
+        (0.0, 0.02, Some("legs")),
+        (0.23, 0.5, None), // 1 cm beside the body
+    ] {
+        assert_eq!(
+            shoot(sideways, height).as_deref(),
+            part,
+            "a shot {sideways} m beside the bot's axis, {height} m high"
+        );
+    }
 }
 
 #[test]

@@ -1,18 +1,19 @@
 //! The definition of done of M5 on the trainer's own content (design §11, ADR-0121): the player
 //! of `prefabs/player.ron` on `scenes/fps_course.ron`, driven by scripted input through the
-//! engine's replay (ADR-0140), walks, jumps and stops against the wall, checked tick by tick,
-//! with the same state hashes in two runs, after a restore and on every platform. The same
-//! course shows the step height against the ledge, a running jump onto it, the eye that looks
-//! along the view and a shot from it that hits the bot's head.
+//! engine's replay (ADR-0140), walks, jumps and stops against the wall, checked tick by tick
+//! against the movement values and the capsule of the prefab (where the feel is tuned), with the
+//! same state hashes in two runs, after a restore and on every platform. The same course shows
+//! the step height against the ledge, a running jump onto it, the eye that looks along the view
+//! and a shot from it that hits the bot's head.
 
 use angle_trainer::GAME;
-use ferro_app::gameplay::{Eye, Shot, eye_rotation};
+use ferro_app::gameplay::{Eye, Hitscan, Shot, eye_rotation};
 use ferro_app::{App, EngineInput, EngineOptions, Replay, engine};
 use ferro_core::math::Vec3;
 use ferro_core::{AssetPath, Hash64, StableHasher, Tick, TickRate, Transform};
 use ferro_ecs::{Entity, Snapshot};
 use ferro_input::{InputRecording, LookSettings, ScriptedInput, ViewAngles};
-use ferro_physics::{MoveState, MovementParams};
+use ferro_physics::{CharacterController, MoveState, MovementParams};
 use ferro_scene::Attachment;
 
 /// The course of the FPS controller.
@@ -25,10 +26,6 @@ const WALL_FACE_Z: f32 = -14.0;
 const LEDGE_FACE_X: f32 = 3.0;
 const LEDGE_TOP_Y: f32 = 0.6;
 
-/// Radius and skin of the player's capsule (`prefabs/player.ron`, ADR-0041).
-const RADIUS: f32 = 0.3;
-const SKIN: f32 = 0.01;
-
 /// The tick the walk of [`walk_jump_wall`] jumps, running at full speed.
 const JUMP_TICK: u64 = 96;
 
@@ -39,10 +36,10 @@ const RELEASE_TICK: u64 = 320;
 const WALK_TICKS: u64 = 384;
 
 /// State hash after the walk; Windows and Linux must agree (measured on both).
-const WALK_HASH: &str = "a8d58d4128183d6f";
+const WALK_HASH: &str = "d1d0548c84bca70a";
 
 /// Hash of the per-tick hashes of the walk, in order; Windows and Linux must agree.
-const WALK_CHAIN: &str = "9dfd58a50ebfd18c";
+const WALK_CHAIN: &str = "d2f7211226497796";
 
 fn script() -> ScriptedInput {
     ScriptedInput::new(TickRate::DEFAULT, LookSettings::default())
@@ -85,6 +82,70 @@ fn entity(app: &App, name: &str) -> Entity {
         .unwrap_or_else(|| panic!("no entity called {name}"))
 }
 
+/// The player's movement as the app has it from `prefabs/player.ron`, and what the checks
+/// expect from it: they follow the file where the feel is tuned (ADR-0121), not the engine's
+/// defaults.
+#[derive(Debug, Clone, Copy)]
+struct Feel {
+    params: MovementParams,
+    capsule: CharacterController,
+    /// Seconds per tick.
+    dt: f32,
+}
+
+impl Feel {
+    /// The feel of the player in `app`.
+    fn of(app: &App) -> Self {
+        let player = entity(app, "player");
+        let world = app.world();
+        Self {
+            params: *world
+                .get::<MovementParams>(player)
+                .expect("the prefab tunes the movement"),
+            capsule: *world
+                .get::<CharacterController>(player)
+                .expect("the prefab's capsule"),
+            dt: app.tick_rate().dt(),
+        }
+    }
+
+    /// How far from the face of a wall the feet stop: the capsule's radius plus its skin.
+    fn wall_gap(&self) -> f32 {
+        self.capsule.radius + self.capsule.skin
+    }
+
+    /// How far above the ground the feet can be in the tick a fall counts as landed: the
+    /// controller is grounded once the ground is within the fall of the tick, which is less
+    /// than a tick at the take-off speed.
+    fn landing_margin(&self) -> f32 {
+        self.params.jump_velocity * self.dt
+    }
+
+    /// The arc of a jump from flat ground as the game loop integrates it (semi-implicit Euler,
+    /// gravity already in the take-off tick, `ferro_physics::movement`): the highest point
+    /// above the take-off and the ticks until the feet are back at its height.
+    fn jump_arc(&self) -> (f32, u64) {
+        let (gravity, dt) = (self.params.gravity, self.dt);
+        let mut velocity = self.params.jump_velocity;
+        let (mut height, mut apex, mut ticks) = (0.0_f32, 0.0_f32, 0_u64);
+        while ticks < 10_000 {
+            velocity -= gravity * dt;
+            height += velocity * dt;
+            apex = apex.max(height);
+            ticks += 1;
+            if height <= 0.0 {
+                break;
+            }
+        }
+        (apex, ticks)
+    }
+
+    /// The time in the air of the continuous arc, 2v/g (ADR-0041).
+    fn air_time(&self) -> f32 {
+        2.0 * self.params.jump_velocity / self.params.gravity
+    }
+}
+
 /// The player after a tick.
 #[derive(Debug, Clone, Copy)]
 struct Sample {
@@ -124,6 +185,67 @@ fn samples(app: &mut App, ticks: u64) -> Vec<Sample> {
         .collect()
 }
 
+/// Checks the jump pressed at `jump_tick` from the floor in `run` (the samples of ticks 0, 1,
+/// ...) against the arc of `feel`, and returns the ticks it spent in the air, the landing
+/// included. It leaves the floor in the tick it is pressed, rises as high as the integrated
+/// arc, stays in the air as long as it or a tick less (the controller lands once the floor is
+/// within the fall of the tick, a few centimetres above it) and as long as the continuous arc
+/// of ADR-0041 within 0.03 s, keeps its horizontal speed, and stands on the floor the tick
+/// after landing.
+fn assert_jump(run: &[Sample], jump_tick: u64, feel: &Feel) -> u64 {
+    let start = jump_tick as usize;
+    let take_off = run[start - 1];
+    let airborne: Vec<Sample> = run[start..]
+        .iter()
+        .copied()
+        .take_while(|sample| !sample.grounded)
+        .collect();
+    assert_eq!(
+        airborne.first().map(|s| s.tick),
+        Some(jump_tick),
+        "it leaves the floor in the tick it is pressed"
+    );
+    let air_ticks = airborne.len() as u64 + 1; // and the landing tick
+    let air_seconds = air_ticks as f32 * feel.dt;
+    let apex = airborne.iter().map(|s| s.feet.y).fold(0.0_f32, f32::max);
+    let (arc_apex, arc_ticks) = feel.jump_arc();
+    eprintln!(
+        "jump: apex {apex} m (arc {arc_apex}), {air_ticks} ticks ({air_seconds} s) in the air \
+         (arc {arc_ticks} ticks, continuous {} s)",
+        feel.air_time()
+    );
+    assert!(
+        (apex - arc_apex).abs() < 0.005,
+        "apex {apex}, arc {arc_apex}"
+    );
+    assert!(
+        air_ticks == arc_ticks || air_ticks + 1 == arc_ticks,
+        "{air_ticks} ticks in the air, arc {arc_ticks}"
+    );
+    assert!(
+        (air_seconds - feel.air_time()).abs() < 0.03,
+        "air time {air_seconds} s, continuous {} s",
+        feel.air_time()
+    );
+    for sample in &airborne {
+        assert!(
+            (sample.horizontal_speed() - take_off.horizontal_speed()).abs() < 0.02,
+            "the air keeps the speed: {sample:?}"
+        );
+    }
+    let landing = run[start + airborne.len()];
+    assert!(
+        landing.grounded && landing.feet.y < feel.landing_margin(),
+        "{landing:?}"
+    );
+    let standing = run[start + airborne.len() + 1];
+    assert!(
+        standing.grounded && standing.feet.y.abs() < 1e-4,
+        "{standing:?}"
+    );
+    air_ticks
+}
+
 /// Runs `ticks` ticks and returns the state hash after each.
 fn hashes(app: &mut App, ticks: u64) -> Vec<Hash64> {
     (0..ticks)
@@ -146,21 +268,22 @@ fn chain(hashes: &[Hash64]) -> Hash64 {
 #[test]
 fn the_player_walks_jumps_and_stops_against_the_wall() {
     let mut app = course(walk_jump_wall());
+    let feel = Feel::of(&app);
     let start = app
         .world()
         .get::<Transform>(entity(&app, "player"))
         .map(|t| t.translation);
     assert_eq!(start, Some(Vec3::ZERO), "the player starts at the origin");
     let run = samples(&mut app, WALK_TICKS);
-    let params = MovementParams::default();
-    let stop_z = WALL_FACE_Z + RADIUS + SKIN;
+    let run_speed = feel.params.run_speed;
+    let stop_z = WALL_FACE_Z + feel.wall_gap();
 
     // Every tick: straight along -Z, never below the floor, never into the wall.
     for sample in &run {
         assert!(sample.feet.x.abs() < 1e-3, "straight ahead: {sample:?}");
         assert!(sample.feet.y > -1e-4, "never below the floor: {sample:?}");
         assert!(
-            sample.feet.z > WALL_FACE_Z + RADIUS - 1e-3,
+            sample.feet.z > WALL_FACE_Z + feel.capsule.radius - 1e-3,
             "never into the wall: {sample:?}"
         );
     }
@@ -173,51 +296,21 @@ fn the_player_walks_jumps_and_stops_against_the_wall() {
         assert!(after.feet.z < before.feet.z, "forward is -Z: {after:?}");
         assert!(
             after.horizontal_speed() >= before.horizontal_speed() - 1e-4
-                && after.horizontal_speed() <= params.run_speed + 1e-3,
+                && after.horizontal_speed() <= run_speed + 1e-3,
             "speeding up to the run speed: {before:?} {after:?}"
         );
     }
     let take_off = run[JUMP_TICK as usize - 1];
     assert!(
-        take_off.horizontal_speed() > 0.98 * params.run_speed,
+        take_off.horizontal_speed() > 0.98 * run_speed,
         "full speed before the jump: {take_off:?}"
     );
 
-    // The jump leaves the floor in the tick it is pressed and lands after the air time of
-    // ADR-0041 (1.06 m high, 0.75 s in the air), keeping the horizontal speed.
-    let airborne: Vec<Sample> = run[JUMP_TICK as usize..]
-        .iter()
-        .copied()
-        .take_while(|sample| !sample.grounded)
-        .collect();
-    assert_eq!(airborne.first().map(|s| s.tick), Some(JUMP_TICK));
-    let air_ticks = airborne.len() as u64 + 1; // and the landing tick
-    let air_seconds = air_ticks as f32 / 128.0;
-    let apex = airborne.iter().map(|s| s.feet.y).fold(0.0_f32, f32::max);
-    eprintln!("jump: apex {apex} m, {air_ticks} ticks ({air_seconds} s) in the air");
-    assert!((apex - 1.06).abs() < 0.03, "apex {apex}");
-    assert!(
-        (air_seconds - 0.75).abs() < 0.03,
-        "air time {air_seconds} s"
-    );
-    for sample in &airborne {
-        assert!(
-            (sample.horizontal_speed() - take_off.horizontal_speed()).abs() < 0.02,
-            "the air keeps the speed: {sample:?}"
-        );
-    }
-    // The controller counts as landed the tick the floor comes within the fall of the tick, a
-    // few centimetres above it, and stands on it the tick after.
-    let landing = run[(JUMP_TICK + air_ticks - 1) as usize];
-    assert!(landing.grounded && landing.feet.y < 0.05, "{landing:?}");
-    let standing = run[(JUMP_TICK + air_ticks) as usize];
-    assert!(
-        standing.grounded && standing.feet.y.abs() < 1e-4,
-        "{standing:?}"
-    );
+    // The jump: the arc of the prefab's jump velocity and gravity, at full speed.
+    assert_jump(&run, JUMP_TICK, &feel);
 
-    // Into the wall: it stops at the capsule's radius from the face and stays there while the
-    // key is held, then stands still.
+    // Into the wall: it stops at the capsule's radius and skin from the face and stays there
+    // while the key is held, then stands still.
     let contact = run
         .iter()
         .position(|sample| sample.feet.z <= stop_z + 1e-3)
@@ -243,6 +336,37 @@ fn the_player_walks_jumps_and_stops_against_the_wall() {
     }
     let end = run.last().expect("samples");
     assert!(end.velocity.length() < 1e-3, "standing still: {end:?}");
+}
+
+#[test]
+fn the_checks_follow_the_tuning_of_the_player() {
+    // A standing jump with another impulse and gravity, as a tuned prefab (or `--set
+    // player:MovementParams.jump_velocity=7`) gives them: the arc the checks expect moves with
+    // the values.
+    let mut app = course(recording(
+        &script().press(10, "Jump").release(11, "Jump").length(160),
+    ));
+    let player = entity(&app, "player");
+    let params = app
+        .world_mut()
+        .get_mut::<MovementParams>(player)
+        .expect("the prefab tunes the movement");
+    params.jump_velocity = 7.0;
+    params.gravity = 20.0;
+    let feel = Feel::of(&app);
+    let (default_apex, default_ticks) = Feel {
+        params: MovementParams::default(),
+        ..feel
+    }
+    .jump_arc();
+    let (apex, ticks) = feel.jump_arc();
+    assert!(
+        apex > default_apex + 0.1 && ticks + 3 < default_ticks,
+        "higher and shorter: {apex} m in {ticks} ticks, by default {default_apex} m in \
+         {default_ticks}"
+    );
+    let run = samples(&mut app, 160);
+    assert_jump(&run, 10, &feel);
 }
 
 #[test]
@@ -286,11 +410,17 @@ fn a_restored_walk_continues_with_the_same_hashes() {
 
 #[test]
 fn the_ledge_is_too_high_to_step_on_and_low_enough_to_jump_on() {
-    // Strafing right into its face: a 0.6 m ledge is above the 0.35 m step.
+    // Strafing right into its face: a 0.6 m ledge is above the step height of the capsule.
     let mut walk = course(recording(&script().axis(0, "MoveRight", 1.0).length(160)));
+    let feel = Feel::of(&walk);
+    assert!(
+        feel.capsule.step_height < LEDGE_TOP_Y,
+        "the ledge is above the step height: {:?}",
+        feel.capsule
+    );
     let blocked = *samples(&mut walk, 160).last().expect("samples");
     assert!(
-        (blocked.feet.x - (LEDGE_FACE_X - RADIUS - SKIN)).abs() < 2e-3,
+        (blocked.feet.x - (LEDGE_FACE_X - feel.wall_gap())).abs() < 2e-3,
         "stopped by its face: {blocked:?}"
     );
     assert!(
@@ -316,7 +446,7 @@ fn the_ledge_is_too_high_to_step_on_and_low_enough_to_jump_on() {
     // As on the floor: grounded within the fall of the tick, standing on it the tick after.
     let (landed, standing) = (run[landing], run[landing + 1]);
     assert!(
-        landed.feet.y >= LEDGE_TOP_Y - 1e-3 && landed.feet.y < LEDGE_TOP_Y + 0.05,
+        landed.feet.y >= LEDGE_TOP_Y - 1e-3 && landed.feet.y < LEDGE_TOP_Y + feel.landing_margin(),
         "{landed:?}"
     );
     assert!(
@@ -331,6 +461,15 @@ fn the_ledge_is_too_high_to_step_on_and_low_enough_to_jump_on() {
     assert!(end.feet.x < LEDGE_FACE_X + 4.0, "still on it: {end:?}");
 }
 
+/// The height of the player's eye (`Hitscan::eye_height` of the prefab, where its child `eye`
+/// sits: `tests/content.rs`).
+fn eye_height(app: &App) -> f32 {
+    app.world()
+        .get::<Hitscan>(entity(app, "player"))
+        .expect("the player's weapon")
+        .eye_height
+}
+
 #[test]
 fn the_eye_follows_the_body_and_looks_along_the_view() {
     // 500 counts left and 300 up at 0.028 degrees per count: 14 degrees of yaw, 8.4 of pitch.
@@ -341,6 +480,7 @@ fn the_eye_follows_the_body_and_looks_along_the_view() {
     let mut app = course(recording(&session));
     let player = entity(&app, "player");
     let eye = entity(&app, "player/eye");
+    let height = eye_height(&app);
     assert!(app.world().contains::<Eye>(eye), "the prefab marks it");
     for _ in 0..40 {
         app.tick();
@@ -357,7 +497,7 @@ fn the_eye_follows_the_body_and_looks_along_the_view() {
         assert!(
             placed
                 .translation
-                .abs_diff_eq(body.translation + Vec3::new(0.0, 1.62, 0.0), 1e-5),
+                .abs_diff_eq(body.translation + Vec3::new(0.0, height, 0.0), 1e-5),
             "on top of the body: {placed:?} {body:?}"
         );
         assert!(
@@ -376,10 +516,17 @@ fn the_eye_follows_the_body_and_looks_along_the_view() {
 
 #[test]
 fn a_shot_from_the_eye_hits_the_head_of_the_bot() {
-    // bot_1 stands at (-3, 0, -10) with its head at 1.62 m, the eye height: 16.70 degrees to
-    // the left of the start view, which 596.4 counts turn.
-    let target_yaw = 3.0_f32.atan2(10.0).to_degrees();
-    let counts = -target_yaw / 0.028;
+    // bot_1 stands at (-3, 0, -10) with its head at the eye height, 16.70 degrees to the left of
+    // the start view: the mouse counts that turn the view there at the session's sensitivity.
+    let scene = GAME
+        .load_scene(
+            &GAME.content_root(),
+            &AssetPath::parse(COURSE).expect("a valid path"),
+        )
+        .expect("the course loads");
+    let bot_at = scene.entity("bot_1").expect("bot_1").world.translation;
+    let target_yaw = (-bot_at.x).atan2(-bot_at.z).to_degrees();
+    let counts = -target_yaw / LookSettings::default().sensitivity.degrees_per_count();
     let session = script()
         .mouse(4, counts, 0.0)
         .fire(8, 0.5, 0.5)
@@ -389,6 +536,7 @@ fn a_shot_from_the_eye_hits_the_head_of_the_bot() {
     let mut app = course(recording(&session));
     let player = entity(&app, "player");
     let bot = entity(&app, "bot_1");
+    let height = eye_height(&app);
     let mut shots = Vec::new();
     for _ in 0..20 {
         app.tick();
@@ -400,7 +548,7 @@ fn a_shot_from_the_eye_hits_the_head_of_the_bot() {
     assert_eq!(hit.entity, Some(bot), "{hit:?}");
     assert_eq!(hit.part.as_deref(), Some("head"));
     assert!(
-        hit.origin.abs_diff_eq(Vec3::new(0.0, 1.62, 0.0), 1e-5),
+        hit.origin.abs_diff_eq(Vec3::new(0.0, height, 0.0), 1e-5),
         "from the eye: {hit:?}"
     );
     // Back to the start view, the second shot meets the wall 14 m ahead.
@@ -412,5 +560,5 @@ fn a_shot_from_the_eye_hits_the_head_of_the_bot() {
         "{miss:?}"
     );
     let distance = miss.distance.expect("a distance");
-    assert!((distance - 14.0).abs() < 1e-3, "{miss:?}");
+    assert!((distance - WALL_FACE_Z.abs()).abs() < 1e-3, "{miss:?}");
 }

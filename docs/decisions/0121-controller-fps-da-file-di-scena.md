@@ -93,21 +93,36 @@ basso del salto di 1,06) fra x = 3 e 7, il bot `bot_1` fermo (`Hold`) a (−3, 0
 giocatore all'origine che guarda verso −Z. I pezzi di livello usano `prefabs/block.ron` (un cubo
 di 1 m con il suo `Collider`): la fisica non ha scala (ADR-0040), quindi una scena dà la misura
 due volte, come scala della trasformazione (ciò che si vede) e come semiassi del collider (ciò
-che ferma giocatore e spari). I bot del trainer (`prefabs/bot.ron`) hanno ora le `Hitboxes` del
-design (§5, §8), fisse al corpo (ADR-0007) e uguali alle primitive disegnate: testa (sfera di
-0,14 m a 1,62 m, ×4), busto (×1) e gambe (×0,75).
+che ferma giocatore e spari).
+
+**Hitbox dei bot** (`prefabs/bot.ron`, design §5, §8): fisse al corpo (ADR-0007) e **uguali ai
+volumi disegnati**, così uno sparo colpisce la parte che incontra sullo schermo. La testa è la
+sfera disegnata (raggio 0,14 m a 1,62 m, da 1,48 a 1,76 m, ×4); busto (×1) e gambe (×0,75)
+dividono a 0,75 m la scatola disegnata come corpo (0,44 × 1,5 × 0,3 m, da 0 a 1,5 m): busto
+`Box(half_extents: (0.22, 0.375, 0.15))` a 1,125 m, gambe uguali a 0,375 m. La scatola nasconde
+i 2 cm più bassi della sfera e vince il volume in cui il raggio entra prima (ADR-0040), quindi il
+mento visibile è testa e la cima del corpo è busto, come si vede. Il busto dell'esempio del design
+(semiassi (0,22, 0,4, 0,15) a 1,15 m, fino a 1,55 m) non si usa: con le primitive del trainer
+coprirebbe i 7 cm più bassi della testa visibile, davanti alla sfera, e un colpo al mento
+conterebbe come busto. Un test dei contenuti verifica che le hitbox siano i volumi disegnati e
+spara al mento, alla cima del corpo e ai bordi.
 
 **DoD di M5 come test** (`games/angle_trainer/tests/fps_controller.rs`): una sessione scritta
 con `ScriptedInput` e riprodotta dall'engine (`EngineInput::Replay`) sul percorso: corsa in
 avanti, salto alla piena velocità, corsa contro il muro tenendo il tasto, rilascio. Si controlla
-ogni tick (dritto, mai sotto il pavimento né dentro il muro; velocità crescente fino alla corsa;
-salto che parte nel tick premuto, altezza e tempo in aria di ADR-0041, velocità orizzontale
-conservata in aria; arresto a raggio più skin dalla faccia del muro, fermo finché il tasto è
-tenuto), gli hash identici in due esecuzioni e dopo un ripristino (dopo il caricamento, in corsa,
-in aria, contro il muro), e l'hash finale e la catena degli hash di ogni tick fissati nel test,
-uguali su Windows e Linux. Lo stesso percorso verifica il gradone (fermati dalla faccia
-camminando, sopra con un salto in corsa), l'occhio che segue corpo e visuale e uno sparo
-dall'occhio che colpisce la testa del bot.
+ogni tick con i valori del giocatore letti dall'app (`MovementParams` e `CharacterController` di
+`prefabs/player.ron`, dove si tara il feel), non con i default dell'engine: dritto, mai sotto il
+pavimento né dentro il muro; velocità crescente fino a quella di corsa; salto che parte nel tick
+premuto, alto quanto l'arco integrato al tick rate (Eulero semi-implicito, la gravità già nel tick
+dello stacco: l'apice discreto, 1,0624 m con i valori di ADR-0041 contro 1,085 del conto
+continuo), in aria quanto quell'arco o un tick in meno (l'atterraggio anticipato, sotto) ed entro
+0,03 s da 2v/g, con la velocità orizzontale conservata; arresto a raggio più skin dalla faccia del
+muro, fermo finché il tasto è tenuto. Poi gli hash identici in due esecuzioni e dopo un ripristino
+(dopo il caricamento, in corsa, in aria, contro il muro), e l'hash finale e la catena degli hash
+di ogni tick fissati nel test, uguali su Windows e Linux. Un salto con altri valori (impulso 7,
+gravità 20) mostra che le attese seguono la taratura. Lo stesso percorso verifica il gradone
+(fermati dalla faccia camminando, sopra con un salto in corsa), l'occhio che segue corpo e visuale
+e uno sparo dall'occhio che colpisce la testa del bot.
 
 ## Alternative considerate
 
@@ -129,6 +144,12 @@ dall'occhio che colpisce la testa del bot.
   scena né un posto per il componente `Camera`.
 - **Un prefab per ogni pezzo di livello** (muro, gradone): più file per la stessa forma, finché
   i pezzi del blockout non vengono importati (M7).
+- **Hitbox del busto fino al fondo della testa** (1,48 m) con il corpo disegnato fino a 1,5: i
+  2 cm in cima al corpo disegnato non avrebbero hitbox e un colpo lì lo attraverserebbe.
+  **Accorciare il corpo disegnato** fino a 1,48 m, per volumi che non si toccano: cambierebbe ciò
+  che si vede (e le immagini delle altre onde) per un caso che la regola del volume più vicino già
+  risolve. **Gambe più strette del corpo** (come una figura vera): un colpo sul bordo disegnato
+  passerebbe; la forma vera arriva con il modello del bot (M7), e con lei le sue hitbox.
 - **Nessun `input/bindings.ron` nel trainer** (i default dell'engine sono uguali): le
   registrazioni non porterebbero i binding del gioco e cambiare un tasto vorrebbe dire cambiare
   l'engine.
@@ -138,7 +159,7 @@ dall'occhio che colpisce la testa del bot.
 - Precisa ADR-0140 (tabella dell'ordine: il gameplay prima dei sottosistemi) e ADR-0120
   (collegamento nelle app di scena fatto).
 - Gli hash delle scene del trainer con bot cambiano: i bot hanno hitbox e quindi `PoseHistory`.
-  `scenes/range_a.ron` dopo 1000 tick passa da `cd02602291d2ff35` a `fa9a02f7a813775d`
+  `scenes/range_a.ron` dopo 1000 tick passa da `cd02602291d2ff35` a `18e8268d4afcdc23`
   (fissato nei test di `angle_trainer` e della CLI, uguale su Windows e Linux).
 - Misurato sul percorso (test di M5): salto alto 1,062 m e 95 tick in aria (0,742 s); il muro si
   raggiunge al tick 278 e il giocatore si ferma a z = −13,690, cioè a raggio più skin dalla
@@ -148,7 +169,8 @@ dall'occhio che colpisce la testa del bot.
   (0,755 s), entro i valori di ADR-0041; il comportamento è di `ferro_physics`.
 - Test: ordine dei sistemi di un gioco e tipi registrati (`crates/ferro_app/tests/scene_app.rs`),
   occhio (`gameplay::eye`), contenuti del trainer (`tests/content.rs`: ogni file valido e usato,
-  il percorso, l'altezza dell'occhio, le hitbox della testa), DoD di M5
-  (`tests/fps_controller.rs`: la camminata di 384 tick ha hash finale `a8d58d4128183d6f` e
-  catena degli hash `9dfd58a50ebfd18c`, uguali su Windows e Linux).
+  il percorso, l'altezza dell'occhio, le hitbox uguali ai volumi disegnati e i colpi al mento,
+  alla cima del corpo e ai bordi), DoD di M5 (`tests/fps_controller.rs`: la camminata di 384 tick
+  ha hash finale `d1d0548c84bca70a` e catena degli hash `d2f7211226497796`, uguali su Windows e
+  Linux).
 - Il replay della DoD di M6 (`ferro replay`) è ADR-0122.
