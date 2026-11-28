@@ -632,8 +632,10 @@ mod tests {
 
     #[test]
     fn lights_and_highlights_are_validated() {
-        let mut scene = RenderScene::default();
-        scene.lights = vec![Light::Point(PointLight::default()); MAX_LIGHTS];
+        let mut scene = RenderScene {
+            lights: vec![Light::Point(PointLight::default()); MAX_LIGHTS],
+            ..RenderScene::default()
+        };
         assert!(scene.validate().is_ok(), "the budget itself is allowed");
         scene.lights.push(Light::Point(PointLight::default()));
         let err = scene.validate().expect_err("over budget");

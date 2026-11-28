@@ -225,7 +225,7 @@ pub(crate) fn upload(
     let limits = device.limits();
     let max = limits
         .max_buffer_size
-        .min(u64::from(limits.max_storage_buffer_binding_size));
+        .min(limits.max_storage_buffer_binding_size);
     let vertex_bytes = bytemuck::cast_slice::<Vertex, u8>(&vertices);
     let index_bytes = bytemuck::cast_slice::<u32, u8>(&mesh.indices);
     for (buffer, bytes) in [("vertex", vertex_bytes.len()), ("index", index_bytes.len())] {
