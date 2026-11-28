@@ -6,7 +6,27 @@ edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 
+[features]
+default = ["window"]
+# Translation of winit window and device events (ADR-0001). Headless builds use
+# `--no-default-features`: bindings, frames, recordings and replay work the same without it.
+window = ["dep:winit"]
+# Gamepads through gilrs: optional and not a default feature (Linux builds need libudev-dev).
+gamepad = ["dep:gilrs"]
+
 [dependencies]
+ferro_core.workspace = true
+gilrs = { workspace = true, optional = true }
+ron.workspace = true
+schemars.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+winit = { workspace = true, optional = true }
+xxhash-rust.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
 
 [lints]
 workspace = true

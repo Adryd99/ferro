@@ -1,0 +1,33 @@
+// Sample `input/bindings.ron` used by the ferro_input tests: the angle trainer's actions.
+Bindings(
+    actions: [
+        (name: "Fire", kind: Button),
+        (name: "Jump", kind: Button),
+        (name: "Crouch", kind: Button),
+        (name: "Walk", kind: Button),
+        (name: "Reload", kind: Button),
+        (name: "MoveForward", kind: Axis1),
+        (name: "MoveRight", kind: Axis1),
+        (name: "Look", kind: Axis2),
+        (name: "LookStick", kind: Axis2),
+    ],
+    bindings: [
+        (action: "Fire", input: MouseButton(Left)),
+        (action: "Fire", input: GamepadButton(RightTrigger2)),
+        (action: "Jump", input: Key("Space")),
+        (action: "Jump", input: Wheel(Down)), // CS players jump on the wheel.
+        (action: "Jump", input: GamepadButton(South)),
+        (action: "Crouch", input: Key("ControlLeft")),
+        (action: "Walk", input: Key("ShiftLeft")),
+        (action: "Reload", input: Key("KeyR")),
+        (action: "MoveForward", input: Key("KeyW")),
+        (action: "MoveForward", input: Key("KeyS"), scale: -1.0),
+        (action: "MoveForward", input: Key("ArrowUp")),
+        (action: "MoveForward", input: GamepadAxis(LeftStickY)),
+        (action: "MoveRight", input: Key("KeyD")),
+        (action: "MoveRight", input: Key("KeyA"), scale: -1.0),
+        (action: "MoveRight", input: GamepadAxis(LeftStickX)),
+        (action: "Look", input: MouseMotion),
+        (action: "LookStick", input: GamepadStick(Right)),
+    ],
+)
