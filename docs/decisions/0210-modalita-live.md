@@ -50,7 +50,10 @@ applicano allo stesso confine fra due tick, nell'ordine. Al massimo 8 connession
 connessione occupa il suo posto solo finché il client c'è: si chiude (con un errore `-32001`
 senza id) se entro 10 s dall'apertura non manda una richiesta con il token giusto, e quando il
 client chiude mentre aspetta una risposta della sessione smette di aspettarla, così un client
-andato via non tiene il posto.
+andato via non tiene il posto. Un client che chiude solo la propria scrittura dopo la richiesta
+(come `nc -N`) riceve comunque la risposta: finché aspetta, la connessione gli manda uno spazio
+ogni 200 ms (JSON ammette spazi prima di un valore, quindi la riga resta un messaggio), e solo
+un client che ha chiuso tutta la connessione lo rifiuta.
 
 **Thread.** Un thread accetta le connessioni e uno per connessione legge le righe, controlla
 struttura, token, metodo e parametri (tipizzati, con il nome del campo sbagliato) e mette le
@@ -122,8 +125,8 @@ le richieste in attesa ricevono l'errore `-32004`.
   o `<camera>_<tick>_<vista>`, `loaded` prima del tick 0), un `-2`, `-3` se il nome è già stato
   usato nella sessione, e la sidecar JSON di ADR-0111; il `run.json` della sessione li elenca in
   `files`, anche quelli scattati prima di una ricostruzione del mondo (che riscrive i file
-  dell'esecuzione nella stessa cartella). Uno screenshot del frame il cui client se ne va prima
-  che un frame si presenti non si scatta.
+  dell'esecuzione nella stessa cartella). Uno screenshot il cui client se ne va prima che lo
+  scatto avvenga (per esempio quello del frame di una finestra minimizzata) non si scatta.
 - **`pause`, `resume`, `step`**: `pause` è Esc (menu di pausa, nessun tick, un `FocusLost` che
   rilascia tasti e pulsanti), `resume` è `Resume` del menu; entrambi sono idempotenti. Servita
   dopo i tick dovuti del frame, la pausa risponde con il tick dove la partita si è fermata, e
@@ -210,8 +213,8 @@ riga: una connessione risponde nell'ordine.
   client, chiusura; la pausa prima del primo frame e quella servita nel frame in cui l'orologio
   si muove, `[pause, step]` in un batch, uno `step` che ferma la simulazione, gli screenshot il
   cui client se ne va e i posti che liberano, il limite di chiamate per frame, la connessione
-  senza token chiusa dopo la scadenza, il client dopo un timeout (anche a metà di una risposta),
-  un server in un'altra cartella; gli screenshot con un adapter (saltati senza, ADR-0023), anche
+  senza token chiusa dopo la scadenza, il client che chiude solo la scrittura, il client dopo un
+  timeout (anche a metà di una risposta), un server in un'altra cartella; gli screenshot con un adapter (saltati senza, ADR-0023), anche
   dopo una ricostruzione del mondo. `ferro live` contro una sessione nel processo del test
   (`crates/ferro_cli/tests/live.rs`).
 - Precisa ADR-0112 (la sessione serve il protocollo; override di stile in `render_settings`),

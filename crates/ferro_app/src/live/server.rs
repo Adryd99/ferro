@@ -6,7 +6,8 @@
 //! A connection holds one of the [`MAX_CONNECTIONS`] places only while its client is there: it
 //! is closed when no request with the token arrives within [`AUTH_WAIT`] of opening it, and a
 //! connection waiting for the session's answer stops waiting when its client closes it (the
-//! call is then abandoned: [`Reply::is_abandoned`]).
+//! call is then abandoned: [`Reply::is_abandoned`]); a client that closes only its sending side
+//! still gets the answer.
 
 use std::io::{self, ErrorKind, Read as _, Write as _};
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream};
@@ -133,10 +134,10 @@ pub(crate) struct Answer {
 }
 
 impl Answer {
-    /// Waits for the answer: `None` when the client of `peer` (if watched) closed the
-    /// connection meanwhile, since nobody would read it. When the server stops, what the
-    /// session did not answer is answered as ended.
-    fn wait(&self, peer: Option<&TcpStream>, stop: &AtomicBool) -> Option<Result<Value, RpcError>> {
+    /// Waits for the answer: `None` when the client of `peer` left meanwhile
+    /// ([`peer_gone`]), since nobody would read it. When the server stops, what the session
+    /// did not answer is answered as ended.
+    fn wait(&self, peer: &TcpStream, stop: &AtomicBool) -> Option<Result<Value, RpcError>> {
         loop {
             match self.receiver.recv_timeout(READ_POLL) {
                 Ok(outcome) => return Some(outcome),
@@ -149,7 +150,7 @@ impl Answer {
                 let last = self.receiver.try_recv();
                 return Some(last.unwrap_or_else(|_| Err(RpcError::session_ended())));
             }
-            if peer.is_some_and(peer_closed) {
+            if peer_gone(peer) {
                 return None;
             }
         }
@@ -162,19 +163,31 @@ impl Drop for Answer {
     }
 }
 
-/// Whether the client of `stream` closed the connection (or it broke), without waiting and
-/// without reading what the client sent.
-fn peer_closed(stream: &TcpStream) -> bool {
+/// Whether the client of `stream` is gone, without waiting and without reading what it sent:
+/// the connection broke, or the client closed it. A client that closed only its sending side
+/// (a half close, as `nc -N` does after its request) still reads its answer: once nothing
+/// more can come from the client, every look sends it one space, which JSON allows before a
+/// value, and a client that closed the whole connection refuses that byte (its system resets
+/// the connection), so a later look fails.
+fn peer_gone(stream: &TcpStream) -> bool {
     let mut byte = [0_u8; 1];
     let peeked = stream.set_nonblocking(true).and_then(|()| {
         let peeked = stream.peek(&mut byte);
-        // A connection that cannot wait again cannot be served: it counts as closed.
+        // A connection that cannot wait again cannot be served: it counts as gone.
         stream.set_nonblocking(false)?;
         peeked
     });
     match peeked {
-        Ok(0) => true,
-        Ok(_) => false,
+        // More requests wait to be read: the client is there.
+        Ok(read) if read > 0 => false,
+        // Nothing more comes from the client: only a write tells whether it still reads.
+        Ok(_) => {
+            let mut writer = stream;
+            writer
+                .write_all(b" ")
+                .and_then(|()| writer.flush())
+                .is_err()
+        }
         Err(error) => !matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted),
     }
 }
@@ -444,10 +457,7 @@ impl Connection {
                 Ok(Line::Text(line)) => {
                     let incoming = protocol::read_line(&line, &self.token);
                     authorized |= incoming.authorized();
-                    // A client that closed its side with this line still waits for it: only
-                    // the others can be seen leaving.
-                    let peer = (!lines.ended()).then_some(&writer);
-                    match self.answer(incoming, peer) {
+                    match self.answer(incoming, &writer) {
                         Some(answer) => answer,
                         // The client left before its answers were ready.
                         None => return,
@@ -491,7 +501,7 @@ impl Connection {
 
     /// The answer to one request line: `Some(None)` for notifications only, `None` when the
     /// client of `peer` left while its calls waited for the session.
-    fn answer(&self, incoming: Incoming, peer: Option<&TcpStream>) -> Option<Option<String>> {
+    fn answer(&self, incoming: Incoming, peer: &TcpStream) -> Option<Option<String>> {
         Some(match incoming {
             Incoming::Single(entry) => self
                 .run(vec![entry], peer)?
@@ -509,7 +519,7 @@ impl Connection {
     /// Runs the entries of one line: their calls go to the session as one job, the rest is
     /// answered here. Returns the responses in order (`None` for notifications), or `None`
     /// when the client of `peer` left while they waited (the calls are then abandoned).
-    fn run(&self, entries: Vec<Entry>, peer: Option<&TcpStream>) -> Option<Vec<Option<Value>>> {
+    fn run(&self, entries: Vec<Entry>, peer: &TcpStream) -> Option<Vec<Option<Value>>> {
         let mut calls = Vec::new();
         let mut pending = Vec::with_capacity(entries.len());
         for entry in entries {
@@ -576,8 +586,6 @@ enum Line {
 struct Lines {
     stream: TcpStream,
     buffer: Vec<u8>,
-    /// The client closed its side: no more lines come.
-    ended: bool,
 }
 
 impl Lines {
@@ -585,14 +593,7 @@ impl Lines {
         Self {
             stream,
             buffer: Vec::new(),
-            ended: false,
         }
-    }
-
-    /// Whether the client closed its side of the connection, as the last line showed: it
-    /// still reads the answers (a last request without its newline).
-    fn ended(&self) -> bool {
-        self.ended
     }
 
     /// The next line; [`Line::Expired`] once `deadline` passes without one.
@@ -622,13 +623,9 @@ impl Lines {
             match self.stream.read(&mut chunk) {
                 // A last request without its newline still counts.
                 Ok(0) if self.buffer.iter().any(|byte| !byte.is_ascii_whitespace()) => {
-                    self.ended = true;
                     return Ok(text(std::mem::take(&mut self.buffer)));
                 }
-                Ok(0) => {
-                    self.ended = true;
-                    return Ok(Line::End);
-                }
+                Ok(0) => return Ok(Line::End),
                 Ok(read) => self.buffer.extend_from_slice(&chunk[..read]),
                 Err(error)
                     if matches!(
@@ -853,27 +850,35 @@ mod tests {
     }
 
     #[test]
-    fn a_client_that_closed_its_side_after_its_last_request_gets_the_answer() {
+    fn a_client_that_closed_its_sending_side_after_its_request_gets_a_late_answer() {
         let (_dir, server) = server();
         let token = server.info().token.clone();
-        let (mut stream, mut reader) = connect(&server);
         let line = json!({"jsonrpc": "2.0", "id": 4, "method": "handshake",
                           "params": {"token": token}});
-        // The last request without its newline, then the write side closes.
-        write!(stream, "{line}").expect("write");
-        stream.shutdown(Shutdown::Write).expect("half close");
-        let job = loop {
-            if let Some(job) = server.try_job() {
-                break job;
-            }
-            thread::sleep(Duration::from_millis(1));
-        };
-        // Longer than the connection's polls: it keeps waiting.
-        thread::sleep(Duration::from_millis(600));
-        let call = job.calls.into_iter().next().expect("a call");
-        assert!(!call.reply.is_abandoned());
-        call.reply.send(Ok(json!({"served": true})));
-        assert_eq!(answer(&mut reader)["result"]["served"], true);
+        // The last request with its newline (as `nc -N` sends it) and without, then the
+        // sending side closes.
+        for ending in ["\n", ""] {
+            let (mut stream, mut reader) = connect(&server);
+            write!(stream, "{line}{ending}").expect("write");
+            stream.shutdown(Shutdown::Write).expect("half close");
+            let job = loop {
+                if let Some(job) = server.try_job() {
+                    break job;
+                }
+                thread::sleep(Duration::from_millis(1));
+            };
+            // Longer than a few looks of the connection: it keeps waiting.
+            thread::sleep(Duration::from_millis(700));
+            let call = job.calls.into_iter().next().expect("a call");
+            assert!(
+                !call.reply.is_abandoned(),
+                "{ending:?}: the client still reads"
+            );
+            call.reply.send(Ok(json!({"served": true})));
+            // The spaces of the looks come first: still one JSON value on the line.
+            let answer = answer(&mut reader);
+            assert_eq!(answer["result"]["served"], true, "{ending:?}: {answer}");
+        }
     }
 
     #[test]
