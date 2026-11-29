@@ -17,11 +17,12 @@
 //! Material models, the enemy highlight, frustum culling and the diagnostic debug views are in
 //! ADR-0101; the indirect light (HDR environments, the procedural sky baked as one, light
 //! probes) in ADR-0102. The look of a game comes from its style file ([`Style`], ADR-0105); the
-//! [`reference`] scene fixes the default look and its golden images protect it (ADR-0106). GPU
-//! [`particles`] defined in RON are simulated by the `particles` pass and drawn in the
-//! transparent one (ADR-0150, ADR-0151); box-projected [`decals`] (the scene's and a ring of
-//! bullet holes) are assigned to the light clusters and applied by the opaque pass (ADR-0153);
-//! the [`effects`] scene shows the reference effects and decals at frozen times (ADR-0152).
+//! [`reference`](mod@reference) scene fixes the default look and its golden images protect it
+//! (ADR-0106). GPU [`particles`] defined in RON are simulated by the `particles` pass and drawn
+//! in the transparent one (ADR-0150, ADR-0151); box-projected [`decals`] (the scene's and a ring
+//! of bullet holes) are assigned to the light clusters and applied by the opaque pass
+//! (ADR-0153); the [`effects`] scene shows the reference effects and decals at frozen times
+//! (ADR-0152).
 //!
 //! ```no_run
 //! use ferro_render::{AdapterRequest, Gpu, RenderSettings, Renderer, demo};
