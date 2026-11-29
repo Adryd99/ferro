@@ -47,6 +47,8 @@ pub(crate) fn material_desc(
         metallic_scale: material.metallic_scale,
         uv_scale: material.uv_scale,
         emissive: material.emissive,
+        alpha_cutoff: material.alpha_cutoff,
+        opacity: material.opacity,
         style: StyleParams {
             rim: material.style.rim,
             wrap: material.style.wrap,
@@ -62,14 +64,6 @@ pub(crate) fn sun(environment: &Environment) -> ferro_render::Sun {
         direction: Vec3::from_array(environment.sun.direction),
         color: environment.sun.color,
         intensity: environment.sun.intensity,
-    }
-}
-
-/// The renderer's ambient light of an environment (until image-based lighting, M4).
-pub(crate) fn ambient(environment: &Environment) -> ferro_render::Ambient {
-    ferro_render::Ambient {
-        color: environment.ambient.color,
-        intensity: environment.ambient.intensity,
     }
 }
 
@@ -149,7 +143,7 @@ mod tests {
     use ferro_render::{MaterialDesc, MaterialModel};
     use ferro_scene::{Environment, Material, PointLight, SpotLight, StyleParams};
 
-    use super::{LightDesc, MaterialTextures, ambient, camera, material_desc, sun};
+    use super::{LightDesc, MaterialTextures, camera, material_desc, sun};
 
     #[test]
     fn default_content_maps_to_the_renderer_defaults() {
@@ -162,7 +156,6 @@ mod tests {
         );
         let environment = Environment::default();
         assert_eq!(sun(&environment), ferro_render::Sun::default());
-        assert_eq!(ambient(&environment), ferro_render::Ambient::default());
         let camera = camera(&ferro_scene::Camera::default(), Transform::IDENTITY);
         assert_eq!(camera, ferro_render::Camera::default());
     }

@@ -46,9 +46,38 @@ impl GpuTimer {
         })
     }
 
-    /// Timestamp writes for pass number `pass` (begin and end).
-    pub(crate) fn pass_writes(&self, pass: u32) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
-        (pass < self.passes).then(|| wgpu::RenderPassTimestampWrites {
+    /// Timestamp writes of frame pass `pass` made of one render pass (begin and end).
+    pub(crate) fn pass_writes(&self, pass: usize) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
+        self.part_writes(pass, true, true)
+    }
+
+    /// Timestamp writes of one render pass among several that make up frame pass `pass`: the
+    /// first writes the beginning (`begin`), the last the end (`end`).
+    pub(crate) fn part_writes(
+        &self,
+        pass: usize,
+        begin: bool,
+        end: bool,
+    ) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
+        let pass = u32::try_from(pass)
+            .ok()
+            .filter(|&pass| pass < self.passes)?;
+        (begin || end).then(|| wgpu::RenderPassTimestampWrites {
+            query_set: &self.queries,
+            beginning_of_pass_write_index: begin.then_some(pass * 2),
+            end_of_pass_write_index: end.then_some(pass * 2 + 1),
+        })
+    }
+
+    /// Timestamp writes of frame pass `pass` made of one compute pass.
+    pub(crate) fn compute_writes(
+        &self,
+        pass: usize,
+    ) -> Option<wgpu::ComputePassTimestampWrites<'_>> {
+        let pass = u32::try_from(pass)
+            .ok()
+            .filter(|&pass| pass < self.passes)?;
+        Some(wgpu::ComputePassTimestampWrites {
             query_set: &self.queries,
             beginning_of_pass_write_index: Some(pass * 2),
             end_of_pass_write_index: Some(pass * 2 + 1),

@@ -686,7 +686,6 @@ fn environment_lights_and_unsupported_features_are_reported() {
     assert_eq!(frame.scene.sun.direction, Vec3::NEG_Y);
     assert_eq!(frame.scene.sun.color, [1.0, 0.5, 0.25]);
     assert_eq!(frame.scene.sun.intensity, 3.0);
-    assert_eq!(frame.scene.ambient, ferro_render::Ambient::default());
     assert_eq!(
         frame.lights.len(),
         2,

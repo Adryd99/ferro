@@ -126,7 +126,21 @@ fn a_headless_build_says_it_has_no_window() {
 fn record_checks_the_scene_before_choosing_a_file() {
     let dir = temp_dir("ferro_cli_run", "record_missing");
     copy_dir(&trainer_content(), &dir);
+    // The trainer has recordings of its own (M6): none may be added.
+    let recordings = || {
+        let mut names: Vec<String> = std::fs::read_dir(dir.join("recordings"))
+            .map(|entries| {
+                entries
+                    .filter_map(Result::ok)
+                    .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        names.sort();
+        names
+    };
+    let before = recordings();
     let error = failure(1, &["--content", arg(&dir), "record", "scenes/nope.ron"]);
     assert_eq!(error["kind"], "not_found");
-    assert!(!dir.join("recordings").exists(), "nothing is written");
+    assert_eq!(recordings(), before, "nothing is written");
 }

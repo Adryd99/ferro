@@ -1,11 +1,15 @@
 //! Angle trainer: the first game built on Ferro (design §12, milestone M9).
 //!
 //! A game is a crate that registers its components and systems and points at a content folder
-//! (design §3, ADR-0097): [`GAME`] is what the CLI links. In M2 the trainer has only what its
-//! example content needs — [`Health`], [`BotBrain`] with its [`Peek`] kinds, [`SpawnPoint`]
-//! — and a placeholder bot motion ([`bot_peek`]); `content/` holds the first range
-//! (`scenes/range_a.ron`, the scene of design §5 built from primitives), its prefabs and
-//! materials. Broken examples for tests live under `tests/data`, never in `content/`.
+//! (design §3, ADR-0097): [`GAME`] is what the CLI links. Until M9 the trainer has only what
+//! its example content needs — [`Health`], [`BotBrain`] with its [`Peek`] kinds,
+//! [`SpawnPoint`] — and a placeholder bot motion ([`bot_peek`]); the engine gives every game
+//! physics, input, audio and the gameplay of the FPS controller (ADR-0121, ADR-0140).
+//! `content/` holds the first range (`scenes/range_a.ron`, the scene of design §5 built from
+//! primitives), the course of the FPS controller (`scenes/fps_course.ron` with the player of
+//! `prefabs/player.ron`), their prefabs and materials, the controls (`input/bindings.ron`) and
+//! the session of M6 (`recordings/`). Broken examples for tests live under `tests/data`, never
+//! in `content/`.
 
 mod components;
 mod peek;

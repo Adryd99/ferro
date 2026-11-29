@@ -11,33 +11,42 @@ struct SourceFile {
     text: &'static str,
 }
 
+/// Embeds `shaders/<name>`.
+macro_rules! source {
+    ($name:literal) => {
+        SourceFile {
+            name: $name,
+            text: include_str!(concat!("../../../shaders/", $name)),
+        }
+    };
+}
+
 /// Every embedded file. A new shader file is added here and, if it is an entry file, to
 /// [`ShaderProgram::ALL`].
 const SOURCES: &[SourceFile] = &[
-    SourceFile {
-        name: "common.wgsl",
-        text: include_str!("../../../shaders/common.wgsl"),
-    },
-    SourceFile {
-        name: "fullscreen.wgsl",
-        text: include_str!("../../../shaders/fullscreen.wgsl"),
-    },
-    SourceFile {
-        name: "lighting.wgsl",
-        text: include_str!("../../../shaders/lighting.wgsl"),
-    },
-    SourceFile {
-        name: "forward.wgsl",
-        text: include_str!("../../../shaders/forward.wgsl"),
-    },
-    SourceFile {
-        name: "sky.wgsl",
-        text: include_str!("../../../shaders/sky.wgsl"),
-    },
-    SourceFile {
-        name: "tonemap.wgsl",
-        text: include_str!("../../../shaders/tonemap.wgsl"),
-    },
+    source!("constants.wgsl"),
+    source!("common.wgsl"),
+    source!("fullscreen.wgsl"),
+    source!("mesh.wgsl"),
+    source!("material.wgsl"),
+    source!("clusters.wgsl"),
+    source!("shadows.wgsl"),
+    source!("cubemap.wgsl"),
+    source!("sh.wgsl"),
+    source!("ggx.wgsl"),
+    source!("indirect.wgsl"),
+    source!("lighting.wgsl"),
+    source!("forward.wgsl"),
+    source!("shadow.wgsl"),
+    source!("light_culling.wgsl"),
+    source!("wireframe.wgsl"),
+    source!("procedural_sky.wgsl"),
+    source!("sky.wgsl"),
+    source!("ssao.wgsl"),
+    source!("bloom_filter.wgsl"),
+    source!("bloom.wgsl"),
+    source!("tonemap.wgsl"),
+    source!("environment_bake.wgsl"),
 ];
 
 /// Names of the embedded WGSL files.
@@ -50,7 +59,9 @@ pub fn source(name: &str) -> Option<&'static str> {
     find(SOURCES, name).map(|file| file.text)
 }
 
-/// A shader program used by a pipeline: a WGSL entry file and its entry points.
+/// A shader program used by a pipeline: a WGSL entry file and its entry points. A render
+/// program has a vertex entry and optionally a fragment entry (depth-only passes have none); a
+/// compute program has only a compute entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ShaderProgram {
     /// Short name, used in labels and errors.
@@ -58,51 +69,180 @@ pub struct ShaderProgram {
     /// Entry file in `shaders/`.
     pub file: &'static str,
     /// Vertex entry point.
-    pub vertex: &'static str,
+    pub vertex: Option<&'static str>,
     /// Fragment entry point.
-    pub fragment: &'static str,
+    pub fragment: Option<&'static str>,
+    /// Compute entry point.
+    pub compute: Option<&'static str>,
 }
 
 impl ShaderProgram {
+    /// A render program of `forward.wgsl`.
+    const fn forward(name: &'static str, vertex: &'static str, fragment: &'static str) -> Self {
+        Self {
+            name,
+            file: "forward.wgsl",
+            vertex: Some(vertex),
+            fragment: Some(fragment),
+            compute: None,
+        }
+    }
+
     /// Opaque meshes with stylized PBR shading (`MaterialModel::StandardPbr`, ADR-0025).
-    pub const FORWARD_STANDARD: Self = Self {
-        name: "forward_standard",
-        file: "forward.wgsl",
-        vertex: "vs_main",
-        fragment: "fs_standard",
-    };
-
+    pub const FORWARD_STANDARD: Self = Self::forward("forward_standard", "vs_main", "fs_standard");
     /// Opaque meshes without lighting (`MaterialModel::Unlit`).
-    pub const FORWARD_UNLIT: Self = Self {
-        name: "forward_unlit",
-        file: "forward.wgsl",
-        vertex: "vs_main",
-        fragment: "fs_unlit",
+    pub const FORWARD_UNLIT: Self = Self::forward("forward_unlit", "vs_main", "fs_unlit");
+    /// Alpha-tested, double-sided meshes (`MaterialModel::Foliage`, ADR-0101).
+    pub const FORWARD_FOLIAGE: Self = Self::forward("forward_foliage", "vs_main", "fs_foliage");
+    /// Light-emitting surfaces (`MaterialModel::Emissive`, ADR-0101).
+    pub const FORWARD_EMISSIVE: Self = Self::forward("forward_emissive", "vs_main", "fs_emissive");
+    /// Blended meshes of the transparent pass (`MaterialModel::Transparent`, ADR-0101).
+    pub const FORWARD_TRANSPARENT: Self =
+        Self::forward("forward_transparent", "vs_main", "fs_transparent");
+    /// Fragment counting of the overdraw debug view (ADR-0101).
+    pub const OVERDRAW: Self = Self::forward("overdraw", "vs_main", "fs_overdraw");
+    /// Depth and normals of the depth prepass (ADR-0028).
+    pub const PREPASS: Self = Self::forward("prepass", "vs_main", "fs_prepass");
+    /// Depth prepass of alpha-tested materials.
+    pub const PREPASS_FOLIAGE: Self =
+        Self::forward("prepass_foliage", "vs_main", "fs_prepass_foliage");
+    /// The highlight outline (ADR-0101).
+    pub const OUTLINE: Self = Self::forward("outline", "vs_outline", "fs_outline");
+
+    /// Shadow casters, depth only (ADR-0029).
+    pub const SHADOW: Self = Self {
+        name: "shadow",
+        file: "shadow.wgsl",
+        vertex: Some("vs_shadow"),
+        fragment: None,
+        compute: None,
     };
 
-    /// The procedural sky behind the geometry (ADR-0024).
-    pub const SKY: Self = Self {
-        name: "sky",
-        file: "sky.wgsl",
-        vertex: "vs_fullscreen",
-        fragment: "fs_sky",
+    /// Alpha-tested shadow casters.
+    pub const SHADOW_FOLIAGE: Self = Self {
+        name: "shadow_foliage",
+        file: "shadow.wgsl",
+        vertex: Some("vs_shadow_foliage"),
+        fragment: Some("fs_shadow_foliage"),
+        compute: None,
     };
 
-    /// Exposure and tonemapping into the output image (ADR-0024).
-    pub const TONEMAP: Self = Self {
-        name: "tonemap",
-        file: "tonemap.wgsl",
-        vertex: "vs_fullscreen",
-        fragment: "fs_tonemap",
+    /// Assignment of the local lights to the clusters (ADR-0100).
+    pub const LIGHT_CULLING: Self = Self {
+        name: "light_culling",
+        file: "light_culling.wgsl",
+        vertex: None,
+        fragment: None,
+        compute: Some("cull_lights"),
     };
+
+    /// The wireframe debug view (ADR-0101).
+    pub const WIREFRAME: Self = Self {
+        name: "wireframe",
+        file: "wireframe.wgsl",
+        vertex: Some("vs_wireframe"),
+        fragment: Some("fs_wireframe"),
+        compute: None,
+    };
+
+    /// The background behind the geometry: an HDR environment or the procedural sky
+    /// (ADR-0024, ADR-0102).
+    pub const SKY: Self = Self::fullscreen("sky", "sky.wgsl", "fs_sky");
+
+    /// The post chain into the output image: exposure, bloom, tonemapper, sharpening, LUT and
+    /// vignette (ADR-0024, ADR-0104).
+    pub const TONEMAP: Self = Self::fullscreen("tonemap", "tonemap.wgsl", "fs_tonemap");
+
+    /// A fullscreen render program of `file`.
+    const fn fullscreen(name: &'static str, file: &'static str, fragment: &'static str) -> Self {
+        Self {
+            name,
+            file,
+            vertex: Some("vs_fullscreen"),
+            fragment: Some(fragment),
+            compute: None,
+        }
+    }
+
+    /// A compute program of `environment_bake.wgsl` (ADR-0102).
+    const fn bake(name: &'static str, compute: &'static str) -> Self {
+        Self {
+            name,
+            file: "environment_bake.wgsl",
+            vertex: None,
+            fragment: None,
+            compute: Some(compute),
+        }
+    }
+
+    /// Simplified GTAO at half resolution (ADR-0103).
+    pub const SSAO_GTAO: Self = Self::fullscreen("ssao_gtao", "ssao.wgsl", "fs_gtao");
+    /// Horizontal bilateral blur of the SSAO.
+    pub const SSAO_BLUR_X: Self = Self::fullscreen("ssao_blur_x", "ssao.wgsl", "fs_ssao_blur_x");
+    /// Vertical bilateral blur of the SSAO.
+    pub const SSAO_BLUR_Y: Self = Self::fullscreen("ssao_blur_y", "ssao.wgsl", "fs_ssao_blur_y");
+    /// First downsample of the bloom chain: exposure, threshold, Karis average (ADR-0104).
+    pub const BLOOM_PREFILTER: Self =
+        Self::fullscreen("bloom_prefilter", "bloom.wgsl", "fs_bloom_prefilter");
+    /// Dual-filter downsample of the bloom chain.
+    pub const BLOOM_DOWN: Self = Self::fullscreen("bloom_down", "bloom.wgsl", "fs_bloom_down");
+    /// Dual-filter upsample of the bloom chain.
+    pub const BLOOM_UP: Self = Self::fullscreen("bloom_up", "bloom.wgsl", "fs_bloom_up");
+
+    /// Equirectangular HDR image into the source cube of an environment (ADR-0102).
+    pub const ENVIRONMENT_EQUIRECT: Self =
+        Self::bake("environment_equirect", "cs_equirect_to_cube");
+    /// Procedural sky into the source cube of the fallback environment.
+    pub const ENVIRONMENT_SKY: Self = Self::bake("environment_sky", "cs_sky_to_cube");
+    /// Box-filtered mips of an environment's source cube.
+    pub const ENVIRONMENT_DOWNSAMPLE: Self =
+        Self::bake("environment_downsample", "cs_downsample_cube");
+    /// SH L2 irradiance of an environment.
+    pub const ENVIRONMENT_SH: Self = Self::bake("environment_sh", "cs_project_sh");
+    /// GGX-prefiltered specular cube of an environment.
+    pub const ENVIRONMENT_PREFILTER: Self = Self::bake("environment_prefilter", "cs_prefilter");
+    /// The split-sum BRDF LUT.
+    pub const BRDF_LUT: Self = Self::bake("brdf_lut", "cs_brdf_lut");
 
     /// Every program the renderer creates pipelines for; the shader tests validate them all.
     pub const ALL: &'static [Self] = &[
         Self::FORWARD_STANDARD,
         Self::FORWARD_UNLIT,
+        Self::FORWARD_FOLIAGE,
+        Self::FORWARD_EMISSIVE,
+        Self::FORWARD_TRANSPARENT,
+        Self::OVERDRAW,
+        Self::PREPASS,
+        Self::PREPASS_FOLIAGE,
+        Self::OUTLINE,
+        Self::SHADOW,
+        Self::SHADOW_FOLIAGE,
+        Self::LIGHT_CULLING,
+        Self::WIREFRAME,
         Self::SKY,
+        Self::SSAO_GTAO,
+        Self::SSAO_BLUR_X,
+        Self::SSAO_BLUR_Y,
+        Self::BLOOM_PREFILTER,
+        Self::BLOOM_DOWN,
+        Self::BLOOM_UP,
         Self::TONEMAP,
+        Self::ENVIRONMENT_EQUIRECT,
+        Self::ENVIRONMENT_SKY,
+        Self::ENVIRONMENT_DOWNSAMPLE,
+        Self::ENVIRONMENT_SH,
+        Self::ENVIRONMENT_PREFILTER,
+        Self::BRDF_LUT,
     ];
+
+    /// The entry points with their stage names and naga stages.
+    fn entry_points(&self) -> [(&'static str, Option<&'static str>, naga::ShaderStage); 3] {
+        [
+            ("vertex", self.vertex, naga::ShaderStage::Vertex),
+            ("fragment", self.fragment, naga::ShaderStage::Fragment),
+            ("compute", self.compute, naga::ShaderStage::Compute),
+        ]
+    }
 }
 
 /// A broken shader source: unknown file, bad `#include`, or a WGSL error found by naga.
@@ -156,7 +296,7 @@ pub enum ShaderError {
         program: &'static str,
         /// Entry file.
         file: &'static str,
-        /// `vertex` or `fragment`.
+        /// `vertex`, `fragment` or `compute`.
         stage: &'static str,
         /// Expected function name.
         entry_point: &'static str,
@@ -188,14 +328,14 @@ pub fn expand(name: &str) -> Result<ExpandedSource, ShaderError> {
     expand_from(SOURCES, name)
 }
 
-/// Expands, parses and validates `program` with naga, without a GPU (ADR-0022).
+/// Expands, parses and validates `program` with naga, without a GPU (ADR-0022), and checks
+/// that each of its entry points exists with the right stage.
 pub fn validate(program: &ShaderProgram) -> Result<(), ShaderError> {
     let (_, module) = parse_and_validate(program.file)?;
-    let stages = [
-        ("vertex", program.vertex, naga::ShaderStage::Vertex),
-        ("fragment", program.fragment, naga::ShaderStage::Fragment),
-    ];
-    for (stage, entry_point, naga_stage) in stages {
+    for (stage, entry_point, naga_stage) in program.entry_points() {
+        let Some(entry_point) = entry_point else {
+            continue;
+        };
         let found = module
             .entry_points
             .iter()
@@ -372,8 +512,17 @@ mod tests {
         parse_and_validate, source, source_names, validate,
     };
     use crate::frame::FrameUniform;
+    use crate::ibl::{BakeUniform, EnvironmentShUniform};
+    use crate::lights::GpuLight;
+    use crate::lut::LutUniform;
     use crate::material::{MaterialModel, MaterialUniform};
-    use crate::settings::{DebugView, Tonemapper};
+    use crate::mesh::VERTEX_FLOATS;
+    use crate::passes::light_culling::{
+        CLUSTER_STRIDE, CLUSTER_X, CLUSTER_Y, CLUSTER_Z, MAX_LIGHTS_PER_CLUSTER,
+    };
+    use crate::passes::shadow::ShadowPassUniform;
+    use crate::probes::ProbeGridUniform;
+    use crate::settings::{DebugView, MAX_CASCADES, Tonemapper};
 
     const FAKE: &[SourceFile] = &[
         SourceFile {
@@ -487,21 +636,6 @@ mod tests {
         assert_eq!(source_names().count(), SOURCES.len());
     }
 
-    #[test]
-    fn missing_entry_points_are_reported() {
-        let program = ShaderProgram {
-            fragment: "fs_nope",
-            ..ShaderProgram::FORWARD_UNLIT
-        };
-        assert!(matches!(
-            validate(&program),
-            Err(ShaderError::MissingEntryPoint {
-                stage: "fragment",
-                ..
-            })
-        ));
-    }
-
     /// Layout of the WGSL struct `name` as naga computes it: each member's name and byte
     /// offset in order, and the size of the whole struct.
     fn wgsl_struct_layout(module: &naga::Module, name: &str) -> (Vec<(String, usize)>, usize) {
@@ -562,18 +696,96 @@ mod tests {
     }
 
     #[test]
+    fn missing_entry_points_are_reported() {
+        let program = ShaderProgram {
+            fragment: Some("fs_nope"),
+            ..ShaderProgram::FORWARD_UNLIT
+        };
+        assert!(matches!(
+            validate(&program),
+            Err(ShaderError::MissingEntryPoint {
+                stage: "fragment",
+                ..
+            })
+        ));
+        // An entry point of the wrong stage does not count.
+        let program = ShaderProgram {
+            compute: Some("vs_shadow"),
+            ..ShaderProgram::SHADOW
+        };
+        assert!(matches!(
+            validate(&program),
+            Err(ShaderError::MissingEntryPoint {
+                stage: "compute",
+                entry_point: "vs_shadow",
+                ..
+            })
+        ));
+    }
+
+    #[test]
     fn uniform_structs_match_their_rust_mirrors() {
-        let (_, module) = parse_and_validate("forward.wgsl").expect("valid");
-        let material = layout_mismatch(
-            &module,
+        let material = (
             "Material",
-            &MaterialUniform::field_offsets(),
+            MaterialUniform::field_offsets(),
             size_of::<MaterialUniform>(),
         );
-        assert_eq!(material, None);
-        // Every pass binds the same frame uniform.
+        let light = ("Light", GpuLight::field_offsets(), size_of::<GpuLight>());
+        let shadow_pass = (
+            "ShadowPass",
+            ShadowPassUniform::field_offsets(),
+            size_of::<ShadowPassUniform>(),
+        );
+        let environment_sh = (
+            "EnvironmentSh",
+            EnvironmentShUniform::field_offsets(),
+            size_of::<EnvironmentShUniform>(),
+        );
+        let probe_grid = (
+            "ProbeGridInfo",
+            ProbeGridUniform::field_offsets(),
+            size_of::<ProbeGridUniform>(),
+        );
+        let lut = (
+            "LutInfo",
+            LutUniform::field_offsets(),
+            size_of::<LutUniform>(),
+        );
+        let bake = (
+            "Bake",
+            BakeUniform::field_offsets(),
+            size_of::<BakeUniform>(),
+        );
+        let checks = [
+            ("forward.wgsl", &material),
+            ("shadow.wgsl", &material),
+            ("forward.wgsl", &light),
+            ("light_culling.wgsl", &light),
+            ("shadow.wgsl", &shadow_pass),
+            ("forward.wgsl", &environment_sh),
+            ("forward.wgsl", &probe_grid),
+            ("tonemap.wgsl", &lut),
+            ("environment_bake.wgsl", &bake),
+        ];
+        for (file, (name, fields, size)) in checks {
+            let (_, module) = parse_and_validate(file).expect("valid");
+            assert_eq!(
+                layout_mismatch(&module, name, fields, *size),
+                None,
+                "in `{file}`"
+            );
+        }
+        // Every frame pass binds the same frame uniform; only the load-time bake does not.
         for program in ShaderProgram::ALL {
             let (_, module) = parse_and_validate(program.file).expect("valid");
+            let has_frame = module
+                .types
+                .iter()
+                .any(|(_, ty)| ty.name.as_deref() == Some("Frame"));
+            if program.file == "environment_bake.wgsl" {
+                assert!(!has_frame, "the bake runs outside frames");
+                continue;
+            }
             let frame = layout_mismatch(
                 &module,
                 "Frame",
@@ -604,27 +816,56 @@ mod tests {
         assert!(layout_mismatch(&module, "Material", &fields, size + 16).is_some());
     }
 
+    /// `StandardPbr` as `STANDARD_PBR`.
+    fn screaming_snake(name: &str) -> String {
+        let mut out = String::new();
+        for (index, c) in name.chars().enumerate() {
+            if c.is_uppercase() && index > 0 {
+                out.push('_');
+            }
+            out.push(c.to_ascii_uppercase());
+        }
+        out
+    }
+
     #[test]
     fn shared_constants_match_rust() {
         let (_, module) = parse_and_validate("forward.wgsl").expect("valid");
-        for view in DebugView::ALL {
-            let name = format!("DEBUG_VIEW_{}", view.name().to_uppercase());
-            assert_eq!(
-                wgsl_u32_constant(&module, &name),
-                view.shader_value(),
-                "{name}"
-            );
+        let mut expected: Vec<(String, u32)> = DebugView::ALL
+            .iter()
+            .map(|view| {
+                (
+                    format!("DEBUG_VIEW_{}", view.name().to_uppercase()),
+                    view.shader_value(),
+                )
+            })
+            .collect();
+        expected.extend(MaterialModel::ALL.iter().map(|model| {
+            let name = screaming_snake(&format!("{model:?}"));
+            (format!("MATERIAL_MODEL_{name}"), model.shader_value())
+        }));
+        expected.extend([
+            ("MAX_CASCADES".to_owned(), MAX_CASCADES),
+            ("CLUSTER_X".to_owned(), CLUSTER_X),
+            ("CLUSTER_Y".to_owned(), CLUSTER_Y),
+            ("CLUSTER_Z".to_owned(), CLUSTER_Z),
+            ("CLUSTER_STRIDE".to_owned(), CLUSTER_STRIDE),
+            ("MAX_LIGHTS_PER_CLUSTER".to_owned(), MAX_LIGHTS_PER_CLUSTER),
+            ("VERTEX_FLOATS".to_owned(), VERTEX_FLOATS),
+        ]);
+        for (name, value) in &expected {
+            assert_eq!(wgsl_u32_constant(&module, name), *value, "{name}");
         }
-        for (model, name) in [
-            (MaterialModel::StandardPbr, "MATERIAL_MODEL_STANDARD_PBR"),
-            (MaterialModel::Unlit, "MATERIAL_MODEL_UNLIT"),
-        ] {
-            assert_eq!(
-                wgsl_u32_constant(&module, name),
-                model.shader_value(),
-                "{name}"
-            );
-        }
+        assert!(
+            expected
+                .iter()
+                .any(|(name, _)| name == "MATERIAL_MODEL_STANDARD_PBR")
+        );
+        let (_, culling) = parse_and_validate("light_culling.wgsl").expect("valid");
+        assert_eq!(
+            wgsl_u32_constant(&culling, "CLUSTER_STRIDE"),
+            CLUSTER_STRIDE
+        );
         let (_, tonemap) = parse_and_validate("tonemap.wgsl").expect("valid");
         for tonemapper in Tonemapper::ALL {
             let name = format!("TONEMAPPER_{}", tonemapper.name().to_uppercase());
@@ -638,13 +879,35 @@ mod tests {
 
     #[test]
     fn programs_use_the_expected_entry_points() {
-        let fullscreen = [ShaderProgram::SKY, ShaderProgram::TONEMAP];
-        assert!(fullscreen.iter().all(|p| p.vertex == "vs_fullscreen"));
-        let forward = [
-            ShaderProgram::FORWARD_STANDARD,
-            ShaderProgram::FORWARD_UNLIT,
+        let fullscreen = [
+            ShaderProgram::SKY,
+            ShaderProgram::TONEMAP,
+            ShaderProgram::SSAO_GTAO,
+            ShaderProgram::BLOOM_UP,
         ];
-        assert!(forward.iter().all(|p| p.file == "forward.wgsl"));
+        assert!(fullscreen.iter().all(|p| p.vertex == Some("vs_fullscreen")));
+        assert!(
+            ShaderProgram::ALL
+                .iter()
+                .filter(|p| p.file == "environment_bake.wgsl")
+                .all(|p| p.compute.is_some()),
+            "the environment bake is compute only"
+        );
+        for program in ShaderProgram::ALL {
+            match program.compute {
+                Some(_) => assert!(
+                    program.vertex.is_none() && program.fragment.is_none(),
+                    "`{}` mixes compute and render stages",
+                    program.name
+                ),
+                None => assert!(
+                    program.vertex.is_some(),
+                    "`{}` has no vertex stage",
+                    program.name
+                ),
+            }
+        }
+        assert_eq!(ShaderProgram::SHADOW.fragment, None, "depth only");
         let mut names: Vec<_> = ShaderProgram::ALL.iter().map(|p| p.name).collect();
         names.sort_unstable();
         names.dedup();

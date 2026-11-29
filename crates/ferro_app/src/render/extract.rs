@@ -116,7 +116,7 @@ impl RenderExtract {
         let mut issues = Vec::new();
         let instances = self.instances(world, gpu, request.alpha, &mut issues);
         let lights = self.lights(world, request.alpha, &mut issues);
-        let (sun, ambient) = environment(world, &mut issues);
+        let sun = environment(world, &mut issues);
         if let Some(style) = world.get_resource::<Style>() {
             issues.push(ExtractIssue::resource_warning(
                 "Style.file",
@@ -141,7 +141,6 @@ impl RenderExtract {
             scene: RenderScene {
                 camera: view,
                 sun,
-                ambient,
                 instances,
                 ..RenderScene::default()
             },
@@ -357,11 +356,7 @@ impl RenderExtract {
 
 /// One drawn mesh part: the one place where instances are built (M4 adds the highlight).
 fn instance(mesh: MeshHandle, material: MaterialHandle, transform: Mat4) -> RenderInstance {
-    RenderInstance {
-        mesh,
-        material,
-        transform,
-    }
+    RenderInstance::new(mesh, material, transform)
 }
 
 /// The issue of a light field out of range.
@@ -381,12 +376,9 @@ fn light_issue(
     )
 }
 
-/// The sun and ambient light of the world's `Environment` (the default one without it), with
-/// warnings for what the renderer does not draw yet.
-fn environment(
-    world: &World,
-    issues: &mut Vec<ExtractIssue>,
-) -> (ferro_render::Sun, ferro_render::Ambient) {
+/// The sun of the world's `Environment` (the default one without it), with warnings for what
+/// the renderer does not draw yet.
+fn environment(world: &World, issues: &mut Vec<ExtractIssue>) -> ferro_render::Sun {
     let environment = world
         .get_resource::<Environment>()
         .map(|environment| environment.clone())
@@ -409,5 +401,5 @@ fn environment(
             ),
         ));
     }
-    (convert::sun(&environment), convert::ambient(&environment))
+    convert::sun(&environment)
 }

@@ -11,6 +11,7 @@ use crate::commands::inspect::InspectArgs;
 use crate::commands::query::QueryArgs;
 use crate::commands::record::RecordArgs;
 use crate::commands::render::RenderArgs;
+use crate::commands::replay::ReplayArgs;
 use crate::commands::run::RunArgs;
 use crate::commands::schema::SchemaArgs;
 use crate::commands::sheet::SheetArgs;
@@ -59,6 +60,8 @@ pub enum Command {
     Query(QueryArgs),
     /// Show the differences between two state snapshots.
     Diff(DiffArgs),
+    /// Replay an input recording headless in a scene; --check compares every state hash.
+    Replay(ReplayArgs),
     /// Run a scene headless with offscreen rendering: a PNG at each tick of --shot.
     Render(RenderArgs),
     /// One screenshot of a scene, from a camera, optionally with a debug view.
@@ -81,6 +84,7 @@ impl Command {
             Self::Inspect(_) => "inspect",
             Self::Query(_) => "query",
             Self::Diff(_) => "diff",
+            Self::Replay(_) => "replay",
             Self::Render(_) => "render",
             Self::Shot(_) => "shot",
             Self::Sheet(_) => "sheet",
@@ -360,5 +364,47 @@ mod tests {
             "sizes start at 1"
         );
         assert!(Cli::try_parse_from(["ferro", "sheet", "s.ron", "--views", "lit,shiny"]).is_err());
+    }
+
+    #[test]
+    fn replay_arguments_parse() {
+        let cli = Cli::try_parse_from([
+            "ferro",
+            "replay",
+            "recordings/a.input.ron",
+            "--scene",
+            "scenes/fps_course.ron",
+            "--check",
+            "ref/hashes.jsonl",
+            "--seed",
+            "3",
+            "--hash-every",
+            "1",
+        ])
+        .expect("valid command line");
+        let Some(Command::Replay(args)) = cli.command else {
+            panic!("expected replay");
+        };
+        assert_eq!(args.recording, "recordings/a.input.ron");
+        assert_eq!(args.scene, "scenes/fps_course.ron");
+        assert_eq!(args.check.as_deref(), Some("ref/hashes.jsonl"));
+        assert_eq!((args.seed, args.hash_every), (Some(3), Some(1)));
+        assert_eq!(args.out, PathBuf::from("out"));
+        assert!(
+            Cli::try_parse_from(["ferro", "replay", "a.input.ron"]).is_err(),
+            "--scene is required"
+        );
+        assert!(
+            Cli::try_parse_from([
+                "ferro",
+                "replay",
+                "a.input.ron",
+                "--scene",
+                "s.ron",
+                "--hash-every",
+                "0"
+            ])
+            .is_err()
+        );
     }
 }

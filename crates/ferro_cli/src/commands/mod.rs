@@ -6,6 +6,7 @@ pub mod inspect;
 pub mod query;
 pub mod record;
 pub mod render;
+pub mod replay;
 pub mod run;
 pub mod schema;
 pub mod sheet;
@@ -25,6 +26,7 @@ pub fn run(command: &Command, global: &GlobalArgs) -> Result<Exit, Failure> {
         Command::Inspect(args) => inspect::run(args, global),
         Command::Query(args) => query::run(args, global),
         Command::Diff(args) => diff::run(args, global),
+        Command::Replay(args) => replay::run(args, global),
         Command::Render(args) => render::run(args, global),
         Command::Shot(args) => shot::run(args, global),
         Command::Sheet(args) => sheet::run(args, global),

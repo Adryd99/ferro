@@ -8,6 +8,7 @@ use std::fs;
 use std::path::Path;
 
 use ferro_app::engine::{self, BINDINGS_FILE, INPUT_BRIDGE, PHYSICS_REBUILD, default_bindings};
+use ferro_app::gameplay::{EYE_PITCH, FIRE_HITSCAN, RECORD_POSES};
 use ferro_app::{
     App, AudioOutput, EngineError, EngineInput, EngineOptions, EventLine, Game,
     PROPAGATE_TRANSFORMS, Phase, Replay, RestoreError, RunOptions, SceneAppError, run_headless,
@@ -738,8 +739,9 @@ const EVERYWHERE: Game = Game {
 
 #[test]
 fn the_engine_systems_surround_the_game_systems_in_every_phase() {
-    // The order contract of ADR-0140, which the gameplay (between the bridge and the physics)
-    // and the renderer's extraction (after the physics debug draw) build on.
+    // The order contract of ADR-0140 with the gameplay of ADR-0121 (each first in its phase:
+    // the pose history before the input, the eye pitch and the hitscan before the game's
+    // systems), which the renderer's extraction (after the physics debug draw) builds on.
     let app = EVERYWHERE.builder().build().expect("build");
     let order: Vec<(Phase, String)> = app
         .systems()
@@ -747,13 +749,16 @@ fn the_engine_systems_surround_the_game_systems_in_every_phase() {
         .map(|system| (system.phase, system.name))
         .collect();
     let expected = [
+        (Phase::Input, RECORD_POSES),
         (Phase::Input, "input_read"),
         (Phase::Input, "input_record"),
         (Phase::Input, "input_look"),
         (Phase::Input, INPUT_BRIDGE),
         (Phase::Input, "game_input"),
         (Phase::Input, "audio_begin_tick"),
+        (Phase::PreUpdate, EYE_PITCH),
         (Phase::PreUpdate, "game_pre_update"),
+        (Phase::Gameplay, FIRE_HITSCAN),
         (Phase::Gameplay, "game_gameplay"),
         (Phase::Physics, "physics_sync"),
         (Phase::Physics, "physics_characters"),
