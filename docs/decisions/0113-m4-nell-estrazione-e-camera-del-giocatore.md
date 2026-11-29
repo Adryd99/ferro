@@ -3,6 +3,8 @@
 - Stato: Accettata
 - Data: 2026-11-29
 - Milestone: M3 (integrazione di M4)
+- Precisata da: [ADR-0192](0192-ferro-bake-e-probe-nelle-scene.md) (i file `.probes` letti
+  nell'estrazione, l'avviso dei probe tolto)
 
 ## Contesto
 
