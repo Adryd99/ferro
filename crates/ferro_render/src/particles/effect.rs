@@ -110,7 +110,10 @@ impl LoadedEffect {
                             Diagnostic::error("particle textures are 2D images")
                                 .field(field)
                                 .expected("a texture with one layer")
-                                .found(format!("{} layers (cube: {})", gpu.info.layers, gpu.info.cube)),
+                                .found(format!(
+                                    "{} layers (cube: {})",
+                                    gpu.info.layers, gpu.info.cube
+                                )),
                         );
                         None
                     }
@@ -130,10 +133,9 @@ impl LoadedEffect {
                     let field = format!("emitters[{index}].render");
                     match assets.meshes.get(path) {
                         Some(&handle) => match meshes.get(handle.slot()) {
-                            Some(gpu) => (
-                                Some(handle),
-                                gpu.bounds.center.length() + gpu.bounds.radius,
-                            ),
+                            Some(gpu) => {
+                                (Some(handle), gpu.bounds.center.length() + gpu.bounds.radius)
+                            }
                             None => {
                                 problems.push(
                                     Diagnostic::error("unknown mesh handle")
@@ -205,23 +207,39 @@ mod tests {
         let mut textured = emitter();
         textured.texture = Some(ferro_core::AssetPath::parse("textures/smoke.png").expect("path"));
         let mut meshed = emitter();
-        meshed.render = RenderMode::Mesh(ferro_core::AssetPath::parse("meshes/chunk.glb").expect("path"));
+        meshed.render =
+            RenderMode::Mesh(ferro_core::AssetPath::parse("meshes/chunk.glb").expect("path"));
         let effect = ParticleEffect {
             emitters: vec![emitter(), textured, meshed],
         };
-        let err = LoadedEffect::new("particles/a.ron", &effect, &ParticleAssets::default(), &[], &[])
-            .expect_err("assets missing");
+        let err = LoadedEffect::new(
+            "particles/a.ron",
+            &effect,
+            &ParticleAssets::default(),
+            &[],
+            &[],
+        )
+        .expect_err("assets missing");
         let RenderError::ParticleEffect { label, problems } = &err else {
             panic!("{err:?}");
         };
         assert_eq!(label, "particles/a.ron");
         let fields: Vec<_> = problems.iter().filter_map(|p| p.field.as_deref()).collect();
         assert_eq!(fields, ["emitters[1].texture", "emitters[2].render"]);
-        assert!(err.to_string().starts_with("particle effect `particles/a.ron`: "), "{err}");
-        let invalid = ParticleEffect { emitters: Vec::new() };
+        assert!(
+            err.to_string()
+                .starts_with("particle effect `particles/a.ron`: "),
+            "{err}"
+        );
+        let invalid = ParticleEffect {
+            emitters: Vec::new(),
+        };
         assert!(LoadedEffect::new("b", &invalid, &ParticleAssets::default(), &[], &[]).is_err());
-        let fine = ParticleEffect { emitters: vec![emitter()] };
-        let loaded = LoadedEffect::new("c", &fine, &ParticleAssets::default(), &[], &[]).expect("valid");
+        let fine = ParticleEffect {
+            emitters: vec![emitter()],
+        };
+        let loaded =
+            LoadedEffect::new("c", &fine, &ParticleAssets::default(), &[], &[]).expect("valid");
         assert!(loaded.emitters[0].sorted && !loaded.emitters[0].needs_depth);
     }
 

@@ -99,7 +99,7 @@ impl Schedule {
 
     /// Particles born at emitter ages for which `before(age)` holds, a prefix of time.
     fn born_where(&self, age: f64, inclusive: bool) -> u64 {
-        if self.per_cycle == 0 || !(age >= 0.0) {
+        if self.per_cycle == 0 || age.is_nan() || age < 0.0 {
             return 0;
         }
         let in_cycle = |time: f64| self.in_cycle(|t| if inclusive { t <= time } else { t < time });
@@ -204,7 +204,7 @@ impl Schedule {
 /// largest such `k` plus one, found from `floor` and corrected so that the count agrees exactly
 /// with the times [`Schedule::item_time`] computes.
 fn rate_count_where(rate: f64, limit: u64, before: impl Fn(f64) -> bool) -> u64 {
-    if !(rate > 0.0) || limit == 0 || !before(0.0) {
+    if rate.is_nan() || rate <= 0.0 || limit == 0 || !before(0.0) {
         return 0;
     }
     let time = |k: u64| k as f64 / rate;
@@ -332,14 +332,26 @@ mod tests {
         let once = Schedule::new(&emitter(10.0, &[(0.0, 4)], 0.5, false));
         assert_eq!(once.per_cycle(), 9);
         assert_eq!(once.born_by(-0.1, None), 0, "not started");
-        assert_eq!(once.born_by(0.0, None), 5, "the burst and the first rate spawn");
+        assert_eq!(
+            once.born_by(0.0, None),
+            5,
+            "the burst and the first rate spawn"
+        );
         assert_eq!(once.born_by(0.25, None), 7);
         assert_eq!(once.born_by(10.0, None), 9, "one cycle only");
         let looping = Schedule::new(&emitter(10.0, &[], 1.0, true));
         assert_eq!(looping.born_by(2.95, None), 30);
-        assert_eq!(looping.born_by(2.95, Some(1.5)), 15, "nothing born from the stop on");
+        assert_eq!(
+            looping.born_by(2.95, Some(1.5)),
+            15,
+            "nothing born from the stop on"
+        );
         assert_eq!(looping.born_by(2.95, Some(1.55)), 16);
-        assert_eq!(looping.born_by(1.0, Some(1.0)), 10, "a stop at a birth prevents it");
+        assert_eq!(
+            looping.born_by(1.0, Some(1.0)),
+            10,
+            "a stop at a birth prevents it"
+        );
     }
 
     #[test]

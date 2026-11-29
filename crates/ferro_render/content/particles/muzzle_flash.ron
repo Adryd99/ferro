@@ -1,0 +1,59 @@
+// particles/muzzle_flash.ron: the flash at the muzzle of a rifle (ADR-0150, ADR-0152).
+// The emitter's -Z is the direction of the barrel (the `forward` of its transform). It lasts a
+// few frames: whoever fires restarts it at every shot.
+ParticleEffect(
+    emitters: [
+        // The hot core: a few big sprites that flare and fade within three frames.
+        (
+            max_particles: 4,
+            seed: 1,
+            duration: 0.01,
+            spawn: (bursts: [(time: 0.0, count: 3)]),
+            lifetime: (0.03, 0.05),
+            shape: Cone(axis: (0, 0, -1), half_angle_degrees: 20.0),
+            speed: (0.5, 2.0),
+            size: [(0.0, 0.1), (0.4, 0.22), (1.0, 0.16)],
+            size_scale: (0.8, 1.2),
+            opacity: [(0.0, 1.0), (0.6, 0.8), (1.0, 0.0)],
+            color: [(0.0, (30.0, 18.0, 7.0)), (1.0, (8.0, 3.0, 0.8))],
+            rotation: (initial: (0.0, 360.0)),
+            blend: Additive,
+        ),
+        // The petals: streaks thrown out of the barrel, braked by the air.
+        (
+            max_particles: 8,
+            seed: 2,
+            duration: 0.01,
+            spawn: (bursts: [(time: 0.0, count: 6)]),
+            lifetime: (0.03, 0.06),
+            shape: Cone(axis: (0, 0, -1), half_angle_degrees: 28.0),
+            speed: (6.0, 14.0),
+            drag: 20.0,
+            size: [(0.0, 0.035), (1.0, 0.015)],
+            opacity: [(0.0, 1.0), (1.0, 0.0)],
+            color: [(0.0, (24.0, 12.0, 4.0)), (1.0, (6.0, 2.0, 0.4))],
+            render: Stretched(scale: 0.015),
+            blend: Additive,
+        ),
+        // A puff of gray smoke that drifts on after the flash, lit by the scene.
+        (
+            max_particles: 4,
+            seed: 3,
+            duration: 0.01,
+            spawn: (bursts: [(time: 0.0, count: 3)]),
+            lifetime: (0.5, 0.9),
+            shape: Cone(axis: (0, 0, -1), half_angle_degrees: 35.0),
+            speed: (0.4, 1.2),
+            gravity: (0.0, 0.25, 0.0),
+            drag: 3.0,
+            size: [(0.0, 0.05), (1.0, 0.35)],
+            size_scale: (0.8, 1.2),
+            opacity: [(0.0, 0.0), (0.1, 0.22), (1.0, 0.0)],
+            color: [(0.0, (0.55, 0.55, 0.55))],
+            rotation: (initial: (0.0, 360.0), speed: (-60.0, 60.0)),
+            lighting: Lit,
+            emissive: 0.0,
+            soft_fade: 0.1,
+        ),
+    ],
+)

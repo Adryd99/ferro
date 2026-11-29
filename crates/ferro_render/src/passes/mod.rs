@@ -300,8 +300,8 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::{
-        BLOOM, FRAME_PASSES, FrameResource, LIGHT_CULLING, OPAQUE, PARTICLES, PREPASS, SHADOW,
-        SKY, SSAO, TONEMAP, TRANSPARENT, pass_counters, required_effects, required_pipelines,
+        BLOOM, FRAME_PASSES, FrameResource, LIGHT_CULLING, OPAQUE, PARTICLES, PREPASS, SHADOW, SKY,
+        SSAO, TONEMAP, TRANSPARENT, pass_counters, required_effects, required_pipelines,
     };
     use crate::draw::{Batch, FramePlan};
     use crate::handle::{MaterialHandle, MeshHandle};

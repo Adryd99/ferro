@@ -525,7 +525,10 @@ fn triangles(cull_mode: Option<wgpu::Face>, mirrored: bool) -> wgpu::PrimitiveSt
 }
 
 /// Reverse-Z depth test (`Greater`), writing depth unless `write` is false.
-pub(crate) fn depth_test(write: bool, bias: wgpu::DepthBiasState) -> Option<wgpu::DepthStencilState> {
+pub(crate) fn depth_test(
+    write: bool,
+    bias: wgpu::DepthBiasState,
+) -> Option<wgpu::DepthStencilState> {
     Some(wgpu::DepthStencilState {
         format: DEPTH_FORMAT,
         depth_write_enabled: Some(write),

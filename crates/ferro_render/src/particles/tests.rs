@@ -223,7 +223,9 @@ fn the_gpu_simulation_matches_the_cpu_reference() {
     let lit = capture
         .image
         .pixels()
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|p| p[0] > 10)
         .count();
     assert!(lit > 20, "{lit} lit pixels");
@@ -502,7 +504,10 @@ fn additive_light_stays_hdr_and_alpha_covers() {
     // The default soft disc is all but opaque at its center (its mips average in a little of
     // the edge): an opaque black sprite hides the wall behind it.
     let covered = linear_of(at(right)[0]);
-    assert!(covered < 0.05 * wall_value, "{covered} over a wall of {wall_value}");
+    assert!(
+        covered < 0.05 * wall_value,
+        "{covered} over a wall of {wall_value}"
+    );
     assert_eq!(capture.info.metrics.particle_draw_calls, 2);
 }
 
@@ -664,7 +669,9 @@ fn mesh_particles_draw_their_mesh() {
     let green = capture
         .image
         .pixels()
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .filter(|p| p[1] > 200 && p[0] < 30)
         .count();
     assert!(green > 30, "{green} green pixels");
@@ -846,4 +853,109 @@ fn bad_scenes_name_the_particle_field() {
     scene.time = 1.0;
     let renderer_ok = renderer.capture(&scene, &linear(), WIDTH, HEIGHT);
     assert!(renderer_ok.is_ok(), "{renderer_ok:?}");
+}
+
+#[test]
+fn hot_reload_replaces_an_effect_in_place() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let (_, handle) = upload(&mut renderer, RATE_AND_BURST);
+    let mut scene = dark_scene(Vec3::new(0.0, 0.0, 4.0), Vec3::ZERO);
+    scene.time = 0.63;
+    scene.particles = vec![ParticleInstance::new(handle, Mat4::IDENTITY, 0.0)];
+    let live = |renderer: &mut Renderer, scene: &RenderScene| {
+        capture(renderer, scene, &linear())
+            .info
+            .metrics
+            .live_particles
+    };
+    assert_eq!(live(&mut renderer, &scene), 18);
+    // The same handle now spawns 30 at the half cycle instead of 10.
+    let bigger = parse(&RATE_AND_BURST.replace("count: 10", "count: 30"));
+    renderer
+        .update_particle_effect(handle, &bigger, &ParticleAssets::default())
+        .expect("valid update");
+    assert_eq!(
+        live(&mut renderer, &scene),
+        38,
+        "the instance follows the new file"
+    );
+    // An invalid update names the effect's label and the field, and changes nothing.
+    let broken = ParticleEffect {
+        emitters: Vec::new(),
+    };
+    let err = renderer
+        .update_particle_effect(handle, &broken, &ParticleAssets::default())
+        .expect_err("no emitters");
+    assert!(
+        matches!(&err, RenderError::ParticleEffect { label, problems }
+            if label == "particles/test.ron"
+                && problems[0].field.as_deref() == Some("emitters")),
+        "{err:?}"
+    );
+    assert_eq!(live(&mut renderer, &scene), 38);
+    let unknown = renderer.update_particle_effect(
+        ParticleEffectHandle::new(7),
+        &bigger,
+        &ParticleAssets::default(),
+    );
+    assert!(
+        matches!(unknown, Err(RenderError::UnknownHandle { index: 7, .. })),
+        "{unknown:?}"
+    );
+}
+
+#[test]
+fn the_reference_sparks_and_chips_land_on_the_floor_of_the_effects_scene() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let effects = crate::effects::build(&mut renderer).expect("effects scene");
+    // Before the round arrives the tracer flies; afterwards it is gone (ADR-0152).
+    let before = effects.at(crate::effects::hit_time() * 0.5);
+    let after = effects.at(crate::effects::hit_time());
+    assert_eq!(before.particles.len(), after.particles.len() + 1);
+    // Half a second after the shot the sparks and chips that are still alive have fallen
+    // 85 cm from the impact and bounced on the floor: none of those on screen is below it.
+    // Collisions are screen-space (ADR-0150): a particle that flies out of the frame (here
+    // under its bottom edge, towards the camera) falls through.
+    let mut scene = effects.at(0.55);
+    scene.particles = effects
+        .names
+        .iter()
+        .zip(&effects.scene.particles)
+        .filter(|(name, _)| matches!(**name, "impact_sparks" | "dust"))
+        .map(|(_, instance)| *instance)
+        .collect();
+    assert_eq!(scene.particles.len(), 2);
+    let (width, height) = (480, 270);
+    let capture = renderer
+        .capture(&scene, &RenderSettings::default(), width, height)
+        .expect("capture");
+    assert!(capture.info.metrics.live_particles > 0);
+    let view_projection = scene.camera.view_projection(width as f32 / height as f32);
+    let slots = renderer.particle_system().slots().to_vec();
+    let simulated = particles(&renderer);
+    let mut landed = 0;
+    for (slot, particle) in slots.iter().zip(&simulated) {
+        let position = Vec3::from_slice(&particle.position_size[..3]);
+        let clip = view_projection * position.extend(1.0);
+        let on_screen =
+            clip.w > 0.0 && clip.x.abs() < 0.95 * clip.w && clip.y.abs() < 0.95 * clip.w;
+        if !on_screen {
+            continue;
+        }
+        let y = position.y;
+        assert!(
+            y > -0.01,
+            "particle {} of draw {} under the floor: {position}",
+            slot.index,
+            slot.draw
+        );
+        if y < 0.05 {
+            landed += 1;
+        }
+    }
+    assert!(landed >= 3, "{landed} particles on the floor");
 }

@@ -1,0 +1,179 @@
+//! Renders the effects reference scene (ADR-0152) offscreen: one PNG (with its JSON sidecar)
+//! per golden frame, `<name>_<tick>.png`, and on request a contact sheet of the shot over time.
+//!
+//! ```text
+//! cargo run --release -p ferro_render --example effects -- [OUTPUT_DIR] [--software]
+//!     [--size WxH] [--style FILE] [--prefix NAME] [--sheet]
+//! ```
+//!
+//! - `--style FILE` applies a style file (ADR-0105) to every image (the default look
+//!   otherwise, as the golden images).
+//! - `--prefix NAME` starts every file name with NAME (`--prefix m8-` gives `m8-shot_2.png`).
+//! - `--sheet` writes `effects-sheet.png`: the shot at 15 ticks from the trigger to two seconds
+//!   later (tick 0 is the shot, 128 ticks per second), and the overdraw view of the impact.
+//!
+//! The adapter follows `WGPU_BACKEND` / `WGPU_ADAPTER_NAME` (ADR-0023); `--software` forces the
+//! fallback adapter. The default output folder is `target/effects`. Logs go to stderr, filtered
+//! by `RUST_LOG` (default `warn`).
+
+#[path = "support/look.rs"]
+mod look;
+
+use std::error::Error;
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use ferro_render::effects::{self, EffectsScene};
+use ferro_render::{AdapterRequest, Capture, DebugView, Gpu, RenderSettings, Renderer};
+use ferro_testkit::{RgbaImage, SheetCell, SheetOptions, contact_sheet};
+use look::{init_logging, parse_size};
+
+const USAGE: &str = "usage: effects [OUTPUT_DIR] [--software] [--size WxH] [--style FILE] \
+                     [--prefix NAME] [--sheet]";
+
+/// Ticks of the contact sheet: the trigger, the first frames of the flash and of the impact,
+/// then the sparks, dust and blood falling and the smoke going on.
+const SHEET_TICKS: [u64; 15] = [0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 128, 256];
+
+struct Options {
+    out: PathBuf,
+    request: AdapterRequest,
+    width: u32,
+    height: u32,
+    style: Option<PathBuf>,
+    prefix: String,
+    sheet: bool,
+}
+
+fn options() -> Result<Option<Options>, Box<dyn Error>> {
+    let mut options = Options {
+        out: PathBuf::from("target/effects"),
+        request: AdapterRequest::from_env(),
+        width: 960,
+        height: 540,
+        style: None,
+        prefix: String::new(),
+        sheet: false,
+    };
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--software" => options.request = options.request.software(),
+            "--size" => {
+                let value = args.next().unwrap_or_default();
+                (options.width, options.height) = parse_size(&value)
+                    .ok_or_else(|| format!("--size expects WIDTHxHEIGHT, found `{value}`"))?;
+            }
+            "--style" => options.style = Some(PathBuf::from(args.next().unwrap_or_default())),
+            "--prefix" => options.prefix = args.next().unwrap_or_default(),
+            "--sheet" => options.sheet = true,
+            "--help" | "-h" => {
+                println!("{USAGE}");
+                return Ok(None);
+            }
+            path => options.out = PathBuf::from(path),
+        }
+    }
+    Ok(Some(options))
+}
+
+fn main() -> ExitCode {
+    init_logging();
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("error: {err}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The scene at `tick` captured with `settings`.
+fn render_at(
+    renderer: &mut Renderer,
+    scene: &EffectsScene,
+    options: &Options,
+    tick: u64,
+    settings: &RenderSettings,
+) -> Result<Capture, Box<dyn Error>> {
+    let frame = scene.at(effects::tick_time(tick));
+    Ok(renderer.capture(&frame, settings, options.width, options.height)?)
+}
+
+fn rgba(capture: &Capture) -> Result<RgbaImage, Box<dyn Error>> {
+    let image = &capture.image;
+    RgbaImage::from_raw(image.width(), image.height(), image.pixels().to_vec())
+        .ok_or_else(|| "the capture is not an RGBA8 image".into())
+}
+
+fn run() -> Result<(), Box<dyn Error>> {
+    let Some(options) = options()? else {
+        return Ok(());
+    };
+    let gpu = Gpu::new(&options.request)?;
+    let info = gpu.info();
+    println!(
+        "adapter: {} ({:?}, {:?}), driver: {} {}",
+        info.name, info.backend, info.device_type, info.driver, info.driver_info
+    );
+    let mut renderer = Renderer::new(gpu)?;
+    let scene = effects::build(&mut renderer)?;
+    let settings = look::base_settings(options.style.as_deref(), &mut renderer)?;
+    for (name, tick) in effects::FRAMES {
+        let capture = render_at(&mut renderer, &scene, &options, tick, &settings)?;
+        let path = options
+            .out
+            .join(format!("{}{name}_{tick}.png", options.prefix));
+        capture.write(&path)?;
+        let metrics = &capture.info.metrics;
+        println!(
+            "{}: {} live particles in {} draws, {} draw calls",
+            path.display(),
+            metrics.live_particles,
+            metrics.particle_draw_calls,
+            metrics.draw_calls
+        );
+    }
+    if options.sheet {
+        let mut images = Vec::new();
+        for tick in SHEET_TICKS {
+            let capture = render_at(&mut renderer, &scene, &options, tick, &settings)?;
+            let label = format!(
+                "tick {tick} ({:.0} ms): {} particles",
+                effects::tick_time(tick) * 1000.0,
+                capture.info.metrics.live_particles
+            );
+            images.push((label, rgba(&capture)?));
+        }
+        let overdraw = RenderSettings {
+            debug_view: DebugView::Overdraw,
+            ..settings.clone()
+        };
+        let capture = render_at(&mut renderer, &scene, &options, 6, &overdraw)?;
+        images.push(("tick 6: overdraw".to_owned(), rgba(&capture)?));
+        let cells: Vec<SheetCell<'_>> = images
+            .iter()
+            .map(|(label, image)| SheetCell::new(label, image))
+            .collect();
+        let sheet = contact_sheet(
+            &cells,
+            &SheetOptions {
+                columns: Some(4),
+                max_cell: Some([480, 270]),
+                title: Some(format!(
+                    "effects reference: the shot over time ({}x{}, {})",
+                    options.width,
+                    options.height,
+                    renderer.adapter_info().name
+                )),
+                ..SheetOptions::default()
+            },
+        )?;
+        let path = options
+            .out
+            .join(format!("{}effects-sheet.png", options.prefix));
+        ferro_testkit::image_io::save_png(&path, &sheet)?;
+        println!("{}", path.display());
+    }
+    Ok(())
+}

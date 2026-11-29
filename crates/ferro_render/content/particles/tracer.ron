@@ -1,0 +1,21 @@
+// particles/tracer.ron: a tracer round leaving the muzzle (ADR-0150, ADR-0152). The emitter's
+// -Z points from the muzzle to the target. The streak grows out of the muzzle to 2 m and flies
+// on at 250 m/s for up to 100 m: whoever fires removes the instance when the round reaches the
+// point it hits (distance / 250 seconds after the shot).
+ParticleEffect(
+    emitters: [
+        (
+            max_particles: 1,
+            seed: 4,
+            duration: 0.01,
+            spawn: (bursts: [(time: 0.0, count: 1)]),
+            lifetime: (0.4, 0.4),
+            shape: Cone(axis: (0, 0, -1), half_angle_degrees: 0.0),
+            speed: (250.0, 250.0),
+            size: [(0.0, 0.025)],
+            color: [(0.0, (40.0, 22.0, 8.0))],
+            render: Stretched(scale: 0.008),
+            blend: Additive,
+        ),
+    ],
+)

@@ -101,6 +101,8 @@ pub(crate) struct ParticleSystem {
     params_buffer: Option<wgpu::Buffer>,
     params_dirty: bool,
     sprite: GpuTexture,
+    /// GPU memory of `sprite` with its mips.
+    sprite_bytes: u64,
     sampler: wgpu::Sampler,
     texture_groups: BTreeMap<Option<TextureHandle>, wgpu::BindGroup>,
     frame: FrameLists,
@@ -134,10 +136,28 @@ impl FrameBuffers {
         Self {
             particle_capacity,
             draw_capacity,
-            slots: buffer(device, "particle slots", particle_capacity, size_of::<GpuParticleSlot>(), upload),
-            particles: buffer(device, "particles", particle_capacity, size_of::<GpuParticle>(), written),
+            slots: buffer(
+                device,
+                "particle slots",
+                particle_capacity,
+                size_of::<GpuParticleSlot>(),
+                upload,
+            ),
+            particles: buffer(
+                device,
+                "particles",
+                particle_capacity,
+                size_of::<GpuParticle>(),
+                written,
+            ),
             order: buffer(device, "particle order", particle_capacity, 4, written),
-            draws: buffer(device, "particle draws", draw_capacity, size_of::<GpuEmitterDraw>(), upload),
+            draws: buffer(
+                device,
+                "particle draws",
+                draw_capacity,
+                size_of::<GpuEmitterDraw>(),
+                upload,
+            ),
             sorted: buffer(device, "sorted particle draws", draw_capacity, 4, upload),
             counts: buffer(
                 device,
@@ -163,17 +183,14 @@ impl ParticleSystem {
         adapter: &str,
     ) -> Result<Self, RenderError> {
         let label = "default particle sprite";
-        let sprite = texture::upload(
-            device,
-            queue,
-            adapter,
-            label,
-            &crate::procedural::soft_disc(SPRITE_SIZE),
-        )
-        .map_err(|source| RenderError::Texture {
-            label: label.to_owned(),
-            source,
+        let disc = crate::procedural::soft_disc(SPRITE_SIZE);
+        let sprite = texture::upload(device, queue, adapter, label, &disc).map_err(|source| {
+            RenderError::Texture {
+                label: label.to_owned(),
+                source,
+            }
         })?;
+        let sprite_bytes = disc.mips.iter().map(|mip| mip.len() as u64).sum();
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("particle sampler"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -189,6 +206,7 @@ impl ParticleSystem {
             params_buffer: None,
             params_dirty: true,
             sprite,
+            sprite_bytes,
             sampler,
             texture_groups: BTreeMap::new(),
             frame: FrameLists::default(),
@@ -197,11 +215,9 @@ impl ParticleSystem {
         })
     }
 
-    /// GPU memory of the default sprite.
+    /// GPU memory of the default sprite and its mips.
     pub(crate) fn sprite_bytes(&self) -> u64 {
-        let side = u64::from(SPRITE_SIZE);
-        // The mip chain adds a third.
-        side * side * 4 * 4 / 3
+        self.sprite_bytes
     }
 
     /// Number of uploaded effects.
@@ -210,11 +226,15 @@ impl ParticleSystem {
     }
 
     /// Adds `effect` and returns its handle.
-    pub(crate) fn add(&mut self, effect: LoadedEffect) -> Result<ParticleEffectHandle, RenderError> {
-        let index = u32::try_from(self.effects.len()).map_err(|_| RenderError::TooManyResources {
-            kind: "particle effect",
-            max: u32::MAX,
-        })?;
+    pub(crate) fn add(
+        &mut self,
+        effect: LoadedEffect,
+    ) -> Result<ParticleEffectHandle, RenderError> {
+        let index =
+            u32::try_from(self.effects.len()).map_err(|_| RenderError::TooManyResources {
+                kind: "particle effect",
+                max: u32::MAX,
+            })?;
         self.effects.push(effect);
         self.params_changed();
         Ok(ParticleEffectHandle::new(index))
@@ -284,7 +304,7 @@ impl ParticleSystem {
             let Some(effect) = self.effects.get(instance.effect.slot()) else {
                 continue;
             };
-            if !(age >= 0.0) {
+            if age.is_nan() || age < 0.0 {
                 continue;
             }
             let stop = instance.stop_time.map(|stop| stop - instance.start_time);
@@ -330,13 +350,15 @@ impl ParticleSystem {
                 let draw = u32::try_from(frame.gpu_draws.len()).unwrap_or(u32::MAX);
                 let first = u32::try_from(frame.slots.len()).unwrap_or(u32::MAX);
                 let count = u32::try_from(frame.live.len()).unwrap_or(u32::MAX);
-                frame.slots.extend(frame.live.iter().map(|particle| GpuParticleSlot {
-                    // The random numbers wrap after 2^32 births.
-                    index: particle.index as u32,
-                    draw,
-                    age: particle.age,
-                    lifetime: particle.lifetime,
-                }));
+                frame
+                    .slots
+                    .extend(frame.live.iter().map(|particle| GpuParticleSlot {
+                        // The random numbers wrap after 2^32 births.
+                        index: particle.index as u32,
+                        draw,
+                        age: particle.age,
+                        lifetime: particle.lifetime,
+                    }));
                 let params = self.first_params.get(instance.effect.slot()).copied();
                 frame.gpu_draws.push(GpuEmitterDraw::new(
                     &instance.transform,
@@ -406,9 +428,18 @@ impl ParticleSystem {
             .ensure_compute(device, layouts, &self.layouts, sort)?;
         let overdraw = self.frame.overdraw;
         for mesh in [false, true] {
-            if self.frame.draws.iter().any(|draw| draw.mesh.is_some() == mesh) {
-                self.pipelines
-                    .ensure_draw(device, layouts, &self.layouts, DrawKey { mesh, overdraw })?;
+            if self
+                .frame
+                .draws
+                .iter()
+                .any(|draw| draw.mesh.is_some() == mesh)
+            {
+                self.pipelines.ensure_draw(
+                    device,
+                    layouts,
+                    &self.layouts,
+                    DrawKey { mesh, overdraw },
+                )?;
             }
         }
         for draw in &self.frame.draws {
@@ -603,12 +634,21 @@ impl ParticleSystem {
 
     /// The simulated particles of the last frame, read back (tests).
     #[cfg(test)]
-    pub(crate) fn read_particles(&self, device: &wgpu::Device, queue: &wgpu::Queue) -> Vec<GpuParticle> {
+    pub(crate) fn read_particles(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> Vec<GpuParticle> {
         let count = self.frame.slots.len();
         let Some(buffers) = &self.buffers else {
             return Vec::new();
         };
-        let bytes = read_buffer(device, queue, &buffers.particles, count * size_of::<GpuParticle>());
+        let bytes = read_buffer(
+            device,
+            queue,
+            &buffers.particles,
+            count * size_of::<GpuParticle>(),
+        );
         bytemuck::pod_collect_to_vec(&bytes)
     }
 
@@ -632,7 +672,12 @@ impl ParticleSystem {
 
 /// The first `size` bytes of `buffer` (tests).
 #[cfg(test)]
-fn read_buffer(device: &wgpu::Device, queue: &wgpu::Queue, buffer: &wgpu::Buffer, size: usize) -> Vec<u8> {
+fn read_buffer(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    buffer: &wgpu::Buffer,
+    size: usize,
+) -> Vec<u8> {
     let size = (size as u64).max(4);
     let staging = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("particle readback"),
@@ -643,7 +688,8 @@ fn read_buffer(device: &wgpu::Device, queue: &wgpu::Queue, buffer: &wgpu::Buffer
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
     encoder.copy_buffer_to_buffer(buffer, 0, &staging, 0, size);
     let submission = queue.submit([encoder.finish()]);
-    crate::readback::map_read(device, submission, &[("particle readback", &staging)]).expect("readback");
+    crate::readback::map_read(device, submission, &[("particle readback", &staging)])
+        .expect("readback");
     let data = staging.get_mapped_range(..).expect("mapped").to_vec();
     staging.unmap();
     data

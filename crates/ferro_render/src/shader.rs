@@ -244,8 +244,11 @@ impl ShaderProgram {
     pub const PARTICLE_MESH: Self =
         Self::particle_draw("particle_mesh", "vs_particle_mesh", "fs_particle");
     /// Sprite particles in the overdraw view.
-    pub const PARTICLE_SPRITE_OVERDRAW: Self =
-        Self::particle_draw("particle_sprite_overdraw", "vs_sprite", "fs_particle_overdraw");
+    pub const PARTICLE_SPRITE_OVERDRAW: Self = Self::particle_draw(
+        "particle_sprite_overdraw",
+        "vs_sprite",
+        "fs_particle_overdraw",
+    );
     /// Mesh particles in the overdraw view.
     pub const PARTICLE_MESH_OVERDRAW: Self = Self::particle_draw(
         "particle_mesh_overdraw",
@@ -572,12 +575,12 @@ mod tests {
     use crate::lut::LutUniform;
     use crate::material::{MaterialModel, MaterialUniform};
     use crate::mesh::VERTEX_FLOATS;
-    use crate::passes::light_culling::{
-        CLUSTER_STRIDE, CLUSTER_X, CLUSTER_Y, CLUSTER_Z, MAX_LIGHTS_PER_CLUSTER,
-    };
     use crate::particles::gpu::{
         self as particle_gpu, GpuEmitterDraw, GpuEmitterParams, GpuParticle, GpuParticleFrame,
         GpuParticleSlot,
+    };
+    use crate::passes::light_culling::{
+        CLUSTER_STRIDE, CLUSTER_X, CLUSTER_Y, CLUSTER_Z, MAX_LIGHTS_PER_CLUSTER,
     };
     use crate::passes::shadow::ShadowPassUniform;
     use crate::probes::ProbeGridUniform;

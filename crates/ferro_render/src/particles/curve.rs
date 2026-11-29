@@ -129,7 +129,11 @@ mod tests {
         assert_eq!(curve.sample(0.0), 1.0, "before the first key");
         assert_eq!(curve.sample(0.2), 1.0);
         assert!((curve.sample(0.4) - 2.0).abs() < 1e-6);
-        assert_eq!(curve.sample(0.6), 3.0, "a step keeps the left value at its time");
+        assert_eq!(
+            curve.sample(0.6),
+            3.0,
+            "a step keeps the left value at its time"
+        );
         assert!((curve.sample(0.8) - 0.25).abs() < 1e-6, "after the step");
         assert_eq!(curve.sample(1.0), 0.0);
         assert_eq!(curve.max_value(), 3.0);

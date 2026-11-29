@@ -19,7 +19,7 @@
 //! look of a game comes from its style file ([`Style`], ADR-0105); the [`reference`] scene fixes
 //! the default look and its golden images protect it (ADR-0106). GPU [`particles`] defined in
 //! RON are simulated by the `particles` pass and drawn in the transparent one (ADR-0150,
-//! ADR-0151).
+//! ADR-0151); the [`effects`] scene shows the reference effects at frozen times (ADR-0152).
 //!
 //! ```no_run
 //! use ferro_render::{AdapterRequest, Gpu, RenderSettings, Renderer, demo};
@@ -33,6 +33,7 @@
 //! ```
 
 pub mod demo;
+pub mod effects;
 pub mod particles;
 pub mod procedural;
 pub mod reference;

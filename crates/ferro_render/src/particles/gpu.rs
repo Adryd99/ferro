@@ -339,7 +339,15 @@ mod tests {
             ..ParticleEmitter::default()
         };
         let params = GpuEmitterParams::new(&emitter);
-        assert_eq!(params.kinds, [SHAPE_CONE, RENDER_STRETCHED, BLEND_ADDITIVE, FLAG_LIT | FLAG_COLLISION]);
+        assert_eq!(
+            params.kinds,
+            [
+                SHAPE_CONE,
+                RENDER_STRETCHED,
+                BLEND_ADDITIVE,
+                FLAG_LIT | FLAG_COLLISION
+            ]
+        );
         assert_eq!(params.shape_axis[..3], [0.0, 0.0, -1.0]);
         assert!((params.shape_axis[3] - 0.5).abs() < 1e-6, "cos 60°");
         assert_eq!(params.motion[3], 0.02);
@@ -353,7 +361,8 @@ mod tests {
     #[test]
     fn rotations_drop_scale_and_shear() {
         let rotation = Quat::from_rotation_y(0.7);
-        let transform = Mat4::from_scale_rotation_translation(Vec3::new(2.0, 3.0, 0.5), rotation, Vec3::X);
+        let transform =
+            Mat4::from_scale_rotation_translation(Vec3::new(2.0, 3.0, 0.5), rotation, Vec3::X);
         let found = rotation_of(&transform);
         let expected = ferro_core::math::Mat3::from_quat(rotation);
         assert!(found.abs_diff_eq(expected, 1e-5), "{found} vs {expected}");

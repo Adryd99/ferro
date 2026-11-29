@@ -8,7 +8,10 @@
 #[repr(u32)]
 #[cfg_attr(
     not(test),
-    expect(dead_code, reason = "the GPU draws these streams; tests mirror them on the CPU")
+    expect(
+        dead_code,
+        reason = "the GPU draws these streams; tests mirror them on the CPU"
+    )
 )]
 pub(crate) enum Stream {
     /// Lifetime (drawn on the CPU).
@@ -97,6 +100,9 @@ mod tests {
             let u = particle_random(42, index, Stream::Lifetime);
             buckets[(u * 10.0) as usize] += 1;
         }
-        assert!(buckets.iter().all(|&b| (900..1100).contains(&b)), "{buckets:?}");
+        assert!(
+            buckets.iter().all(|&b| (900..1100).contains(&b)),
+            "{buckets:?}"
+        );
     }
 }

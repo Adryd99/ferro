@@ -298,7 +298,10 @@ mod tests {
         assert_eq!(metrics.pass("tonemap").map(|p| p.gpu_ms), Some(Some(0.25)));
         assert!(metrics.pass("sky").is_none());
         assert_eq!((metrics.culled_instances, metrics.visible_lights), (1, 3));
-        assert_eq!((metrics.live_particles, metrics.particle_draw_calls), (40, 2));
+        assert_eq!(
+            (metrics.live_particles, metrics.particle_draw_calls),
+            (40, 2)
+        );
         assert_eq!((metrics.texture_bytes, metrics.target_bytes), (4096, 8192));
         // Sidecars written before the M4 counters still parse.
         let old: FrameMetrics =

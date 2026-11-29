@@ -94,7 +94,12 @@ impl ParticleEffect {
 struct Problems(Vec<Diagnostic>);
 
 impl Problems {
-    fn push(&mut self, field: impl Into<String>, expected: impl Into<String>, found: impl Into<String>) {
+    fn push(
+        &mut self,
+        field: impl Into<String>,
+        expected: impl Into<String>,
+        found: impl Into<String>,
+    ) {
         self.0.push(
             Diagnostic::error("invalid particle effect value")
                 .field(field)
@@ -106,14 +111,22 @@ impl Problems {
     /// Fails unless `value` is finite and in `min..=max`.
     fn number(&mut self, field: &str, value: f32, (min, max): (f32, f32)) {
         if !(value.is_finite() && (min..=max).contains(&value)) {
-            self.push(field, format!("a number from {min} to {max}"), value.to_string());
+            self.push(
+                field,
+                format!("a number from {min} to {max}"),
+                value.to_string(),
+            );
         }
     }
 
     /// Fails unless `value` is finite, above `min` and at most `max`.
     fn positive(&mut self, field: &str, value: f32, max: f32) {
         if !(value.is_finite() && value > 0.0 && value <= max) {
-            self.push(field, format!("a number above 0 and at most {max}"), value.to_string());
+            self.push(
+                field,
+                format!("a number above 0 and at most {max}"),
+                value.to_string(),
+            );
         }
     }
 
@@ -137,7 +150,8 @@ impl Problems {
     /// zero when `nonzero`).
     fn vector(&mut self, field: &str, vector: [f32; 3], max: f32, nonzero: bool) {
         let length = vector.iter().map(|c| c * c).sum::<f32>().sqrt();
-        let ok = vector.iter().all(|c| c.is_finite()) && length <= max && (!nonzero || length > 1e-6);
+        let ok =
+            vector.iter().all(|c| c.is_finite()) && length <= max && (!nonzero || length > 1e-6);
         if !ok {
             let expected = if nonzero {
                 format!("a non-zero vector up to {max} long")
@@ -259,7 +273,11 @@ fn check_emitter(emitter: &ParticleEmitter, at: &str, problems: &mut Problems) {
     problems.number(&field("emissive"), emitter.emissive, (0.0, MAX_RADIANCE));
     problems.number(&field("soft_fade"), emitter.soft_fade, (0.0, MAX_SIZE));
     if let Some(collision) = &emitter.collision {
-        problems.number(&field("collision.restitution"), collision.restitution, (0.0, 1.0));
+        problems.number(
+            &field("collision.restitution"),
+            collision.restitution,
+            (0.0, 1.0),
+        );
         problems.number(&field("collision.friction"), collision.friction, (0.0, 1.0));
     }
 }
@@ -304,7 +322,9 @@ fn check_spawn(emitter: &ParticleEmitter, at: &str, problems: &mut Problems) {
 fn check_shape(shape: &Shape, at: &str, problems: &mut Problems) {
     match *shape {
         Shape::Point => {}
-        Shape::Sphere { radius } => problems.number(&format!("{at}.radius"), radius, (0.0, MAX_EXTENT)),
+        Shape::Sphere { radius } => {
+            problems.number(&format!("{at}.radius"), radius, (0.0, MAX_EXTENT))
+        }
         Shape::Cone {
             axis,
             half_angle_degrees,
@@ -346,7 +366,11 @@ fn check_rotation(rotation: &Rotation, at: &str, problems: &mut Problems) {
         rotation.initial,
         (-MAX_ANGLE, MAX_ANGLE),
     );
-    problems.range(&format!("{at}.speed"), rotation.speed, (-MAX_SPIN, MAX_SPIN));
+    problems.range(
+        &format!("{at}.speed"),
+        rotation.speed,
+        (-MAX_SPIN, MAX_SPIN),
+    );
 }
 
 #[cfg(test)]
@@ -433,11 +457,17 @@ ParticleEffect(
         let shape = SPARKS.replace("Cone(half_angle_degrees", "Cone(half_angle_degree");
         let err = &problems(&shape)[0];
         assert_eq!(err.line, Some(9));
-        assert!(err.message.contains("did you mean `half_angle_degrees`?"), "{err}");
+        assert!(
+            err.message.contains("did you mean `half_angle_degrees`?"),
+            "{err}"
+        );
 
         let wrong_type = SPARKS.replace("max_particles: 32", "max_particles: \"many\"");
         let err = &problems(&wrong_type)[0];
-        assert_eq!((err.line, err.field.as_deref()), (Some(5), Some("emitters[0].max_particles")));
+        assert_eq!(
+            (err.line, err.field.as_deref()),
+            (Some(5), Some("emitters[0].max_particles"))
+        );
     }
 
     #[test]
@@ -446,13 +476,14 @@ ParticleEffect(
             .replace("max_particles: 32", "max_particles: 20000")
             .replace("lifetime: (0.25, 0.5)", "lifetime: (0.5, 0.25)")
             .replace("(time: 0.0, count: 24)", "(time: 0.2, count: 24)")
-            .replace("size: [(0.0, 0.02), (1.0, 0.01)]", "size: [(0.5, 0.02), (0.2, 0.01)]")
+            .replace(
+                "size: [(0.0, 0.02), (1.0, 0.01)]",
+                "size: [(0.5, 0.02), (0.2, 0.01)]",
+            )
             .replace("restitution: 0.35", "restitution: 1.5");
         let found = problems(&text);
-        let fields: Vec<(Option<&str>, Option<u32>)> = found
-            .iter()
-            .map(|d| (d.field.as_deref(), d.line))
-            .collect();
+        let fields: Vec<(Option<&str>, Option<u32>)> =
+            found.iter().map(|d| (d.field.as_deref(), d.line)).collect();
         assert_eq!(
             fields,
             [
@@ -476,7 +507,11 @@ ParticleEffect(
             Some("a time from 0.5 to 1 (keys ordered by time in 0..=1)")
         );
         assert_eq!(found[2].found.as_deref(), Some("(0.5, 0.25)"));
-        assert!(found.iter().all(|d| d.file.as_deref() == Some("particles/test.ron")));
+        assert!(
+            found
+                .iter()
+                .all(|d| d.file.as_deref() == Some("particles/test.ron"))
+        );
     }
 
     #[test]
@@ -495,7 +530,12 @@ ParticleEffect(
         );
         let err = &problems(&big_alpha)[0];
         assert_eq!(err.field.as_deref(), Some("emitters[0].max_particles"));
-        assert!(err.expected.as_deref().is_some_and(|e| e.contains("sorted")), "{err}");
+        assert!(
+            err.expected
+                .as_deref()
+                .is_some_and(|e| e.contains("sorted")),
+            "{err}"
+        );
         let big_additive = "ParticleEffect(emitters: [(max_particles: 4096, blend: Additive, \
                             spawn: (rate: 10.0))])";
         assert!(ParticleEffect::parse(big_additive, "a.ron").is_ok());

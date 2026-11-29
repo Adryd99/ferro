@@ -5,7 +5,9 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 
-use super::gpu::{GpuEmitterDraw, GpuEmitterParams, GpuParticle, GpuParticleFrame, GpuParticleSlot};
+use super::gpu::{
+    GpuEmitterDraw, GpuEmitterParams, GpuParticle, GpuParticleFrame, GpuParticleSlot,
+};
 use crate::error::RenderError;
 use crate::gpu::catch_errors;
 use crate::mesh::Vertex;
@@ -182,10 +184,7 @@ impl ParticlePipelines {
             let file = ShaderProgram::PARTICLE_SIMULATE.file;
             self.simulate_module = Some(shader::create_module(device, file)?);
         }
-        let module = self
-            .simulate_module
-            .as_ref()
-            .expect("created just above");
+        let module = self.simulate_module.as_ref().expect("created just above");
         let layout: &wgpu::PipelineLayout = self.compute_layout.get_or_insert_with(|| {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("particle simulation"),
@@ -273,7 +272,9 @@ impl ParticlePipelines {
     ///
     /// If [`Self::ensure_compute`] did not run for the frame.
     pub(crate) fn simulate(&self) -> &wgpu::ComputePipeline {
-        self.simulate.as_ref().expect("ensured while the frame was prepared")
+        self.simulate
+            .as_ref()
+            .expect("ensured while the frame was prepared")
     }
 
     /// The sort pipeline.
@@ -282,7 +283,9 @@ impl ParticlePipelines {
     ///
     /// If [`Self::ensure_compute`] did not run with `sort` for a frame with sorted emitters.
     pub(crate) fn sort(&self) -> &wgpu::ComputePipeline {
-        self.sort.as_ref().expect("ensured while the frame was prepared")
+        self.sort
+            .as_ref()
+            .expect("ensured while the frame was prepared")
     }
 
     /// The draw pipeline of `key`.

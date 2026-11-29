@@ -162,7 +162,10 @@ mod tests {
     fn instances_round_trip_through_json() {
         let instance = ParticleInstance::new(ParticleEffectHandle::new(2), Mat4::IDENTITY, 1.5);
         let json = serde_json::to_string(&instance).expect("json");
-        assert!(!json.contains("stop_time"), "absent stops are omitted: {json}");
+        assert!(
+            !json.contains("stop_time"),
+            "absent stops are omitted: {json}"
+        );
         let back: ParticleInstance = serde_json::from_str(&json).expect("parse");
         assert_eq!(back, instance);
     }
