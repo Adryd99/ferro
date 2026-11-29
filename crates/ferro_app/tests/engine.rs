@@ -1,23 +1,31 @@
 //! The engine's subsystems in a game's app (ADR-0140): physics bodies from a scene file that
-//! fall, rest and survive a restore with the same per-tick hashes; a character driven by a
-//! replayed recording; sound lines in the event log; debug lines; the game's bindings.
+//! fall, rest and survive a restore with the same per-tick hashes, also for a gameplay system
+//! that queries the physics world; a character driven by a replayed recording, and one that
+//! loses its view; the order of the engine's and the game's systems; sound lines in the event
+//! log; debug lines; the game's bindings; the snapshots a game's app refuses.
 
 use std::fs;
 use std::path::Path;
 
-use ferro_app::engine::{self, BINDINGS_FILE, default_bindings};
+use ferro_app::engine::{self, BINDINGS_FILE, INPUT_BRIDGE, PHYSICS_REBUILD, default_bindings};
+use ferro_app::gameplay::{EYE_PITCH, FIRE_HITSCAN, RECORD_POSES};
 use ferro_app::{
-    App, AudioOutput, EngineError, EngineInput, EngineOptions, EventLine, Game, Phase, Replay,
-    RunOptions, SceneAppError, run_headless,
+    App, AudioOutput, EngineError, EngineInput, EngineOptions, EventLine, Game,
+    PROPAGATE_TRANSFORMS, Phase, Replay, RestoreError, RunOptions, SceneAppError, run_headless,
 };
 use ferro_audio::PlaySound;
 use ferro_core::math::Vec3;
-use ferro_core::{AssetPath, ContentRoot, DebugLines, Hash64, SimTime, Tick, TickRate, Transform};
-use ferro_ecs::{Snapshot, World};
-use ferro_input::{
-    ActiveSource, Bindings, InputFrame, InputSource, LookSettings, ScriptedInput, ViewAngles,
+use ferro_core::{
+    AssetPath, ContentRoot, DebugLines, Diagnostic, Hash64, SimTime, Tick, TickRate, Transform,
 };
-use ferro_physics::{BodyVelocity, MoveIntent, MoveState, PhysicsDebug};
+use ferro_ecs::{Resource, Snapshot, World};
+use ferro_input::{
+    ActiveSource, Bindings, InputFrame, InputSource, LookSettings, ScriptedInput, Sensitivity,
+    ViewAngles,
+};
+use ferro_physics::{BodyVelocity, MoveIntent, MoveState, PhysicsDebug, QueryFilter, Ray};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 /// A game with no components or systems of its own: only the engine's.
 const PLAIN: Game = Game {
@@ -26,6 +34,68 @@ const PLAIN: Game = Game {
     content_dir: "unused: the tests pass their own content root",
     setup: |_| {},
 };
+
+/// What the probing game's queries of the physics world saw in the last tick: simulated
+/// state, so a physics world that does not match the components shows in the state hash.
+#[derive(Resource, Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, Default, PartialEq)]
+struct Probe {
+    /// Height of the first collider below a point 10 m above the origin (-100 for none).
+    below: f32,
+    /// Whether a ray across the player's waist hits the player's body.
+    player: bool,
+}
+
+/// A `Gameplay` system that queries the physics world like the hitscans of the shooting do
+/// (ADR-0042): a ray down onto the origin and, with a `player`, a ray at the player's body.
+fn probe(world: &mut World) {
+    let down = Ray::new(Vec3::new(0.0, 10.0, 0.0), Vec3::new(0.0, -1.0, 0.0));
+    let below = ferro_physics::ecs::raycast(world, down, 20.0, &QueryFilter::default())
+        .map_or(-100.0, |(_, hit)| hit.point.y);
+    let player = world.find_by_name("player").is_some_and(|player| {
+        let feet = world
+            .get::<Transform>(player)
+            .map_or(Vec3::ZERO, |transform| transform.translation);
+        let across = Ray::new(feet + Vec3::new(5.0, 0.9, 0.0), Vec3::new(-1.0, 0.0, 0.0));
+        ferro_physics::ecs::raycast(world, across, 10.0, &QueryFilter::default())
+            .is_some_and(|(hit, _)| hit == player)
+    });
+    *world.resource_mut::<Probe>() = Probe { below, player };
+}
+
+/// A game whose gameplay queries the physics world every tick ([`probe`]).
+const PROBING: Game = Game {
+    name: "probing",
+    description: "a gameplay system that queries the physics world every tick",
+    content_dir: "unused: the tests pass their own content root",
+    setup: |builder| {
+        builder
+            .register_resource::<Probe>()
+            .insert_resource(Probe::default())
+            .add_system(Phase::Gameplay, "probe", probe);
+    },
+};
+
+/// A bot that always runs forward.
+struct Forward;
+
+impl InputSource for Forward {
+    fn frame(&mut self, tick: Tick) -> InputFrame {
+        let mut frame = InputFrame::empty(tick);
+        frame.axes.insert("MoveForward".to_owned(), 1.0);
+        frame
+    }
+}
+
+/// Options with the [`Forward`] bot as the input source.
+fn running_bot() -> EngineOptions {
+    EngineOptions {
+        input: EngineInput::Custom {
+            source: Box::new(Forward),
+            look: LookSettings::default(),
+        },
+        ..EngineOptions::default()
+    }
+}
 
 /// A static floor and a crate that falls on it from 5 m (its centre; the floor's top is at 0).
 const DROP: &str = r#"Scene(
@@ -170,20 +240,39 @@ fn two_runs_of_the_crate_scene_have_the_same_hash_at_every_tick() {
     assert_eq!(hashes(&mut first, 400), hashes(&mut second, 400));
 }
 
+/// Panics at the first tick where `continued` (from tick `first`) differs from `expected`.
+fn assert_same_hashes(expected: &[Hash64], continued: &[Hash64], first: u64) {
+    assert_eq!(expected.len(), continued.len());
+    if let Some(tick) = expected.iter().zip(continued).position(|(a, b)| a != b) {
+        panic!(
+            "the restored run diverges at tick {}: {} vs {}",
+            first + tick as u64,
+            continued[tick],
+            expected[tick]
+        );
+    }
+}
+
 #[test]
 fn a_restore_while_the_crate_falls_continues_with_the_same_hashes() {
     let dir = content(&[("scenes/drop.ron", DROP)]);
+    // The gameplay of this game queries the physics world before the physics of every tick,
+    // as the shooting does: a physics world that the restore did not rebuild shows in its
+    // state at the first tick.
     let mut original = app(
-        &PLAIN,
+        &PROBING,
         dir.path(),
         "scenes/drop.ron",
         EngineOptions::default(),
     );
+    assert_eq!(original.restore_hooks(), [PHYSICS_REBUILD]);
     hashes(&mut original, 100);
     assert!(
         transform(&original, "crate").translation.y > 1.5,
         "still in the air at tick 99"
     );
+    let seen = original.world().resource::<Probe>().below;
+    assert!(seen > 2.0, "the probe sees the crate in the air: {seen}");
     // `ferro inspect --tick 99` writes this file; `ferro sim --from` reads it back.
     let text = original
         .world()
@@ -193,7 +282,7 @@ fn a_restore_while_the_crate_falls_continues_with_the_same_hashes() {
     let snapshot = Snapshot::from_json(&text).expect("the file reads back");
 
     let mut restored = app(
-        &PLAIN,
+        &PROBING,
         dir.path(),
         "scenes/drop.ron",
         EngineOptions::default(),
@@ -207,18 +296,39 @@ fn a_restore_while_the_crate_falls_continues_with_the_same_hashes() {
     );
     let expected = hashes(&mut original, 400);
     let continued = hashes(&mut restored, 400);
-    if let Some(tick) = expected.iter().zip(&continued).position(|(a, b)| a != b) {
-        panic!(
-            "the restored run diverges at tick {}: {} vs {}",
-            100 + tick,
-            continued[tick],
-            expected[tick]
-        );
-    }
+    assert_same_hashes(&expected, &continued, 100);
     assert!(
         (transform(&restored, "crate").translation.y - 0.5).abs() < 0.02,
         "the restored crate lands too"
     );
+}
+
+#[test]
+fn a_snapshot_taken_right_after_loading_continues_with_the_same_hashes() {
+    // The app builds its physics world from the scene's components before tick 0, as a
+    // restore does: otherwise the gameplay of tick 0 would query an empty world in the
+    // original run and the rebuilt one after a restore.
+    let dir = content(&[("scenes/drop.ron", DROP)]);
+    let mut original = app(
+        &PROBING,
+        dir.path(),
+        "scenes/drop.ron",
+        EngineOptions::default(),
+    );
+    let snapshot = original.world().snapshot().expect("snapshot");
+    let mut restored = app(
+        &PROBING,
+        dir.path(),
+        "scenes/drop.ron",
+        EngineOptions::default(),
+    );
+    hashes(&mut restored, 3);
+    restored.restore(&snapshot).expect("restore");
+    assert_eq!(restored.current_tick(), Tick(0));
+    let expected = hashes(&mut original, 20);
+    let seen = original.world().resource::<Probe>().below;
+    assert!(seen > 4.0, "the probe sees the falling crate: {seen}");
+    assert_same_hashes(&expected, &hashes(&mut restored, 20), 0);
 }
 
 /// A walk: forward from tick 0, 1000 counts to the left (28 degrees at 0.028 degrees per
@@ -333,20 +443,69 @@ fn a_restored_replay_continues_with_the_same_hashes() {
         input: EngineInput::Replay(Replay::new(recording.clone(), "walk")),
         ..EngineOptions::default()
     };
-    // Right after loading, while running straight, and right after the turn.
+    // Right after loading, while running straight, and right after the turn; the probing
+    // gameplay shoots at the player's body every tick, so the character's body must be where
+    // the restored components say.
     for warmup in [0, 40, 66] {
-        let mut original = app(&PLAIN, dir.path(), "scenes/walk.ron", replaying());
+        let mut original = app(&PROBING, dir.path(), "scenes/walk.ron", replaying());
         hashes(&mut original, warmup);
         let snapshot = original.world().snapshot().expect("snapshot");
-        let mut restored = app(&PLAIN, dir.path(), "scenes/walk.ron", replaying());
+        let mut restored = app(&PROBING, dir.path(), "scenes/walk.ron", replaying());
+        hashes(&mut restored, 5);
         restored.restore(&snapshot).expect("restore");
         let rest = 192 - warmup;
-        assert_eq!(
-            hashes(&mut restored, rest),
-            hashes(&mut original, rest),
-            "continuing after {warmup} ticks"
+        let expected = hashes(&mut original, rest);
+        assert!(
+            original.world().resource::<Probe>().player,
+            "the probe hits the player"
         );
+        assert_same_hashes(&expected, &hashes(&mut restored, rest), warmup);
     }
+}
+
+#[test]
+fn a_character_that_loses_its_view_comes_to_rest() {
+    let dir = content(&[("scenes/walk.ron", WALK)]);
+    let mut app = app(&PLAIN, dir.path(), "scenes/walk.ron", running_bot());
+    let player = app.world().find_by_name("player").expect("player");
+    let speed = |app: &App| {
+        let state = app.world().get::<MoveState>(player).map(|state| *state);
+        state.map_or(0.0, |state| state.velocity.length())
+    };
+    for _ in 0..64 {
+        app.tick();
+    }
+    let running = speed(&app);
+    assert!(running > 4.0, "the bot runs: {running}");
+    // Its view goes (death, spectating): the input no longer drives it.
+    app.world_mut().remove::<ViewAngles>(player);
+    for _ in 0..128 {
+        app.tick();
+    }
+    let intent = *app
+        .world()
+        .get::<MoveIntent>(player)
+        .expect("still an intent");
+    assert_eq!(
+        intent,
+        MoveIntent {
+            yaw_degrees: intent.yaw_degrees,
+            ..MoveIntent::default()
+        },
+        "the idle intent"
+    );
+    assert!(speed(&app) < 1e-3, "it stopped: {}", speed(&app));
+    let stopped = transform(&app, "player").translation;
+    for _ in 0..32 {
+        app.tick();
+    }
+    let later = transform(&app, "player").translation;
+    // Within the sub-micrometre ground snapping of the character controller.
+    assert!(
+        later.abs_diff_eq(stopped, 1e-5),
+        "at rest: {stopped} then {later}"
+    );
+    assert!(stopped.y.abs() < 1e-3, "on the floor: {stopped}");
 }
 
 #[test]
@@ -429,27 +588,9 @@ fn the_game_bindings_come_from_its_content_or_the_engine_defaults() {
 }
 
 #[test]
-fn a_custom_source_and_live_input_use_the_game_bindings() {
-    /// A bot that always runs forward.
-    struct Forward;
-
-    impl InputSource for Forward {
-        fn frame(&mut self, tick: Tick) -> InputFrame {
-            let mut frame = InputFrame::empty(tick);
-            frame.axes.insert("MoveForward".to_owned(), 1.0);
-            frame
-        }
-    }
-
+fn without_a_bindings_file_custom_and_live_sources_get_the_engine_defaults() {
     let dir = content(&[("scenes/walk.ron", WALK)]);
-    let options = EngineOptions {
-        input: EngineInput::Custom {
-            source: Box::new(Forward),
-            look: LookSettings::default(),
-        },
-        ..EngineOptions::default()
-    };
-    let mut bot = app(&PLAIN, dir.path(), "scenes/walk.ron", options);
+    let mut bot = app(&PLAIN, dir.path(), "scenes/walk.ron", running_bot());
     assert_eq!(*bot.world().resource::<Bindings>(), default_bindings());
     for _ in 0..32 {
         bot.tick();
@@ -476,6 +617,270 @@ fn a_custom_source_and_live_input_use_the_game_bindings() {
         still.abs_diff_eq(Vec3::ZERO, 1e-4),
         "no events, no motion: {still}"
     );
+}
+
+/// The bindings of a game with a `Sprint` button, which the engine's defaults do not have.
+const SPRINT_BINDINGS: &str = r#"Bindings(
+    actions: [
+        (name: "Sprint", kind: Button),
+        (name: "MoveForward", kind: Axis1),
+        (name: "Look", kind: Axis2),
+    ],
+    bindings: [
+        (action: "Sprint", input: Key("ShiftLeft")),
+        (action: "MoveForward", input: Key("KeyW")),
+        (action: "Look", input: MouseMotion),
+    ],
+)
+"#;
+
+#[test]
+fn the_game_bindings_file_checks_replays_and_goes_to_custom_and_live_sources() {
+    let dir = content(&[("scenes/walk.ron", WALK), (BINDINGS_FILE, SPRINT_BINDINGS)]);
+    let bindings = Bindings::from_ron(SPRINT_BINDINGS, BINDINGS_FILE).expect("valid bindings");
+    // A session that sprints: it does not fit the engine's defaults, only the game's bindings.
+    let recording = ScriptedInput::new(TickRate::DEFAULT, LookSettings::default())
+        .axis(0, "MoveForward", 1.0)
+        .press(2, "Sprint")
+        .length(8)
+        .build(&bindings)
+        .expect("a valid script");
+    let sprint = Replay::new(recording, "recordings/sprint.input.ron");
+    assert!(
+        sprint
+            .check(&default_bindings())
+            .iter()
+            .any(Diagnostic::is_error),
+        "Sprint is not in the defaults"
+    );
+    assert!(
+        sprint.check(&bindings).is_empty(),
+        "it fits the game's bindings"
+    );
+    let options = EngineOptions {
+        input: EngineInput::Replay(sprint),
+        ..EngineOptions::default()
+    };
+    let mut replay = app(&PLAIN, dir.path(), "scenes/walk.ron", options);
+    for _ in 0..3 {
+        replay.tick();
+    }
+    assert!(replay.world().resource::<InputFrame>().is_held("Sprint"));
+
+    let bot = app(&PLAIN, dir.path(), "scenes/walk.ron", running_bot());
+    assert_eq!(*bot.world().resource::<Bindings>(), bindings);
+    let options = EngineOptions {
+        input: EngineInput::Live(LookSettings::default()),
+        ..EngineOptions::default()
+    };
+    let live = app(&PLAIN, dir.path(), "scenes/walk.ron", options);
+    assert_eq!(*live.world().resource::<Bindings>(), bindings);
+}
+
+#[test]
+fn a_broken_bindings_file_stops_only_the_sources_that_use_it() {
+    let broken =
+        "Bindings(\n    actions: [(name: \"Fire\", kind: Trigger)],\n    bindings: [],\n)\n";
+    let dir = content(&[("scenes/walk.ron", WALK), (BINDINGS_FILE, broken)]);
+    // A run without input never reads them.
+    let mut quiet = app(
+        &PLAIN,
+        dir.path(),
+        "scenes/walk.ron",
+        EngineOptions::default(),
+    );
+    quiet.tick();
+
+    let recording = walk_script()
+        .build(&default_bindings())
+        .expect("a valid script");
+    let sources = [
+        EngineInput::Replay(Replay::new(recording, "recordings/walk.input.ron")),
+        running_bot().input,
+        EngineInput::Live(LookSettings::default()),
+    ];
+    for input in sources {
+        let source = format!("{input:?}");
+        let options = EngineOptions {
+            input,
+            ..EngineOptions::default()
+        };
+        let error = PLAIN
+            .scene_app_with(
+                &ContentRoot::new(dir.path()),
+                &path("scenes/walk.ron"),
+                None,
+                options,
+            )
+            .expect_err("the bindings are broken");
+        let SceneAppError::Engine(EngineError::Bindings(problems)) = &error else {
+            panic!("{source}: expected a bindings error, got {error}");
+        };
+        assert_eq!(problems[0].file.as_deref(), Some(BINDINGS_FILE), "{source}");
+        assert_eq!(problems[0].line, Some(2), "{source}: {}", problems[0]);
+    }
+}
+
+/// One system of the game in every phase, named after it.
+const EVERYWHERE: Game = Game {
+    name: "everywhere",
+    description: "a system of its own in every phase",
+    content_dir: "unused: the tests pass their own content root",
+    setup: |builder| {
+        builder
+            .add_system(Phase::Input, "game_input", |_| {})
+            .add_system(Phase::PreUpdate, "game_pre_update", |_| {})
+            .add_system(Phase::Gameplay, "game_gameplay", |_| {})
+            .add_system(Phase::Physics, "game_physics", |_| {})
+            .add_system(Phase::PostUpdate, "game_post_update", |_| {})
+            .add_system(Phase::Extract, "game_extract", |_| {});
+    },
+};
+
+#[test]
+fn the_engine_systems_surround_the_game_systems_in_every_phase() {
+    // The order contract of ADR-0140 with the gameplay of ADR-0121 (each first in its phase:
+    // the pose history before the input, the eye pitch and the hitscan before the game's
+    // systems), which the renderer's extraction (after the physics debug draw) builds on.
+    let app = EVERYWHERE.builder().build().expect("build");
+    let order: Vec<(Phase, String)> = app
+        .systems()
+        .into_iter()
+        .map(|system| (system.phase, system.name))
+        .collect();
+    let expected = [
+        (Phase::Input, RECORD_POSES),
+        (Phase::Input, "input_read"),
+        (Phase::Input, "input_record"),
+        (Phase::Input, "input_look"),
+        (Phase::Input, INPUT_BRIDGE),
+        (Phase::Input, "game_input"),
+        (Phase::Input, "audio_begin_tick"),
+        (Phase::PreUpdate, EYE_PITCH),
+        (Phase::PreUpdate, "game_pre_update"),
+        (Phase::Gameplay, FIRE_HITSCAN),
+        (Phase::Gameplay, "game_gameplay"),
+        (Phase::Physics, "physics_sync"),
+        (Phase::Physics, "physics_characters"),
+        (Phase::Physics, "physics_step"),
+        (Phase::Physics, "physics_write_back"),
+        (Phase::Physics, "game_physics"),
+        (Phase::PostUpdate, PROPAGATE_TRANSFORMS),
+        (Phase::PostUpdate, "game_post_update"),
+        (Phase::PostUpdate, "audio_listener"),
+        (Phase::PostUpdate, "audio_requests"),
+        (Phase::PostUpdate, "audio_emitters"),
+        (Phase::PostUpdate, "audio_log"),
+        (Phase::Commands, "apply_commands"),
+        (Phase::Extract, "physics_debug_draw"),
+        (Phase::Extract, "game_extract"),
+    ]
+    .map(|(phase, name)| (phase, name.to_owned()));
+    assert_eq!(order, expected);
+}
+
+#[test]
+fn a_snapshot_without_look_settings_is_refused_and_changes_nothing() {
+    let dir = content(&[("scenes/walk.ron", WALK)]);
+    let mut app = app(&PLAIN, dir.path(), "scenes/walk.ron", running_bot());
+    hashes(&mut app, 5);
+    let before = app.world().state_hash().expect("hash");
+    // A snapshot of the same scene written before the engine's subsystems were wired in (the
+    // M2 build) has none of their resources: `input_look` would stop at the first tick.
+    let mut old = app.world().snapshot().expect("snapshot");
+    for resource in ["LookSettings", "InputFrame", "PhysicsConfig"] {
+        old.resources.remove(resource);
+    }
+    let error = app.restore(&old).expect_err("no LookSettings");
+    assert_eq!(
+        error,
+        RestoreError::MissingEngineResource {
+            resource: "LookSettings"
+        }
+    );
+    let diagnostic = error.to_diagnostic("mid.json");
+    assert_eq!(diagnostic.file.as_deref(), Some("mid.json"));
+    assert_eq!(diagnostic.field.as_deref(), Some("resources.LookSettings"));
+    assert!(
+        diagnostic.message.contains("older build"),
+        "{}",
+        diagnostic.message
+    );
+    assert_eq!(
+        app.world().state_hash().expect("hash"),
+        before,
+        "nothing changed"
+    );
+
+    // The input systems insert the frame of every tick and the physics reads its configuration
+    // only when there is one: a snapshot without them restores and runs.
+    let mut lean = app.world().snapshot().expect("snapshot");
+    lean.resources.remove("InputFrame");
+    lean.resources.remove("PhysicsConfig");
+    app.restore(&lean).expect("LookSettings is there");
+    hashes(&mut app, 3);
+}
+
+#[test]
+fn a_replay_refuses_a_snapshot_whose_look_settings_turn_the_view_differently() {
+    let dir = content(&[("scenes/walk.ron", WALK)]);
+    let fast = LookSettings::new(Sensitivity::from_degrees_per_count(0.1).expect("valid"));
+    let recording = ScriptedInput::new(TickRate::DEFAULT, fast)
+        .axis(0, "MoveForward", 1.0)
+        .mouse(64, -1000.0, 0.0)
+        .length(128)
+        .build(&default_bindings())
+        .expect("a valid script");
+    let replaying = || EngineOptions {
+        input: EngineInput::Replay(Replay::new(recording.clone(), "recordings/fast.input.ron")),
+        ..EngineOptions::default()
+    };
+    // A run without input (and `ferro inspect`) has the default look settings.
+    let mut plain = app(
+        &PLAIN,
+        dir.path(),
+        "scenes/walk.ron",
+        EngineOptions::default(),
+    );
+    hashes(&mut plain, 50);
+    let foreign = plain.world().snapshot().expect("snapshot");
+    let mut replay = app(&PLAIN, dir.path(), "scenes/walk.ron", replaying());
+    let before = replay.world().state_hash().expect("hash");
+    let error = replay.restore(&foreign).expect_err("other look settings");
+    let RestoreError::ReplayLook {
+        recording: header,
+        snapshot,
+    } = &error
+    else {
+        panic!("expected a look settings error, got {error}");
+    };
+    assert!(header.contains("\"sensitivity\":0.1"), "{header}");
+    assert!(snapshot.contains("\"sensitivity\":0.028"), "{snapshot}");
+    let diagnostic = error.to_diagnostic("plain.json");
+    assert_eq!(diagnostic.field.as_deref(), Some("resources.LookSettings"));
+    assert_eq!(diagnostic.found.as_deref(), Some(snapshot.as_str()));
+    assert_eq!(
+        replay.world().state_hash().expect("hash"),
+        before,
+        "nothing changed"
+    );
+    assert_eq!(*replay.world().resource::<LookSettings>(), fast);
+
+    // Settings that turn the view alike are accepted, like the check of the recording does
+    // (`LookSettings::rotates_like`): here a pitch limit written as its negative.
+    let mut alike = foreign.clone();
+    alike.resources.insert(
+        "LookSettings".to_owned(),
+        serde_json::json!({"sensitivity": 0.1, "invert_y": false, "max_pitch": -89.0}),
+    );
+    replay.restore(&alike).expect("the same rotation");
+
+    // A snapshot of the same replay continues with the same hashes.
+    let mut original = app(&PLAIN, dir.path(), "scenes/walk.ron", replaying());
+    hashes(&mut original, 50);
+    let own = original.world().snapshot().expect("snapshot");
+    replay.restore(&own).expect("the replay's own snapshot");
+    assert_same_hashes(&hashes(&mut original, 78), &hashes(&mut replay, 78), 50);
 }
 
 /// A 16-bit mono PCM WAV file of `samples` at `rate` Hz.
@@ -584,6 +989,15 @@ fn a_play_request_is_a_sound_line_of_the_event_log() {
     assert!(
         lines.windows(2).all(|pair| pair[0].seq <= pair[1].seq),
         "seq never decreases along the file"
+    );
+    let world_seqs: Vec<u64> = lines
+        .iter()
+        .filter(|line| !line.kind.starts_with("Sound"))
+        .map(|line| line.seq)
+        .collect();
+    assert!(
+        world_seqs.windows(2).all(|pair| pair[0] < pair[1]),
+        "unique for the world's events: {world_seqs:?}"
     );
 
     // Audio never changes the state: the same run without the sounds has the same hash.

@@ -15,8 +15,10 @@ pub enum AudioOutput {
     /// log. The default, and what headless runs use.
     #[default]
     Null,
-    /// The default output device (`ferro_audio::device_or_null`): with the `audio-device`
-    /// feature and a device that opens; otherwise the null backend, with a warning.
+    /// The default output device (`ferro_audio::device_or_null`) when the build has the
+    /// `audio-device` feature and the device opens; otherwise the null backend: with a warning
+    /// when the device does not open, with only a debug log line in a build without the
+    /// feature.
     Device,
 }
 

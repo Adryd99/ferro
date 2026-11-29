@@ -1,166 +1,25 @@
-//! GPU tests of the renderer: small offscreen frames checked by pixel properties (not golden
-//! images, see `ferro_testkit`). Without a usable adapter every test writes `skipped ...` on
-//! the process stderr and passes; with `FERRO_GPU_REQUIRE=1` it fails instead (ADR-0023).
+//! GPU tests of the M3 renderer features: small offscreen frames checked by pixel properties
+//! (the golden images are in `golden.rs`). Without a usable adapter every test writes
+//! `skipped ...` on the process stderr and passes; with `FERRO_GPU_REQUIRE=1` it fails instead
+//! (ADR-0023).
+
+mod support;
 
 use std::cell::Cell;
-use std::fmt::Display;
-use std::io::Write;
 
 use ferro_assets::{TextureData, TextureFormat};
 use ferro_core::Transform;
 use ferro_core::math::{Mat3, Mat4, Quat, Vec3};
 use ferro_render::{
-    AdapterRequest, Camera, DebugView, FrameOutput, Gpu, MaterialDesc, MaterialHandle,
-    MaterialModel, MeshHandle, RenderError, RenderInstance, RenderScene, RenderSettings, Renderer,
-    Sky, StyleParams, Sun, TextureUploadError, Tonemapper, demo, procedural, wgpu,
+    AdapterRequest, Camera, DebugView, FrameMetrics, FrameOutput, Gpu, MaterialDesc,
+    MaterialHandle, MaterialModel, MeshHandle, RenderError, RenderScene, RenderSettings, Renderer,
+    ShadowSettings, Sky, SsaoSettings, StyleParams, Sun, TextureUploadError, Tonemapper, demo,
+    procedural, wgpu,
 };
-
-const WIDTH: u32 = 320;
-const HEIGHT: u32 = 180;
-
-/// `FERRO_GPU_REQUIRE`: `1` or `true` turns skips into failures (CI jobs with lavapipe); `0`,
-/// `false`, empty or unset keeps them; anything else is a mistake worth failing on.
-fn gpu_required() -> bool {
-    match std::env::var("FERRO_GPU_REQUIRE") {
-        Err(std::env::VarError::NotPresent) => false,
-        Ok(value) => match value.trim() {
-            "1" | "true" => true,
-            "" | "0" | "false" => false,
-            other => {
-                panic!("FERRO_GPU_REQUIRE must be 1, true, 0, false or empty, found `{other}`")
-            }
-        },
-        Err(err) => panic!("FERRO_GPU_REQUIRE: {err}"),
-    }
-}
-
-/// Reports what a test could not check on this machine. The line goes straight to the process
-/// stderr: libtest captures `println!` of passing tests, so a skip would look like a pass.
-fn report_skip(reason: &dyn Display) {
-    let test = std::thread::current()
-        .name()
-        .unwrap_or("a GPU test")
-        .to_owned();
-    // A failed write to stderr has nowhere else to go.
-    let _ = writeln!(std::io::stderr(), "skipped {test}: {reason}");
-}
-
-/// Skips a test that found no usable adapter, or fails it if `FERRO_GPU_REQUIRE` is set.
-fn no_adapter(err: &RenderError) {
-    assert!(
-        !gpu_required(),
-        "FERRO_GPU_REQUIRE is set, but no adapter is usable: {err}"
-    );
-    report_skip(err);
-}
-
-/// A renderer on the adapter chosen by the environment, or `None` (after reporting the skip)
-/// if the machine has no usable adapter.
-fn renderer() -> Option<Renderer> {
-    match Gpu::new(&AdapterRequest::from_env()) {
-        Ok(gpu) => Some(Renderer::new(gpu).expect("renderer on a working adapter")),
-        Err(err) if err.is_no_adapter() => {
-            no_adapter(&err);
-            None
-        }
-        Err(err) => panic!("GPU setup failed: {err}"),
-    }
-}
-
-/// Settings that store linear colors as they are (no tonemapping curve): exact values.
-fn linear() -> RenderSettings {
-    RenderSettings {
-        tonemapper: Tonemapper::None,
-        ..RenderSettings::default()
-    }
-}
-
-fn unlit(renderer: &mut Renderer, rgb: [f32; 3]) -> MaterialHandle {
-    renderer
-        .add_material(
-            "test/unlit",
-            &MaterialDesc::solid(MaterialModel::Unlit, rgb),
-        )
-        .expect("material")
-}
-
-/// An unlit material emitting `radiance` (HDR values allowed).
-fn emitter(renderer: &mut Renderer, radiance: [f32; 3]) -> MaterialHandle {
-    renderer
-        .add_material(
-            "test/emitter",
-            &MaterialDesc {
-                emissive: radiance,
-                ..MaterialDesc::solid(MaterialModel::Unlit, [0.0; 3])
-            },
-        )
-        .expect("material")
-}
-
-fn lit(renderer: &mut Renderer, desc: MaterialDesc) -> MaterialHandle {
-    renderer.add_material("test/lit", &desc).expect("material")
-}
-
-fn instance(mesh: MeshHandle, material: MaterialHandle, transform: Transform) -> RenderInstance {
-    RenderInstance {
-        mesh,
-        material,
-        transform: transform.matrix(),
-    }
-}
-
-fn scene(eye: Vec3, target: Vec3, instances: Vec<RenderInstance>) -> RenderScene {
-    RenderScene {
-        camera: Camera {
-            fov_y_degrees: 50.0,
-            ..Camera::look_at(eye, target)
-        },
-        instances,
-        ..RenderScene::default()
-    }
-}
-
-/// Pixel (column, row) where `point` appears in a `WIDTH` x `HEIGHT` frame of `scene`.
-fn pixel_of(scene: &RenderScene, point: Vec3) -> (u32, u32) {
-    let clip = scene.camera.view_projection(WIDTH as f32 / HEIGHT as f32) * point.extend(1.0);
-    let ndc = clip.truncate() / clip.w;
-    let x = (ndc.x * 0.5 + 0.5) * WIDTH as f32;
-    let y = (0.5 - ndc.y * 0.5) * HEIGHT as f32;
-    (x as u32, y as u32)
-}
-
-/// sRGB byte of a linear value, as an sRGB render target stores it.
-fn srgb_byte(linear: f32) -> u8 {
-    let linear = linear.clamp(0.0, 1.0);
-    let v = if linear <= 0.003_130_8 {
-        linear * 12.92
-    } else {
-        1.055 * linear.powf(1.0 / 2.4) - 0.055
-    };
-    (v * 255.0).round() as u8
-}
-
-/// Byte a debug view stores for a unit vector component `n`.
-fn normal_byte(n: f32) -> u8 {
-    ((n * 0.5 + 0.5) * 255.0).round() as u8
-}
-
-/// Rec. 709 luminance of a pixel's bytes (for comparisons only).
-fn luma(pixel: [u8; 4]) -> f32 {
-    0.2126 * f32::from(pixel[0]) + 0.7152 * f32::from(pixel[1]) + 0.0722 * f32::from(pixel[2])
-}
-
-#[track_caller]
-fn assert_rgb_near(actual: [u8; 4], expected: [u8; 3], tolerance: u8) {
-    let close = actual[..3]
-        .iter()
-        .zip(expected)
-        .all(|(a, e)| a.abs_diff(e) <= tolerance);
-    assert!(
-        close,
-        "pixel {actual:?}, expected {expected:?} ± {tolerance}"
-    );
-}
+use support::{
+    HEIGHT, WIDTH, assert_rgb_near, emitter, instance, linear, lit, luma, no_adapter, normal_byte,
+    pixel_of, renderer, report_skip, scaled_wall, scene, solid_texture, srgb_byte, unlit, wall,
+};
 
 /// AgX as in `shaders/tonemap.wgsl` (ADR-0024): display-referred linear output.
 fn agx_reference(color: [f32; 3]) -> [f32; 3] {
@@ -242,13 +101,33 @@ fn objects_cover_the_background() {
     }
     assert_eq!(image.pixel(WIDTH / 2, HEIGHT / 2)[3], 255, "opaque");
     let metrics = &capture.info.metrics;
-    // One mesh draw plus the sky and tonemap fullscreen triangles.
+    // The mesh in the opaque pass, plus the sky and tonemap fullscreen triangles; the linear
+    // settings have no shadows and no SSAO, so no depth prepass either (ADR-0028), and the
+    // compute pass draws nothing.
     assert_eq!(
         (metrics.draw_calls, metrics.instances, metrics.triangles),
         (3, 1, 14)
     );
-    let opaque = metrics.pass("opaque").expect("opaque pass");
+    let opaque = metrics.pass("opaque").expect("pass");
     assert_eq!((opaque.draw_calls, opaque.triangles), (1, 12));
+    for name in ["shadow", "depth_prepass", "light_culling", "transparent"] {
+        let pass = metrics.pass(name).expect("pass");
+        assert_eq!((pass.draw_calls, pass.triangles), (0, 0), "{name}");
+    }
+    // With SSAO the prepass draws the mesh for it.
+    let with_ssao = RenderSettings {
+        ssao: SsaoSettings::default(),
+        ..linear()
+    };
+    let capture = renderer
+        .capture(&scene, &with_ssao, WIDTH, HEIGHT)
+        .expect("capture");
+    let metrics = &capture.info.metrics;
+    for name in ["depth_prepass", "opaque"] {
+        let pass = metrics.pass(name).expect("pass");
+        assert_eq!((pass.draw_calls, pass.triangles), (1, 12), "{name}");
+    }
+    assert_eq!(metrics.pass("ssao").map(|p| p.draw_calls), Some(3));
 }
 
 #[test]
@@ -405,7 +284,7 @@ fn unlit_materials_ignore_the_lights() {
         .capture(&scene, &linear(), WIDTH, HEIGHT)
         .expect("capture");
     scene.sun.intensity = 0.0;
-    scene.ambient.intensity = 0.0;
+    scene.sky = Sky::uniform([0.0; 3]);
     let dark = renderer
         .capture(&scene, &linear(), WIDTH, HEIGHT)
         .expect("capture");
@@ -545,7 +424,7 @@ fn tonemappers_follow_their_reference_curves() {
     for (tonemapper, reference) in references {
         let settings = RenderSettings {
             tonemapper,
-            ..RenderSettings::default()
+            ..RenderSettings::default().without_post()
         };
         let pixels = render_patches(&mut renderer, &patches, &settings);
         for (patch, pixel) in patches.iter().zip(&pixels) {
@@ -686,37 +565,6 @@ fn normals_view_encodes_world_normals() {
         top[1] > 180 && top[0].abs_diff(128) <= 4,
         "top side {top:?}"
     );
-}
-
-/// A plane facing +Z (the camera) that fills the frame, with U to the right and V down.
-fn wall(renderer: &mut Renderer, material: MaterialHandle) -> RenderScene {
-    scaled_wall(renderer, material, Vec3::ONE)
-}
-
-/// [`wall`] with `scale` applied in the plane's own space (X: along U; -1 mirrors it).
-fn scaled_wall(renderer: &mut Renderer, material: MaterialHandle, scale: Vec3) -> RenderScene {
-    let plane = renderer
-        .add_mesh("test/wall", &procedural::plane(2.0, 2.0))
-        .expect("mesh");
-    let facing_camera =
-        Transform::from_rotation(Quat::from_rotation_x(90f32.to_radians())).with_scale(scale);
-    scene(
-        Vec3::new(0.0, 0.0, 1.5),
-        Vec3::ZERO,
-        vec![instance(plane, material, facing_camera)],
-    )
-}
-
-/// A 4x4 single-color RGBA8 texture.
-fn solid_texture(format: TextureFormat, rgba: [u8; 4]) -> TextureData {
-    TextureData {
-        width: 4,
-        height: 4,
-        layers: 1,
-        cube: false,
-        format,
-        mips: vec![rgba.repeat(16)],
-    }
 }
 
 #[test]
@@ -1270,6 +1118,78 @@ fn renderer_on(gpu: &Gpu) -> Renderer {
     Renderer::new(gpu.clone()).expect("renderer")
 }
 
+/// The counters of a frame, without its GPU times (they vary from run to run).
+fn counters(metrics: &FrameMetrics) -> Vec<(String, u32, u64)> {
+    let mut counters: Vec<_> = metrics
+        .passes
+        .iter()
+        .map(|p| (p.name.clone(), p.draw_calls, p.triangles))
+        .collect();
+    counters.push((
+        format!(
+            "frame: {} instances, {} culled, {} lights",
+            metrics.instances, metrics.culled_instances, metrics.visible_lights
+        ),
+        metrics.draw_calls,
+        metrics.triangles,
+    ));
+    counters
+}
+
+#[test]
+fn a_reused_renderer_draws_every_scene_like_a_fresh_one() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    // The renderer keeps the draw lists of the frame path (instances, batches, cascades and
+    // their casters, lights) from frame to frame: nothing of a frame may leak into the next.
+    let full = demo::build(&mut renderer).expect("demo scene");
+    let full_settings = RenderSettings::default();
+    let small = RenderScene {
+        instances: full.instances[..2].to_vec(),
+        lights: Vec::new(),
+        ..full.clone()
+    };
+    let small_settings = RenderSettings {
+        shadows: ShadowSettings {
+            cascades: 2,
+            ..ShadowSettings::default()
+        },
+        ..RenderSettings::default()
+    };
+    let first = renderer
+        .capture(&full, &full_settings, WIDTH, HEIGHT)
+        .expect("capture");
+    let after_full = renderer
+        .capture(&small, &small_settings, WIDTH, HEIGHT)
+        .expect("capture");
+    let again = renderer
+        .capture(&full, &full_settings, WIDTH, HEIGHT)
+        .expect("capture");
+    let mut fresh = renderer_on(renderer.gpu());
+    demo::build(&mut fresh).expect("demo scene");
+    let alone = fresh
+        .capture(&small, &small_settings, WIDTH, HEIGHT)
+        .expect("capture");
+    assert!(
+        after_full.image == alone.image,
+        "a frame after a bigger one differs from the same frame on a fresh renderer"
+    );
+    assert_eq!(
+        counters(&after_full.info.metrics),
+        counters(&alone.info.metrics)
+    );
+    assert!(
+        first.image == again.image,
+        "a frame after a smaller one differs"
+    );
+    assert_eq!(counters(&first.info.metrics), counters(&again.info.metrics));
+    assert!(
+        first.info.metrics.instances > after_full.info.metrics.instances,
+        "the two scenes must differ for the check to mean anything"
+    );
+}
+
 #[test]
 fn demo_metrics_and_sidecar() {
     let Some(mut renderer) = renderer() else {
@@ -1281,6 +1201,7 @@ fn demo_metrics_and_sidecar() {
         .expect("capture");
     let info = &capture.info;
     assert_eq!(info.metrics.instances, 8);
+    assert_eq!(info.metrics.culled_instances, 0);
     // Two red boxes share a batch only if both are unmirrored: one of them is mirrored.
     let names: Vec<&str> = info
         .metrics
@@ -1288,9 +1209,47 @@ fn demo_metrics_and_sidecar() {
         .iter()
         .map(|p| p.name.as_str())
         .collect();
-    assert_eq!(names, ["opaque", "sky", "tonemap"]);
+    assert_eq!(
+        names,
+        [
+            "shadow",
+            "depth_prepass",
+            "light_culling",
+            "ssao",
+            "opaque",
+            "sky",
+            "transparent",
+            "bloom",
+            "tonemap"
+        ]
+    );
     assert_eq!(info.metrics.pass("opaque").map(|p| p.draw_calls), Some(8));
-    assert_eq!(info.metrics.draw_calls, 10);
+    // GTAO and two blurs; the bloom chain of 6 levels down and 5 up.
+    assert_eq!(info.metrics.pass("ssao").map(|p| p.draw_calls), Some(3));
+    assert_eq!(info.metrics.pass("bloom").map(|p| p.draw_calls), Some(11));
+    assert_eq!(
+        info.metrics.pass("depth_prepass").map(|p| p.draw_calls),
+        Some(8)
+    );
+    let shadow = info.metrics.pass("shadow").expect("shadow pass");
+    assert!(
+        shadow.draw_calls >= 4,
+        "casters in every cascade: {shadow:?}"
+    );
+    let sum: u32 = info.metrics.passes.iter().map(|p| p.draw_calls).sum();
+    assert_eq!(info.metrics.draw_calls, sum);
+    // The demo's textures and the frame's targets are counted (shadow maps included).
+    assert!(
+        info.metrics.texture_bytes > 2 * 256 * 256 * 4,
+        "{}",
+        info.metrics.texture_bytes
+    );
+    let shadow_map = 2048u64 * 2048 * 4 * 4;
+    assert!(
+        info.metrics.target_bytes > shadow_map,
+        "{}",
+        info.metrics.target_bytes
+    );
     for pass in &info.metrics.passes {
         assert_eq!(
             pass.gpu_ms.is_some(),
@@ -1314,7 +1273,9 @@ fn demo_metrics_and_sidecar() {
     assert_eq!(json["camera"]["fov_y_degrees"], 55.0);
     assert_eq!(json["width"], WIDTH);
     assert_eq!(json["settings"]["tonemapper"], "agx");
-    assert_eq!(json["metrics"]["passes"][2]["name"], "tonemap");
+    assert_eq!(json["metrics"]["passes"][8]["name"], "tonemap");
+    assert_eq!(json["settings"]["bloom"]["threshold"], 1.0);
+    assert_eq!(json["settings"]["shadows"]["cascades"], 4);
     let png = image::open(dir.path().join("demo.png")).expect("png");
     assert_eq!((png.width(), png.height()), (WIDTH, HEIGHT));
 }
@@ -1641,39 +1602,5 @@ fn forced_software_adapter_is_a_cpu_adapter() {
         }
         Err(err) if err.is_no_adapter() => no_adapter(&err),
         Err(err) => panic!("software adapter setup failed: {err}"),
-    }
-}
-
-#[test]
-#[ignore = "golden output for ferro_testkit: run with `cargo test -- --ignored golden`"]
-fn golden_demo_scene_960x540() {
-    let Some(mut renderer) = renderer() else {
-        return;
-    };
-    let scene = demo::build(&mut renderer).expect("demo scene");
-    let target = std::env::var_os("CARGO_TARGET_DIR")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"));
-    let out = target.join("golden-output").join("ferro_render");
-    let views = [
-        DebugView::Final,
-        DebugView::Albedo,
-        DebugView::Normals,
-        DebugView::Lighting,
-    ];
-    for view in views {
-        let capture = renderer
-            .capture(&scene, &RenderSettings::with_view(view), 960, 540)
-            .expect("capture");
-        let name = match view {
-            DebugView::Final => "demo.png".to_owned(),
-            other => format!("demo-{other}.png"),
-        };
-        let sidecar = capture.write(out.join(&name)).expect("write");
-        println!(
-            "wrote {} and {}",
-            out.join(&name).display(),
-            sidecar.display()
-        );
     }
 }

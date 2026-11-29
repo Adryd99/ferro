@@ -3,7 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M2
-- Precisata da: [ADR-0140](0140-sottosistemi-nelle-app-dei-giochi.md) (fisica, input e audio in `Game::builder`, `Game::scene_app_with` con le opzioni dei sottosistemi)
+- Precisata da: [ADR-0140](0140-sottosistemi-nelle-app-dei-giochi.md) (fisica, input e audio in `Game::builder`, `Game::scene_app_with` con le opzioni dei sottosistemi, controlli dell'engine sullo snapshot in `App::restore`)
 
 ## Contesto
 

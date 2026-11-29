@@ -7,6 +7,7 @@ use thiserror::Error;
 
 use crate::material::MaterialError;
 use crate::mesh::MeshUploadError;
+use crate::probes::ProbeGridError;
 use crate::shader::ShaderError;
 use crate::texture::TextureUploadError;
 
@@ -67,6 +68,25 @@ pub enum RenderError {
         /// The offending field.
         #[source]
         source: MaterialError,
+    },
+    /// An image cannot be used as an environment map (ADR-0102).
+    #[error("environment `{label}`: expected {expected}, found {found}")]
+    InvalidEnvironment {
+        /// Label given to `add_environment` (usually the asset path).
+        label: String,
+        /// What a valid image looks like.
+        expected: String,
+        /// What was found.
+        found: String,
+    },
+    /// A light probe grid is invalid (ADR-0102).
+    #[error("probe grid `{label}`: {source}")]
+    ProbeGrid {
+        /// Label given to `add_probe_grid` (usually the asset path).
+        label: String,
+        /// The offending field.
+        #[source]
+        source: ProbeGridError,
     },
     /// A field of the render scene is invalid.
     #[error("render scene: field `{field}`: expected {expected}, found {found}")]

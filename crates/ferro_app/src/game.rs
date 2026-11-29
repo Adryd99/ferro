@@ -111,13 +111,15 @@ impl Game {
         )
     }
 
-    /// A builder with the engine's content ([`add_scene_content`]) and subsystems
-    /// ([`engine::add_subsystems`]), then the game's setup, then the audio systems
-    /// ([`engine::add_audio_systems`]): the order of the systems of ADR-0140. It has no audio
-    /// engine and no input source yet ([`Game::scene_app_with`] adds them).
+    /// A builder with the engine's content ([`add_scene_content`]), gameplay
+    /// ([`crate::gameplay::add_gameplay`]) and subsystems ([`engine::add_subsystems`]), then
+    /// the game's setup, then the audio systems ([`engine::add_audio_systems`]): the order of
+    /// the systems of ADR-0140 with the gameplay systems first in their phases (ADR-0121). It
+    /// has no audio engine and no input source yet ([`Game::scene_app_with`] adds them).
     pub fn builder(&self) -> AppBuilder {
         let mut builder = App::builder();
         add_scene_content(&mut builder);
+        crate::gameplay::add_gameplay(&mut builder);
         engine::add_subsystems(&mut builder);
         (self.setup)(&mut builder);
         engine::add_audio_systems(&mut builder);

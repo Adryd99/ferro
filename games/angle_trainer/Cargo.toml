@@ -15,6 +15,9 @@ schemars.workspace = true
 serde.workspace = true
 
 [dev-dependencies]
+# The input and physics state the FPS controller tests drive and read (M5, M6).
+ferro_input.workspace = true
+ferro_physics.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
 

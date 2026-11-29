@@ -89,7 +89,7 @@ fn the_trainer_content_is_valid() {
     // Scenes, prefabs and materials, and the example scenarios (ADR-0160).
     assert_eq!(
         (data["validated"].as_u64(), data["not_validated"].as_u64()),
-        (Some(9), Some(1))
+        (Some(15), Some(1))
     );
     assert!(
         formats(&data).contains(&("scenarios/bot_peeks_wide.ron".to_owned(), "scenario".into()))
@@ -112,8 +112,8 @@ fn the_trainer_content_is_valid() {
     assert!(
         text.lines()
             .last()
-            .is_some_and(|l| l.starts_with("checked 10 files in ")
-                && l.ends_with(": 9 validated, 1 not validated; no errors, 1 warning")),
+            .is_some_and(|l| l.starts_with("checked 16 files in ")
+                && l.ends_with(": 15 validated, 1 not validated; no errors, 1 warning")),
         "{text}"
     );
 }
@@ -143,7 +143,7 @@ fn every_format_is_validated() {
         assert_eq!(format_of(file), format, "{file}");
     }
     assert_eq!(format_of("style/default.ron"), Value::Null);
-    assert_eq!(data["validated"], 14);
+    assert_eq!(data["validated"], 19);
 }
 
 #[test]
@@ -164,14 +164,15 @@ fn the_broken_examples_of_the_trainer_give_every_problem_at_its_position() {
              prefabs/loop_b.ron -> prefabs/loop_a.ron (field `children[0].prefab`, expected a \
              prefab that does not contain itself, found prefabs/loop_a.ron -> \
              prefabs/loop_b.ron -> prefabs/loop_a.ron)",
-            // The trainer's components and those of the engine's subsystems (ADR-0140).
+            // The trainer's components and those of the engine's subsystems (ADR-0140) and
+            // gameplay (ADR-0121).
             "scenes/broken.ron:5:24: error: unknown component `BotBrian`; did you mean \
              `BotBrain`? (field `entities[0].components.BotBrian`, expected one of \
              `AudioEmitter`, `AudioListener`, `BodyVelocity`, `BotBrain`, \
-             `CharacterController`, `Collider`, `CollisionLayers`, `Health`, `Hitboxes`, \
-             `InputControlled`, `MeshRenderer`, `MoveIntent`, `MoveState`, `MovementParams`, \
-             `PeekMotion`, `RigidBody`, `SpawnPoint`, `TickStartView`, `ViewAngles`, found \
-             `BotBrian`)",
+             `CharacterController`, `Collider`, `CollisionLayers`, `Eye`, `Health`, \
+             `Hitboxes`, `Hitscan`, `InputControlled`, `MeshRenderer`, `MoveIntent`, \
+             `MoveState`, `MovementParams`, `PeekMotion`, `PoseHistory`, `RigidBody`, \
+             `SpawnPoint`, `TickStartView`, `ViewAngles`, found `BotBrian`)",
             "scenes/broken.ron:6:54: error: `BotBrain` has no field `peak`; available: \
              `peek`, `reaction_ms`; did you mean `peek`? (field \
              `entities[0].overrides.BotBrain.peak`, expected one of `peek`, `reaction_ms`, \
@@ -358,8 +359,10 @@ fn given_paths_files_and_folders_are_checked_alone() {
     assert_eq!(
         checked,
         [
+            "prefabs/block.ron",
             "prefabs/bot.ron",
             "prefabs/floor_tile.ron",
+            "prefabs/player.ron",
             "prefabs/rifle.ron",
             "sounds/shot.ron",
             "textures/readme.txt"
@@ -367,7 +370,7 @@ fn given_paths_files_and_folders_are_checked_alone() {
     );
     assert_eq!(
         (data["validated"].as_u64(), data["not_validated"].as_u64()),
-        (Some(4), Some(1))
+        (Some(6), Some(1))
     );
     let lines = diagnostic_lines(&data["diagnostics"]);
     assert_eq!(lines.len(), 1, "{lines:?}");
@@ -468,9 +471,12 @@ fn folder_arguments_may_end_with_a_separator_or_be_the_content_folder() {
     assert_eq!(
         checked,
         [
+            "prefabs/block.ron",
             "prefabs/bot.ron",
             "prefabs/floor_tile.ron",
+            "prefabs/player.ron",
             "prefabs/rifle.ron",
+            "scenes/fps_course.ron",
             "scenes/range_a.ron"
         ]
     );
@@ -478,7 +484,7 @@ fn folder_arguments_may_end_with_a_separator_or_be_the_content_folder() {
     let all = data_of(&["validate", "--content", arg(&dir)]);
     let itself = data_of(&["validate", "--content", arg(&dir), arg(&dir)]);
     assert_eq!(formats(&itself), formats(&all));
-    assert_eq!(itself["validated"], 9);
+    assert_eq!(itself["validated"], 15);
     let out = Command::new(env!("CARGO_BIN_EXE_ferro"))
         .args(["validate", "--content", ".", ".", "--json"])
         .current_dir(&dir)

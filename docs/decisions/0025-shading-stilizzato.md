@@ -3,6 +3,14 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M3 (base per M4)
+- Precisata da: [ADR-0029](0029-ombre-del-sole.md) (ombre e stile delle ombre sul termine del
+  sole), [ADR-0100](0100-luci-locali-cluster.md) (luci locali con lo stesso shading)
+- Precisata da: [ADR-0102](0102-illuminazione-indiretta.md) (IBL e light probe al posto
+  dell'ambiente uniforme), [ADR-0103](0103-ssao-gtao.md) (occlusione dello schermo sulla sola
+  luce indiretta)
+- Precisata da: [ADR-0106](0106-scena-di-riferimento-e-golden.md) (parametri di stile dei
+  materiali della scena di riferimento: muri e calcestruzzo con i valori dell'esempio del design
+  §5, oggetti con più wrap e rim, nemico saturo con rim 0,35)
 
 ## Contesto
 

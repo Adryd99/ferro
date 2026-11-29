@@ -56,6 +56,31 @@ pub enum RestoreError {
         /// Tick rate of the app.
         app: u64,
     },
+    /// The snapshot lacks a resource that the engine's systems of this app read every tick
+    /// (`LookSettings`, ADR-0140): it was written by an older build, or by an app of another
+    /// game or scene.
+    #[error(
+        "the snapshot has no `{resource}` resource, which the engine's systems of this app read \
+         every tick: it comes from an older build or from another game or scene; write a new \
+         one with this build (`ferro inspect --out`, or the snapshot.json of `ferro sim`)"
+    )]
+    MissingEngineResource {
+        /// `LookSettings`.
+        resource: &'static str,
+    },
+    /// The app replays a recording and the snapshot's look settings turn the view differently
+    /// from the recording's, which decide the replay (ADR-0051, ADR-0140).
+    #[error(
+        "the snapshot's look settings turn the view differently from those of the recording \
+         being replayed, which decide the replay (ADR-0051); resume from a snapshot of the same \
+         replay (the snapshot.json of `ferro sim --input`)"
+    )]
+    ReplayLook {
+        /// The recording's look settings, as JSON.
+        recording: String,
+        /// The snapshot's, as JSON.
+        snapshot: String,
+    },
 }
 
 impl RestoreError {
@@ -73,6 +98,19 @@ impl RestoreError {
                 .field("resources.SimTime.rate")
                 .expected(format!("{app}"))
                 .found(format!("{snapshot}")),
+            Self::MissingEngineResource { resource } => Diagnostic::error(self.to_string())
+                .in_file(file)
+                .field(format!("resources.{resource}"))
+                .expected(format!("a `{resource}` resource"))
+                .found("nothing"),
+            Self::ReplayLook {
+                recording,
+                snapshot,
+            } => Diagnostic::error(self.to_string())
+                .in_file(file)
+                .field("resources.LookSettings")
+                .expected(format!("{recording} (the `look` of the recording)"))
+                .found(snapshot.clone()),
         }
     }
 }
@@ -189,8 +227,10 @@ impl App {
     /// with tick N + 1) and the seed is the snapshot's; then the restore hooks
     /// ([`AppBuilder::add_restore`]) rebuild, in order, the state the snapshot does not hold
     /// (the engine's subsystems register one for the physics world, ADR-0140). The snapshot
-    /// must come from an app with the same registrations and tick rate; on error nothing
-    /// changes.
+    /// must come from an app with the same registrations and tick rate; in a game's app it
+    /// must also hold the `LookSettings` the input systems read every tick, and while the app
+    /// replays a recording they must turn the view like the recording's (ADR-0051, ADR-0140).
+    /// On error nothing changes.
     ///
     /// # Panics
     ///
@@ -220,6 +260,7 @@ impl App {
                 app,
             });
         }
+        crate::engine::check_snapshot(&self.world, snapshot)?;
         self.world.restore(snapshot)?;
         self.events_mark = snapshot.next_event_seq;
         self.seed = self.world.resource::<WorldRng>().seed();

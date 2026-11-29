@@ -1,10 +1,16 @@
-//! The trainer's content is valid (what `ferro validate` checks for scenes, prefabs and
-//! materials) and its broken examples give the expected diagnostics.
+//! The trainer's content is valid (what `ferro validate` checks for scenes, prefabs, materials,
+//! bindings and recordings), every file of it is used, its scenes hold what their tests use, the
+//! bots' hitboxes are the volumes drawn for them, and its broken examples give the expected
+//! diagnostics.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use angle_trainer::GAME;
+use ferro_app::{Replay, engine};
+use ferro_core::math::{Quat, Vec3};
 use ferro_core::{AssetPath, ContentRoot, Diagnostic};
+use ferro_physics::{Hitboxes, HitscanTarget, Pose, PrimitiveShape, Ray, hitscan};
 use ferro_scene::ContentKind;
 
 fn listing(diagnostics: &[Diagnostic]) -> String {
@@ -23,34 +29,241 @@ fn every_content_file_is_valid() {
         .list(None, Some("ron"))
         .expect("the content folder is readable");
     assert!(listing_of.skipped.is_empty(), "{:?}", listing_of.skipped);
+    // The game's bindings file, read as every app of the game reads it (ADR-0140).
+    let bindings = engine::game_bindings(&root).unwrap_or_else(|error| panic!("{error}"));
     let mut checked = Vec::new();
     for file in &listing_of.files {
         let text = root.read_to_string(file).expect("UTF-8 text");
-        match ContentKind::detect(file, &text) {
-            Some(kind) => {
-                let problems = kind.check(&root, &registry, file);
-                assert!(problems.is_empty(), "{file}:\n{}", listing(&problems));
-                checked.push(format!("{}:{file}", kind.name()));
-            }
+        if let Some(kind) = ContentKind::detect(file, &text) {
+            let problems = kind.check(&root, &registry, file);
+            assert!(problems.is_empty(), "{file}:\n{}", listing(&problems));
+            checked.push(format!("{}:{file}", kind.name()));
+        } else if file.path() == engine::BINDINGS_FILE {
+            checked.push(format!("bindings:{file}"));
+        } else if file.path().ends_with(".input.ron") {
+            // A recording replays in the game without a warning: made with its bindings.
+            let replay = Replay::parse(text, file.path())
+                .unwrap_or_else(|problems| panic!("{file}:\n{}", listing(&problems)));
+            let problems = replay.check(&bindings);
+            assert!(problems.is_empty(), "{file}:\n{}", listing(&problems));
+            checked.push(format!("recording:{file}"));
+        } else {
             // Scenarios are checked by `ferro validate` and run by the CLI's tests (ADR-0160).
-            None => assert!(
+            assert!(
                 file.path().starts_with("style/") || file.path().starts_with("scenarios/"),
-                "{file} is neither a scene, a prefab, a material, a style file nor a scenario"
-            ),
+                "{file} is neither a scene, a prefab, a material, input, a style file nor a \
+                 scenario"
+            );
         }
     }
     assert_eq!(
         checked,
         [
+            "bindings:input/bindings.ron",
             "material:materials/bot_red.ron",
             "material:materials/concrete_floor.ron",
+            "material:materials/concrete_wall.ron",
             "material:materials/rifle_black.ron",
+            "prefab:prefabs/block.ron",
             "prefab:prefabs/bot.ron",
             "prefab:prefabs/floor_tile.ron",
+            "prefab:prefabs/player.ron",
             "prefab:prefabs/rifle.ron",
+            "recording:recordings/course_session.input.ron",
+            "scene:scenes/fps_course.ron",
             "scene:scenes/range_a.ron"
         ]
     );
+}
+
+#[test]
+fn every_content_file_is_used() {
+    let root = GAME.content_root();
+    let mut used = BTreeSet::new();
+    for scene in ["scenes/fps_course.ron", "scenes/range_a.ron"] {
+        let data = GAME
+            .load_scene(&root, &AssetPath::parse(scene).expect("path"))
+            .unwrap_or_else(|error| panic!("{}", listing(&error.diagnostics)));
+        used.extend(data.dependencies.keys().map(ToString::to_string));
+    }
+    // The bindings of every app of the game (ADR-0140) and the session of M6 with the hashes
+    // of its replay on Windows (ADR-0122).
+    used.extend(
+        [
+            "input/bindings.ron",
+            "recordings/course_session.hashes.jsonl",
+            "recordings/course_session.input.ron",
+        ]
+        .map(str::to_owned),
+    );
+    // The example scenarios use the scenes; nothing uses them (ADR-0160).
+    let all: BTreeSet<String> = root
+        .list(None, None)
+        .expect("listing")
+        .files
+        .iter()
+        .map(ToString::to_string)
+        .filter(|file| !file.starts_with("scenarios/"))
+        .collect();
+    assert_eq!(used, all);
+}
+
+#[test]
+fn fps_course_has_the_player_a_floor_a_wall_a_ledge_and_a_bot() {
+    let root = GAME.content_root();
+    let scene = GAME
+        .load_scene(
+            &root,
+            &AssetPath::parse("scenes/fps_course.ron").expect("path"),
+        )
+        .unwrap_or_else(|error| panic!("{}", listing(&error.diagnostics)));
+    let names: Vec<&str> = scene.entities.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "floor",
+            "wall",
+            "ledge",
+            "bot_1",
+            "bot_1/body",
+            "bot_1/head",
+            "bot_1/weapon",
+            "player",
+            "player/eye"
+        ]
+    );
+    let player = scene.entity("player").expect("player");
+    for component in [
+        "CharacterController",
+        "MovementParams",
+        "InputControlled",
+        "ViewAngles",
+        "Hitscan",
+    ] {
+        assert!(player.components.contains_key(component), "{component}");
+    }
+    assert!(
+        !player.components.contains_key("Collider"),
+        "the character controller is the capsule (ADR-0042)"
+    );
+    assert_eq!(player.world.translation, Vec3::ZERO);
+    // The camera sits where the shots start (ADR-0120, ADR-0121).
+    let eye = scene.entity("player/eye").expect("eye");
+    assert!(eye.components.contains_key("Eye"));
+    let height = player.components["Hitscan"]["eye_height"]
+        .as_f64()
+        .expect("a number") as f32;
+    assert_eq!(eye.local.translation, Vec3::new(0.0, height, 0.0));
+    let bot = scene.entity("bot_1").expect("bot");
+    assert!(bot.components.contains_key("Hitboxes"), "a target");
+}
+
+/// The corners `(min, max)` of the axis-aligned box `center ± half`.
+fn corners(center: Vec3, half: Vec3) -> (Vec3, Vec3) {
+    (center - half, center + half)
+}
+
+#[test]
+fn the_bot_is_hit_where_it_is_drawn() {
+    let root = GAME.content_root();
+    let scene = GAME
+        .load_scene(
+            &root,
+            &AssetPath::parse("scenes/fps_course.ron").expect("path"),
+        )
+        .unwrap_or_else(|error| panic!("{}", listing(&error.diagnostics)));
+    let bot = scene.entity("bot_1").expect("bot");
+    let hitboxes: Hitboxes =
+        serde_json::from_value(bot.components["Hitboxes"].clone()).expect("hitboxes");
+    assert_eq!(
+        hitboxes
+            .parts
+            .iter()
+            .map(|part| (part.name.as_str(), part.damage_multiplier))
+            .collect::<Vec<_>>(),
+        [("head", 4.0), ("body", 1.0), ("legs", 0.75)]
+    );
+    for part in &hitboxes.parts {
+        assert_eq!(
+            part.offset.rotation,
+            Quat::IDENTITY,
+            "{} is upright",
+            part.name
+        );
+    }
+
+    // The head is the sphere drawn as the head (1 m across before its scale).
+    let head = hitboxes.get("head").expect("a head hitbox");
+    let drawn_head = scene.entity("bot_1/head").expect("a drawn head");
+    assert_eq!(drawn_head.components["MeshRenderer"]["primitive"], "Sphere");
+    let scale = drawn_head.local.scale;
+    assert!(scale.x == scale.y && scale.y == scale.z, "round: {scale}");
+    assert_eq!(
+        head.shape,
+        PrimitiveShape::Sphere {
+            radius: scale.x / 2.0
+        }
+    );
+    assert_eq!(head.offset.translation, drawn_head.local.translation);
+
+    // The legs and the body split the box drawn as the body (1 m edges before its scale) at the
+    // hips: together they are that box, no more and no less.
+    let drawn_body = scene.entity("bot_1/body").expect("a drawn body");
+    assert_eq!(drawn_body.components["MeshRenderer"]["primitive"], "Cube");
+    let (low, high) = corners(drawn_body.local.translation, drawn_body.local.scale / 2.0);
+    let box_of = |name: &str| {
+        let part = hitboxes
+            .get(name)
+            .unwrap_or_else(|| panic!("no {name} hitbox"));
+        match part.shape {
+            PrimitiveShape::Box { half_extents } => corners(part.offset.translation, half_extents),
+            other => panic!("the {name} hitbox is {other:?}, not a box"),
+        }
+    };
+    let (legs_low, legs_high) = box_of("legs");
+    let (body_low, body_high) = box_of("body");
+    let hips = legs_high.y;
+    let same = |a: Vec3, b: Vec3| a.abs_diff_eq(b, 1e-6);
+    assert!(low.y < hips && hips < high.y, "hips at {hips}");
+    assert!(
+        same(legs_low, low) && same(legs_high, Vec3::new(high.x, hips, high.z)),
+        "legs {legs_low}..{legs_high}, drawn body {low}..{high}"
+    );
+    assert!(
+        same(body_low, Vec3::new(low.x, hips, low.z)) && same(body_high, high),
+        "body {body_low}..{body_high}, drawn body {low}..{high}"
+    );
+
+    // Shots straight at the bot from the player's side: the part hit is the drawn primitive the
+    // shot meets first. The body box hides the bottom of the head sphere, so the visible chin is
+    // head and the top of the body is body.
+    let pose = Pose::from(&bot.world);
+    let targets = [HitscanTarget {
+        id: 1,
+        pose,
+        hitboxes: &hitboxes,
+    }];
+    let shoot = |sideways: f32, height: f32| {
+        let at = pose.translation;
+        let ray = Ray::new(Vec3::new(at.x + sideways, height, at.z + 5.0), Vec3::NEG_Z);
+        hitscan(ray, 100.0, &targets, None).map(|hit| hit.hitbox)
+    };
+    for (sideways, height, part) in [
+        (0.0, 1.70, Some("head")),
+        (0.0, 1.51, Some("head")), // the chin, just above the body
+        (0.0, 1.49, Some("body")), // the top of the body, in front of the bottom of the head
+        (0.1, 1.51, None),         // beside the chin, above the body: nothing is drawn
+        (0.21, 1.2, Some("body")), // the edge of the body
+        (0.21, 0.5, Some("legs")), // the edge of the legs
+        (0.0, 0.02, Some("legs")),
+        (0.23, 0.5, None), // 1 cm beside the body
+    ] {
+        assert_eq!(
+            shoot(sideways, height).as_deref(),
+            part,
+            "a shot {sideways} m beside the bot's axis, {height} m high"
+        );
+    }
 }
 
 #[test]
@@ -89,17 +302,6 @@ fn range_a_is_the_design_scene_built_from_primitives() {
         head.world.translation
     );
     assert_eq!(scene.materials.len(), 3);
-    // Every file in content/ is used by the range, but the scenarios that run it.
-    let used: Vec<String> = scene.dependencies.keys().map(ToString::to_string).collect();
-    let all: Vec<String> = root
-        .list(None, None)
-        .expect("listing")
-        .files
-        .iter()
-        .map(ToString::to_string)
-        .filter(|file| !file.starts_with("scenarios/"))
-        .collect();
-    assert_eq!(used, all);
 }
 
 #[test]
@@ -116,14 +318,15 @@ fn the_broken_examples_give_the_expected_diagnostics() {
              prefabs/loop_b.ron -> prefabs/loop_a.ron (field `children[0].prefab`, expected a \
              prefab that does not contain itself, found prefabs/loop_a.ron -> \
              prefabs/loop_b.ron -> prefabs/loop_a.ron)",
-            // The trainer's components and those of the engine's subsystems (ADR-0140).
+            // The trainer's components and those of the engine's subsystems (ADR-0140) and
+            // gameplay (ADR-0121).
             "scenes/broken.ron:5:24: error: unknown component `BotBrian`; did you mean \
              `BotBrain`? (field `entities[0].components.BotBrian`, expected one of \
              `AudioEmitter`, `AudioListener`, `BodyVelocity`, `BotBrain`, \
-             `CharacterController`, `Collider`, `CollisionLayers`, `Health`, `Hitboxes`, \
-             `InputControlled`, `MeshRenderer`, `MoveIntent`, `MoveState`, `MovementParams`, \
-             `PeekMotion`, `RigidBody`, `SpawnPoint`, `TickStartView`, `ViewAngles`, found \
-             `BotBrian`)",
+             `CharacterController`, `Collider`, `CollisionLayers`, `Eye`, `Health`, \
+             `Hitboxes`, `Hitscan`, `InputControlled`, `MeshRenderer`, `MoveIntent`, \
+             `MoveState`, `MovementParams`, `PeekMotion`, `PoseHistory`, `RigidBody`, \
+             `SpawnPoint`, `TickStartView`, `ViewAngles`, found `BotBrian`)",
             "scenes/broken.ron:6:54: error: `BotBrain` has no field `peak`; available: \
              `peek`, `reaction_ms`; did you mean `peek`? (field \
              `entities[0].overrides.BotBrain.peak`, expected one of `peek`, `reaction_ms`, \

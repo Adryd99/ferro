@@ -1,11 +1,14 @@
 //! A small built-in scene for examples, tests and smoke checks: a textured floor and wall,
 //! boxes, spheres (dielectric and metal), an emissive marker and a mirrored instance, lit by
-//! the default sun, ambient light and sky, with the style parameters of design §5 on the wall.
+//! the default sun (with shadows), a warm point light by the marker, a spot on the wall and the
+//! procedural sky (background and indirect light, ADR-0102), with the style parameters of
+//! design §5 on the wall.
 
 use ferro_core::Transform;
 use ferro_core::math::{Mat4, Quat, Vec3};
 
 use crate::error::RenderError;
+use crate::lights::{Light, PointLight, SpotLight};
 use crate::material::{MaterialDesc, MaterialModel, StyleParams};
 use crate::procedural;
 use crate::renderer::Renderer;
@@ -86,7 +89,7 @@ pub fn build(renderer: &mut Renderer) -> Result<RenderScene, RenderError> {
         "demo/glow",
         &MaterialDesc {
             emissive: [2.0, 1.1, 0.3],
-            ..MaterialDesc::solid(MaterialModel::Unlit, [0.0; 3])
+            ..MaterialDesc::solid(MaterialModel::Emissive, [1.0; 3])
         },
     )?;
 
@@ -96,18 +99,10 @@ pub fn build(renderer: &mut Renderer) -> Result<RenderScene, RenderError> {
             rotation: Quat::from_rotation_y(yaw_degrees.to_radians()),
             scale,
         };
-        RenderInstance {
-            mesh,
-            material,
-            transform: transform.matrix(),
-        }
+        RenderInstance::new(mesh, material, transform.matrix())
     };
     let instances = vec![
-        RenderInstance {
-            mesh: floor,
-            material: floor_material,
-            transform: Mat4::IDENTITY,
-        },
+        RenderInstance::new(floor, floor_material, Mat4::IDENTITY),
         place(
             cube,
             wall_material,
@@ -153,7 +148,27 @@ pub fn build(renderer: &mut Renderer) -> Result<RenderScene, RenderError> {
             Vec3::new(-0.7, 0.7, 0.7),
         ),
     ];
+    let lights = vec![
+        // Warm light just above the emissive marker.
+        Light::Point(PointLight {
+            position: Vec3::new(-0.7, 0.6, 1.9),
+            color: [1.0, 0.62, 0.25],
+            intensity: 1.5,
+            range: 3.0,
+        }),
+        // A cool spot from the left, on the wall.
+        Light::Spot(SpotLight {
+            position: Vec3::new(-3.0, 2.8, -1.2),
+            direction: Vec3::new(0.7, -0.35, -1.0),
+            color: [0.55, 0.75, 1.0],
+            intensity: 40.0,
+            range: 9.0,
+            inner_angle_degrees: 14.0,
+            outer_angle_degrees: 24.0,
+        }),
+    ];
     Ok(RenderScene {
+        lights,
         camera: Camera {
             fov_y_degrees: 55.0,
             ..Camera::look_at(Vec3::new(0.0, 2.4, 6.5), Vec3::new(0.0, 0.8, 0.0))
