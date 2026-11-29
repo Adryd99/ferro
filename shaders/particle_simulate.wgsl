@@ -318,30 +318,33 @@ fn sorts_before(a: u32, b: u32) -> bool {
     return ka > kb || (ka == kb && sort_values[a] < sort_values[b]);
 }
 
-// One `Alpha` emitter per workgroup: a bitonic sort of SORT_SIZE elements (the live particles,
-// then sentinels that sort last), deterministic for any input (ADR-0151).
+// One `Alpha` emitter per workgroup: a bitonic sort of the live particles padded to the next
+// power of two (at most SORT_SIZE) with sentinels that sort last, deterministic for any input
+// (ADR-0151). Every invocation of the group reads the same draw, so the network's size and its
+// barriers stay uniform; a pool of 40 smoke puffs sorts 64 elements, not SORT_SIZE.
 @compute @workgroup_size(SORT_THREADS)
 fn cs_sort(@builtin(workgroup_id) group: vec3<u32>, @builtin(local_invocation_index) local: u32) {
     let draw = draws[sorted_draws[group.x]];
     let first = draw.info.z;
     let count = min(draw.info.w, SORT_SIZE);
+    let size = max(2u, 1u << (32u - countLeadingZeros(max(count, 1u) - 1u)));
     for (var e = 0u; e < SORT_SIZE / SORT_THREADS; e++) {
         let i = local + e * SORT_THREADS;
         if i < count {
             sort_keys[i] = bitcast<f32>(particles[first + i].info.z);
             sort_values[i] = first + i;
-        } else {
+        } else if i < size {
             sort_keys[i] = -3.0e38;
             sort_values[i] = 0xffffffffu;
         }
     }
     workgroupBarrier();
-    for (var k = 2u; k <= SORT_SIZE; k = k << 1u) {
+    for (var k = 2u; k <= size; k = k << 1u) {
         for (var j = k >> 1u; j > 0u; j = j >> 1u) {
             for (var e = 0u; e < SORT_SIZE / SORT_THREADS; e++) {
                 let i = local + e * SORT_THREADS;
                 let partner = i ^ j;
-                if partner > i {
+                if i < size && partner > i {
                     let ascending = (i & k) == 0u;
                     let swap = select(sorts_before(i, partner), sorts_before(partner, i), ascending);
                     if swap {

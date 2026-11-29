@@ -126,12 +126,18 @@ fn run() -> Result<(), Box<dyn Error>> {
             .join(format!("{}{name}_{tick}.png", options.prefix));
         capture.write(&path)?;
         let metrics = &capture.info.metrics;
+        let gpu_ms = |pass: &str| match metrics.pass(pass).and_then(|pass| pass.gpu_ms) {
+            Some(ms) => format!("{ms:.3} ms"),
+            None => "n/a".to_owned(),
+        };
         println!(
-            "{}: {} live particles in {} draws, {} draw calls",
+            "{}: {} live particles in {} draws, {} draw calls; GPU particles {}, transparent {}",
             path.display(),
             metrics.live_particles,
             metrics.particle_draw_calls,
-            metrics.draw_calls
+            metrics.draw_calls,
+            gpu_ms("particles"),
+            gpu_ms("transparent")
         );
     }
     if options.sheet {

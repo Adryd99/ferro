@@ -20,8 +20,10 @@ fumo e polvere prendono la luce dell'ambiente. Il design chiede tra i contatori 
   1. `simulate` (64 invocazioni per gruppo, una per particella viva): stato iniziale dall'hash,
      moto (ADR-0150), curve, fotogramma dell'atlas, luce, profondità di vista; scrive il record di
      disegno della particella e l'ordine identità;
-  2. `sort` (un workgroup per emettitore `Alpha`): bitonic sort di 1024 elementi in memoria di
-     workgroup per profondità di vista decrescente, a parità per indice, deterministico.
+  2. `sort` (un workgroup per emettitore `Alpha`): bitonic sort in memoria di workgroup per
+     profondità di vista decrescente, a parità per indice, deterministico; la rete ha la potenza
+     di due successiva alle particelle vive (al massimo 1024, completate da sentinelle in fondo),
+     uguale per tutto il workgroup che legge lo stesso emettitore.
   Senza particelle, o in una debug view che non le mostra, la passata resta vuota con i suoi
   timestamp (0 draw call, 0 triangoli).
 - **Depth prepass**: disegna anche quando un emettitore del frame ha `soft_fade > 0` o `collision`
@@ -84,4 +86,9 @@ fumo e polvere prendono la luce dell'ambiente. Il design chiede tra i contatori 
   compute della simulazione.
 - Le golden esistenti non cambiano: senza particelle il frame registra gli stessi comandi.
 - Test GPU: conteggi e burst letti dalla GPU, soft fade vicino a un muro, rimbalzo delle scintille,
-  determinismo, ordinamento, overdraw; golden di una scena di effetti a tempo fermo su lavapipe.
+  determinismo, ordinamento, overdraw; golden di una scena di effetti a tempo fermo su lavapipe
+  (ADR-0152).
+- Misure sulla scena degli effetti di ADR-0152 a 960×540 (50–85 particelle in 6–10 emettitori):
+  passata `particles` 0,02–0,07 ms e `transparent` circa 0,04 ms sulla RX 9070 XT, 1,7–2,0 ms e
+  4,5–5,6 ms su lavapipe (dopo il primo frame, che compila le pipeline). Con la rete di
+  ordinamento sempre di 1024 elementi la passata costava 0,06–0,10 ms sulla RX 9070 XT.

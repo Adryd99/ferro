@@ -5,9 +5,9 @@
 //! A shot is fired at time 0 from a rifle on the left: the muzzle flash and the tracer leave the
 //! barrel, the round hits the wall [`hit_time`] seconds later (sparks and dust), a second hit
 //! draws blood from the dummy on the right, and a column of smoke has been rising from the
-//! ground for three seconds. [`EffectsScene::at`] gives the scene at any time, with the tracer removed
-//! once its round has arrived, as the game does (ADR-0150: destroying an effect is removing its
-//! instance).
+//! ground for three seconds. [`EffectsScene::at`] gives the scene at any time, with the tracer
+//! removed once its round has arrived, as the game does (ADR-0150: destroying an effect is
+//! removing its instance).
 //!
 //! ```no_run
 //! use ferro_render::{AdapterRequest, Gpu, RenderSettings, Renderer, effects};
@@ -106,7 +106,10 @@ pub fn effect(name: &str) -> Option<ParticleEffect> {
             .first()
             .map(ToString::to_string)
             .unwrap_or_default();
-        panic!("the reference effect {} is valid: {first}", reference.file)
+        panic!(
+            "the reference effect {} is invalid: {first}",
+            reference.file
+        )
     }))
 }
 

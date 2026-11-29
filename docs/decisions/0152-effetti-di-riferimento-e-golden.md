@@ -62,3 +62,8 @@ da solo.
   serve un bless motivato dopo aver guardato le immagini.
 - La fase ECS genera gli stessi effetti dallo sparo (`Shot` con punto e normale) e la scena dello
   scenario di M8 può riusare posizioni e convenzioni di questa.
+- Verifica del 2026-11-29: le tre immagini, aperte prima del bless, mostrano ciò che descrivono;
+  le sonde sui pixel danno fiammata (244, 244, 244) e tracciante (255, 255, 247) al tick 1,
+  impatto (235, 225, 208) e nebbia rossa (197, 84, 90) al tick 5. Tra la RX 9070 XT (Vulkan) e
+  lavapipe la differenza media è 0,17 livelli per canale e al più 56 pixel su 518 400 differiscono
+  di più di 8. Il test `gpu_effects` ripete le sonde su ogni adapter.
