@@ -483,6 +483,87 @@ fn the_engine_atlas_draws_a_bullet_hole_with_its_crater() {
 }
 
 #[test]
+fn decal_relief_adds_to_the_normal_map_of_the_surface() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    // Tiles of 2 m on the 8 m floor, their edges bevelled over 40 cm: right of x = 0 the floor
+    // leans to -X.
+    let bevels = renderer
+        .add_texture("test/tiles", &procedural::tile_normal_map(128, 4, 0.2))
+        .expect("normal map");
+    let tiled = renderer
+        .add_material(
+            "test/tiled",
+            &MaterialDesc {
+                normal: Some(bevels),
+                ..MaterialDesc::solid(MaterialModel::StandardPbr, [0.5; 3])
+            },
+        )
+        .expect("material");
+    let mut scene = floor_scene(&mut renderer);
+    for instance in &mut scene.instances {
+        instance.material = tiled;
+    }
+    let white = renderer
+        .add_texture(
+            "test/white",
+            &texture::solid(TextureFormat::Rgba8UnormSrgb, [255; 4]),
+        )
+        .expect("albedo");
+    let relief = |renderer: &mut Renderer, encoded: [u8; 2]| {
+        renderer
+            .add_texture(
+                "test/relief",
+                &texture::solid(
+                    TextureFormat::Rgba8Unorm,
+                    [encoded[0], encoded[1], 255, 255],
+                ),
+            )
+            .expect("normals")
+    };
+    let flat = relief(&mut renderer, [128, 128]);
+    // About 35° towards the decal's +X (the world's +X on this floor).
+    let tilted = relief(&mut renderer, [200, 128]);
+    let bevel = Vec3::new(0.2, 0.0, 1.0);
+    let middle = Vec3::new(1.0, 0.0, 1.0);
+    let normals = RenderSettings::with_view(DebugView::Normals);
+    let normals_at = |renderer: &mut Renderer, scene: &RenderScene| {
+        let shot = capture(renderer, scene, &normals);
+        [rgb_at(&shot, scene, bevel), rgb_at(&shot, scene, middle)]
+    };
+    let [plain_bevel, plain_middle] = normals_at(&mut renderer, &scene);
+    assert!(
+        plain_bevel[0] < 90,
+        "the bevel leans to -X: {plain_bevel:?}"
+    );
+    assert_rgb(plain_middle, [128, 255, 128], 1, "the middle of a tile");
+    // One decal covering both points fully, in front of an atlas with normals.
+    scene.decals = vec![floor_decal(Vec3::new(0.6, 0.0, 1.0), [2.0, 0.6], [1.0; 3])];
+    scene.decal_atlas = Some(DecalAtlas {
+        albedo: white,
+        normal: Some(flat),
+    });
+    let [flat_bevel, flat_middle] = normals_at(&mut renderer, &scene);
+    assert_rgb(flat_bevel, plain_bevel, 2, "a flat texel keeps the bevel");
+    assert_rgb(flat_middle, plain_middle, 2, "and the flat middle");
+    scene.decal_atlas = Some(DecalAtlas {
+        albedo: white,
+        normal: Some(tilted),
+    });
+    let [tilted_bevel, tilted_middle] = normals_at(&mut renderer, &scene);
+    assert!(
+        tilted_middle[0] > 185,
+        "the decal's tilt: {tilted_middle:?}"
+    );
+    // On the bevel the two tilts add up, nearly cancelling: neither the bevel's nor the decal's.
+    assert!(
+        tilted_bevel[0] > plain_bevel[0] + 40 && tilted_bevel[0] + 40 < tilted_middle[0],
+        "bevel {plain_bevel:?} plus decal {tilted_middle:?}: {tilted_bevel:?}"
+    );
+}
+
+#[test]
 fn decals_set_the_roughness_they_ask_for() {
     let Some(mut renderer) = renderer() else {
         return;

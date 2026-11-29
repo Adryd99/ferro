@@ -64,16 +64,18 @@ fn decal_fade(decal: Decal, n: vec3<f32>, y: f32) -> f32 {
     return angle * depth;
 }
 
-// The atlas normal `encoded` (xy of a tangent-space normal, green up) of `decal` on a surface of
-// unit geometric normal `n`: the tangent is the box's +X and the bitangent its -Z (up the
-// texture), both laid on the surface, so the decal's relief replaces the surface's.
-fn decal_shading_normal(decal: Decal, n: vec3<f32>, encoded: vec2<f32>) -> vec3<f32> {
-    let along_u = decal.box_x.xyz - n * dot(n, decal.box_x.xyz);
-    let along_v = decal.box_z.xyz - n * dot(n, decal.box_z.xyz);
+// The atlas normal `encoded` (xy of a tangent-space normal, green up) of `decal` laid on the unit
+// shading normal `base` (the material's normal map and the older decals): the tangent is the
+// box's +X and the bitangent its -Z (up the texture), both projected on the plane of `base`. The
+// decal's relief adds to the surface's like a second normal map, and a flat texel (dirt,
+// signage) leaves `base` as it is.
+fn decal_shading_normal(decal: Decal, base: vec3<f32>, encoded: vec2<f32>) -> vec3<f32> {
+    let along_u = decal.box_x.xyz - base * dot(base, decal.box_x.xyz);
+    let along_v = decal.box_z.xyz - base * dot(base, decal.box_z.xyz);
     let t = along_u * inverseSqrt(max(dot(along_u, along_u), 1e-12));
     let b = -along_v * inverseSqrt(max(dot(along_v, along_v), 1e-12));
     let xy = encoded * 2.0 - 1.0;
     let z = sqrt(max(1.0 - dot(xy, xy), 0.0));
     let tangent = vec3<f32>(xy * decal.params.y, z);
-    return normalize(t * tangent.x + b * tangent.y + n * tangent.z);
+    return normalize(t * tangent.x + b * tangent.y + base * tangent.z);
 }

@@ -451,20 +451,24 @@ impl ParticleSystem {
                 },
                 None => &self.sprite.view,
             };
-            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("particle texture"),
-                layout: &self.layouts.texture,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.sampler),
-                    },
-                ],
-            });
+            // A scope of its own: a group that fails is never cached, so a later frame tries
+            // again and reports the error again instead of drawing with an invalid group.
+            let group = catch_errors(device, "binding a particle texture", || {
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("particle texture"),
+                    layout: &self.layouts.texture,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(&self.sampler),
+                        },
+                    ],
+                })
+            })?;
             self.texture_groups.insert(draw.texture, group);
         }
         if self.params_dirty || self.params_buffer.is_none() {

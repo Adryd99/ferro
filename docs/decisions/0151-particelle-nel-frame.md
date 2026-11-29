@@ -54,7 +54,14 @@ fumo e polvere prendono la luce dell'ambiente. Il design chiede tra i contatori 
   Le radianze restano HDR, quindi il bloom prende fiammate e scintille.
 - **Texture**: senza `texture` un disco morbido 64×64 generato dal renderer (bianco, alpha
   `(1 - r²)²`); con l'atlas il campionatore lineare clampato (i fotogrammi vanno separati da un
-  bordo trasparente). Le texture devono essere 2D a un layer.
+  bordo trasparente). Le texture devono essere 2D a un layer, in un formato di colore che ogni
+  adapter filtra: `Rgba8UnormSrgb` o `Bc7RgbaUnormSrgb` (colore sRGB, come l'albedo dei
+  materiali, ADR-0021) oppure `Rgba16Float` (HDR lineare). `Rgba32Float` (un `.hdr` o `.exr`
+  caricato così com'è) non si filtra senza una feature del device che il renderer non chiede, e i
+  formati di dati (`Rgba8Unorm`, `Bc5RgUnorm`, `Bc7RgbaUnorm`) non sono colori: sono errori di
+  `add_particle_effect` sul campo `emitters[i].texture`, con il formato trovato, invece di frame
+  che falliscono. Ogni bind group di texture si crea nel suo error scope ed entra nella cache
+  solo se è valido.
 - **Debug view**: le particelle compaiono in `final` e, contate come le mesh, in `overdraw`; nelle
   altre viste non si simulano né si disegnano.
 - **Culling**: una sfera conservativa per emettitore (forma di emissione, percorso massimo con

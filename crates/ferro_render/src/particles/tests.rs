@@ -596,6 +596,70 @@ fn lit_particles_take_the_ambient_and_the_sun() {
 }
 
 #[test]
+fn lit_particles_in_the_shadow_of_an_occluder_lose_the_sun() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let (_, lit) = upload(
+        &mut renderer,
+        &still("Alpha", "lighting: Lit, emissive: 0.0,"),
+    );
+    let cube = renderer
+        .add_mesh("test/slab", &procedural::cube(1.0))
+        .expect("mesh");
+    let concrete = renderer
+        .add_material(
+            "test/concrete",
+            &MaterialDesc::solid(MaterialModel::StandardPbr, [0.5; 3]),
+        )
+        .expect("material");
+    // The sun straight down, no sky light; a slab 1.2 m above the left particle shades it, the
+    // right one stands in the sun.
+    let mut scene = dark_scene(Vec3::new(0.0, 0.0, 3.0), Vec3::ZERO);
+    scene.sun = Sun {
+        direction: Vec3::NEG_Y,
+        color: [1.0; 3],
+        intensity: 3.0,
+    };
+    let slab = Mat4::from_scale_rotation_translation(
+        Vec3::new(1.4, 0.1, 1.4),
+        Quat::IDENTITY,
+        Vec3::new(-0.8, 1.2, 0.0),
+    );
+    scene.instances = vec![RenderInstance::new(cube, concrete, slab)];
+    let shaded_point = Vec3::new(-0.8, 0.0, 0.0);
+    let sunny_point = Vec3::new(0.8, 0.0, 0.0);
+    scene.time = 1.0;
+    scene.particles = [shaded_point, sunny_point]
+        .map(|point| ParticleInstance::new(lit, Mat4::from_translation(point), 0.0))
+        .to_vec();
+    let values = |renderer: &mut Renderer, settings: &RenderSettings| {
+        let image = capture(renderer, &scene, settings).image;
+        [shaded_point, sunny_point].map(|point| {
+            let (x, y) = pixel_of(&scene, point);
+            linear_of(image.pixel(x, y)[1])
+        })
+    };
+    let shadows = RenderSettings {
+        shadows: ShadowSettings::default(),
+        ..linear()
+    };
+    let [shaded, sunny] = values(&mut renderer, &shadows);
+    // The wrapped sun of a particle whose camera-facing normal is at right angles to it.
+    let expected = 3.0 * 0.5 / std::f32::consts::PI;
+    assert!((sunny - expected).abs() < 0.03, "{sunny} vs {expected}");
+    assert!(
+        shaded < 0.1 * sunny,
+        "a full shadow (the default style) removes the sun: {shaded} vs {sunny}"
+    );
+    let [unshadowed, also] = values(&mut renderer, &linear());
+    assert!(
+        (unshadowed - also).abs() < 0.01 && (also - sunny).abs() < 0.01,
+        "without shadows both are in the sun: {unshadowed}, {also}"
+    );
+}
+
+#[test]
 fn stretched_particles_trail_their_velocity_from_the_birth_point() {
     let Some(mut renderer) = renderer() else {
         return;
@@ -799,6 +863,71 @@ fn atlas_frames_follow_the_life() {
     assert_eq!(early, late, "each particle keeps its frame");
     let used: std::collections::BTreeSet<u32> = early.iter().map(|&(_, frame)| frame).collect();
     assert_eq!(used.into_iter().collect::<Vec<_>>(), [0, 1, 2, 3]);
+}
+
+#[test]
+fn particle_textures_must_be_filterable_colors() {
+    let Some(mut renderer) = renderer() else {
+        return;
+    };
+    let solid = |format: TextureFormat, texel: Vec<u8>| TextureData {
+        width: 1,
+        height: 1,
+        layers: 1,
+        cube: false,
+        format,
+        mips: vec![texel],
+    };
+    // An HDR image loaded as it is: it uploads, but no adapter filters it without a feature.
+    let float = solid(
+        TextureFormat::Rgba32Float,
+        [1.0_f32, 0.5, 0.25, 1.0]
+            .iter()
+            .flat_map(|c| c.to_le_bytes())
+            .collect(),
+    );
+    // The same color in f16: 1, 0.5, 0.25, 1.
+    let half = solid(
+        TextureFormat::Rgba16Float,
+        [0x3c00_u16, 0x3800, 0x3400, 0x3c00]
+            .iter()
+            .flat_map(|c| c.to_le_bytes())
+            .collect(),
+    );
+    let path = ferro_core::AssetPath::parse("textures/flash.exr").expect("path");
+    let effect = parse(&still("Additive", "texture: \"textures/flash.exr\","));
+    let add = |renderer: &mut Renderer, label: &str, data: &TextureData| {
+        let texture = renderer.add_texture(label, data).expect("texture");
+        let mut assets = ParticleAssets::default();
+        assets.textures.insert(path.clone(), texture);
+        renderer.add_particle_effect("particles/flash.ron", &effect, &assets)
+    };
+    let rejected = add(&mut renderer, "textures/flash.exr", &float);
+    let Err(RenderError::ParticleEffect { problems, .. }) = &rejected else {
+        panic!("expected a particle effect error, got {rejected:?}");
+    };
+    assert_eq!(problems.len(), 1, "{problems:#?}");
+    assert_eq!(problems[0].field.as_deref(), Some("emitters[0].texture"));
+    assert_eq!(
+        problems[0].found.as_deref(),
+        Some("`textures/flash.exr`: Rgba32Float, 1 layer")
+    );
+    let handle = add(&mut renderer, "textures/flash_half.exr", &half).expect("Rgba16Float");
+    let mut scene = dark_scene(Vec3::new(0.0, 0.0, 3.0), Vec3::ZERO);
+    scene.time = 1.0;
+    scene.particles = vec![ParticleInstance::new(handle, Mat4::IDENTITY, 0.0)];
+    let center = pixel_of(&scene, Vec3::ZERO);
+    // The first frame and the next ones draw it: nothing failed is kept between frames.
+    for frame in 0..2 {
+        let image = capture(&mut renderer, &scene, &linear()).image;
+        let [r, g, b, _] = image.pixel(center.0, center.1);
+        let rgb = [r, g, b].map(linear_of);
+        let close = rgb
+            .iter()
+            .zip([1.0, 0.5, 0.25])
+            .all(|(found, expected)| (found - expected).abs() < 0.03);
+        assert!(close, "frame {frame}: {rgb:?}");
+    }
 }
 
 /// A burst of COUNT still particles living a second, textured with the 2 x 2 atlas animated by

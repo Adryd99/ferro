@@ -125,7 +125,10 @@ impl Schedule {
         } else {
             0
         };
-        whole.saturating_mul(self.per_cycle) + in_cycle(rest)
+        // Saturating too: an absurd age (1e18 s) counts every particle there can be.
+        whole
+            .saturating_mul(self.per_cycle)
+            .saturating_add(in_cycle(rest))
     }
 
     /// Particles born by emitter age `age` (inclusive) and before `stop` (exclusive), if any.
@@ -379,6 +382,20 @@ mod tests {
         let before = live.len();
         schedule.live(5.0, None, 64, ValueRange::new(0.1, 0.6), 3, &mut live);
         assert_eq!(live.len(), 2 * before);
+    }
+
+    #[test]
+    fn absurd_ages_saturate_the_count_instead_of_overflowing() {
+        // 20 per second in one-second cycles: 1e18 cycles of 20 do not fit in a u64.
+        let schedule = Schedule::new(&emitter(20.0, &[], 1.0, true));
+        for age in [1.0e18, 1.0e30, f64::MAX] {
+            assert_eq!(schedule.born_by(age + 0.5, None), u64::MAX, "{age}");
+            let mut live = Vec::new();
+            schedule.live(age, None, 64, ValueRange::fixed(1.0), 2, &mut live);
+            assert!(live.len() <= 64, "the pool bounds the work at {age}");
+        }
+        // Ages a game reaches stay exact.
+        assert_eq!(schedule.born_by(1.0e9 + 0.5, None), 20_000_000_011);
     }
 
     #[test]

@@ -168,9 +168,10 @@ fn position_footprint(in: VertexOutput) -> Footprint {
 }
 
 // The decals of the fragment's cluster applied to `sampled`, from the oldest to the newest
-// (ADR-0153): the albedo moves towards the decal's color by its coverage, and so do the
-// roughness and the normal of the decals that set them. Materials that receive no decals, and
-// frames without any, keep `sampled`.
+// (ADR-0153): the albedo moves towards the decal's color by its coverage, and so does the
+// roughness of the decals that set one; the atlas relief of the decals with a normal strength
+// tilts the shading normal, on top of the material's normal map. Materials that receive no
+// decals, and frames without any, keep `sampled`.
 fn apply_decals(in: VertexOutput, sampled: Surface, footprint: Footprint) -> Surface {
     var surface = sampled;
     if material.flags.z == 0u || frame.decals.x == 0u {
@@ -201,7 +202,7 @@ fn apply_decals(in: VertexOutput, sampled: Surface, footprint: Footprint) -> Sur
         }
         if decal.params.y > 0.0 {
             let encoded = textureSampleGrad(decal_atlas_normal, decal_sampler, uv, ddx, ddy).xy;
-            let relief = decal_shading_normal(decal, surface.geometric_normal, encoded);
+            let relief = decal_shading_normal(decal, surface.normal, encoded);
             surface.normal = normalize(mix(surface.normal, relief, coverage));
         }
     }

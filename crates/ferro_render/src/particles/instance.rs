@@ -17,6 +17,11 @@ use crate::handle::{MeshHandle, ParticleEffectHandle, TextureHandle};
 /// Its particles are a function of [`crate::RenderScene::time`] alone: restarting the effect is
 /// [`ParticleInstance::restart`], stopping its births is [`ParticleInstance::stop`], and
 /// destroying it is removing it from the scene (its particles vanish at once).
+///
+/// An instance shows one run of its effect at a time: a restart drops the particles of the run
+/// before. Effects that overlap themselves, such as the muzzle flash and its smoke at automatic
+/// fire, take one instance per shot (seeded with the shot's number, [`Self::with_seed`]),
+/// removed once [`crate::ParticleEffect::end_time`] has passed.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ParticleInstance {
@@ -78,7 +83,9 @@ impl ParticleInstance {
         self
     }
 
-    /// Starts the effect again from age 0 at scene time `time`, clearing any stop.
+    /// Starts the effect again from age 0 at scene time `time`, clearing any stop. The particles
+    /// of the run before vanish at once (they were a function of the old start): an effect that
+    /// must overlap itself takes a new instance instead.
     pub fn restart(&mut self, time: f64) {
         self.start_time = time;
         self.stop_time = None;

@@ -35,14 +35,16 @@
 //! # Ok::<(), ferro_render::RenderError>(())
 //! ```
 
-pub mod decals;
 pub mod demo;
-pub mod effects;
-pub mod particles;
 pub mod procedural;
 pub mod reference;
 pub mod sh;
 pub mod shader;
+
+// The effects of M8: particles, decals and the scene that shows them (ADR-0150..0153).
+pub mod decals;
+pub mod effects;
+pub mod particles;
 
 mod capture;
 mod cascades;

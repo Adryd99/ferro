@@ -231,19 +231,7 @@ fn check_emitter(emitter: &ParticleEmitter, at: &str, problems: &mut Problems) {
     }
     problems.positive(&field("duration"), emitter.duration, MAX_DURATION);
     check_spawn(emitter, at, problems);
-    let lifetime_limit = if emitter.collision.is_some() {
-        MAX_COLLIDING_LIFETIME
-    } else {
-        MAX_LIFETIME
-    };
-    problems.range(&field("lifetime"), emitter.lifetime, (0.0, lifetime_limit));
-    if emitter.lifetime.min <= 0.0 && emitter.lifetime.min.is_finite() {
-        problems.push(
-            field("lifetime"),
-            "a shortest life above 0 seconds",
-            format!("({}, {})", emitter.lifetime.min, emitter.lifetime.max),
-        );
-    }
+    check_lifetime(emitter, &field("lifetime"), problems);
     check_shape(&emitter.shape, &field("shape"), problems);
     problems.range(&field("speed"), emitter.speed, (0.0, MAX_SPEED));
     problems.vector(&field("gravity"), emitter.gravity, MAX_GRAVITY, false);
@@ -316,6 +304,27 @@ fn check_spawn(emitter: &ParticleEmitter, at: &str, problems: &mut Problems) {
                 burst.count.to_string(),
             );
         }
+    }
+}
+
+/// One problem at most for the lifetime range: `0 < min <= max <= limit` seconds.
+fn check_lifetime(emitter: &ParticleEmitter, at: &str, problems: &mut Problems) {
+    let (limit, why) = if emitter.collision.is_some() {
+        (
+            MAX_COLLIDING_LIFETIME,
+            " (colliding particles replay their life every frame)",
+        )
+    } else {
+        (MAX_LIFETIME, "")
+    };
+    let ValueRange { min, max } = emitter.lifetime;
+    let ok = min.is_finite() && max.is_finite() && 0.0 < min && min <= max && max <= limit;
+    if !ok {
+        problems.push(
+            at,
+            format!("(min, max) seconds with 0 < min <= max <= {limit}{why}"),
+            format!("({min}, {max})"),
+        );
     }
 }
 
@@ -571,6 +580,38 @@ ParticleEffect(
                 "emitters[0].shape.axis",
                 "emitters[0].shape.half_angle_degrees"
             ]
+        );
+    }
+
+    #[test]
+    fn a_bad_lifetime_is_one_problem() {
+        for (lifetime, extra) in [
+            ("(-1.0, 2.0)", ""),
+            ("(0.0, 1.0)", ""),
+            ("(2.0, 1.0)", ""),
+            ("(1.0, 61.0)", ""),
+            ("(1.0, 5.0)", "collision: ()"),
+        ] {
+            let text = format!(
+                "ParticleEffect(emitters: [(spawn: (rate: 1.0), lifetime: {lifetime}, {extra})])"
+            );
+            let found = problems(&text);
+            assert_eq!(found.len(), 1, "{lifetime}: {found:#?}");
+            assert_eq!(found[0].field.as_deref(), Some("emitters[0].lifetime"));
+            assert_eq!(
+                found[0].found.as_deref(),
+                Some(&lifetime.replace(".0", "")[..])
+            );
+        }
+        let colliding = problems(
+            "ParticleEffect(emitters: [(spawn: (rate: 1.0), lifetime: (1.0, 5.0), collision: ())])",
+        );
+        assert_eq!(
+            colliding[0].expected.as_deref(),
+            Some(
+                "(min, max) seconds with 0 < min <= max <= 4 (colliding particles replay their \
+                 life every frame)"
+            )
         );
     }
 

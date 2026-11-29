@@ -50,11 +50,12 @@ impl Default for DecalRing {
 
 impl DecalRing {
     /// An empty ring of `capacity` decals (a scene accepts 1 to [`MAX_BULLET_HOLES`]; a ring of
-    /// 0 drops every decal it is given).
+    /// 0 drops every decal it is given). It allocates nothing until the first decal, so every
+    /// `RenderScene::default()` stays free.
     pub fn new(capacity: usize) -> Self {
         Self {
             capacity,
-            decals: VecDeque::with_capacity(capacity.min(MAX_BULLET_HOLES)),
+            decals: VecDeque::new(),
         }
     }
 
@@ -152,6 +153,11 @@ mod tests {
         let mut ring = DecalRing::default();
         assert_eq!(ring.capacity(), DEFAULT_BULLET_HOLES);
         assert_eq!(DEFAULT_BULLET_HOLES, 256, "design §6");
+        assert_eq!(
+            ring.decals.capacity(),
+            0,
+            "an empty ring allocates nothing: scenes build one every frame"
+        );
         for index in 0..DEFAULT_BULLET_HOLES {
             assert_eq!(ring.push(hole(index as f64)), None);
         }

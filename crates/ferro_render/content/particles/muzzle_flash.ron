@@ -1,6 +1,8 @@
 // particles/muzzle_flash.ron: the flash at the muzzle of a rifle (ADR-0150, ADR-0152).
-// The emitter's -Z is the direction of the barrel (the `forward` of its transform). It lasts a
-// few frames: whoever fires restarts it at every shot.
+// The emitter's -Z is the direction of the barrel (the `forward` of its transform). The flash
+// lasts a few frames and its smoke under a second (`end_time`): whoever fires adds one instance
+// per shot, seeded with the shot's number, and removes it after that; restarting one instance
+// at every shot would cut the smoke of the shot before.
 ParticleEffect(
     emitters: [
         // The hot core: a few big sprites that flare and fade within three frames.

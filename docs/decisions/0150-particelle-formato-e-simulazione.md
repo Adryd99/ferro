@@ -96,6 +96,12 @@ ParticleEffect(
   stop), **arresto** = `stop(t)` (niente nascite da `t`, le particelle vive finiscono la vita),
   **distruzione** = togliere l'istanza dalla lista (le sue particelle spariscono subito). Il
   renderer non tiene emettitori propri tra un frame e l'altro.
+- Un'istanza mostra una corsa del suo effetto alla volta: un riavvio fa sparire subito le
+  particelle della corsa precedente (erano funzione del vecchio inizio). Un effetto che si
+  sovrappone a se stesso, come la fiammata con il suo fumo a fuoco automatico (circa 10 colpi al
+  secondo contro 0,5–0,9 s di fumo), usa un'istanza per colpo con `with_seed(numero del colpo)`,
+  tolta quando è passato `ParticleEffect::end_time()`; il riavvio serve agli effetti che
+  ricominciano da capo, come un fumo riacceso.
 - Le particelle vivono nello spazio dell'emettitore al tempo del frame: posizioni e direzioni
   iniziali si trasformano con la `transform` corrente (la scala scala solo la forma di emissione),
   gravità e drag agiscono nello spazio del mondo. Un emettitore che si muove porta con sé le sue
@@ -112,6 +118,7 @@ ParticleEffect(
   sovrascrive sempre il più vecchio, nessuna free list). Al tempo t sono vive le particelle tra le
   N nate più di recente con età minore della loro vita. La CPU percorre solo quelle N (lavoro
   limitato dal pool, non dal rate) e manda alla GPU indice, età e vita di ogni particella viva.
+  I conteggi delle nascite saturano a `u64::MAX`: un'età assurda (1e18 s) non va in overflow.
 
 **Numeri casuali**: hash intero PCG (Jarzynski e Olano, 2020) di `(seed, indice, attributo)`, nessuno
 stato in virgola mobile; il seed dell'emettitore è l'hash del seed dell'istanza, del seed del file e

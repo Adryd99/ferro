@@ -1,6 +1,7 @@
 //! Particle effects uploaded to a renderer (ADR-0150): the checked file format with its assets
 //! resolved into handles, the spawn calendar of every emitter and its GPU parameters.
 
+use ferro_assets::TextureFormat;
 use ferro_core::Diagnostic;
 use ferro_core::math::Vec3;
 
@@ -12,7 +13,16 @@ use super::schedule::Schedule;
 use crate::error::RenderError;
 use crate::handle::{MeshHandle, TextureHandle};
 use crate::mesh::GpuMesh;
-use crate::texture::GpuTexture;
+use crate::texture::{GpuTexture, TextureInfo};
+
+/// Formats of the particle textures (ADR-0151): colors in sRGB like a material's albedo
+/// (ADR-0021), or linear HDR. Every adapter filters them; `Rgba32Float` needs a device feature
+/// the renderer does not ask for.
+const TEXTURE_FORMATS: [TextureFormat; 3] = [
+    TextureFormat::Rgba8UnormSrgb,
+    TextureFormat::Bc7RgbaUnormSrgb,
+    TextureFormat::Rgba16Float,
+];
 
 /// One emitter of an uploaded effect.
 #[derive(Debug, Clone, PartialEq)]
@@ -48,6 +58,38 @@ fn effect_error(label: &str, problems: Vec<Diagnostic>) -> RenderError {
         label: label.to_owned(),
         problems,
     }
+}
+
+/// Why `texture` cannot be a particle texture, if it cannot: it must be a 2D image of one layer
+/// in one of [`TEXTURE_FORMATS`].
+fn texture_problem(texture: &TextureInfo) -> Option<Diagnostic> {
+    let flat = texture.layers == 1 && !texture.cube;
+    if flat && TEXTURE_FORMATS.contains(&texture.format) {
+        return None;
+    }
+    let message = match texture.format {
+        TextureFormat::Rgba32Float => {
+            "Rgba32Float textures cannot be filtered: store the image as Rgba16Float"
+        }
+        _ if !flat => "particle textures are 2D images",
+        _ => "particle colors are sRGB (ADR-0021) or linear HDR",
+    };
+    let shape = match (texture.cube, texture.layers) {
+        (true, _) => "cube map".to_owned(),
+        (false, 1) => "1 layer".to_owned(),
+        (false, layers) => format!("{layers} layers"),
+    };
+    Some(
+        Diagnostic::error(message)
+            .expected(
+                "a 2D texture of one layer in Rgba8UnormSrgb or Bc7RgbaUnormSrgb (sRGB) or \
+                 Rgba16Float (linear HDR)",
+            )
+            .found(format!(
+                "`{}`: {:?}, {shape}",
+                texture.label, texture.format
+            )),
+    )
 }
 
 /// Radius of the emission shape around the emitter's origin.
@@ -104,19 +146,13 @@ impl LoadedEffect {
                     return None;
                 };
                 match textures.get(handle.slot()) {
-                    Some(gpu) if gpu.info.layers == 1 && !gpu.info.cube => Some(handle),
-                    Some(gpu) => {
-                        problems.push(
-                            Diagnostic::error("particle textures are 2D images")
-                                .field(field)
-                                .expected("a texture with one layer")
-                                .found(format!(
-                                    "{} layers (cube: {})",
-                                    gpu.info.layers, gpu.info.cube
-                                )),
-                        );
-                        None
-                    }
+                    Some(gpu) => match texture_problem(&gpu.info) {
+                        None => Some(handle),
+                        Some(problem) => {
+                            problems.push(problem.field(field));
+                            None
+                        }
+                    },
                     None => {
                         problems.push(
                             Diagnostic::error("unknown texture handle")
@@ -186,11 +222,67 @@ impl LoadedEffect {
 
 #[cfg(test)]
 mod tests {
-    use super::{LoadedEffect, reach};
+    use ferro_assets::TextureFormat;
+
+    use super::{LoadedEffect, TEXTURE_FORMATS, reach, texture_problem};
     use crate::error::RenderError;
     use crate::particles::curve::{Curve, ValueRange};
     use crate::particles::format::{ParticleEffect, ParticleEmitter, RenderMode, Spawn};
     use crate::particles::instance::ParticleAssets;
+    use crate::texture::TextureInfo;
+
+    fn info(format: TextureFormat, layers: u32, cube: bool) -> TextureInfo {
+        TextureInfo {
+            label: "textures/flash.exr".to_owned(),
+            format,
+            layers,
+            cube,
+        }
+    }
+
+    #[test]
+    fn particle_textures_are_filterable_2d_color_images() {
+        for format in TEXTURE_FORMATS {
+            assert!(
+                texture_problem(&info(format, 1, false)).is_none(),
+                "{format:?}"
+            );
+        }
+        let hdr = texture_problem(&info(TextureFormat::Rgba32Float, 1, false)).expect("float");
+        assert!(
+            hdr.message.contains("store the image as Rgba16Float"),
+            "{hdr}"
+        );
+        assert_eq!(
+            hdr.found.as_deref(),
+            Some("`textures/flash.exr`: Rgba32Float, 1 layer")
+        );
+        assert!(
+            hdr.expected
+                .as_deref()
+                .is_some_and(|e| e.contains("Rgba8UnormSrgb") && e.contains("Rgba16Float")),
+            "{hdr}"
+        );
+        for format in [
+            TextureFormat::Rgba8Unorm,
+            TextureFormat::Bc7RgbaUnorm,
+            TextureFormat::Bc5RgUnorm,
+        ] {
+            let data = texture_problem(&info(format, 1, false)).expect("a data format");
+            assert!(data.message.contains("sRGB"), "{format:?}: {data}");
+        }
+        let cube = texture_problem(&info(TextureFormat::Rgba8UnormSrgb, 6, true)).expect("cube");
+        assert!(cube.message.contains("2D"), "{cube}");
+        assert_eq!(
+            cube.found.as_deref(),
+            Some("`textures/flash.exr`: Rgba8UnormSrgb, cube map")
+        );
+        let layers = texture_problem(&info(TextureFormat::Rgba16Float, 4, false)).expect("array");
+        assert_eq!(
+            layers.found.as_deref(),
+            Some("`textures/flash.exr`: Rgba16Float, 4 layers")
+        );
+    }
 
     fn emitter() -> ParticleEmitter {
         ParticleEmitter {

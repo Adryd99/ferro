@@ -29,7 +29,8 @@ pub struct DecalAtlas {
     /// Color and coverage: an sRGB texture whose alpha is the coverage (straight alpha).
     pub albedo: TextureHandle,
     /// Tangent-space normals in the decal's plane (linear format, green up, ADR-0021), laid out
-    /// like `albedo`; without it every decal keeps the surface normal.
+    /// like `albedo`: the relief the decals add to the surface's; without it every decal keeps
+    /// the surface normal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub normal: Option<TextureHandle>,
 }
@@ -112,7 +113,8 @@ pub struct DecalDesc {
     /// surface's.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub roughness: Option<f32>,
-    /// Strength of the atlas normal map, 0 to 4 (0 keeps the surface normal).
+    /// Strength of the atlas relief, 0 to 4: it tilts the surface's shading normal (its normal
+    /// map included) like a second normal map; 0, or a flat texel of the atlas, keeps it.
     pub normal_strength: f32,
     /// Scene time when the decal appears, in seconds (the time base of
     /// [`crate::RenderScene::time`]).

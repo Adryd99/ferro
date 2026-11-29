@@ -49,8 +49,9 @@ DecalDesc {
   spin_degrees)` costruisce il box su una superficie: `v` segue la discesa lungo la superficie
   (dritto sui muri), sui pavimenti `v` va lungo `+Z`; `spin_degrees` lo ruota attorno alla normale.
 - **Default**: box di 1 m, tutto l'atlas, bianco opaco, roughness e normale della superficie
-  (`normal_strength: 1` usa la normale dell'atlas se c'è), `start_time: 0`, nessuna fine,
-  `fade_out` 1 s, sfumatura d'angolo da 60° a 80°.
+  (`normal_strength: 1` aggiunge il rilievo dell'atlas, se ha una normal map; dove l'atlas è
+  piatto la normale della superficie resta), `start_time: 0`, nessuna fine, `fade_out` 1 s,
+  sfumatura d'angolo da 60° a 80°.
 - **Limiti** (`RenderError::InvalidScene` con il campo, come `decals[3].rect`): matrice finita e
   invertibile; `rect` con `0 <= min < max <= 1`; colore finito non negativo; `opacity`,
   `roughness` 0–1; `normal_strength` 0–4; `start_time` finito; `lifetime > 0` e `fade_out` tra 0
@@ -61,7 +62,9 @@ DecalDesc {
 entrati; `push` su un anello pieno toglie il più vecchio e lo restituisce. Lo tiene il chiamante
 (nel gioco una risorsa non registrata, riempita dagli eventi `Shot`: stato di presentazione, non
 simulato, ADR-0007) e lo mette nella scena di ogni frame; il renderer non conserva decals tra un
-frame e l'altro. `DEFAULT_BULLET_HOLES = 256` (design §6).
+frame e l'altro. `DEFAULT_BULLET_HOLES = 256` (design §6). Un anello vuoto non alloca nulla fino
+al primo decal: `RenderScene::default()`, che un'estrazione può usare a ogni frame
+(`..RenderScene::default()`), resta senza allocazioni.
 
 **Ordine di disegno**: i decals statici nell'ordine della scena, poi i fori dal più vecchio al più
 recente; un decal copre quelli prima di lui (il foro sopra la segnaletica, il foro nuovo sopra il
@@ -101,10 +104,14 @@ gli ingressi che un decal cambia). Per ogni decal del cluster del frammento, dal
   niente strisciate sulle superfici quasi parallele alla proiezione né sul retro di un muro sottile.
   La profondità sfuma sull'ultimo ottavo del box da ogni lato (superfici curve, spigoli);
 - albedo = `mix(albedo, colore_atlas × color, copertura)`; con `roughness` la roughness va verso
-  quella del decal; con `normal_strength > 0` e una normal map nell'atlas la normale diventa quella
-  dell'atlas nel riferimento del decal (tangente = `+X` del box proiettato sulla superficie,
-  costruita sulla normale geometrica: il cratere sostituisce i dettagli della superficie), mescolata
-  per la copertura.
+  quella del decal; con `normal_strength > 0` e una normal map nell'atlas il rilievo dell'atlas si
+  posa sulla normale di shading della superficie (quella della normal map del materiale e dei
+  decals precedenti), come una seconda normal map: tangente = `+X` del box e bitangente = `-Z`
+  proiettate sul piano di quella normale, la normale dell'atlas portata in quel riferimento e
+  mescolata per la copertura. Un texel piatto lascia la normale com'è, quindi sporco, segnaletica
+  e bruciature tengono il rilievo del materiale sotto di loro e il cratere di un foro si somma a
+  quello del cemento; su una superficie senza normal map il risultato è la normale dell'atlas nel
+  riferimento della superficie, come prima.
 
 Tutto ciò che segue lo slot legge la `Surface` modificata: shading, colore finale e debug view (la
 vista `albedo` mostra i decals). I decals non leggono il depth prepass: il fragment conosce la sua
@@ -149,12 +156,18 @@ con zero decals la opaque non legge nemmeno i record.
   farebbe sparire proprio i fori appena fatti.
 - Il flag "non riceve decals" sull'istanza invece che sul materiale: un attributo in più per ogni
   istanza; personaggi e nemici hanno già materiali propri (ADR-0101: il bot del trainer).
+- La normale dell'atlas costruita sulla normale geometrica e mescolata al posto di quella della
+  superficie (la prima versione): sotto ogni decal con una normal map nell'atlas spariva la normal
+  map del materiale, anche dove l'atlas è piatto (sporco e segnaletica su un cemento in rilievo).
+  `normal_strength: 0` di default avrebbe nascosto il problema ai decals senza rilievo, non
+  all'alone piatto attorno al cratere dei fori.
 
 ## Conseguenze
 
-- `RenderScene` ha tre campi in più (`decal_atlas`, `decals`, `bullet_holes`) e `MaterialDesc` il
-  campo `receive_decals`: chi costruisce questi tipi con un letterale completo (l'estrazione di
-  `ferro_app`) li aggiunge o usa `..Default::default()`; `ferro_scene::Material`, che rispecchia
+- `RenderScene` ha tre campi in più (`decal_atlas`, `decals`, `bullet_holes`; con `time` e
+  `particles` di ADR-0150 sono cinque) e `MaterialDesc` il campo `receive_decals`: chi costruisce
+  questi tipi con un letterale completo (l'estrazione di `ferro_app`, l'anteprima di
+  `ferro import`) li aggiunge o usa `..Default::default()`; `ferro_scene::Material`, che rispecchia
   `MaterialDesc` (ADR-0096), segue con lo stesso nome e default.
 - Il frame uniform cresce di un `vec4` (768 byte); il gruppo 2 delle passate forward ha in più i
   record e i cluster dei decals, l'atlas e il suo campionatore, il gruppo della `light_culling` i box
@@ -163,11 +176,12 @@ con zero decals la opaque non legge nemmeno i record.
   scrive solo i contatori a zero (verificato su lavapipe: le nove golden dello stile e della demo
   sono identiche bit per bit, ΔE massimo 0).
 - Test: sonde sui pixel di un decal su un piano e non su un materiale che non lo riceve, sfumature
-  per età e angolo, ordine di sovrascrittura dell'anello e di disegno, liste dei cluster lette dalla
-  GPU contro un riferimento CPU del culling (tutti i 3456 cluster di una scena con 18 decals
-  coincidono; la striscia di 9 m sta in 26 cluster, la sua sfera di ingombro ne toccherebbe 1175),
-  cluster pieno che tiene i più recenti, determinismo, metriche; golden della scena degli effetti
-  con i decals (ADR-0152).
+  per età e angolo, il rilievo dell'atlas sopra la normal map di un pavimento (un texel piatto la
+  lascia com'è, uno inclinato la inclina), ordine di sovrascrittura dell'anello e di disegno,
+  liste dei cluster lette dalla GPU contro un riferimento CPU del culling (tutti i 3456 cluster di
+  una scena con 18 decals coincidono; la striscia di 9 m sta in 26 cluster, la sua sfera di
+  ingombro ne toccherebbe 1175), cluster pieno che tiene i più recenti, determinismo, metriche;
+  golden della scena degli effetti con i decals (ADR-0152).
 - Misure sulla scena degli effetti di ADR-0152 a 960×540 con 11–15 decals visibili: sulla RX 9070
   XT la `light_culling` passa da 0,001–0,003 ms a 0,005–0,011 ms e la opaque resta nel rumore del
   frame (0,07–0,17 ms con e senza decals); su lavapipe la `light_culling` passa da 0,62–0,71 ms a
