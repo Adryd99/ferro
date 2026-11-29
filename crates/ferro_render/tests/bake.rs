@@ -112,43 +112,46 @@ fn a_sun_disc_in_the_map_lights_neighbouring_probes_alike() {
     // strata of every probe instead of being a rare and very bright sample: read at full
     // resolution, one of the 1024 rays of a probe hitting the disc makes it 6.5% brighter than a
     // probe whose rays all miss it (the probes then differ by 6.5%), and the floor shows the
-    // probes as blotches.
+    // probes as blotches. The copy is 64 x 32 for any map size: power-of-two widths and others
+    // (2000 and 3000 wide maps used to halve only down to odd heights, 1536 to 48 x 24).
     let to_sun = Vec3::new(-0.45, 0.75, 0.5).normalize();
     // Radiance of the sky and of the disc, cosine of the disc's angular radius (1.2 degrees).
     let (sky, disc, cos_radius) = (0.6f32, 40.0f32, 0.999_78f32);
-    let image = procedural::equirect(1024, |d| {
-        let value = if d.dot(to_sun) > cos_radius {
-            sky + disc
-        } else {
-            sky
-        };
-        [value; 3]
-    });
-    let scene = BakeScene {
-        environment: BakeEnvironment::Map {
-            image: EquirectImage::from_texture(&image).expect("map"),
-            intensity: 1.0,
-            rotation_degrees: 0.0,
-        },
-        ..BakeScene::default()
-    };
+    let disc_light = disc * std::f32::consts::TAU * (1.0 - cos_radius);
+    let exact = 0.282_095 * (sky * 4.0 * std::f32::consts::PI + disc_light);
     let settings = BakeSettings {
         threads: 3,
         ..BakeSettings::new([-3.0, 1.0, -3.0], [3.0, 1.0, 3.0], [6, 1, 6])
     };
-    let grid = bake::bake(&scene, &settings).expect("bake");
-    let y00: Vec<f32> = grid.coefficients.iter().map(|probe| probe[0][0]).collect();
-    let disc_light = disc * std::f32::consts::TAU * (1.0 - cos_radius);
-    let exact = 0.282_095 * (sky * 4.0 * std::f32::consts::PI + disc_light);
-    let low = y00.iter().copied().fold(f32::INFINITY, f32::min);
-    let high = y00.iter().copied().fold(0.0, f32::max);
-    let mean = y00.iter().sum::<f32>() / y00.len() as f32;
-    // The probes differ by less than 2.5% of the exact light (the disc alone is 0.73% of it)
-    // and their mean is within 0.5% of it.
-    assert!(
-        (high - low) / exact < 0.025 && (mean / exact - 1.0).abs() < 0.005,
-        "Y00 from {low} to {high}, mean {mean} (exact {exact})"
-    );
+    for width in [1024, 1536, 2000, 3000] {
+        let image = procedural::equirect(width, |d| {
+            let value = if d.dot(to_sun) > cos_radius {
+                sky + disc
+            } else {
+                sky
+            };
+            [value; 3]
+        });
+        let scene = BakeScene {
+            environment: BakeEnvironment::Map {
+                image: EquirectImage::from_texture(&image).expect("map"),
+                intensity: 1.0,
+                rotation_degrees: 0.0,
+            },
+            ..BakeScene::default()
+        };
+        let grid = bake::bake(&scene, &settings).expect("bake");
+        let y00: Vec<f32> = grid.coefficients.iter().map(|probe| probe[0][0]).collect();
+        let low = y00.iter().copied().fold(f32::INFINITY, f32::min);
+        let high = y00.iter().copied().fold(0.0, f32::max);
+        let mean = y00.iter().sum::<f32>() / y00.len() as f32;
+        // The probes differ by less than 2.5% of the exact light (1.9% for each of these sizes;
+        // the disc alone is 0.73% of it) and their mean is within 0.5% of it.
+        assert!(
+            (high - low) / exact < 0.025 && (mean / exact - 1.0).abs() < 0.005,
+            "{width}: Y00 from {low} to {high}, mean {mean} (exact {exact})"
+        );
+    }
 }
 
 #[test]
@@ -279,6 +282,95 @@ fn sunlight_bounces_off_a_white_floor() {
         below.x < 0.6 * floor_radiance.x,
         "{below} vs {floor_radiance}"
     );
+}
+
+/// Y00 of the light that a floor of `albedo` at y = 0 sends to a probe at `probe` when `light`
+/// alone lights it: `0.282095 ∫ (ρ/π) E(p) h / r³ dA`, with `E(p)` the light's irradiance
+/// times the cosine at the floor point `p`, `r` the distance from `p` to the probe and `h` the
+/// probe's height (`h / r³ dA` is the solid angle of `dA` seen from the probe). Midpoint
+/// quadrature on a 1 cm grid over the square that holds the light's range.
+fn floor_quadrature(light: &Light, albedo: f32, probe: Vec3) -> Vec3 {
+    let (center, range) = match light {
+        Light::Point(point) => (point.position, point.range),
+        Light::Spot(spot) => (spot.position, spot.range),
+    };
+    let cell = 0.01f32;
+    let cells = (2.0 * range / cell).ceil() as usize;
+    let mut sum = [0.0f64; 3];
+    for i in 0..cells {
+        for k in 0..cells {
+            let p = Vec3::new(
+                center.x - range + (i as f32 + 0.5) * cell,
+                0.0,
+                center.z - range + (k as f32 + 0.5) * cell,
+            );
+            let to_light = center - p;
+            let cos_light = to_light.y / to_light.length();
+            let to_probe = probe - p;
+            let r = to_probe.length();
+            let solid_angle = f64::from(probe.y / (r * r * r)) * f64::from(cell * cell);
+            let irradiance = light.irradiance_at(p);
+            for (total, channel) in sum.iter_mut().zip(irradiance) {
+                *total += f64::from(channel * cos_light.max(0.0)) * solid_angle;
+            }
+        }
+    }
+    let radiance_scale = f64::from(sh::basis(Vec3::Y)[0] * albedo) / std::f64::consts::PI;
+    Vec3::from(sum.map(|total| (total * radiance_scale) as f32))
+}
+
+#[test]
+fn point_and_spot_lights_bounce_off_the_floor_as_a_quadrature_says() {
+    // A floor of albedo 0.8 under a black sky, lit by one local light, and a black roof facing
+    // down above the light: it hides the sky only, so a shadow ray must stop at the light.
+    let albedo = 0.8;
+    let probe = Vec3::new(0.2, 1.0, -0.3);
+    let lights = [
+        Light::Point(PointLight {
+            position: Vec3::new(-1.0, 2.0, 0.5),
+            color: [1.0, 0.8, 0.6],
+            intensity: 10.0,
+            range: 6.0,
+        }),
+        Light::Spot(SpotLight {
+            position: Vec3::new(1.0, 2.5, -0.5),
+            direction: Vec3::new(0.3, -1.0, 0.2),
+            color: [0.7, 0.9, 1.0],
+            intensity: 30.0,
+            range: 7.0,
+            inner_angle_degrees: 20.0,
+            outer_angle_degrees: 35.0,
+        }),
+    ];
+    for light in lights {
+        let mut scene = BakeScene {
+            materials: vec![
+                BakeMaterial::diffuse([albedo; 3]),
+                BakeMaterial::diffuse([0.0; 3]),
+            ],
+            sun: no_sun(),
+            lights: vec![light],
+            environment: BakeEnvironment::Sky(Sky::uniform([0.0; 3])),
+            ..BakeScene::default()
+        };
+        floor(&mut scene, 40.0);
+        scene
+            .add_mesh(
+                &procedural::plane(40.0, 40.0),
+                Mat4::from_rotation_translation(
+                    Quat::from_rotation_x(std::f32::consts::PI),
+                    Vec3::new(0.0, 3.5, 0.0),
+                ),
+                1,
+            )
+            .expect("roof");
+        // 16 384 directions: the edge of the spot's cone leaves 1.8% of noise with 1024.
+        let grid = bake::bake(&scene, &single_probe(probe, 16_384, 2)).expect("bake");
+        let found = Vec3::from(grid.coefficients[0][0]);
+        let expected = floor_quadrature(&light, albedo, probe);
+        assert!(expected.min_element() > 0.05, "a lit floor: {expected}");
+        assert_near(found, expected, 0.01 * expected.max_element());
+    }
 }
 
 /// The red/green ratio of a color.
@@ -575,26 +667,68 @@ fn pinned_settings(threads: u32) -> BakeSettings {
     }
 }
 
-#[test]
-fn bakes_are_identical_with_any_thread_count_and_on_every_platform() {
-    let scene = pinned_scene();
+/// An HDR map 200 x 100 texels (not a power of two, so the bake reduces it with fractional
+/// weights) built from texel indices alone, without trigonometry: a sky brighter towards the
+/// top, a warm ground and a small bright spot, rotated by 37.5 degrees.
+fn pinned_map() -> BakeEnvironment {
+    let (width, height) = (200u32, 100u32);
+    let texels = (0..height)
+        .flat_map(|y| {
+            (0..width).map(move |x| {
+                let up = 1.0 - y as f32 / height as f32;
+                if (60..63).contains(&x) && (20..23).contains(&y) {
+                    [400.0, 380.0, 350.0]
+                } else if up > 0.5 {
+                    [0.3 + 0.4 * up, 0.4 + 0.5 * up, 0.6 + 0.8 * up]
+                } else {
+                    [0.35, 0.3, 0.2]
+                }
+            })
+        })
+        .collect();
+    BakeEnvironment::Map {
+        image: EquirectImage {
+            width,
+            height,
+            texels,
+        },
+        intensity: 0.8,
+        rotation_degrees: 37.5,
+    }
+}
+
+/// The probe file of `scene` baked with [`pinned_settings`] on 1, 2 and 3 threads: the same
+/// bytes every time, and with `expected` as hash on every platform.
+#[track_caller]
+fn assert_pinned(scene: &BakeScene, expected: Hash64) {
     let files: Vec<Vec<u8>> = [1, 2, 3]
         .into_iter()
         .map(|threads| {
             let settings = pinned_settings(threads);
-            let output = bake::bake_with_progress(&scene, &settings, &|_| {}).expect("bake");
+            let output = bake::bake_with_progress(scene, &settings, &|_| {}).expect("bake");
             assert_eq!(output.report.threads, threads as usize);
             output
-                .probe_file(&scene, &settings)
+                .probe_file(scene, &settings)
                 .to_bytes()
                 .expect("probe file")
         })
         .collect();
     assert_eq!(files[0], files[1], "1 and 2 threads");
     assert_eq!(files[0], files[2], "1 and 3 threads");
+    assert_eq!(Hash64::of(&files[0]), expected);
+}
+
+#[test]
+fn bakes_are_identical_with_any_thread_count_and_on_every_platform() {
     // The same bits on Windows and Linux (checked on both): any change to the bake's math,
-    // sampling or file format changes this hash.
-    assert_eq!(Hash64::of(&files[0]), Hash64(0x3e40_c2e1_5bdd_7df4));
+    // sampling or file format changes these hashes. The second scene reads an HDR map.
+    let scene = pinned_scene();
+    assert_pinned(&scene, Hash64(0x3e40_c2e1_5bdd_7df4));
+    let mapped = BakeScene {
+        environment: pinned_map(),
+        ..scene
+    };
+    assert_pinned(&mapped, Hash64(0xe6d7_9f4f_f131_0b1c));
 }
 
 #[test]

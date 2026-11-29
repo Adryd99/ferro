@@ -12,7 +12,8 @@ use ferro_core::math::Vec3;
 pub(super) struct Ray {
     pub origin: Vec3,
     pub direction: Vec3,
-    /// `1 / direction` per axis (infinite on zero components), for the box tests.
+    /// `1 / direction` per axis for the box tests: `+∞` on a zero component of either sign, so
+    /// that a ray lying in the plane of a slab is never cut by it (see [`box_entry`]).
     pub inv_direction: Vec3,
     /// Axes of the shear: `kz` is the largest component of the direction.
     kx: usize,
@@ -54,7 +55,9 @@ impl Ray {
         Self {
             origin,
             direction,
-            inv_direction: Vec3::ONE / direction,
+            // -0.0 + 0.0 is +0.0 and every other value stays as it is: 1 / -0.0 would be -∞,
+            // and a ray along -0.0 on the plane of a slab would then miss the box.
+            inv_direction: Vec3::ONE / (direction + Vec3::ZERO),
             kx,
             ky,
             kz,
@@ -241,14 +244,32 @@ mod tests {
             10.0,
         );
         assert_eq!(entry, Some(3.0));
-        // A ray in the plane of a face, not moving across it (0 × ∞ is NaN), still enters.
-        for origin in [Vec3::new(-1.0, 3.0, 0.0), Vec3::new(1.0, 3.0, 1.0)] {
-            let grazing = Ray::new(origin, Vec3::NEG_Y);
-            assert_eq!(
-                box_entry(&grazing, min, max, f32::INFINITY),
-                Some(2.0),
-                "{origin}"
-            );
+        // A ray in the plane of a face, not moving across it (0 × ∞ is NaN), still enters,
+        // also when the component it does not move along is -0.0 (as for a direction negated
+        // from one with a zero component, or a direction at a pole of the strata).
+        for origin in [
+            Vec3::new(-1.0, 3.0, 0.0),
+            Vec3::new(1.0, 3.0, 1.0),
+            Vec3::new(1.0, 3.0, -1.0),
+        ] {
+            for direction in [
+                Vec3::NEG_Y,
+                Vec3::new(-0.0, -1.0, 0.0),
+                Vec3::new(0.0, -1.0, -0.0),
+                Vec3::new(-0.0, -1.0, -0.0),
+            ] {
+                let grazing = Ray::new(origin, direction);
+                assert_eq!(
+                    box_entry(&grazing, min, max, f32::INFINITY),
+                    Some(2.0),
+                    "{origin} along {direction:?}"
+                );
+            }
+        }
+        // Outside a slab a zero component of either sign still misses the box.
+        for direction in [Vec3::NEG_Y, Vec3::new(-0.0, -1.0, -0.0)] {
+            let beside = Ray::new(Vec3::new(1.5, 3.0, 0.0), direction);
+            assert_eq!(box_entry(&beside, min, max, f32::INFINITY), None);
         }
     }
 

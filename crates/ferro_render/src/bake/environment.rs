@@ -1,6 +1,6 @@
 //! The radiance of the environment along a direction (ADR-0102, ADR-0190): the procedural sky
 //! gradient of `shaders/procedural_sky.wgsl`, or an equirectangular map clamped like the
-//! renderer's source cube and box-filtered down to 64 × 32 texels, read bilinearly like
+//! renderer's source cube and reduced to a copy of at most 64 x 32 texels, read bilinearly like
 //! `equirect_bilinear` of `shaders/environment_bake.wgsl`, rotated and scaled like
 //! `environment_direction` and `frame.environment.x`.
 
@@ -12,10 +12,11 @@ use super::scene::{BakeEnvironment, EquirectImage};
 
 /// Largest radiance of the renderer's `Rgba16Float` source cube (ADR-0102).
 const MAX_HALF: f32 = 65_504.0;
-/// Largest height of the copy of an HDR map that the bake reads (ADR-0190): 64 Ã— 32 texels of
-/// about 5.6 degrees. A small bright spot such as a sun disc spreads over a few of the strata of
-/// a probe instead of being a rare, very bright sample that makes neighbouring probes differ;
-/// the SH L2 of the probes lose less than 1% of band 2 to the blur.
+/// Height of the copy of an HDR map that the bake reads (ADR-0190), which is twice as wide: a
+/// map taller than this becomes exactly 64 x 32 texels of about 5.6 degrees whatever its size,
+/// smaller maps are read as they are. A small bright spot such as a sun disc spreads over a few
+/// of the strata of a probe instead of being a rare, very bright sample that makes neighbouring
+/// probes differ; the SH L2 of the probes lose less than 1% of band 2 to the blur.
 const MAP_HEIGHT: u32 = 32;
 
 /// An environment ready for lookups.
@@ -106,10 +107,11 @@ fn sky_gradient(direction: Vec3, zenith: Vec3, horizon: Vec3, ground: Vec3) -> V
 }
 
 /// The copy of `image` the bake reads: every texel clamped to the range of the renderer's
-/// half-float source cube (0 to 65 504), then halved with a 2 Ã— 2 box filter, like the cube's
-/// mips, while taller than [`MAP_HEIGHT`] texels and of even height.
+/// half-float source cube (0 to 65 504); a map taller than [`MAP_HEIGHT`] is then reduced to
+/// exactly `2 * MAP_HEIGHT` x `MAP_HEIGHT` texels by [`reduced`], so the copy holds the same
+/// light as the map whatever its size.
 fn filtered(image: &EquirectImage) -> EquirectImage {
-    let mut current = EquirectImage {
+    let clamped = EquirectImage {
         width: image.width,
         height: image.height,
         texels: image
@@ -118,30 +120,96 @@ fn filtered(image: &EquirectImage) -> EquirectImage {
             .map(|texel| texel.map(|c| c.clamp(0.0, MAX_HALF)))
             .collect(),
     };
-    while current.height > MAP_HEIGHT && current.height.is_multiple_of(2) {
-        current = halved(&current);
+    if clamped.height > MAP_HEIGHT {
+        reduced(&clamped, 2 * MAP_HEIGHT, MAP_HEIGHT)
+    } else {
+        clamped
     }
-    current
 }
 
-/// `image` at half its width and height (both even), each texel the mean of four.
-fn halved(image: &EquirectImage) -> EquirectImage {
-    let (width, height) = (image.width / 2, image.height / 2);
-    let row = image.width as usize;
-    let texel = |x: usize, y: usize| Vec3::from(image.texels[y * row + x]);
-    let texels = (0..height as usize)
-        .flat_map(|y| (0..width as usize).map(move |x| (x, y)))
-        .map(|(x, y)| {
-            let top = texel(2 * x, 2 * y) + texel(2 * x + 1, 2 * y);
-            let bottom = texel(2 * x, 2 * y + 1) + texel(2 * x + 1, 2 * y + 1);
-            ((top + bottom) * 0.25).to_array()
+/// `image` reduced to `width` x `height` texels (fewer than it has on both axes): every texel of
+/// the copy is the mean radiance over the solid angle it covers. A separable box filter with
+/// fractional weights at the edges of every texel of the copy: along a row by the length each
+/// map texel covers (all the texels of a row span the same solid angle), across the rows by the
+/// solid angle each map row covers (`cos θ0 - cos θ1` between its polar angles), so a bright
+/// spot keeps its light near the poles too. Sums in `f64` in a fixed order.
+fn reduced(image: &EquirectImage, width: u32, height: u32) -> EquirectImage {
+    let columns: Vec<Vec<(usize, f64)>> = (0..width)
+        .map(|x| taps(image.width, width, x, |start, end| end - start))
+        .collect();
+    let rows: Vec<Vec<(usize, f64)>> = (0..height)
+        .map(|y| {
+            taps(image.height, height, y, |start, end| {
+                libm::cos(std::f64::consts::PI * start) - libm::cos(std::f64::consts::PI * end)
+            })
         })
         .collect();
+    let narrow_width = width as usize;
+    let mut narrow = Vec::with_capacity(narrow_width * image.height as usize);
+    for row in image.texels.chunks_exact(image.width as usize) {
+        for column in &columns {
+            narrow.push(weighted(
+                column
+                    .iter()
+                    .map(|&(x, weight)| (row[x].map(f64::from), weight)),
+            ));
+        }
+    }
+    let mut texels = Vec::with_capacity(narrow_width * height as usize);
+    for row in &rows {
+        for x in 0..narrow_width {
+            let texel = weighted(
+                row.iter()
+                    .map(|&(y, weight)| (narrow[y * narrow_width + x], weight)),
+            );
+            texels.push(texel.map(|c| c as f32));
+        }
+    }
     EquirectImage {
         width,
         height,
         texels,
     }
+}
+
+/// `Σ weight * value` of the `(value, weight)` pairs, in their order.
+fn weighted(terms: impl Iterator<Item = ([f64; 3], f64)>) -> [f64; 3] {
+    let mut sum = [0.0; 3];
+    for (value, weight) in terms {
+        for (total, channel) in sum.iter_mut().zip(value) {
+            *total += weight * channel;
+        }
+    }
+    sum
+}
+
+/// The texels of an axis of `source` texels inside texel `index` of the same axis cut into
+/// `target` texels (`target < source`), each with the weight `measure(start, end)` of the part
+/// it covers, normalized to add up to 1; `start` and `end` are fractions of the axis. Edges are
+/// exact: in units of `1 / (source * target)` of the axis, source texel `j` spans
+/// `[j * target, (j + 1) * target)` and target texel `index` spans
+/// `[index * source, (index + 1) * source)`.
+fn taps(
+    source: u32,
+    target: u32,
+    index: u32,
+    measure: impl Fn(f64, f64) -> f64,
+) -> Vec<(usize, f64)> {
+    let (source, target) = (u64::from(source), u64::from(target));
+    let (start, end) = (u64::from(index) * source, u64::from(index + 1) * source);
+    let units = (source * target) as f64;
+    let mut taps: Vec<(usize, f64)> = (start / target..end.div_ceil(target))
+        .filter_map(|j| {
+            let (from, to) = (start.max(j * target), end.min((j + 1) * target));
+            let weight = measure(from as f64 / units, to as f64 / units);
+            (to > from && weight > 0.0).then_some((j as usize, weight))
+        })
+        .collect();
+    let total: f64 = taps.iter().map(|&(_, weight)| weight).sum();
+    for (_, weight) in &mut taps {
+        *weight /= total;
+    }
+    taps
 }
 
 /// The texel coordinates (u, v) in [0, 1] of the unit `direction` (ADR-0102 mapping).
@@ -174,7 +242,7 @@ fn bilinear(image: &EquirectImage, direction: Vec3) -> Vec3 {
 mod tests {
     use ferro_core::math::Vec3;
 
-    use super::{Environment, equirect_uv, filtered};
+    use super::{Environment, equirect_uv, filtered, taps};
     use crate::bake::scene::{BakeEnvironment, EquirectImage};
     use crate::scene::Sky;
     use crate::{procedural, sh};
@@ -275,47 +343,64 @@ mod tests {
         }
     }
 
-    /// Radiance times the solid angle of the texels, summed over the image (per channel 0).
+    /// Radiance times the exact solid angle of the texels, summed over the image (channel 0).
     fn energy(image: &EquirectImage) -> f64 {
         let (width, height) = (image.width as usize, image.height as usize);
-        let texel_area =
-            (std::f64::consts::PI / height as f64) * (std::f64::consts::TAU / width as f64);
+        let polar = |row: usize| row as f64 / height as f64 * std::f64::consts::PI;
         image
             .texels
             .iter()
             .enumerate()
             .map(|(index, texel)| {
-                let theta = ((index / width) as f64 + 0.5) / height as f64 * std::f64::consts::PI;
-                f64::from(texel[0]) * theta.sin() * texel_area
+                let row = index / width;
+                let solid_angle = (polar(row).cos() - polar(row + 1).cos())
+                    * (std::f64::consts::TAU / width as f64);
+                f64::from(texel[0]) * solid_angle
             })
             .sum()
+    }
+
+    /// A uniform map `width` texels wide with a square of `size` texels 1000 times brighter
+    /// whose top left texel is at `(x, y)`.
+    fn sun_map(width: u32, (x, y): (usize, usize), size: usize) -> EquirectImage {
+        let mut image =
+            EquirectImage::from_texture(&procedural::equirect(width, |_| [1.0; 3])).expect("map");
+        for row in y..y + size {
+            for column in x..x + size {
+                image.texels[row * width as usize + column] = [1000.0; 3];
+            }
+        }
+        image
     }
 
     #[test]
     fn the_filtered_copy_keeps_what_the_probes_store() {
         // The probes keep SH L2 only: a map with strong band 1 and band 2 terms projects to the
-        // same coefficients through its 64 x 32 copy, each within 1% of its exact value.
+        // same coefficients through its 64 x 32 copy, each within 1% of its exact value, for
+        // power-of-two sizes and others alike.
         let radiance = |d: Vec3| {
             let value = 1.0 + 0.4 * d.y + 0.3 * (3.0 * d.z * d.z - 1.0) + 0.3 * d.x * d.y;
             [value, 0.5 * value, 0.25]
         };
-        let image =
-            EquirectImage::from_texture(&procedural::equirect(1024, radiance)).expect("valid map");
-        let lookup = Environment::new(&BakeEnvironment::Map {
-            image,
-            intensity: 1.0,
-            rotation_degrees: 0.0,
-        });
         let exact = sh::project(radiance, 64);
-        let filtered = sh::project(|d| lookup.radiance(d).to_array(), 64);
-        for (k, (found, expected)) in filtered.iter().zip(&exact).enumerate() {
-            for channel in 0..3 {
-                let (found, expected) = (found[channel], expected[channel]);
-                let tolerance = 0.01 * expected.abs() + 1e-3 * exact[0][channel];
-                assert!(
-                    (found - expected).abs() <= tolerance,
-                    "coefficient {k}[{channel}]: {found} vs {expected}"
-                );
+        for width in [1024, 1000, 1536] {
+            let image = EquirectImage::from_texture(&procedural::equirect(width, radiance))
+                .expect("valid map");
+            let lookup = Environment::new(&BakeEnvironment::Map {
+                image,
+                intensity: 1.0,
+                rotation_degrees: 0.0,
+            });
+            let filtered = sh::project(|d| lookup.radiance(d).to_array(), 64);
+            for (k, (found, expected)) in filtered.iter().zip(&exact).enumerate() {
+                for channel in 0..3 {
+                    let (found, expected) = (found[channel], expected[channel]);
+                    let tolerance = 0.01 * expected.abs() + 1e-3 * exact[0][channel];
+                    assert!(
+                        (found - expected).abs() <= tolerance,
+                        "{width}: coefficient {k}[{channel}]: {found} vs {expected}"
+                    );
+                }
             }
         }
     }
@@ -323,21 +408,32 @@ mod tests {
     #[test]
     fn large_maps_are_read_through_a_small_filtered_copy() {
         // A uniform sky with a sun of 3 x 3 texels a thousand times brighter.
-        let mut image =
-            EquirectImage::from_texture(&procedural::equirect(1024, |_| [1.0; 3])).expect("map");
-        for y in 100..103 {
-            for x in 600..603 {
-                image.texels[y * 1024 + x] = [1000.0; 3];
-            }
-        }
+        let image = sun_map(1024, (600, 100), 3);
         let small = filtered(&image);
         assert_eq!((small.width, small.height), (64, 32));
         // The light is kept, the sun is spread over a texel of 16 x 16.
         let ratio = energy(&small) / energy(&image);
-        assert!((ratio - 1.0).abs() < 1e-3, "{ratio}");
+        assert!((ratio - 1.0).abs() < 1e-5, "{ratio}");
         let peak = small.texels.iter().map(|t| t[0]).fold(0.0, f32::max);
         assert!((35.0..37.0).contains(&peak), "{peak}");
         assert!(small.texels.iter().all(|t| t[1] >= 1.0 - 1e-6));
+        // Every map taller than 32 texels becomes 64 x 32 with the same light, whatever its
+        // size, also with the sun next to a pole, where the rows of the map span very different
+        // solid angles: 2000 x 1000 and 3000 x 1500 halve to odd heights, 1536 x 768 would
+        // halve to 48 x 24 and 132 x 66 hardly shrinks.
+        for (width, sun) in [
+            (2000, (1203, 37)),
+            (2000, (10, 0)),
+            (3000, (2901, 1495)),
+            (1536, (700, 3)),
+            (132, (5, 64)),
+        ] {
+            let image = sun_map(width, sun, 2);
+            let small = filtered(&image);
+            assert_eq!((small.width, small.height), (64, 32), "{width}");
+            let ratio = energy(&small) / energy(&image);
+            assert!((ratio - 1.0).abs() < 1e-5, "{width} {sun:?}: {ratio}");
+        }
         // Maps up to 32 texels high are read as they are, clamped to the half-float range.
         let mut tiny =
             EquirectImage::from_texture(&procedural::equirect(32, |_| [2.0; 3])).expect("map");
@@ -346,14 +442,47 @@ mod tests {
         assert_eq!((kept.width, kept.height), (32, 16));
         assert_eq!(kept.texels[5], [65_504.0, 0.0, 3.0]);
         assert_eq!(kept.texels[6], [2.0; 3]);
-        // Halving stops at an odd height: 132 x 66 becomes 66 x 33.
+        // A uniform map stays exactly uniform.
         let odd = EquirectImage {
             width: 132,
             height: 66,
             texels: vec![[0.5; 3]; 132 * 66],
         };
         let reduced = filtered(&odd);
-        assert_eq!((reduced.width, reduced.height), (66, 33));
+        assert_eq!((reduced.width, reduced.height), (64, 32));
         assert!(reduced.texels.iter().all(|t| *t == [0.5; 3]));
+    }
+
+    #[test]
+    fn reduction_taps_cover_their_texel_with_fractional_edges() {
+        let length = |start: f64, end: f64| end - start;
+        // 5 texels into 2: the middle one is shared.
+        let first = taps(5, 2, 0, length);
+        let second = taps(5, 2, 1, length);
+        let expected_first = [(0, 0.4), (1, 0.4), (2, 0.2)];
+        let expected_second = [(2, 0.2), (3, 0.4), (4, 0.4)];
+        for (found, expected) in [(first, expected_first), (second, expected_second)] {
+            assert_eq!(found.len(), 3);
+            for ((j, w), (k, v)) in found.into_iter().zip(expected) {
+                assert_eq!(j, k);
+                assert!((w - v).abs() < 1e-12, "{w} vs {v}");
+            }
+        }
+        // Exact halving reads two texels each.
+        assert_eq!(taps(4, 2, 1, length), [(2, 0.5), (3, 0.5)]);
+        // Rows weighted by solid angle: the polar row of a map is the smallest share of the
+        // polar row of its copy, and the weights still add up to 1.
+        let solid = |start: f64, end: f64| {
+            (std::f64::consts::PI * start).cos() - (std::f64::consts::PI * end).cos()
+        };
+        for (source, target) in [(1000, 32), (768, 32), (66, 32), (1500, 32)] {
+            for index in 0..target {
+                let row = taps(source, target, index, solid);
+                let total: f64 = row.iter().map(|&(_, w)| w).sum();
+                assert!((total - 1.0).abs() < 1e-12, "{source}->{target}: {total}");
+            }
+            let polar = taps(source, target, 0, solid);
+            assert!(polar[0].1 < polar[1].1, "{polar:?}");
+        }
     }
 }
