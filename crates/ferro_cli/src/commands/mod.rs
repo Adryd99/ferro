@@ -5,6 +5,7 @@ pub mod assets;
 pub mod diff;
 pub mod import;
 pub mod inspect;
+pub mod live;
 pub mod new;
 pub mod query;
 pub mod record;
@@ -40,5 +41,6 @@ pub fn run(command: &Command, global: &GlobalArgs) -> Result<Exit, Failure> {
         Command::Sheet(args) => sheet::run(args, global),
         Command::Run(args) => run::run(args, global),
         Command::Record(args) => record::run(args, global),
+        Command::Live(args) => live::run(args, global),
     }
 }

@@ -118,7 +118,30 @@ compilazione.
 | Ispezionare lo stato | `cargo ferro --game __GAME__ inspect scenes/empty.ron --tick 10` |
 | Eseguire gli scenari | `cargo ferro --game __GAME__ scenario --all` |
 | Giocare in finestra | `cargo ferro --game __GAME__ run scenes/empty.ron` |
+| Giocare con la modalità live | `cargo ferro --game __GAME__ run scenes/empty.ron --live` |
+| Leggere e cambiare la partita dal vivo | `cargo ferro live state.inspect`, `cargo ferro live state.set Componente.campo=valore` |
 | Test della crate | `cargo test -p __GAME__` |
+
+## Modalità live (ADR-0210)
+
+`ferro run <scena> --live [--port P]` apre, mentre l'utente gioca, un socket JSON-RPC 2.0 solo
+su `127.0.0.1`: indirizzo e token (nuovo a ogni partita) stanno in `out/live.json` (la cartella
+di `--out`), e `ferro live <metodo> [PARAM...] [--out DIR]` li usa da solo. Un PARAM è
+`nome=valore` (JSON, altrimenti testo) o un oggetto JSON.
+
+| Metodo | Cosa fa |
+|--------|---------|
+| `handshake`, `version` | gioco, scena, tick, pausa, metodi; versione del protocollo |
+| `state.inspect [entity=NOME]` | lo stato come `ferro inspect` |
+| `state.query "<espressione>"` | le entità come `ferro query` |
+| `state.set ASSEGNAMENTO...` | gli assegnamenti di `--set`, tutti o nessuno, scritti in `events.jsonl` come `LiveEdit` |
+| `settings.get`, `settings.set` | `sensitivity`, `fov`, `volume`, `frame_cap`, `vsync`, `style.<campo>` (stile non salvato) |
+| `screenshot [camera=C view=V width=W height=H]` | il prossimo frame (o una cattura offscreen) in `out/live/`, con il percorso del PNG |
+| `pause`, `resume`, `step [ticks=N]` | pausa come Esc, ripresa, N tick in pausa |
+
+Le richieste si applicano fra due tick e il thread di rete non tocca mai il mondo; una partita
+che registra l'input (`--record`) rifiuta `state.set`. Un look da tenere va scritto nel file di
+stile, che la ricarica a caldo applica.
 "#;
 
 /// A file to create, relative to the game's folder.
@@ -186,5 +209,14 @@ mod tests {
         assert!(lib.contains("name: \"demo_game\","), "{lib}");
         assert!(made[3].text.contains("use demo_game::GAME;"));
         assert!(made[1].text.contains("cargo test -p demo_game"));
+        let claude = &made[1].text;
+        for live in [
+            "`cargo ferro --game demo_game run scenes/empty.ron --live`",
+            "## Modalità live (ADR-0210)",
+            "`out/live.json`",
+            "`state.set ASSEGNAMENTO...`",
+        ] {
+            assert!(claude.contains(live), "{live}");
+        }
     }
 }

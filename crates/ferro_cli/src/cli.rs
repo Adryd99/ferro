@@ -10,6 +10,7 @@ use crate::commands::assets::AssetsArgs;
 use crate::commands::diff::DiffArgs;
 use crate::commands::import::ImportArgs;
 use crate::commands::inspect::InspectArgs;
+use crate::commands::live::LiveArgs;
 use crate::commands::new::NewArgs;
 use crate::commands::query::QueryArgs;
 use crate::commands::record::RecordArgs;
@@ -84,6 +85,8 @@ pub enum Command {
     Run(RunArgs),
     /// Play a scene in a window and record the input (recordings/<scene>-NNN.input.ron).
     Record(RecordArgs),
+    /// Call the live protocol of a game played with `ferro run --live` (state, settings, screenshots).
+    Live(LiveArgs),
 }
 
 impl Command {
@@ -106,6 +109,7 @@ impl Command {
             Self::Sheet(_) => "sheet",
             Self::Run(_) => "run",
             Self::Record(_) => "record",
+            Self::Live(_) => "live",
         }
     }
 }
@@ -334,6 +338,54 @@ mod tests {
         assert_eq!(args.run_out, PathBuf::from("out"));
         assert!(Cli::try_parse_from(["ferro", "run", "s.ron", "--frames", "0"]).is_err());
         assert!(Cli::try_parse_from(["ferro", "record", "s.ron", "--record", "x"]).is_err());
+    }
+
+    #[test]
+    fn the_live_mode_parses_on_run_and_record_and_its_client_takes_params() {
+        let cli = Cli::try_parse_from(["ferro", "run", "s.ron", "--live", "--port", "4100"])
+            .expect("valid command line");
+        let Some(Command::Run(args)) = cli.command else {
+            panic!("expected run");
+        };
+        assert!(args.play.live);
+        assert_eq!(args.play.port, Some(4100));
+        let cli = Cli::try_parse_from(["ferro", "record", "s.ron", "--live"])
+            .expect("valid command line");
+        let Some(Command::Record(args)) = cli.command else {
+            panic!("expected record");
+        };
+        assert!(args.play.live && args.play.port.is_none());
+        assert!(
+            Cli::try_parse_from(["ferro", "run", "s.ron", "--port", "4100"]).is_err(),
+            "--port needs --live"
+        );
+
+        let cli = Cli::try_parse_from([
+            "ferro",
+            "live",
+            "state.set",
+            "bot_1:BotBrain.reaction_ms=180",
+            "Environment.sun.intensity=-1",
+            "--out",
+            "runs/a",
+            "--json",
+        ])
+        .expect("valid command line");
+        assert!(cli.global.json);
+        let Some(Command::Live(args)) = cli.command else {
+            panic!("expected live");
+        };
+        assert_eq!(args.method, "state.set");
+        assert_eq!(
+            args.params,
+            [
+                "bot_1:BotBrain.reaction_ms=180",
+                "Environment.sun.intensity=-1"
+            ]
+        );
+        assert_eq!(args.out, PathBuf::from("runs/a"));
+        assert_eq!(args.timeout, 30.0);
+        assert!(Cli::try_parse_from(["ferro", "live"]).is_err(), "a method");
     }
 
     #[test]

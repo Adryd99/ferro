@@ -1,6 +1,7 @@
 //! `ferro run <scene>`: plays a scene of the game in a window (design §9, ADR-0112), with the
 //! HUD, the pause menu, hot reload, optional input recording (`--record`) and the run files of a
-//! headless run in `--out`. `ferro record` is the same with a recording file by default.
+//! headless run in `--out`. `ferro record` is the same with a recording file by default. With
+//! `--live` the game serves the live protocol while it is played (ADR-0210, `ferro live`).
 
 use std::fmt;
 use std::num::NonZeroU64;
@@ -120,6 +121,15 @@ pub struct PlayArgs {
     /// Do not watch the content folder (no hot reload).
     #[arg(long)]
     pub no_reload: bool,
+
+    /// Serve the live protocol on 127.0.0.1 while playing (ADR-0210): `ferro live <method>`
+    /// reads the port and the token from live.json in the output folder.
+    #[arg(long)]
+    pub live: bool,
+
+    /// Port of the live protocol (default: a free port, written in live.json).
+    #[arg(long, value_name = "PORT", requires = "live")]
+    pub port: Option<u16>,
 }
 
 /// Arguments of `ferro run`.
@@ -250,7 +260,8 @@ mod windowed {
     use std::path::Path;
 
     use ferro_app::SceneAppError;
-    use ferro_app::session::{RecordingReport, Session, SessionError, SessionOptions};
+    use ferro_app::live::{LiveOptions, LiveServer};
+    use ferro_app::session::{LiveSummary, RecordingReport, Session, SessionError, SessionOptions};
     use ferro_app::window::{self, WindowError, WindowOptions};
     use ferro_core::{AssetPath, ContentRoot, Hash64};
     use ferro_render::AdapterRequest;
@@ -315,6 +326,30 @@ mod windowed {
         pub(super) failed: u64,
     }
 
+    /// The live protocol in the JSON output (`--live`, ADR-0210).
+    #[derive(Debug, Serialize)]
+    pub(super) struct LiveLine {
+        /// Where it listened.
+        pub(super) address: String,
+        /// Calls served.
+        pub(super) calls: u64,
+        /// Assignments applied by `state.set`.
+        pub(super) edits: u64,
+        /// Screenshots written, relative to the output folder.
+        pub(super) screenshots: Vec<String>,
+    }
+
+    impl From<LiveSummary> for LiveLine {
+        fn from(summary: LiveSummary) -> Self {
+            Self {
+                address: summary.address,
+                calls: summary.calls,
+                edits: summary.edits,
+                screenshots: summary.screenshots,
+            }
+        }
+    }
+
     /// The adapter in the JSON output.
     #[derive(Debug, Serialize)]
     pub(super) struct AdapterOut {
@@ -340,6 +375,29 @@ mod windowed {
         pub(super) adapter: Option<AdapterOut>,
         pub(super) recording: Option<RecordingLine>,
         pub(super) reloads: ReloadLine,
+        pub(super) live: Option<LiveLine>,
+    }
+
+    /// The live protocol of the session (`--live`, ADR-0210): the server, started before the
+    /// session so that `live.json` exists before the window opens, and the evaluator of `ferro
+    /// query` for `state.query`. A port that is taken is an `io` failure.
+    fn live_options(
+        project: &Project,
+        scene: &AssetPath,
+        args: &PlayArgs,
+        out: &Path,
+    ) -> Result<LiveOptions, Failure> {
+        let server = LiveServer::start(
+            args.port.unwrap_or(0),
+            out,
+            project.game.name,
+            &scene.to_string(),
+        )
+        .map_err(|error| Failure::io(format!("cannot serve the live protocol: {error}")))?;
+        Ok(LiveOptions {
+            server,
+            query: Some(Box::new(crate::commands::query::live_query)),
+        })
     }
 
     /// Starts the session, plays it in a window and prints the summary.
@@ -347,13 +405,16 @@ mod windowed {
         command: &str,
         global: &GlobalArgs,
         project: &Project,
-        options: SessionOptions,
+        mut options: SessionOptions,
         args: &PlayArgs,
         out: &Path,
     ) -> Result<Exit, Failure> {
         let root = project.content()?.clone();
         let scene = options.scene.clone();
         let recording_asked = options.record.is_some();
+        if args.live {
+            options.live = Some(live_options(project, &scene, args, out)?);
+        }
         let session = Session::start(project.game, root.clone(), options)
             .map_err(|error| start_failure(&scene, error))?;
         let outcome = window::run(
@@ -404,6 +465,7 @@ mod windowed {
                 world: report.reloads.world,
                 failed: report.reloads.failed,
             },
+            live: report.live.clone().map(LiveLine::from),
         };
         if global.json {
             output::print_success(command, &summary)?;
@@ -505,6 +567,15 @@ mod windowed {
                 reloads.renderer, reloads.ui, reloads.world, reloads.failed
             ));
         }
+        if let Some(live) = &summary.live {
+            text.push_str(&format!(
+                "\nlive protocol on {}: {} call(s), {} edit(s), {} screenshot(s)",
+                live.address,
+                live.calls,
+                live.edits,
+                live.screenshots.len()
+            ));
+        }
         text.push_str(&format!(
             "\nrun files in {} ({})",
             summary.out_dir,
@@ -520,7 +591,9 @@ mod windowed {
         use ferro_app::session::{RecordingReport, SessionError};
         use ferro_app::window::WindowError;
 
-        use super::{PlayOutput, RecordingLine, ReloadLine, human_summary, window_failure};
+        use super::{
+            LiveLine, PlayOutput, RecordingLine, ReloadLine, human_summary, window_failure,
+        };
 
         #[test]
         fn a_window_failure_says_what_was_written() {
@@ -585,6 +658,7 @@ mod windowed {
                     world: 0,
                     failed: 0,
                 },
+                live: None,
             };
             assert_eq!(
                 human_summary(&summary, false),
@@ -615,6 +689,19 @@ mod windowed {
                 "{text}"
             );
             assert!(text.contains("hot reload: 0 renderer file(s), 0 UI screen(s), 1 world"));
+            summary.live = Some(LiveLine {
+                address: "127.0.0.1:4000".to_owned(),
+                calls: 12,
+                edits: 2,
+                screenshots: vec!["live/frame_10.png".to_owned()],
+            });
+            let text = human_summary(&summary, true);
+            assert!(
+                text.contains(
+                    "\nlive protocol on 127.0.0.1:4000: 12 call(s), 2 edit(s), 1 screenshot(s)\n"
+                ),
+                "{text}"
+            );
         }
     }
 }
