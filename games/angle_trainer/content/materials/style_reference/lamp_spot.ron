@@ -1,0 +1,6 @@
+// materials/style_reference/lamp_spot.ron: the glowing fixture of the white spot on the inner
+// wall (its light is the spot light next to it in the scene).
+Material(
+    model: Emissive,
+    emissive: (6.0, 5.6, 4.8),
+)

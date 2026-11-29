@@ -1,0 +1,12 @@
+// materials/style_reference/floor.ron: the clean warm-sand tiles of the style reference
+// courtyard (design §2, ADR-0106, ADR-0202): 4 x 4 tiles per texture repeat, 6 repeats over the
+// 24 m floor (tiles of 1 m), with bevelled edges in the normal map.
+Material(
+    model: StandardPbr,
+    albedo: "processed/style_reference/floor_albedo.ktx2",
+    normal: "processed/style_reference/floor_normal.ktx2",
+    normal_strength: 0.5,
+    roughness_scale: 0.85,
+    uv_scale: (6.0, 6.0),
+    style: StyleParams(wrap: 0.1, specular_clamp: 0.6),
+)

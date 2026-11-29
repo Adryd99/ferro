@@ -60,9 +60,12 @@ coincidano.
 - **File generati**: li scrive il test ignorato `write_style_reference_files` di
   `crates/ferro_cli/tests/style_reference.rs`, eseguito in WSL: il codice generatore usa
   funzioni trascendenti della libreria standard (`sin`, `powf`, `acos`), che possono differire
-  nell'ultimo bit fra piattaforme, e i golden del renderer sono resi su Linux. Un test normale
-  ricontrolla i file contro il codice con una tolleranza piccola (±1 sui canali a 8 bit, 1e-5
-  relativo sui float), legge mesh, luci, camere, sole e cielo della scena e li confronta con
+  nell'ultimo bit fra piattaforme, e i golden del renderer sono resi su Linux (generati su
+  Windows, texture e mesh sono identiche byte per byte, il cielo no). Un test normale ricontrolla
+  i file contro il codice con una tolleranza piccola: ±1 sui canali a 8 bit, 1e-5 sulle mesh e 1
+  % relativo sul cielo HDR, perché il bordo ripido del disco solare trasforma l'ultimo bit di
+  `acos` in qualche millesimo (3e-3 fra Windows e Linux, invisibile dopo la cottura
+  dell'ambiente). Legge anche luci, camere, sole e cielo della scena e li confronta con
   `reference::cameras()`, `lights()`, `sun()` e `sky_colors()`. I file non hanno un manifest
   `.meta.ron` (ADR-0031): non sono importati, sono generati dal codice dell'engine.
 

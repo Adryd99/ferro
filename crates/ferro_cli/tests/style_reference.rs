@@ -7,9 +7,10 @@
 //!   `powf` and `acos`, whose last bit may differ between platforms):
 //!   `cargo test -p ferro_cli --test style_reference -- --ignored write_style_reference_files`.
 //! - The other tests check, without a GPU, that the files still are the code's (within a
-//!   tolerance far below anything visible), that the scene has the code's cameras, lights, sun
-//!   and sky, and that the trainer's goldens of the scene match the renderer's own goldens
-//!   within the tolerance of ADR-0070.
+//!   tolerance far below anything visible: ±1 on 8-bit channels, 1e-5 on meshes, 1 % on the
+//!   HDR sky, whose sun disc edge amplifies the last bit of `acos`), that the scene has the
+//!   code's cameras, lights, sun and sky, and that the trainer's goldens of the scene match the
+//!   renderer's own goldens within the tolerance of ADR-0070.
 
 mod common;
 
@@ -148,8 +149,9 @@ fn close_bytes(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.abs_diff(*y) <= 1)
 }
 
-/// Whether two arrays of little-endian `f32` agree within 1e-5, relative to the larger value.
-fn close_floats(a: &[u8], b: &[u8]) -> bool {
+/// The largest difference between two arrays of little-endian `f32`, relative to the larger
+/// value (at least 1); infinite for arrays of different lengths.
+fn float_difference(a: &[u8], b: &[u8]) -> f32 {
     let floats = |bytes: &[u8]| -> Vec<f32> {
         bytes
             .as_chunks::<4>()
@@ -159,10 +161,13 @@ fn close_floats(a: &[u8], b: &[u8]) -> bool {
             .collect()
     };
     let (a, b) = (floats(a), floats(b));
-    a.len() == b.len()
-        && a.iter()
-            .zip(&b)
-            .all(|(x, y)| (x - y).abs() <= 1e-5 * x.abs().max(y.abs()).max(1.0))
+    if a.len() != b.len() {
+        return f32::INFINITY;
+    }
+    a.iter()
+        .zip(&b)
+        .map(|(x, y)| (x - y).abs() / x.abs().max(y.abs()).max(1.0))
+        .fold(0.0, f32::max)
 }
 
 #[test]
@@ -182,11 +187,17 @@ fn the_generated_textures_and_sky_are_the_codes() {
             "{name}"
         );
         for (level, (a, b)) in found.mips.iter().zip(&expected.mips).enumerate() {
-            let close = match expected.format {
-                TextureFormat::Rgba32Float => close_floats(a, b),
-                _ => close_bytes(a, b),
-            };
-            assert!(close, "{name}: mip {level} differs from the code");
+            if expected.format == TextureFormat::Rgba32Float {
+                // The steep edge of the sun disc turns a last-bit difference of `acos` between
+                // platforms into a few parts per thousand (3e-3 between Windows and Linux).
+                let difference = float_difference(a, b);
+                assert!(
+                    difference <= 1e-2,
+                    "{name}: mip {level} differs from the code by {difference:e} (relative)"
+                );
+            } else {
+                assert!(close_bytes(a, b), "{name}: mip {level} differs from the code");
+            }
         }
     }
 }

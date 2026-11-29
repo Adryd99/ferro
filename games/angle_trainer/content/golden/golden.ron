@@ -1,0 +1,22 @@
+// golden/golden.ron: what `ferro golden` renders and compares with the references of this
+// folder (ADR-0201). Goldens are canonical on Linux + lavapipe (ADR-0008); elsewhere they are
+// skipped. Bless new or changed references with `ferro golden --update` in WSL, after opening
+// the images.
+Golden(
+    scenes: [
+        // The style reference scene (design §2, ADR-0202) from its four cameras, and the
+        // diagnostic views of its overview: the same images as the renderer's own goldens.
+        (
+            scene: "scenes/style_reference.ron",
+            cameras: ["cam_overview", "cam_corner", "cam_enemy", "cam_sign"],
+            ticks: [0],
+            views: ["lit"],
+        ),
+        (
+            scene: "scenes/style_reference.ron",
+            cameras: ["cam_overview"],
+            ticks: [0],
+            views: ["lighting", "ao", "shadow_cascades", "light_clusters"],
+        ),
+    ],
+)

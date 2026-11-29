@@ -1,0 +1,10 @@
+// materials/style_reference/wall.ron: two-tone painted wall panels (cream above, blue-grey
+// band below) in calm, desaturated colors. The wall meshes have texture coordinates in meters:
+// one repeat is 4 m wide and 3.6 m tall.
+Material(
+    model: StandardPbr,
+    albedo: "processed/style_reference/wall_albedo.ktx2",
+    roughness_scale: 0.9,
+    uv_scale: (0.25, 0.2777778),
+    style: StyleParams(rim: 0.15, wrap: 0.2, specular_clamp: 0.6, saturation: 0.9),
+)

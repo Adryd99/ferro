@@ -1,0 +1,8 @@
+// materials/style_reference/enemy.ron: the saturated red of the "enemy" (sRGB 228, 46, 38)
+// with a strong rim, against calm walls (figure/ground contrast, design §2).
+Material(
+    model: StandardPbr,
+    albedo_tint: (0.77582234, 0.027320892, 0.019382361),
+    roughness_scale: 0.5,
+    style: StyleParams(rim: 0.35, wrap: 0.3, specular_clamp: 0.8, saturation: 1.1),
+)

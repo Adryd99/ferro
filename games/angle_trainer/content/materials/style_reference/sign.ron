@@ -1,0 +1,7 @@
+// materials/style_reference/sign.ron: the direction sign (arrow and "A" on a dark panel), lit
+// by its own warm emission in the shade of the inner wall.
+Material(
+    model: Emissive,
+    albedo: "processed/style_reference/sign_albedo.ktx2",
+    emissive: (6.0, 4.6, 2.2),
+)

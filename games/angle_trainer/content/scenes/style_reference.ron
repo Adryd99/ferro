@@ -1,0 +1,130 @@
+// scenes/style_reference.ron: the scene that fixes the look (design §2, ADR-0106, ADR-0202),
+// transcribed from `ferro_render::reference::build`, whose goldens it must match: every change
+// of the renderer is compared with its golden images (content/golden/style_reference/).
+//
+// A 24 x 24 m courtyard in calm, desaturated colors: a tiled floor, two-tone painted walls with
+// inner corners (shadows and ambient occlusion), an inner wall to clear, a low cover block,
+// crates and barrels in rough dielectrics, metal only on a pipe and the sign frame, a painted
+// site letter, an emissive direction sign, a warm lamp above the crates and a white spot, both
+// in the shade, and a saturated red "enemy" that must stand out from the walls.
+//
+// Unit meshes are primitives; the walls and the cover (boxes with texture coordinates in
+// meters), the barrels, the pipe and the enemy capsule are the meshes of the generated
+// `processed/style_reference/meshes.glb`. The textures and the HDR sky are generated KTX2 files
+// (`crates/ferro_cli/tests/style_reference.rs` writes and checks them). Instances keep the names
+// and the order of the code.
+Scene(
+    seed: 1,
+    style: "style/default.ron",
+    environment: Environment(
+        // The sky of `reference::sky_image(1024)`: the gradient below with a sun disc and a halo
+        // in the direction of the sun; the gradient alone is the renderer's fallback.
+        sky_hdri: "processed/style_reference/sky.ktx2",
+        sky: Sky(
+            zenith: (0.2, 0.36, 0.72),
+            horizon: (0.6, 0.7, 0.86),
+            ground: (0.36, 0.32, 0.27),
+            intensity: 1.0,
+        ),
+        // From the south-west, about 48 degrees high: long wall shadows across the floor.
+        sun: Sun(direction: (0.45, -0.75, -0.5), color: (1.0, 0.96, 0.9), intensity: 6.0),
+    ),
+    entities: [
+        // 24 x 24 m: the unit plane scaled, the same vertices and texture coordinates as the
+        // code's 24 x 24 m plane.
+        (name: "floor",
+         components: { "MeshRenderer": (primitive: Plane, material: "materials/style_reference/floor.ron") },
+         transform: (scale: (24, 1, 24))),
+        // Walls 3.6 m high and 0.4 m thick.
+        (name: "wall_north",
+         components: { "MeshRenderer": (mesh: "processed/style_reference/meshes.glb#wall_long", material: "materials/style_reference/wall.ron") },
+         transform: (pos: (0, 1.8, -8.2))),
+        (name: "wall_west",
+         components: { "MeshRenderer": (mesh: "processed/style_reference/meshes.glb#wall_side", material: "materials/style_reference/wall.ron") },
+         transform: (pos: (-8.2, 1.8, -2.2))),
+        (name: "wall_inner",
+         components: { "MeshRenderer": (mesh: "processed/style_reference/meshes.glb#wall_inner", material: "materials/style_reference/wall.ron") },
+         transform: (pos: (-1.5, 1.8, -6))),
+        (name: "wall_east",
+         components: { "MeshRenderer": (mesh: "processed/style_reference/meshes.glb#wall_east", material: "materials/style_reference/wall.ron") },
+         transform: (pos: (8.2, 1.8, -5.2))),
+        (name: "cover",
+         components: { "MeshRenderer": (mesh: "processed/style_reference/meshes.glb#cover", material: "materials/style_reference/concrete.ron") },
+         transform: (pos: (3.4, 0.5, -2.2))),
+        // The painted site letter: a transparent decal 1 cm in front of the north wall.
+        (name: "letter_a",
+         components: { "MeshRenderer": (primitive: Plane, material: "materials/style_reference/letter.ron") },
+         transform: (pos: (-4.6, 2, -7.99), pitch_deg: 90, scale: (1.6, 1, 1.6))),
+        // Crates in the north-west corner (one stacked) and against the inner wall.
+        (name: "crate_a",
+         components: { "MeshRenderer": (primitive: Cube, material: "materials/style_reference/crate.ron") },
+         transform: (pos: (-7.15, 0.6, -7.15), yaw_deg: 8, scale: 1.2)),
+        (name: "crate_b",
+         components: { "MeshRenderer": (primitive: Cube, material: "materials/style_reference/crate.ron") },
+         transform: (pos: (-7.2, 1.65, -7.1), yaw_deg: -12, scale: 0.9)),
+        (name: "crate_c",
+         components: { "MeshRenderer": (primitive: Cube, material: "materials/style_reference/crate.ron") },
+         transform: (pos: (-5.75, 0.5, -7.3), yaw_deg: 20)),
+        (name: "crate_d",
+         components: { "MeshRenderer": (primitive: Cube, material: "materials/style_reference/crate.ron") },
+         transform: (pos: (-0.55, 0.6, -7.3), yaw_deg: -6, scale: 1.2)),
+        (name: "barrel_a",
+         components: { "MeshRenderer": (mesh: "processed/style_reference/meshes.glb#barrel", material: "materials/style_reference/barrel.ron") },
+         transform: (pos: (5.3, 0.5, -7.45))),
+        (name: "barrel_b",
+         components: { "MeshRenderer": (mesh: "processed/style_reference/meshes.glb#barrel", material: "materials/style_reference/barrel.ron") },
+         transform: (pos: (6.15, 0.5, -7.2))),
+        // Metal only where needed: a pipe along the north wall that turns down to the floor.
+        (name: "pipe_run",
+         components: { "MeshRenderer": (mesh: "processed/style_reference/meshes.glb#pipe", material: "materials/style_reference/metal.ron") },
+         transform: (pos: (4.3, 3.1, -7.92), roll_deg: 90, scale: (1, 6, 1))),
+        (name: "pipe_drop",
+         components: { "MeshRenderer": (mesh: "processed/style_reference/meshes.glb#pipe", material: "materials/style_reference/metal.ron") },
+         transform: (pos: (7.3, 1.55, -7.92), scale: (1, 3.1, 1))),
+        // The direction sign in a metal frame on the shaded east face of the inner wall.
+        (name: "sign_frame",
+         components: { "MeshRenderer": (primitive: Cube, material: "materials/style_reference/metal.ron") },
+         transform: (pos: (-1.285, 2.45, -5.5), scale: (0.03, 0.56, 1.8))),
+        (name: "sign",
+         components: { "MeshRenderer": (primitive: Cube, material: "materials/style_reference/sign.ron") },
+         transform: (pos: (-1.25, 2.45, -5.5), scale: (0.04, 0.4, 1.6))),
+        // The fixtures of the local lights: the warm lamp on the west wall, the spot on the
+        // inner wall.
+        (name: "lamp_warm",
+         components: { "MeshRenderer": (primitive: Cube, material: "materials/style_reference/lamp_warm.ron") },
+         transform: (pos: (-7.91, 2.85, -6.5), scale: (0.18, 0.12, 0.32))),
+        (name: "lamp_spot",
+         components: { "MeshRenderer": (primitive: Cube, material: "materials/style_reference/lamp_spot.ron") },
+         transform: (pos: (-1.22, 3.35, -6.5), scale: (0.16, 0.1, 0.32))),
+        // A capsule 1.8 m tall peeking out from the inner wall.
+        (name: "enemy",
+         components: { "MeshRenderer": (mesh: "processed/style_reference/meshes.glb#capsule", material: "materials/style_reference/enemy.ron") },
+         transform: (pos: (-2.3, 0.9, -3.4))),
+        // The local lights, both where the sun does not reach: a warm lamp in the shade of the
+        // west wall above the crates, and a white spot in the shade of the inner wall, pointing
+        // along (0.25, -1, -0.1).
+        (name: "lamp_warm_light",
+         components: { "PointLight": (color: (1.0, 0.72, 0.42), intensity: 6.0, range: 6.0) },
+         transform: (pos: (-7.55, 2.55, -6.5))),
+        (name: "spot_light",
+         components: { "SpotLight": (color: (1.0, 0.95, 0.85), intensity: 40.0, range: 7.0, inner_angle_degrees: 16.0, outer_angle_degrees: 28.0) },
+         transform: (pos: (-1.05, 3.3, -6.5), yaw_deg: -68.19859, pitch_deg: -74.93004)),
+        // The fixed cameras at eye height (1.65 m), 70 degrees vertically (about 103
+        // horizontally at 16:9). The angles look from the eye at the target of the code.
+        // The whole courtyard: from (4.8, 1.65, 4.6) towards (-2, 1.45, -5).
+        (name: "cam_overview", components: { "Camera": (fov_y_degrees: 70, primary: true) },
+         transform: (pos: (4.8, 1.65, 4.6), yaw_deg: 35.31122, pitch_deg: -0.9739635)),
+        // The inner corner with the crates and the lamp: from (-3, 1.65, -2.6) towards
+        // (-7, 0.9, -7.3).
+        (name: "cam_corner", components: { "Camera": (fov_y_degrees: 70) },
+         transform: (pos: (-3, 1.65, -2.6), yaw_deg: 40.399902, pitch_deg: -6.928737)),
+        // The enemy at the inner wall, about 8 m away: from (2.4, 1.65, 3.2) towards
+        // (-2.3, 1.35, -3.4).
+        (name: "cam_enemy", components: { "Camera": (fov_y_degrees: 70) },
+         transform: (pos: (2.4, 1.65, 3.2), yaw_deg: 35.45547, pitch_deg: -2.1204507)),
+        // The sign, the spot and the bloom in the shade of the inner wall: from (2.6, 1.65, -1.6)
+        // towards (-1.3, 1.7, -6.2).
+        (name: "cam_sign", components: { "Camera": (fov_y_degrees: 70) },
+         transform: (pos: (2.6, 1.65, -1.6), yaw_deg: 40.29215, pitch_deg: 0.4750198)),
+    ],
+)
