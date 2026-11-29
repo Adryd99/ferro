@@ -2,7 +2,9 @@
 //! every expectation (design §9, ADR-0072, ADR-0160, ADR-0162). Every selected file is checked
 //! as `ferro validate` checks scenarios before anything runs (its input included); then each
 //! runs with `ferro_testkit::runner`, writing its files to `<out>/scenarios/<name>/` (with
-//! `session.input.ron`, the recorded input of a script).
+//! `session.input.ron`, the recorded input of a script). When a scenario has `shots` the GPU is
+//! opened once: the screenshots go to `shots/` and are compared with their golden references
+//! that exist (ADR-0200); without an adapter they are skipped with the reason.
 
 mod report;
 mod select;
@@ -12,8 +14,11 @@ use std::path::{Path, PathBuf};
 
 use clap::Args;
 use ferro_app::EngineError;
-use ferro_core::Diagnostic;
-use ferro_testkit::runner::{self, RunnerError, RunnerOptions};
+use ferro_app::render::Offscreen;
+use ferro_core::{ContentRoot, Diagnostic};
+use ferro_render::AdapterRequest;
+use ferro_testkit::golden::{AdapterIdentity, GoldenContext, GoldenSettings};
+use ferro_testkit::runner::{self, GoldenMode, RunnerError, RunnerOptions, ShotCapture, Shots};
 use ferro_testkit::scenario::Scenario;
 use serde::Serialize;
 
@@ -64,8 +69,7 @@ pub fn run(args: &ScenarioArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
         None => select::all(&project)?,
     };
     let warnings = check(&project, &selection)?;
-    let command = command_line();
-    let mut entries = Vec::new();
+    let mut parsed = Vec::new();
     for selected in &selection.scenarios {
         let scenario = Scenario::parse(&selected.text, &selected.file).map_err(|diagnostic| {
             Failure::validation(
@@ -73,6 +77,20 @@ pub fn run(args: &ScenarioArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
                 vec![diagnostic],
             )
         })?;
+        parsed.push((selected, scenario));
+    }
+    // One renderer for every scenario with screenshots (ADR-0200); none without them.
+    let mut camera = if parsed
+        .iter()
+        .any(|(_, scenario)| !scenario.shots.is_empty())
+    {
+        Some(Camera::open(&root)?)
+    } else {
+        None
+    };
+    let command = command_line();
+    let mut entries = Vec::new();
+    for (selected, scenario) in &parsed {
         let out_dir = scenario_dir(&args.out, &selected.name);
         let options = RunnerOptions {
             file: selected.file.clone(),
@@ -80,7 +98,12 @@ pub fn run(args: &ScenarioArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
             command: command.clone(),
         };
         tracing::info!(scenario = %selected.file, "running scenario");
-        let entry = match runner::run(&project.game, &root, &scenario, &options) {
+        let mut shots = match camera.as_mut() {
+            Some(camera) => camera.shots(),
+            None => Shots::not_requested(),
+        };
+        let ran = runner::run_with_shots(&project.game, &root, scenario, &options, &mut shots);
+        let entry = match ran {
             Ok(run) => Entry::ran(
                 selected,
                 out_dir.display().to_string(),
@@ -172,8 +195,60 @@ fn not_run(selected: &Selected, error: RunnerError) -> Result<Entry, Failure> {
     }
 }
 
+/// How `ferro scenario` takes screenshots (ADR-0200): a renderer on the adapter of the
+/// environment with the golden context of the game's content, or why there is none.
+enum Camera {
+    /// A usable adapter.
+    Ready {
+        /// The renderer.
+        offscreen: Box<Offscreen>,
+        /// Gate and settings of the golden comparisons (`FERRO_GOLDEN_*`, ADR-0070).
+        golden: GoldenContext,
+    },
+    /// No usable adapter: every screenshot is skipped with this reason.
+    Unavailable(String),
+}
+
+impl Camera {
+    /// Opens the GPU chosen by the environment (ADR-0023) for `root`; a GPU that cannot be
+    /// opened skips the screenshots with the reason instead of failing the scenarios.
+    fn open(root: &ContentRoot) -> Result<Self, Failure> {
+        let settings =
+            GoldenSettings::from_env().map_err(|error| Failure::usage(format!("{error}")))?;
+        match Offscreen::new(&AdapterRequest::from_env(), root.clone()) {
+            Ok(offscreen) => {
+                let adapter = AdapterIdentity::of(offscreen.adapter());
+                tracing::info!(adapter = %adapter.name, "screenshots rendered offscreen");
+                let golden = GoldenContext::new(root.path(), settings, &adapter);
+                Ok(Self::Ready {
+                    offscreen: Box::new(offscreen),
+                    golden,
+                })
+            }
+            Err(error) => {
+                let reason = format!("no usable GPU adapter for the screenshot: {error}");
+                tracing::warn!("{reason}");
+                Ok(Self::Unavailable(reason))
+            }
+        }
+    }
+
+    /// The screenshots of the next scenario: captured and compared with existing references,
+    /// or skipped.
+    fn shots(&mut self) -> Shots<'_> {
+        match self {
+            Self::Ready { offscreen, golden } => Shots::Capture(ShotCapture {
+                offscreen: offscreen.as_mut(),
+                golden: Some(golden),
+                mode: GoldenMode::IfReference,
+            }),
+            Self::Unavailable(reason) => Shots::Skip(reason.clone()),
+        }
+    }
+}
+
 /// `<out>/scenarios/<name>` (a name may have `/`-separated folders).
-fn scenario_dir(out: &Path, name: &str) -> PathBuf {
+pub(crate) fn scenario_dir(out: &Path, name: &str) -> PathBuf {
     name.split('/')
         .fold(out.join("scenarios"), |dir, part| dir.join(part))
 }

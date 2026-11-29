@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::format::{Expectation, Scenario};
-use super::record::{EventRecord, RunError, RunRecord};
+use super::record::{EventRecord, RunError, RunRecord, ShotGolden};
 use crate::expr::{EvalErrorKind, Expr, Names};
 
 /// How many related events or errors a failure lists.
@@ -102,23 +102,53 @@ pub struct OutcomeCounts {
 pub enum ShotStatus {
     /// The runner took it.
     Taken,
-    /// The runner could not take it (never counted as taken, ADR-0070).
+    /// The runner could not take it here: no capture, no adapter, no output folder, a run that
+    /// stopped before (never counted as taken, ADR-0070).
     Skipped,
+    /// The capture was attempted and failed (a camera that is gone, a content problem, a GPU
+    /// error): the scenario fails (ADR-0200).
+    Failed,
+}
+
+impl ShotStatus {
+    /// Lowercase name, as serialized.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Taken => "taken",
+            Self::Skipped => "skipped",
+            Self::Failed => "failed",
+        }
+    }
 }
 
 /// One screenshot of `shots`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ShotReport {
     /// Tick at the end of which it is taken.
     pub tick: u64,
-    /// Taken or skipped.
+    /// Taken, skipped or failed.
     pub status: ShotStatus,
-    /// The image, when taken.
+    /// The image, when taken (relative to the scenario's output folder).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<PathBuf>,
-    /// Why it was skipped.
+    /// Why it was skipped or failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// The comparison with its golden reference, when one was made (ADR-0200).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub golden: Option<ShotGolden>,
+}
+
+impl ShotReport {
+    /// Whether this screenshot fails the scenario: its capture failed, or its golden failed or
+    /// is missing.
+    pub fn is_failure(&self) -> bool {
+        self.status == ShotStatus::Failed
+            || self
+                .golden
+                .as_ref()
+                .is_some_and(|golden| golden.status.is_failure())
+    }
 }
 
 /// Outcome of a whole scenario (ADR-0160).
@@ -147,7 +177,8 @@ impl ScenarioOutcome {
 /// The result of a whole scenario.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct ScenarioReport {
-    /// True when every expectation passed and the run did not stop early.
+    /// True when every expectation passed, the run did not stop early and no screenshot failed
+    /// (its capture or its golden, ADR-0200).
     pub passed: bool,
     /// Outcome counts.
     pub counts: OutcomeCounts,
@@ -169,15 +200,29 @@ impl ScenarioReport {
             .filter(|e| e.outcome != Outcome::Passed)
     }
 
-    /// `passed`, `failed` (an expectation failed or the run stopped) or `error`.
+    /// `passed`, `failed` (an expectation failed, the run stopped or a screenshot failed) or
+    /// `error`.
     pub fn outcome(&self) -> ScenarioOutcome {
         if self.passed {
             ScenarioOutcome::Passed
-        } else if self.counts.failed > 0 || self.stopped.is_some() {
+        } else if self.counts.failed > 0 || self.stopped.is_some() || self.has_shot_failures() {
             ScenarioOutcome::Failed
         } else {
             ScenarioOutcome::Error
         }
+    }
+
+    /// Whether a screenshot failed: its capture, or its golden (`failed` or `missing`).
+    pub fn has_shot_failures(&self) -> bool {
+        self.shots.iter().any(ShotReport::is_failure)
+    }
+
+    /// Screenshots with `status`.
+    pub fn count_shots(&self, status: ShotStatus) -> usize {
+        self.shots
+            .iter()
+            .filter(|shot| shot.status == status)
+            .count()
     }
 
     /// Whether an expectation could not be checked because of `source`.
@@ -189,10 +234,7 @@ impl ScenarioReport {
 
     /// Screenshots that were skipped.
     pub fn skipped_shots(&self) -> usize {
-        self.shots
-            .iter()
-            .filter(|shot| shot.status == ShotStatus::Skipped)
-            .count()
+        self.count_shots(ShotStatus::Skipped)
     }
 
     /// Asserts inside a `#[test]` that every expectation passed.
@@ -215,13 +257,16 @@ impl fmt::Display for ScenarioReport {
             "{} passed, {} failed, {} errors",
             c.passed, c.failed, c.errors
         )?;
-        let skipped = self.skipped_shots();
-        if skipped > 0 {
-            write!(
-                f,
-                "; {skipped} screenshot{} skipped",
-                if skipped == 1 { "" } else { "s" }
-            )?;
+        for status in [ShotStatus::Skipped, ShotStatus::Failed] {
+            let count = self.count_shots(status);
+            if count > 0 {
+                write!(
+                    f,
+                    "; {count} screenshot{} {}",
+                    if count == 1 { "" } else { "s" },
+                    status.as_str()
+                )?;
+            }
         }
         for e in &self.expectations {
             write!(f, "\n[{}] {}", e.index, e.outcome.label())?;
@@ -243,7 +288,19 @@ impl fmt::Display for ScenarioReport {
         }
         for shot in &self.shots {
             if let Some(reason) = &shot.reason {
-                write!(f, "\nscreenshot at tick {} skipped: {reason}", shot.tick)?;
+                write!(
+                    f,
+                    "\nscreenshot at tick {} {}: {reason}",
+                    shot.tick,
+                    shot.status.as_str()
+                )?;
+            }
+            if let Some(golden) = &shot.golden {
+                write!(
+                    f,
+                    "\nscreenshot at tick {}: golden {}: {}",
+                    shot.tick, golden.status, golden.message
+                )?;
             }
         }
         Ok(())
@@ -309,39 +366,44 @@ pub fn evaluate(scenario: &Scenario, record: &RunRecord) -> ScenarioReport {
         }
     }
     let stopped = record.stop();
+    let shots = shots(scenario, record);
+    let shot_failure = shots.iter().any(ShotReport::is_failure);
     ScenarioReport {
-        passed: counts.failed == 0 && counts.errors == 0 && stopped.is_none(),
+        passed: counts.failed == 0 && counts.errors == 0 && stopped.is_none() && !shot_failure,
         counts,
         expectations,
         stopped,
-        shots: shots(scenario, record),
+        shots,
     }
 }
 
-/// A report for every tick of `scenario.shots`: taken when the record has its image, skipped
+/// A report for every tick of `scenario.shots`: taken when the record has its image (with its
+/// golden comparison, if one was made), failed when the runner tried and failed, skipped
 /// otherwise (with the runner's reason).
 fn shots(scenario: &Scenario, record: &RunRecord) -> Vec<ShotReport> {
     scenario
         .shot_ticks()
         .into_iter()
-        .map(|tick| match record.shots.get(&tick) {
-            Some(path) => ShotReport {
-                tick,
-                status: ShotStatus::Taken,
-                path: Some(path.clone()),
-                reason: None,
-            },
-            None => {
-                ShotReport {
-                    tick,
-                    status: ShotStatus::Skipped,
-                    path: None,
-                    reason: Some(
-                        record.skipped_shots.get(&tick).cloned().unwrap_or_else(|| {
+        .map(|tick| {
+            let (status, path, reason) = match record.shots.get(&tick) {
+                Some(path) => (ShotStatus::Taken, Some(path.clone()), None),
+                None => match record.failed_shots.get(&tick) {
+                    Some(reason) => (ShotStatus::Failed, None, Some(reason.clone())),
+                    None => (
+                        ShotStatus::Skipped,
+                        None,
+                        Some(record.skipped_shots.get(&tick).cloned().unwrap_or_else(|| {
                             "the runner did not take this screenshot".to_owned()
-                        }),
+                        })),
                     ),
-                }
+                },
+            };
+            ShotReport {
+                tick,
+                status,
+                path,
+                reason,
+                golden: record.shot_goldens.get(&tick).cloned(),
             }
         })
         .collect()
@@ -607,7 +669,8 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{ErrorSource, ExpectationReport, Outcome, ShotStatus, evaluate};
-    use crate::scenario::{EventRecord, RunRecord, Scenario, Snapshot};
+    use crate::golden::GoldenStatus;
+    use crate::scenario::{EventRecord, RunRecord, Scenario, ShotGolden, Snapshot};
 
     /// A 100-tick scenario with the given expectations (RON).
     fn scenario(expect: &str) -> Scenario {
@@ -885,5 +948,67 @@ mod tests {
         assert_eq!(report.skipped_shots(), 2);
         assert!(report.passed, "screenshots are not expectations");
         assert_eq!(report.outcome(), super::ScenarioOutcome::Passed);
+    }
+
+    fn golden(status: GoldenStatus) -> ShotGolden {
+        ShotGolden {
+            status,
+            reference: "golden/scenario-test/cam_3.png".to_owned(),
+            message: format!("the golden is {status}"),
+            comparison: None,
+        }
+    }
+
+    #[test]
+    fn a_failed_capture_or_golden_fails_the_scenario() {
+        let text = "(scene: \"scenes/a.ron\", seed: 1, run_ticks: 10, shots: [3, 5], \
+                    expect: [NoErrors])";
+        let scenario = Scenario::parse(text, "scenarios/test.ron").expect("valid");
+        let mut run = record(Vec::new(), &[3]);
+        run.shot_goldens.insert(3, golden(GoldenStatus::Skipped));
+        run.skipped_shots.insert(5, "no adapter".to_owned());
+        let report = evaluate(&scenario, &run);
+        assert!(report.passed, "a skipped golden is not a failure");
+        assert_eq!(
+            report.shots[0].golden.as_ref().map(|g| g.status),
+            Some(GoldenStatus::Skipped)
+        );
+
+        for failing in [GoldenStatus::Failed, GoldenStatus::Missing] {
+            run.shot_goldens.insert(3, golden(failing));
+            let report = evaluate(&scenario, &run);
+            assert!(!report.passed, "{failing}");
+            assert!(report.has_shot_failures());
+            assert_eq!(report.outcome(), super::ScenarioOutcome::Failed);
+            assert!(
+                report
+                    .to_string()
+                    .contains(&format!("screenshot at tick 3: golden {failing}")),
+                "{report}"
+            );
+        }
+        run.shot_goldens.insert(3, golden(GoldenStatus::Blessed));
+        assert!(evaluate(&scenario, &run).passed, "a blessed golden passes");
+
+        run.skipped_shots.remove(&5);
+        run.failed_shots
+            .insert(5, "the camera `cam` is gone".to_owned());
+        let report = evaluate(&scenario, &run);
+        assert_eq!(report.shots[1].status, ShotStatus::Failed);
+        assert_eq!(
+            report.shots[1].reason.as_deref(),
+            Some("the camera `cam` is gone")
+        );
+        assert_eq!(report.outcome(), super::ScenarioOutcome::Failed);
+        assert_eq!(report.count_shots(ShotStatus::Failed), 1);
+        let text = report.to_string();
+        assert!(
+            text.starts_with("1 passed, 0 failed, 0 errors; 1 screenshot failed"),
+            "{text}"
+        );
+        assert!(text.contains("screenshot at tick 5 failed: the camera `cam` is gone"));
+        let json = serde_json::to_value(&report).expect("json");
+        assert_eq!(json["shots"][1]["status"], "failed");
+        assert_eq!(json["shots"][0]["golden"]["status"], "blessed");
     }
 }

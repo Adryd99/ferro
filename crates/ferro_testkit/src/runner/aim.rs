@@ -10,7 +10,7 @@ use ferro_core::math::Vec3;
 use ferro_ecs::{Entity, With, World};
 use ferro_input::{LookSettings, ViewAngles};
 use ferro_physics::{Hitboxes, Pose};
-use ferro_scene::Attachment;
+use ferro_scene::{Attachment, Camera};
 
 use crate::scenario::EntityPath;
 
@@ -38,16 +38,24 @@ pub(crate) fn look_counts(
     Ok(counts(view, yaw, pitch, &look))
 }
 
-/// Where `controlled` looks from (ADR-0121, ADR-0162): the world position of its first attached
-/// child marked [`Eye`] (in entity order), where the camera sits; otherwise, with a [`Hitscan`],
-/// the eye of its weapon (`eye_height` above its pose: where its shots start); otherwise its
-/// own position.
+/// Where `controlled` looks from (ADR-0121, ADR-0162, ADR-0200): the world position of its
+/// first attached child with a [`Camera`] (in entity order), where the image is taken from;
+/// otherwise of its first attached child marked [`Eye`]; otherwise, with a [`Hitscan`], the eye
+/// of its weapon (`eye_height` above its pose: where its shots start); otherwise its own
+/// position.
 fn eye(world: &World, controlled: Entity, label: &str) -> Result<Vec3, String> {
-    let marked = world
-        .query_filtered::<&Attachment, With<Eye>>()
+    let camera = world
+        .query_filtered::<&Attachment, With<Camera>>()
         .iter()
         .filter(|(_, attachment)| attachment.parent == controlled)
-        .find_map(|(eye, _)| translation(world, eye));
+        .find_map(|(child, _)| translation(world, child));
+    let marked = camera.or_else(|| {
+        world
+            .query_filtered::<&Attachment, With<Eye>>()
+            .iter()
+            .filter(|(_, attachment)| attachment.parent == controlled)
+            .find_map(|(eye, _)| translation(world, eye))
+    });
     if let Some(position) = marked {
         return Ok(position);
     }
@@ -154,7 +162,7 @@ mod tests {
     use ferro_ecs::{Entity, Name, World};
     use ferro_input::{LookSettings, ViewAngles};
     use ferro_physics::{Hitbox, Hitboxes, Pose, PrimitiveShape};
-    use ferro_scene::Attachment;
+    use ferro_scene::{Attachment, Camera};
 
     use super::{angles_towards, counts, eye, shortest_turn, target_point};
     use crate::scenario::EntityPath;
@@ -216,6 +224,17 @@ mod tests {
             ))
             .expect("spawn");
         assert_eq!(eye(&world, player, "player"), Ok(Vec3::new(1.0, 1.62, 1.0)));
+        // A child with a camera wins over the marked eye (ADR-0200): the screenshot is taken
+        // from there, so the target ends up in the middle of the image.
+        world
+            .spawn((
+                Name::new("player/camera"),
+                above(player, 1.8),
+                at(1.0, 1.8, 1.0),
+                Camera::default(),
+            ))
+            .expect("spawn");
+        assert_eq!(eye(&world, player, "player"), Ok(Vec3::new(1.0, 1.8, 1.0)));
         let ghost = world.spawn((Name::new("ghost"),)).expect("spawn");
         assert_eq!(
             eye(&world, ghost, "ghost"),

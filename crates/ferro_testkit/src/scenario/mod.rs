@@ -19,6 +19,8 @@ pub use evaluate::{
     ErrorSource, ExpectationReport, Outcome, OutcomeCounts, ScenarioOutcome, ScenarioReport,
     ShotReport, ShotStatus, evaluate,
 };
-pub use format::{Expectation, Scenario, ScenarioInput, ScriptStep};
+pub use format::{
+    DEFAULT_SHOT_SIZE, Expectation, Scenario, ScenarioInput, ScriptStep, max_shot_side,
+};
 pub use names::{ActionName, EntityPath, NameError};
-pub use record::{EventRecord, RunError, RunRecord, Snapshot, events_from_jsonl};
+pub use record::{EventRecord, RunError, RunRecord, ShotGolden, Snapshot, events_from_jsonl};

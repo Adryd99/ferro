@@ -26,6 +26,7 @@
 mod check;
 pub mod gate;
 mod layout;
+pub mod manifest;
 
 use std::path::PathBuf;
 
@@ -37,9 +38,10 @@ use crate::image_io::ImageIoError;
 pub use check::{GoldenContext, GoldenReport, GoldenStatus, GoldenSummary};
 pub use gate::{AdapterIdentity, GateDecision, GoldenEnvironment};
 pub use layout::{
-    GOLDEN_DIR, GoldenId, OUTPUT_DIR, OutputFile, default_output_root, discover_references,
-    find_target_dir, target_dir,
+    GOLDEN_DIR, GoldenId, OUTPUT_DIR, OutputFile, SCENARIO_PREFIX, default_output_root,
+    discover_references, find_target_dir, scenario_scene, scene_name, target_dir,
 };
+pub use manifest::{GoldenManifest, MANIFEST_FILE, SceneCase};
 
 /// Environment variable that makes golden checks write new references.
 pub const BLESS_VAR: &str = "FERRO_GOLDEN_BLESS";

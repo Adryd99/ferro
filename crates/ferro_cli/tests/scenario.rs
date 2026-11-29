@@ -113,18 +113,30 @@ fn the_trainer_examples_pass_and_write_their_files() {
                 .expect("a count")
         })
         .sum();
-    let skipped = entries
-        .iter()
-        .filter_map(|entry| entry["report"]["shots"].as_array())
-        .flatten()
-        .filter(|shot| shot["status"] == "skipped")
-        .count();
+    let shots = || {
+        entries
+            .iter()
+            .filter_map(|entry| entry["report"]["shots"].as_array())
+            .flatten()
+    };
+    let with_status = |status: &str| shots().filter(|shot| shot["status"] == status).count();
+    let golden = |status: &str| {
+        shots()
+            .filter(|shot| shot["golden"]["status"] == status)
+            .count()
+    };
     assert_eq!(
         data["summary"],
         json!({
             "scenarios": listed.len(), "passed": listed.len(), "failed": 0, "errors": 0,
             "expectations": {"passed": expectations, "failed": 0, "errors": 0},
-            "shots_skipped": skipped,
+            "shots_taken": with_status("taken"),
+            "shots_skipped": with_status("skipped"),
+            "shots_failed": 0,
+            "goldens": {
+                "passed": golden("passed"), "failed": 0, "missing": 0,
+                "blessed": golden("blessed"), "skipped": golden("skipped"),
+            },
         })
     );
     for (name, hash) in EXAMPLES {
@@ -750,9 +762,20 @@ fn a_broken_file_that_scenarios_use_makes_each_of_them_invalid() {
     );
 }
 
+/// `FERRO_GPU_REQUIRE`: `1` or `true` turns GPU skips into failures (ADR-0023).
+fn gpu_required() -> bool {
+    matches!(
+        std::env::var("FERRO_GPU_REQUIRE").as_deref().map(str::trim),
+        Ok("1" | "true")
+    )
+}
+
 #[test]
-fn screenshots_are_reported_as_skipped_never_as_taken() {
-    let with_shots = SPAWNS.replace("run_ticks: 10,", "run_ticks: 10,\n    shots: [5, 9],");
+fn screenshots_are_taken_with_a_gpu_and_skipped_with_the_reason_without() {
+    let with_shots = SPAWNS.replace(
+        "run_ticks: 10,",
+        "run_ticks: 10,\n    shots: [5, 9],\n    shot_size: (192, 108),",
+    );
     let content = content_with("shots", &[("scenarios/shots.ron", &with_shots)]);
     let out = out_dir("shots");
     let args = [
@@ -767,28 +790,67 @@ fn screenshots_are_reported_as_skipped_never_as_taken() {
     let entry = &data["scenarios"][0];
     assert_eq!(
         entry["outcome"], "passed",
-        "a skipped screenshot is not a failure"
+        "neither a taken nor a skipped screenshot fails a scenario"
     );
     let shots = &entry["report"]["shots"];
     assert_eq!(shots[0]["tick"], 5);
-    assert_eq!(shots[0]["status"], "skipped");
-    assert_eq!(shots[0]["reason"], ferro_testkit::runner::SHOTS_UNAVAILABLE);
-    assert!(shots[0].get("path").is_none(), "{shots}");
-    assert_eq!(data["summary"]["shots_skipped"], 2);
+    let dir = out.join("scenarios").join("shots");
+    if data["summary"]["shots_skipped"] == 2 {
+        assert!(
+            !gpu_required(),
+            "no adapter with FERRO_GPU_REQUIRE: {shots}"
+        );
+        assert_eq!(shots[0]["status"], "skipped");
+        let reason = shots[0]["reason"].as_str().expect("a reason");
+        assert!(reason.starts_with("no usable GPU adapter"), "{reason}");
+        assert!(shots[0].get("path").is_none(), "{shots}");
+        eprintln!("skipped the screenshot part of the test: {reason}");
+        return;
+    }
+    // Taken with the scene's primary camera, at the size of the scenario (ADR-0200).
+    assert_eq!(data["summary"]["shots_taken"], 2, "{data}");
+    assert_eq!(shots[1]["status"], "taken");
+    assert_eq!(shots[1]["path"], "shots/cam_player_start_9.png");
+    assert!(
+        shots[1].get("golden").is_none(),
+        "no reference, no comparison"
+    );
+    let image = ferro_testkit::image_io::load_rgba(&dir.join("shots/cam_player_start_9.png"))
+        .expect("the screenshot");
+    assert_eq!(image.dimensions(), (192, 108));
+    let sidecar: Value = serde_json::from_str(
+        &fs::read_to_string(dir.join("shots/cam_player_start_9.json")).expect("the sidecar"),
+    )
+    .expect("JSON");
+    assert_eq!(sidecar["scene"], "scenes/range_a.ron");
+    assert_eq!(sidecar["tick"], 9);
+    assert_eq!(sidecar["camera"], "cam_player_start");
+    let files: Vec<&str> = entry["files"]
+        .as_array()
+        .expect("files")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(files.contains(&"shots/cam_player_start_5.png"), "{files:?}");
+    assert!(
+        files.contains(&"shots/cam_player_start_9.json"),
+        "{files:?}"
+    );
+    let run_json: Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("run.json")).expect("run.json"))
+            .expect("JSON");
+    assert!(
+        run_json["files"]
+            .as_array()
+            .expect("files")
+            .contains(&json!("shots/cam_player_start_9.png")),
+        "{run_json}"
+    );
     let run = ferro(&args);
     assert_eq!(code(&run), Some(0));
     let text = stdout(&run);
-    assert!(
-        text.contains(&format!(
-            "\n  screenshot at tick 9 skipped: {}\n",
-            ferro_testkit::runner::SHOTS_UNAVAILABLE
-        )),
-        "{text}"
-    );
-    assert!(
-        text.trim_end().ends_with("; 2 screenshots skipped"),
-        "{text}"
-    );
+    assert!(text.contains("\n  screenshot at tick 9: "), "{text}");
+    assert!(text.trim_end().ends_with("; 2 screenshots taken"), "{text}");
 }
 
 #[test]

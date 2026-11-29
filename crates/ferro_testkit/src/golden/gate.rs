@@ -21,6 +21,18 @@ pub struct AdapterIdentity {
     pub backend: String,
 }
 
+impl AdapterIdentity {
+    /// The identity of the adapter a renderer runs on.
+    pub fn of(info: &ferro_render::AdapterInfo) -> Self {
+        Self {
+            name: info.name.clone(),
+            driver: info.driver.clone(),
+            driver_info: info.driver_info.clone(),
+            backend: info.backend.name().to_owned(),
+        }
+    }
+}
+
 /// The environment golden images are canonical in.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct GoldenEnvironment {

@@ -29,6 +29,22 @@ pub struct Scenario {
     /// Ticks at the end of which a screenshot is taken.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shots: Vec<u64>,
+    /// Camera entity of the screenshots (default: the scene's primary camera, else the first
+    /// one; ADR-0200).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shot_camera: Option<String>,
+    /// Width and height of the screenshots in pixels (default: 960 x 540, the golden size).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shot_size: Option<(u32, u32)>,
+}
+
+/// Size of the screenshots of a scenario without `shot_size`: the size of the golden images.
+pub const DEFAULT_SHOT_SIZE: (u32, u32) = (960, 540);
+
+/// The largest side of a screenshot: the 2D texture limit of the renderer's device, which asks
+/// for WebGPU's default limits (ADR-0023).
+pub fn max_shot_side() -> u32 {
+    ferro_render::wgpu::Limits::default().max_texture_dimension_2d
 }
 
 /// Where the input of a scenario comes from.
@@ -179,7 +195,13 @@ impl Scenario {
                 );
             }
         }
+        check.screenshots(self);
         check.diagnostics
+    }
+
+    /// Width and height of the screenshots: `shot_size`, or [`DEFAULT_SHOT_SIZE`].
+    pub fn shot_size(&self) -> (u32, u32) {
+        self.shot_size.unwrap_or(DEFAULT_SHOT_SIZE)
     }
 
     /// Ticks whose state the runner must snapshot for [`super::evaluate`] (the `At` ticks).
@@ -293,6 +315,44 @@ impl Checker<'_> {
                     );
                 }
                 _ => {}
+            }
+        }
+    }
+
+    /// `shot_camera` and `shot_size` (ADR-0200): a name, sides the renderer accepts, and
+    /// screenshots to apply them to.
+    fn screenshots(&mut self, scenario: &Scenario) {
+        let file = self.file;
+        let unused = |field: &str| {
+            Diagnostic::warning(format!(
+                "`{field}` is set but `shots` is empty: no screenshot is taken"
+            ))
+            .in_file(file)
+            .field(field)
+        };
+        if let Some(camera) = &scenario.shot_camera {
+            if camera.is_empty() {
+                self.error(
+                    "shot_camera",
+                    "the name of a camera entity",
+                    "\"\"".to_owned(),
+                    "empty camera name",
+                );
+            } else if scenario.shots.is_empty() {
+                self.diagnostics.push(unused("shot_camera"));
+            }
+        }
+        if let Some((width, height)) = scenario.shot_size {
+            let max = max_shot_side();
+            if !(1..=max).contains(&width) || !(1..=max).contains(&height) {
+                self.error(
+                    "shot_size",
+                    &format!("a width and a height from 1 to {max} pixels"),
+                    format!("({width}, {height})"),
+                    "screenshot size out of range",
+                );
+            } else if scenario.shots.is_empty() {
+                self.diagnostics.push(unused("shot_size"));
             }
         }
     }
@@ -502,5 +562,71 @@ mod tests {
             "`MoveForward` is held past the end of the run (10 ticks)"
         );
         assert_eq!(diagnostics[1].field.as_deref(), Some("shots[1]"));
+    }
+
+    #[test]
+    fn screenshots_have_a_camera_and_a_size() {
+        let plain = parse("(scene: \"scenes/a.ron\", seed: 1, run_ticks: 10, shots: [3])");
+        assert_eq!(
+            (plain.shot_camera.as_deref(), plain.shot_size()),
+            (None, (960, 540))
+        );
+        let chosen = parse(
+            "(scene: \"scenes/a.ron\", seed: 1, run_ticks: 10, shots: [3], \
+             shot_camera: \"player/eye\", shot_size: (320, 180))",
+        );
+        assert_eq!(chosen.shot_camera.as_deref(), Some("player/eye"));
+        assert_eq!(chosen.shot_size(), (320, 180));
+        assert!(chosen.validate(FILE).is_empty());
+        let json = serde_json::to_value(&chosen).expect("json");
+        assert_eq!(json["shot_size"], serde_json::json!([320, 180]));
+        assert!(
+            serde_json::to_value(&plain)
+                .expect("json")
+                .get("shot_camera")
+                .is_none()
+        );
+
+        let found = errors(
+            "(scene: \"scenes/a.ron\", seed: 1, run_ticks: 10, shots: [3], \
+             shot_camera: \"\", shot_size: (0, 9000))",
+        );
+        assert_eq!(
+            found,
+            [
+                (
+                    "shot_camera".to_owned(),
+                    "the name of a camera entity".to_owned()
+                ),
+                (
+                    "shot_size".to_owned(),
+                    format!(
+                        "a width and a height from 1 to {} pixels",
+                        super::max_shot_side()
+                    )
+                ),
+            ]
+        );
+        let unused = parse(
+            "(scene: \"scenes/a.ron\", seed: 1, run_ticks: 10, shot_camera: \"cam\", \
+             shot_size: (64, 64))",
+        )
+        .validate(FILE);
+        let warnings: Vec<(Severity, Option<&str>)> = unused
+            .iter()
+            .map(|d| (d.severity, d.field.as_deref()))
+            .collect();
+        assert_eq!(
+            warnings,
+            [
+                (Severity::Warning, Some("shot_camera")),
+                (Severity::Warning, Some("shot_size"))
+            ]
+        );
+        assert_eq!(
+            unused[0].message,
+            "`shot_camera` is set but `shots` is empty: no screenshot is taken"
+        );
+        assert_eq!(super::max_shot_side(), 8192, "WebGPU's default limit");
     }
 }

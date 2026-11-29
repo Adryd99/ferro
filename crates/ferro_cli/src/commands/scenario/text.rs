@@ -2,6 +2,8 @@
 //! its outcome, the expectation as written, the message with the tick and the values found,
 //! then a summary line.
 
+use std::path::Path;
+
 use ferro_testkit::scenario::{Outcome, ShotStatus};
 
 use super::report::{Entry, Ran, Summary};
@@ -59,7 +61,9 @@ fn scenario(ran: &Ran, lines: &mut Vec<String>) {
                 lines.push(format!("      actual: {actual}"));
             }
             if let Some(shot) = &e.screenshot {
-                lines.push(format!("      screenshot: {}", shot.display()));
+                let file =
+                    crate::offscreen::on_disk(Path::new(&ran.out_dir), &shot.to_string_lossy());
+                lines.push(format!("      screenshot: {}", file.display()));
             }
         }
     }
@@ -77,13 +81,22 @@ fn scenario(ran: &Ran, lines: &mut Vec<String>) {
             (ShotStatus::Taken, Some(path)) => lines.push(format!(
                 "  screenshot at tick {}: {}",
                 shot.tick,
-                path.display()
+                crate::offscreen::on_disk(Path::new(&ran.out_dir), &path.to_string_lossy())
+                    .display()
             )),
-            _ => lines.push(format!(
-                "  screenshot at tick {} skipped: {}",
+            (status, _) => lines.push(format!(
+                "  screenshot at tick {} {}: {}",
                 shot.tick,
+                status.as_str(),
                 shot.reason.as_deref().unwrap_or("not taken")
             )),
+        }
+        if let Some(golden) = &shot.golden {
+            lines.push(format!(
+                "      golden {}: {}",
+                golden.status.as_str().to_uppercase(),
+                golden.message
+            ));
         }
     }
     lines.push(format!("  output in {}", ran.out_dir));

@@ -31,13 +31,15 @@ pub enum Format {
     Collision,
     /// `import.ron` at the content root, the import budgets and settings (`ferro_assets`).
     ImportConfig,
+    /// `golden/golden.ron`, what `ferro golden` renders (`ferro_testkit`, ADR-0201).
+    GoldenManifest,
     /// A state snapshot (`ferro inspect --out`, `snapshot.json` of a run); not content.
     Snapshot,
 }
 
 impl Format {
     /// Every format, in the order `ferro schema` lists them.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Scene,
         Self::Prefab,
         Self::Material,
@@ -49,6 +51,7 @@ impl Format {
         Self::AssetMeta,
         Self::Collision,
         Self::ImportConfig,
+        Self::GoldenManifest,
         Self::Snapshot,
     ];
 
@@ -66,6 +69,7 @@ impl Format {
             Self::AssetMeta => "asset_meta",
             Self::Collision => "collision",
             Self::ImportConfig => "import_config",
+            Self::GoldenManifest => "golden_manifest",
             Self::Snapshot => "snapshot",
         }
     }
@@ -84,6 +88,7 @@ impl Format {
             Self::AssetMeta => "import manifest: *.meta.ron next to every imported asset",
             Self::Collision => "collision shapes of an imported model: *.collision.ron",
             Self::ImportConfig => "import budgets and settings: import.ron at the content root",
+            Self::GoldenManifest => "goldens to render: golden/golden.ron (ferro golden)",
             Self::Snapshot => "state snapshot: ferro inspect --out, snapshot.json of a run",
         }
     }
@@ -107,6 +112,9 @@ impl Format {
             Self::AssetMeta => schemars::schema_for!(ferro_assets::AssetMeta),
             Self::Collision => schemars::schema_for!(ferro_core::CollisionAsset),
             Self::ImportConfig => schemars::schema_for!(ferro_assets::pipeline::ImportConfig),
+            Self::GoldenManifest => {
+                schemars::schema_for!(ferro_testkit::golden::GoldenManifest)
+            }
             Self::Snapshot => schemars::schema_for!(ferro_ecs::Snapshot),
         }
     }
@@ -126,6 +134,9 @@ impl Format {
         }
         if path_text == ferro_assets::pipeline::CONFIG_FILE {
             return Some(Self::ImportConfig);
+        }
+        if path_text == ferro_testkit::golden::MANIFEST_FILE {
+            return Some(Self::GoldenManifest);
         }
         if path_text == "input/bindings.ron" {
             return Some(Self::Bindings);
@@ -203,6 +214,11 @@ mod tests {
         );
         assert_eq!(detect("import.ron", "()"), Some(Format::ImportConfig));
         assert_eq!(detect("props/import.ron", "()"), None, "only at the root");
+        assert_eq!(
+            detect("golden/golden.ron", "Golden()"),
+            Some(Format::GoldenManifest)
+        );
+        assert_eq!(detect("golden/other.ron", "()"), None);
         // A mistyped struct name or an empty file in scenes/, prefabs/ or materials/ is
         // validated (and fails), not skipped.
         assert_eq!(detect("scenes/typo.ron", "Scen()"), Some(Format::Scene));

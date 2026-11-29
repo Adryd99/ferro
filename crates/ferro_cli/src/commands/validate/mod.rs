@@ -225,6 +225,8 @@ fn check_file(
             .map(|error| error.diagnostics)
             .unwrap_or_default(),
         Format::Scenario => scenario::check(root, registry, file, text),
+        // The manifest with the game's content and the references it must produce (ADR-0201).
+        Format::GoldenManifest => crate::commands::golden::validate_manifest(root, registry),
         // Checked together (sounds) or by `AssetChecks`; snapshots are not content.
         Format::Sound
         | Format::Snapshot

@@ -10,6 +10,7 @@ use ferro_input::InputRecording;
 use serde::Serialize;
 
 use super::RunnerError;
+use super::shots::SHOTS_DIR;
 
 /// Name of the deterministic result of a scenario run.
 pub const REPORT_JSON: &str = "report.json";
@@ -34,14 +35,27 @@ fn is_runner_file(name: &str) -> bool {
 }
 
 /// Creates `dir` if needed and removes the runner's files of a previous run, so that the folder
-/// shows only the coming one (the run files of `ferro_app` are rewritten by `HeadlessRun`).
+/// shows only the coming one (the run files of `ferro_app` are rewritten by `HeadlessRun`): its
+/// own files and the PNG and JSON files of `shots/` (ADR-0200).
 pub(crate) fn prepare(dir: &Path) -> Result<(), RunnerError> {
     fs::create_dir_all(dir).map_err(|source| write_error(dir, source))?;
+    remove_files(dir, is_runner_file)?;
+    let shots = dir.join(SHOTS_DIR);
+    if shots.is_dir() {
+        remove_files(&shots, |name| {
+            name.ends_with(".png") || name.ends_with(".json")
+        })?;
+    }
+    Ok(())
+}
+
+/// Removes the files of `dir` whose names `stale` selects.
+fn remove_files(dir: &Path, stale: impl Fn(&str) -> bool) -> Result<(), RunnerError> {
     let entries = fs::read_dir(dir).map_err(|source| write_error(dir, source))?;
     for entry in entries {
         let entry = entry.map_err(|source| write_error(dir, source))?;
-        let stale = entry.file_name().to_str().is_some_and(is_runner_file);
-        if stale && entry.file_type().is_ok_and(|kind| kind.is_file()) {
+        let selected = entry.file_name().to_str().is_some_and(&stale);
+        if selected && entry.file_type().is_ok_and(|kind| kind.is_file()) {
             let path = entry.path();
             match fs::remove_file(&path) {
                 Err(source) if source.kind() != io::ErrorKind::NotFound => {
@@ -132,12 +146,21 @@ mod tests {
         ] {
             fs::write(dir.path().join(name), "x").expect("write");
         }
+        let shots = dir.path().join("shots");
+        fs::create_dir_all(&shots).expect("shots folder");
+        for name in ["cam_3.png", "cam_3.json", "keep.txt"] {
+            fs::write(shots.join(name), "x").expect("write");
+        }
         prepare(dir.path()).expect("prepare");
-        let mut left: Vec<String> = fs::read_dir(dir.path())
-            .expect("read")
-            .map(|entry| entry.expect("entry").file_name().to_string_lossy().into())
-            .collect();
-        left.sort();
-        assert_eq!(left, ["notes.txt", "snapshot.json"]);
+        let names = |folder: &std::path::Path| {
+            let mut left: Vec<String> = fs::read_dir(folder)
+                .expect("read")
+                .map(|entry| entry.expect("entry").file_name().to_string_lossy().into())
+                .collect();
+            left.sort();
+            left
+        };
+        assert_eq!(names(dir.path()), ["notes.txt", "shots", "snapshot.json"]);
+        assert_eq!(names(&shots), ["keep.txt"], "old screenshots are removed");
     }
 }

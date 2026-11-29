@@ -19,21 +19,26 @@
 //!   failed hash).
 //! - Input (ADR-0162): a recording is replayed through the engine's replay source; a script is
 //!   fed to the app one frame ahead, its `look_at` computed from the state at the end of the
-//!   tick before (from the controlled entity's eye: its child marked `Eye`, else its weapon's
-//!   eye), and its session recorded ([`ScenarioRun::session`], [`SESSION_INPUT`]); the warnings
+//!   tick before (from the controlled entity's eye: its child with a `Camera`, else its child
+//!   marked `Eye`, else its weapon's eye), and its session recorded ([`ScenarioRun::session`],
+//!   [`SESSION_INPUT`]); the warnings
 //!   of the checks before the run are in [`ScenarioRun::warnings`].
-//! - A run that stops early fails the scenario, a `look_at` that cannot be applied stops it;
-//!   screenshots are reported as skipped until the runner has an offscreen capture.
+//! - A run that stops early fails the scenario, a `look_at` that cannot be applied stops it.
+//! - Screenshots (ADR-0200): [`run_with_shots`] captures the ticks of `shots` with the
+//!   runtime's offscreen capture into `shots/` (PNG and JSON sidecar) and compares them with
+//!   their golden references (`golden/scenario-<name>/`) when the caller gives a golden context;
+//!   a failed capture or golden fails the scenario. The other entry points take none.
 //! - With an output directory the files of the run are written there (`events.jsonl`,
 //!   `hashes.jsonl` with the hash of every tick, `metrics.jsonl`, `run.json`, `snapshot.json`),
 //!   plus `snapshot_<tick>.json` for every tick of `Scenario::snapshot_ticks`, the session of a
-//!   script and [`REPORT_JSON`], the deterministic [`ScenarioResult`].
+//!   script, the screenshots and [`REPORT_JSON`], the deterministic [`ScenarioResult`].
 
 mod aim;
 mod capture;
 mod files;
 mod input;
 mod script;
+mod shots;
 
 use std::collections::BTreeSet;
 use std::num::NonZeroU64;
@@ -50,18 +55,33 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::golden::GoldenReport;
 use crate::scenario::{
     RunRecord, Scenario, ScenarioInput, ScenarioOutcome, ScenarioReport, evaluate,
 };
 
 pub use files::{REPORT_JSON, SESSION_INPUT, snapshot_file};
 pub use input::{check_input, check_scene_input};
+pub use shots::{
+    GoldenMode, SHOTS_DIR, SHOTS_NEED_A_FOLDER, SHOTS_NOT_REQUESTED, ShotCapture, Shots,
+};
 
 use input::Driver;
+use shots::{Shooter, ShotFailure};
 
-/// Why every screenshot is skipped for now (ADR-0160).
-pub const SHOTS_UNAVAILABLE: &str =
-    "the scenario runner has no offscreen capture yet (ADR-0160): the screenshot was not taken";
+/// The folder of the scenarios in a content folder.
+const SCENARIOS_DIR: &str = "scenarios";
+
+/// The name of the scenario at the content path `file` (ADR-0160): its path under `scenarios/`
+/// without `.ron` (`sub/peek`), otherwise the whole path without `.ron`. It names the
+/// scenario's output folder in `ferro scenario` and its golden folder (ADR-0200).
+pub fn scenario_name(file: &str) -> String {
+    let under = file
+        .strip_prefix(SCENARIOS_DIR)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .unwrap_or(file);
+    under.strip_suffix(".ron").unwrap_or(under).to_owned()
+}
 
 /// What a run is called and where it writes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -116,6 +136,9 @@ pub struct ScenarioRun {
     /// (`Scenario::validate`, such as an action held past the end) and of the input (a
     /// recording made with other bindings, ADR-0162).
     pub warnings: Vec<Diagnostic>,
+    /// The golden checks of the screenshots, in tick order, with the paths of their output
+    /// files (ADR-0070, ADR-0200); empty without a golden context.
+    pub goldens: Vec<GoldenReport>,
 }
 
 /// Why a scenario could not run.
@@ -238,11 +261,25 @@ pub fn run_file(game: &Game, file: &str) -> Result<ScenarioRun, RunnerError> {
 
 /// Runs `scenario` on `game` with the content folder `root`: the app is built from the scene
 /// with the scenario's seed and input (`Game::scene_app_with`), then run as [`run_app`] does.
+/// Screenshots are skipped ([`SHOTS_NOT_REQUESTED`]): [`run_with_shots`] takes them.
 pub fn run(
     game: &Game,
     root: &ContentRoot,
     scenario: &Scenario,
     options: &RunnerOptions,
+) -> Result<ScenarioRun, RunnerError> {
+    run_with_shots(game, root, scenario, options, &mut Shots::not_requested())
+}
+
+/// [`run`] taking the screenshots of `shots` as `capture` says (ADR-0200): with
+/// [`Shots::Capture`] and an output folder they are written to `shots/` and, with a golden
+/// context, compared with their references.
+pub fn run_with_shots(
+    game: &Game,
+    root: &ContentRoot,
+    scenario: &Scenario,
+    options: &RunnerOptions,
+    capture: &mut Shots<'_>,
 ) -> Result<ScenarioRun, RunnerError> {
     let mut warnings = check(scenario, options)?;
     let file = &options.file;
@@ -281,7 +318,13 @@ pub fn run(
     }
     warnings.extend(problems);
     let mut app = built.app;
-    let mut run = execute(&mut app, scenario, options, prepared.driver.as_ref())?;
+    let mut run = execute(
+        &mut app,
+        scenario,
+        options,
+        prepared.driver.as_ref(),
+        capture,
+    )?;
     run.warnings = warnings;
     Ok(run)
 }
@@ -317,7 +360,7 @@ pub fn run_app(
             scenario.seed
         )));
     }
-    let mut run = execute(app, scenario, options, None)?;
+    let mut run = execute(app, scenario, options, None, &mut Shots::not_requested())?;
     run.warnings = warnings;
     Ok(run)
 }
@@ -341,12 +384,13 @@ fn check(scenario: &Scenario, options: &RunnerOptions) -> Result<Vec<Diagnostic>
 }
 
 /// Steps the run (feeding a script's frames between ticks), captures what the expectations
-/// need, evaluates and writes the files.
+/// need and the screenshots, evaluates and writes the files.
 fn execute(
     app: &mut App,
     scenario: &Scenario,
     options: &RunnerOptions,
     driver: Option<&Driver>,
+    capture: &mut Shots<'_>,
 ) -> Result<ScenarioRun, RunnerError> {
     if let Some(dir) = &options.out_dir {
         files::prepare(dir)?;
@@ -359,14 +403,28 @@ fn execute(
         })?;
     }
     let snapshot_ticks: BTreeSet<u64> = scenario.snapshot_ticks();
-    let mut record = RunRecord {
-        skipped_shots: scenario
-            .shot_ticks()
-            .into_iter()
-            .map(|tick| (tick, SHOTS_UNAVAILABLE.to_owned()))
-            .collect(),
-        ..RunRecord::default()
+    let shot_ticks: BTreeSet<u64> = scenario.shot_ticks();
+    let mut record = RunRecord::default();
+    let name = scenario_name(&options.file);
+    let shooter = Shooter::new(
+        capture,
+        scenario,
+        &name,
+        options.out_dir.as_deref(),
+        app.world(),
+    );
+    let mut shooter = match shooter {
+        Some(Ok(shooter)) => Some(shooter),
+        Some(Err(reason)) => {
+            record.skipped_shots = shot_ticks
+                .iter()
+                .map(|&tick| (tick, reason.clone()))
+                .collect();
+            None
+        }
+        None => None,
     };
+    let mut goldens = Vec::new();
     let mut written = Vec::new();
     let run_options = RunOptions {
         ticks: scenario.run_ticks,
@@ -406,6 +464,33 @@ fn execute(
                 .push(capture::named_entities(tick.0, &snapshot));
             if let Some(dir) = &options.out_dir {
                 written.push(files::write_snapshot(dir, tick.0, &snapshot)?);
+            }
+        }
+        if let Some(shooter) = shooter.as_mut().filter(|_| shot_ticks.contains(&tick.0)) {
+            match shooter.take(headless.app().world(), tick) {
+                Ok(taken) => {
+                    record.shots.insert(tick.0, PathBuf::from(&taken.png));
+                    headless.add_file(taken.png);
+                    headless.add_file(taken.json);
+                    if let Some((golden, report)) = taken.golden {
+                        record.shot_goldens.insert(tick.0, golden);
+                        goldens.push(report);
+                    }
+                }
+                Err(ShotFailure::Shot(reason)) => {
+                    tracing::error!(scenario = %options.file, tick = tick.0, "{reason}");
+                    record.failed_shots.insert(tick.0, reason);
+                }
+                Err(ShotFailure::Write(error)) => return Err(error),
+            }
+        }
+    }
+    if shooter.is_some() {
+        for &tick in &shot_ticks {
+            if !record.shots.contains_key(&tick) && !record.failed_shots.contains_key(&tick) {
+                record
+                    .skipped_shots
+                    .insert(tick, format!("the run stopped before tick {tick}"));
             }
         }
     }
@@ -466,6 +551,7 @@ fn execute(
         session,
         files,
         warnings: Vec::new(),
+        goldens,
     })
 }
 

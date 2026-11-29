@@ -8,6 +8,7 @@ use tracing_subscriber::filter::LevelFilter;
 
 use crate::commands::assets::AssetsArgs;
 use crate::commands::diff::DiffArgs;
+use crate::commands::golden::GoldenArgs;
 use crate::commands::import::ImportArgs;
 use crate::commands::inspect::InspectArgs;
 use crate::commands::new::NewArgs;
@@ -68,6 +69,8 @@ pub enum Command {
     Replay(ReplayArgs),
     /// Run gameplay scenarios headless and report every expectation.
     Scenario(ScenarioArgs),
+    /// Render every golden of content/golden/golden.ron and compare it with its reference.
+    Golden(GoldenArgs),
     /// Create a game crate with its content folders, an empty scene and a CLAUDE.md.
     New(NewArgs),
     /// Import a raw model, tileable material or HDRI into the content folder (asset pipeline).
@@ -98,6 +101,7 @@ impl Command {
             Self::Diff(_) => "diff",
             Self::Replay(_) => "replay",
             Self::Scenario(_) => "scenario",
+            Self::Golden(_) => "golden",
             Self::New(_) => "new",
             Self::Import(_) => "import",
             Self::Assets(args) => args.command.name(),

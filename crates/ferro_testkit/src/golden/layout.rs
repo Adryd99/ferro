@@ -77,9 +77,24 @@ impl GoldenId {
 
     /// A golden named after a scene file (`scenes/range_a.ron` gives scene `range_a`).
     pub fn for_scene(scene: &AssetPath, camera: &str, tick: u64) -> Result<Self, GoldenError> {
-        let file = scene.path().rsplit('/').next().unwrap_or(scene.path());
-        let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem);
-        Self::new(stem, camera, tick)
+        Self::new(&scene_name(scene), camera, tick)
+    }
+
+    /// The golden of a capture from the camera entity `camera` showing `view` (`None` for the
+    /// final image) at `tick`, in the folder `scene` (ADR-0201): the `/` of hierarchical names
+    /// becomes `-` and a view adds `-<view>` to the camera (`player-eye-albedo`), as the
+    /// renderer's own goldens name theirs (`overview-ao`, ADR-0106).
+    pub fn for_shot(
+        scene: &str,
+        camera: &str,
+        view: Option<&str>,
+        tick: u64,
+    ) -> Result<Self, GoldenError> {
+        let camera = camera.replace('/', "-");
+        match view {
+            Some(view) => Self::new(scene, &format!("{camera}-{view}"), tick),
+            None => Self::new(scene, &camera, tick),
+        }
     }
 
     /// Scene name (folder of the golden).
@@ -124,6 +139,24 @@ impl fmt::Display for GoldenId {
         write!(f, "{}/{}@{}", self.scene, self.camera, self.tick)
     }
 }
+
+/// The golden folder of a scene file: its file name without the extension
+/// (`scenes/range_a.ron` gives `range_a`, ADR-0070).
+pub fn scene_name(scene: &AssetPath) -> String {
+    let file = scene.path().rsplit('/').next().unwrap_or(scene.path());
+    file.rsplit_once('.')
+        .map_or(file, |(stem, _)| stem)
+        .to_owned()
+}
+
+/// The golden folder of the screenshots of the scenario called `name` (ADR-0200):
+/// `scenario-<name>` with the `/` of a name in a subfolder replaced by `-`.
+pub fn scenario_scene(name: &str) -> String {
+    format!("{SCENARIO_PREFIX}{}", name.replace('/', "-"))
+}
+
+/// The prefix of the golden folders of scenario screenshots, reserved for them (ADR-0200).
+pub const SCENARIO_PREFIX: &str = "scenario-";
 
 fn check_name(what: &'static str, name: &str) -> Result<(), GoldenError> {
     let valid = !name.is_empty()
@@ -297,6 +330,21 @@ mod tests {
         let id = GoldenId::for_scene(&scene, "main", 3).expect("valid");
         assert_eq!(id.scene(), "style_reference");
         assert_eq!((id.camera(), id.tick()), ("main", 3));
+    }
+
+    #[test]
+    fn shots_and_scenarios_have_golden_names() {
+        let lit = GoldenId::for_shot("fps_course", "player/eye", None, 12).expect("valid");
+        assert_eq!(lit.to_string(), "fps_course/player-eye@12");
+        let ao =
+            GoldenId::for_shot("style_reference", "cam_overview", Some("ao"), 0).expect("valid");
+        assert_eq!(ao.file_stem(), "cam_overview-ao_0");
+        assert!(GoldenId::for_shot("x", "cam one", None, 0).is_err());
+        assert_eq!(super::scenario_scene("headshot"), "scenario-headshot");
+        assert_eq!(super::scenario_scene("sub/peek"), "scenario-sub-peek");
+        assert!(super::scenario_scene("a").starts_with(super::SCENARIO_PREFIX));
+        let scene = AssetPath::parse("scenes/range_a.ron").expect("valid");
+        assert_eq!(super::scene_name(&scene), "range_a");
     }
 
     #[test]
