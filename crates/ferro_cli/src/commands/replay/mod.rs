@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 
 use clap::Args;
 use ferro_app::{
-    BUILTIN_PREFIX, EngineInput, EngineOptions, HeadlessRun, IssueKind, RunOptions, RunReport,
-    TickHash,
+    BUILTIN_PREFIX, EngineInput, EngineOptions, HeadlessRun, IssueKind, RunIssue, RunOptions,
+    RunReport,
 };
 use ferro_core::Hash64;
 use serde::Serialize;
@@ -116,20 +116,22 @@ pub fn run(args: &ReplayArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
     let mut run = HeadlessRun::new(&mut loaded.app, &options).map_err(io)?;
     while let Some(tick) = run.step().map_err(io)? {
         if let Some(check) = check.as_mut()
-            && !check.observe(tick, run.app().world())?
+            && let Some(divergence) = check.observe(tick, run.app().world())?
         {
+            // The run files say why it stopped (ADR-0211); at the last tick of the recording
+            // the run is complete and nothing is recorded.
+            let ran = (run.completed_ticks(), recording_ticks);
+            run.stop_with(divergence_issue(check.reference(), divergence, ran))
+                .map_err(io)?;
             break;
         }
     }
-    let mut report = run.finish().map_err(io)?;
+    let report = run.finish().map_err(io)?;
     let check = check.map(Check::outcome);
     let divergence = check.as_ref().and_then(|check| check.divergence);
-    let final_hash = match (&check, divergence) {
-        (Some(check), Some(divergence)) => {
-            record_divergence(&mut report, &args.out, &check.reference, divergence)?;
-            divergence.found
-        }
-        _ => completed_hash(&report, &args.out)?,
+    let final_hash = match divergence {
+        Some(divergence) => divergence.found,
+        None => completed_hash(&report, &args.out)?,
     };
     let summary = ReplayOutput {
         scene: &report.scene,
@@ -163,61 +165,21 @@ pub fn run(args: &ReplayArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
     Ok(Exit::Ok)
 }
 
-/// Writes in the run folder why a replay that differs from `reference` stopped, which
-/// `HeadlessRun` records only as "finished after N of M ticks": the hash of the tick that
-/// differs ends `hashes.jsonl` (unless `--hash-every` wrote it already), and the last error of
-/// `run.json` gets that tick and a message with both hashes. At the last tick of the recording
-/// the run completed and `run.json` says so: its final hash is the one that differs.
-fn record_divergence(
-    report: &mut RunReport,
-    out: &Path,
-    reference: &str,
-    divergence: Divergence,
-) -> Result<(), Failure> {
-    if report.hashes.last().map(|line| line.tick) != Some(divergence.tick) {
-        let line = TickHash {
-            tick: divergence.tick,
-            hash: divergence.found,
-        };
-        append_line(&out.join(ferro_app::output::HASHES_JSONL), &line)?;
-        report.hashes.push(line);
+/// Why a replay that differs from `reference` stops (ADR-0122, ADR-0211), for
+/// `HeadlessRun::stop_with`: the tick that differs and a message with both hashes, as the last
+/// error of `run.json` (`unfinished`: the replay ended before the end of the recording, after
+/// `ran` of `ticks` ticks). `HeadlessRun` ends `hashes.jsonl` with the hash of that tick.
+fn divergence_issue(reference: &str, divergence: Divergence, (ran, ticks): (u64, u64)) -> RunIssue {
+    RunIssue {
+        tick: Some(divergence.tick),
+        kind: IssueKind::Unfinished,
+        system: None,
+        message: format!(
+            "the replay differs from `{reference}` at tick {}: expected hash {}, found {}; it \
+             stopped there, after {ran} of {ticks} ticks",
+            divergence.tick.0, divergence.expected, divergence.found
+        ),
     }
-    if report.completed {
-        return Ok(());
-    }
-    let (ran, ticks) = (report.completed_ticks, report.ticks);
-    let Some(issue) = report
-        .errors
-        .last_mut()
-        .filter(|issue| issue.kind == IssueKind::Unfinished)
-    else {
-        return Ok(());
-    };
-    issue.tick = Some(divergence.tick);
-    issue.message = format!(
-        "the replay differs from `{reference}` at tick {}: expected hash {}, found {}; it \
-         stopped there, after {ran} of {ticks} ticks",
-        divergence.tick.0, divergence.expected, divergence.found
-    );
-    let file = out.join(ferro_app::output::RUN_JSON);
-    let mut text = output::pretty(&*report)?;
-    text.push('\n');
-    std::fs::write(&file, text)
-        .map_err(|error| Failure::io(format!("cannot write `{}`: {error}", slashes(&file))))
-}
-
-/// Appends `line` as one JSON line to the file `path`.
-fn append_line(path: &Path, line: &TickHash) -> Result<(), Failure> {
-    use std::io::Write as _;
-    let cannot = |error: &dyn std::fmt::Display| {
-        Failure::io(format!("cannot write `{}`: {error}", slashes(path)))
-    };
-    let text = serde_json::to_string(line).map_err(|error| cannot(&error))?;
-    std::fs::OpenOptions::new()
-        .append(true)
-        .open(path)
-        .and_then(|mut file| writeln!(file, "{text}"))
-        .map_err(|error| cannot(&error))
 }
 
 /// The `test_failed` failure of a replay that differs from its reference at `divergence`,

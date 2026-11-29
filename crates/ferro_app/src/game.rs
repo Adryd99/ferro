@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use ferro_core::{AssetPath, AssetPathError, ContentRoot, Diagnostic};
 use ferro_ecs::Registry;
+use ferro_physics::CollisionFiles;
 use ferro_scene::{LoadError, SceneData};
 use thiserror::Error;
 
@@ -158,6 +159,8 @@ impl Game {
     /// audio engine is loaded from `root` before the app is built; the input source is checked
     /// before (a replay against the game's bindings, which also gives the app the recording's
     /// tick rate) and installed after the startup functions, so a replay's look settings win.
+    /// The physics reads collision files through `root` (`CollisionFiles`, ADR-0130, ADR-0211),
+    /// given before the build, so the bodies of `CollisionFile` entities exist before tick 0.
     pub fn scene_app_with(
         &self,
         root: &ContentRoot,
@@ -179,7 +182,9 @@ impl Game {
             builder.tick_rate(rate);
         }
         let audio = engine::load_audio(root, options.audio).map_err(SceneAppError::Engine)?;
-        builder.insert_resource(audio);
+        builder
+            .insert_resource(audio)
+            .insert_resource(CollisionFiles::new(root.clone()));
         let spawn = data.clone();
         builder.add_startup("scene", move |world| spawn.spawn(world).map(drop));
         let mut app = builder.build().map_err(SceneAppError::Build)?;

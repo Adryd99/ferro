@@ -13,7 +13,9 @@ use ferro_core::{SimTime, Tick};
 use crate::app::{App, TickProfile};
 use crate::engine::event_lines;
 use crate::headless::{IssueKind, RunIssue, RunOptions, RunReport, SystemSummary};
-use crate::output::{self, FrameLine, MetricsLine, OutputError, RunFiles, TickHash, nanos};
+use crate::output::{
+    self, EventLine, FrameLine, MetricsLine, OutputError, RunFiles, TickHash, nanos,
+};
 use crate::schedule::SystemInfo;
 
 /// Command errors logged as warnings before switching to a summary (all go to `run.json`).
@@ -304,6 +306,48 @@ impl RunRecorder {
         self.report.errors.push(issue);
         self.stopped = true;
         None
+    }
+
+    /// Ends the run of `app` before its next tick with the caller's reason (ADR-0211): `issue`
+    /// becomes the last error of `run.json`, [`RunRecorder::finish`] records no `unfinished`
+    /// issue and the report is not completed. The state after the last tick that ran is hashed
+    /// and ends `hashes.jsonl`, unless that tick was hashed already, so the run files describe
+    /// where the run stopped. Returns `false`, recording nothing, if the run is already over
+    /// (every requested tick ran, or an issue stopped it).
+    ///
+    /// # Errors
+    ///
+    /// If `hashes.jsonl` cannot be written.
+    pub fn stop_with(&mut self, app: &App, issue: RunIssue) -> Result<bool, OutputError> {
+        if self.is_done() {
+            return Ok(false);
+        }
+        if let Some(last) = self.last_tick
+            && self.report.hashes.last().map(|line| line.tick) != Some(last)
+            && let Err(problem) = self.hash(app, last)?
+        {
+            // The reason of the caller stays the last error; only the hash line is missing.
+            tracing::warn!(
+                "the state where the run stopped cannot be hashed: {}",
+                problem.message
+            );
+        }
+        self.stop(issue);
+        Ok(true)
+    }
+
+    /// Writes `line` to `events.jsonl` between two ticks, as a tool's line (a live edit,
+    /// ADR-0210): it is counted in `run.json` like the event lines of the ticks.
+    ///
+    /// # Errors
+    ///
+    /// If `events.jsonl` cannot be written.
+    pub fn log_line(&mut self, line: &EventLine) -> Result<(), OutputError> {
+        self.report.events += 1;
+        match self.files.as_mut() {
+            Some(files) => files.event(line),
+            None => Ok(()),
+        }
     }
 
     /// Ends the run with `app` as its final state: computes the summary, writes

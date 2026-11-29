@@ -46,7 +46,9 @@ pub enum IssueKind {
     EventLog,
     /// The state could not be hashed; the run stops.
     Hash,
-    /// The caller finished a [`HeadlessRun`] before every requested tick ran.
+    /// The caller finished a [`HeadlessRun`] before every requested tick ran, or stopped it
+    /// with its own reason ([`HeadlessRun::stop_with`]: a replay that differs from its
+    /// reference, ADR-0211).
     Unfinished,
 }
 
@@ -202,6 +204,26 @@ impl<'a> HeadlessRun<'a> {
         self.recorder.step(self.app)
     }
 
+    /// Ticks completed so far.
+    pub fn completed_ticks(&self) -> u64 {
+        self.recorder.completed_ticks()
+    }
+
+    /// Ends the run before its next tick with the caller's reason (ADR-0211): a replay whose
+    /// state differs from its reference, a scenario whose input cannot be applied. `issue`
+    /// becomes the last error of `run.json` (no `unfinished` issue is added), the report is not
+    /// completed, and the state after the last tick that ran is hashed and ends `hashes.jsonl`
+    /// (unless that tick was hashed already), so the run files say where and why the run
+    /// stopped. Returns `false`, recording nothing, if the run is already over: every tick
+    /// ran, or an issue stopped it.
+    ///
+    /// # Errors
+    ///
+    /// If `hashes.jsonl` cannot be written.
+    pub fn stop_with(&mut self, issue: RunIssue) -> Result<bool, OutputError> {
+        self.recorder.stop_with(self.app, issue)
+    }
+
     /// Ends the run: computes the summary, writes `snapshot.json` (the state now) and
     /// `run.json` if there is an output directory, and returns the report. Finishing before
     /// every tick ran records an `unfinished` issue.
@@ -227,7 +249,7 @@ mod tests {
     use schemars::JsonSchema;
     use serde::{Deserialize, Serialize};
 
-    use super::{HeadlessRun, IssueKind, RunOptions, run_headless};
+    use super::{HeadlessRun, IssueKind, RunIssue, RunOptions, run_headless};
     use crate::app::App;
     use crate::phase::Phase;
 
@@ -367,6 +389,87 @@ mod tests {
         let failure = report.failure().expect("why");
         assert_eq!(failure.kind, IssueKind::Unfinished);
         assert_eq!(failure.message, "the run was finished after 1 of 10 ticks");
+    }
+
+    #[test]
+    fn a_caller_stops_the_run_with_its_reason_and_the_last_state_hashed() {
+        let dir = tempfile::tempdir().expect("folder");
+        let mut app = counting_app();
+        let options = RunOptions {
+            out_dir: Some(dir.path().to_path_buf()),
+            ..options(10, Some(4))
+        };
+        let mut run = HeadlessRun::new(&mut app, &options).expect("run");
+        for _ in 0..6 {
+            run.step().expect("step");
+        }
+        assert_eq!(run.completed_ticks(), 6);
+        let reason = RunIssue {
+            tick: Some(Tick(5)),
+            kind: IssueKind::Unfinished,
+            system: None,
+            message: "the state differs at tick 5".to_owned(),
+        };
+        assert!(run.stop_with(reason.clone()).expect("stop"));
+        assert!(run.is_done());
+        assert_eq!(run.step().expect("over"), None);
+        assert!(
+            !run.stop_with(reason.clone()).expect("already over"),
+            "a stopped run keeps its reason"
+        );
+        let report = run.finish().expect("finish");
+        assert!(!report.completed);
+        assert_eq!(report.final_hash, None);
+        assert_eq!(report.errors, [reason], "no `unfinished` issue is added");
+        // Tick 3 was due (`hash_every` 4); tick 5, where the run stopped, ends the file.
+        let ticks: Vec<u64> = report.hashes.iter().map(|line| line.tick.0).collect();
+        assert_eq!(ticks, [3, 5]);
+        assert_eq!(
+            report.hashes[1].hash,
+            app.world().state_hash().expect("hash")
+        );
+        let written = std::fs::read_to_string(dir.path().join("hashes.jsonl")).expect("file");
+        assert_eq!(written.lines().count(), 2);
+        let run_json = std::fs::read_to_string(dir.path().join("run.json")).expect("file");
+        assert!(run_json.contains("the state differs at tick 5"), "{run_json}");
+    }
+
+    #[test]
+    fn stopping_a_run_whose_ticks_all_ran_changes_nothing() {
+        let mut app = counting_app();
+        let mut run = HeadlessRun::new(&mut app, &options(2, None)).expect("run");
+        while run.step().expect("step").is_some() {}
+        let issue = RunIssue {
+            tick: Some(Tick(1)),
+            kind: IssueKind::Unfinished,
+            system: None,
+            message: "too late".to_owned(),
+        };
+        assert!(!run.stop_with(issue).expect("over"));
+        let report = run.finish().expect("finish");
+        assert!(report.completed, "{:?}", report.failure());
+        assert!(report.errors.is_empty());
+        assert_eq!(report.hashes.len(), 1, "the last tick, hashed once");
+    }
+
+    #[test]
+    fn a_run_stopped_before_its_first_tick_has_no_hash() {
+        let mut app = counting_app();
+        let mut run = HeadlessRun::new(&mut app, &options(3, Some(1))).expect("run");
+        let issue = RunIssue {
+            tick: Some(Tick(0)),
+            kind: IssueKind::Unfinished,
+            system: None,
+            message: "the input of tick 0 cannot be applied".to_owned(),
+        };
+        assert!(run.stop_with(issue).expect("stop"));
+        let report = run.finish().expect("finish");
+        assert_eq!(report.completed_ticks, 0);
+        assert!(report.hashes.is_empty());
+        assert_eq!(
+            report.failure().map(|issue| issue.message.as_str()),
+            Some("the input of tick 0 cannot be applied")
+        );
     }
 
     #[test]

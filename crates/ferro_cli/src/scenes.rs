@@ -8,9 +8,8 @@ use ferro_app::{
     App, BUILTIN_PREFIX, BuiltinScene, EngineError, EngineOptions, Replay, SceneAppError, demo,
     find_builtin,
 };
-use ferro_core::{AssetPath, ContentError, ContentRoot, Diagnostic};
-use ferro_ecs::{Snapshot, SnapshotError, World};
-use ferro_physics::{CollisionFiles, PhysicsWorld};
+use ferro_core::{AssetPath, ContentError, Diagnostic};
+use ferro_ecs::{Snapshot, SnapshotError};
 
 use crate::games::Project;
 use crate::output::Failure;
@@ -80,14 +79,12 @@ pub fn load_with_engine(
     if let Err(error) = root.resolve(&path) {
         return Err(missing_scene(&error, root.path()));
     }
+    // The app reads collision files through the content folder from its start (ADR-0211).
     match project.game.scene_app_with(root, &path, seed, options) {
-        Ok(mut built) => {
-            give_collision_files(built.app.world_mut(), root);
-            Ok(Loaded {
-                app: built.app,
-                id: path.to_string(),
-            })
-        }
+        Ok(built) => Ok(Loaded {
+            app: built.app,
+            id: path.to_string(),
+        }),
         Err(SceneAppError::Load(error)) => {
             let count = error.error_count();
             Err(Failure::validation(
@@ -105,20 +102,6 @@ pub fn load_with_engine(
                 .collect::<Vec<_>>()
                 .join("; ")
         ))),
-    }
-}
-
-/// Gives the physics of a game's app the content folder its collision files are read from
-/// (ADR-0130), then rebuilds the physics world from the components, as a restore does: the
-/// bodies of `CollisionFile` entities exist before tick 0, so the gameplay of that tick sees
-/// them, and a fresh run matches one restored from its first snapshot. The app was built (and
-/// its physics world rebuilt once) without the folder, because `ferro_app` does not insert it
-/// yet; that rebuild logs nothing, and this one leaves only real problems for the first
-/// `physics_sync` to log. The resource is derived: not in snapshots or hashes.
-fn give_collision_files(world: &mut World, root: &ContentRoot) {
-    world.insert_resource(CollisionFiles::new(root.clone()));
-    if world.contains_resource::<PhysicsWorld>() {
-        ferro_physics::ecs::rebuild(world);
     }
 }
 

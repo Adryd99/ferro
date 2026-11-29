@@ -58,31 +58,37 @@ impl Check {
         Self { reference, outcome }
     }
 
-    /// Compares the state of `world` after `tick` with the reference, if it has that tick;
-    /// `false` once the states differ (the replay should stop there).
+    /// The reference file, as named in messages.
+    pub fn reference(&self) -> &str {
+        &self.outcome.reference
+    }
+
+    /// Compares the state of `world` after `tick` with the reference, if it has that tick; the
+    /// divergence once the states differ (the replay should stop there).
     ///
     /// # Errors
     ///
     /// An `internal` failure if the state cannot be hashed.
-    pub fn observe(&mut self, tick: Tick, world: &World) -> Result<bool, Failure> {
+    pub fn observe(&mut self, tick: Tick, world: &World) -> Result<Option<Divergence>, Failure> {
         let Some(expected) = self.reference.at(tick) else {
-            return Ok(true);
+            return Ok(None);
         };
         let found = world.state_hash().map_err(|error| {
             Failure::internal(format!("cannot hash the state at tick {}: {error}", tick.0))
         })?;
         if found != expected {
-            self.outcome.divergence = Some(Divergence {
+            let divergence = Divergence {
                 tick,
                 expected,
                 found,
-            });
-            return Ok(false);
+            };
+            self.outcome.divergence = Some(divergence);
+            return Ok(Some(divergence));
         }
         self.outcome.identical += 1;
         self.outcome.first_tick.get_or_insert(tick);
         self.outcome.last_tick = Some(tick);
-        Ok(true)
+        Ok(None)
     }
 
     /// What the check found.
@@ -108,14 +114,17 @@ mod tests {
              {{\"tick\":4,\"hash\":\"0000000000000001\"}}\n"
         );
         let mut check = Check::new(Reference::parse(&text, "ref.jsonl").expect("valid"));
-        assert!(
+        assert_eq!(check.reference(), "ref.jsonl");
+        assert_eq!(
             check
                 .observe(Tick(0), &world)
-                .expect("not in the reference")
+                .expect("not in the reference"),
+            None
         );
-        assert!(check.observe(Tick(1), &world).expect("identical"));
-        assert!(check.observe(Tick(2), &world).expect("identical"));
-        assert!(!check.observe(Tick(4), &world).expect("different"));
+        assert_eq!(check.observe(Tick(1), &world).expect("identical"), None);
+        assert_eq!(check.observe(Tick(2), &world).expect("identical"), None);
+        let found = check.observe(Tick(4), &world).expect("different");
+        assert_eq!(found.map(|divergence| divergence.tick), Some(Tick(4)));
         let outcome = check.outcome();
         assert_eq!(
             (
