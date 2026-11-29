@@ -132,7 +132,8 @@ environment: Environment(
   contenuti usa. Una scena che non si carica (i suoi errori li dà il suo controllo) usa comunque
   il suo file: il valore di `environment.probes` si legge dal testo da solo e il riferimento si
   controlla (file mancante, rotto o con altre maiuscole), ma volume e ingresso del bake si
-  confrontano solo quando la scena si carica.
+  confrontano solo quando la scena si carica. Un riferimento con altre maiuscole conta come uso
+  del file su disco: resta un errore solo, al riferimento.
 - Selezione: senza percorsi tutto; con file o cartelle, i file `.probes` scelti e quelli delle
   scene scelte, con le scene che li usano cercate fra tutte le scene della cartella.
 

@@ -535,16 +535,13 @@ fn a_name_on_disk_with_another_letter_case_is_never_written() {
     );
 
     // `ferro validate` points at the reference and does not send the user to `ferro bake`.
+    let case_error = "scenes/case.ron:3:17: error: `baked/Yard.probes` differs in letter case \
+                      from `baked/yard.probes` on disk; content paths are case-sensitive on every \
+                      platform (fix the letter case in `environment.probes`, or name another \
+                      file) (field `environment.probes`, expected `baked/yard.probes`, found \
+                      `baked/Yard.probes`)";
     let error = failure(1, &["validate", "--content", arg(&dir)]);
-    assert_eq!(
-        diagnostic_lines(&error["diagnostics"]),
-        [
-            "scenes/case.ron:3:17: error: `baked/Yard.probes` differs in letter case from \
-             `baked/yard.probes` on disk; content paths are case-sensitive on every platform (fix \
-             the letter case in `environment.probes`, or name another file) (field \
-             `environment.probes`, expected `baked/yard.probes`, found `baked/Yard.probes`)"
-        ]
-    );
+    assert_eq!(diagnostic_lines(&error["diagnostics"]), [case_error]);
 
     // `ferro bake` refuses the reference, and a --out spelled differently inside the content
     // folder; the file on disk keeps its name and its bytes.
@@ -583,6 +580,18 @@ fn a_name_on_disk_with_another_letter_case_is_never_written() {
     );
     assert_eq!(names_in(&dir.join("baked")), ["yard.probes"]);
     assert_eq!(hash_of(&file), before);
+
+    // The only scene that names the file spells it differently: the error at its reference is
+    // the one line, the file on disk is not reported as unused as well, and checking that file
+    // alone finds the reference.
+    fs::remove_file(dir.join("scenes").join("yard.ron")).expect("remove");
+    let error = failure(1, &["validate", "--content", arg(&dir)]);
+    assert_eq!(diagnostic_lines(&error["diagnostics"]), [case_error]);
+    let error = failure(
+        1,
+        &["validate", "--content", arg(&dir), "baked/yard.probes"],
+    );
+    assert_eq!(diagnostic_lines(&error["diagnostics"]), [case_error]);
 }
 
 #[test]

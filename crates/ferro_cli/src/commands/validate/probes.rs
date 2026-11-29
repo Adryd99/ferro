@@ -77,8 +77,16 @@ pub fn check_scenes(
         .iter()
         .filter_map(|scene| scene_probes(root, registry, scene))
     {
+        // A reference with another letter case means the file on disk: the error at the
+        // reference is the one to fix, and it is about that file too, which is therefore not
+        // reported as unused as well.
+        let on_disk = spelled_on_disk(root, &found.probes);
+        let about_selected = selected.contains(&found.scene)
+            || selected.contains(&found.probes)
+            || on_disk.as_ref().is_some_and(|file| selected.contains(file));
         used.insert(found.probes.clone());
-        if everything || selected.contains(&found.scene) || selected.contains(&found.probes) {
+        used.extend(on_disk);
+        if everything || about_selected {
             diagnostics.extend(check_scene(game, root, &found));
         }
     }
@@ -132,6 +140,14 @@ fn scene_probes(root: &ContentRoot, registry: &Registry, scene: &AssetPath) -> O
         loads,
         volume,
     })
+}
+
+/// The file on disk that `probes` names with another letter case, if there is one.
+fn spelled_on_disk(root: &ContentRoot, probes: &AssetPath) -> Option<AssetPath> {
+    match root.resolve(probes) {
+        Err(ContentError::WrongCase { actual, .. }) => AssetPath::parse(&actual).ok(),
+        _ => None,
+    }
 }
 
 /// The probe file named by the `environment.probes` written in the text of `scene`, if it parses.
