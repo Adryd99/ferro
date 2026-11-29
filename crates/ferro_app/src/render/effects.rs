@@ -49,7 +49,7 @@ pub(crate) struct FrameEffects {
     pub(crate) decals: Vec<DecalDesc>,
     /// The bullet holes of the shots.
     pub(crate) bullet_holes: DecalRing,
-    /// The decal atlas, when the frame has a decal.
+    /// The decal atlas, when the frame has a decal or the world's shots leave holes.
     pub(crate) atlas: Option<DecalAtlas>,
 }
 
@@ -226,7 +226,7 @@ impl ShotInstances<'_> {
         let time = self.time;
         let seed = record.number;
         for (index, path) in record.muzzle_effects.iter().enumerate() {
-            let field = format!("ShotEffects.muzzle[{index}]");
+            let field = || format!("ShotEffects.muzzle[{index}]");
             if let Some(effect) = self.effect(record, path, &field, cache, load, issues)
                 && running(record.time, effect, time)
             {
@@ -241,9 +241,9 @@ impl ShotInstances<'_> {
                 );
             }
         }
+        let tracer = || "ShotEffects.tracer".to_owned();
         if let (Some(path), Some(way)) = (&record.tracer_effect, record.tracer_way)
-            && let Some(effect) =
-                self.effect(record, path, "ShotEffects.tracer", cache, load, issues)
+            && let Some(effect) = self.effect(record, path, &tracer, cache, load, issues)
         {
             let end = record
                 .arrival
@@ -263,7 +263,7 @@ impl ShotInstances<'_> {
             HitKind::Character => "blood",
         };
         for (index, path) in record.hit_effects.iter().enumerate() {
-            let field = format!("ShotEffects.{list}[{index}]");
+            let field = || format!("ShotEffects.{list}[{index}]");
             if let Some(effect) = self.effect(record, path, &field, cache, load, issues)
                 && running(arrival, effect, time)
             {
@@ -275,43 +275,39 @@ impl ShotInstances<'_> {
         }
     }
 
-    /// The effect `path` of `record`, written at `field` of its shooter's `ShotEffects`; `None`,
-    /// with an error once per file and frame, when it does not load or never ends.
+    /// The effect `path` of `record`, written at the field `field()` of its shooter's
+    /// `ShotEffects`; `None`, with an error once per file and frame, when it does not load or
+    /// never ends.
     fn effect(
         &mut self,
         record: &ShotRecord,
         path: &AssetPath,
-        field: &str,
+        field: &dyn Fn() -> String,
         cache: &mut GpuCache,
         load: &mut Loading<'_>,
         issues: &mut Vec<ExtractIssue>,
     ) -> Option<EffectUse> {
-        let shooter = display_name(self.world, record.shooter);
-        match cache.effect(path, load) {
-            Ok(effect) if effect.end_time.is_some() => Some(effect),
-            Ok(_) => {
-                if self.reported.insert(path.clone()) {
-                    issues.push(ExtractIssue::entity_error(
-                        &shooter,
-                        field,
-                        format!(
-                            "the shot effect `{path}` loops: a shot effect must end (every \
-                             emitter with `looping: false`); not drawn"
-                        ),
-                    ));
-                }
-                None
-            }
-            Err(failure) => {
-                if self.reported.insert(path.clone()) {
-                    issues.push(
-                        ExtractIssue::entity_error(&shooter, field, failure.message)
-                            .with_diagnostics(failure.diagnostics),
-                    );
-                }
-                None
-            }
+        let problem = match cache.effect(path, load) {
+            Ok(effect) if effect.end_time.is_some() => return Some(effect),
+            Ok(_) => ExtractIssue::entity_error(
+                &display_name(self.world, record.shooter),
+                &field(),
+                format!(
+                    "the shot effect `{path}` loops: a shot effect must end (every emitter with \
+                     `looping: false`); not drawn"
+                ),
+            ),
+            Err(failure) => ExtractIssue::entity_error(
+                &display_name(self.world, record.shooter),
+                &field(),
+                failure.message,
+            )
+            .with_diagnostics(failure.diagnostics),
+        };
+        if self.reported.insert(path.clone()) {
+            issues.push(problem);
         }
+        None
     }
 }
 
