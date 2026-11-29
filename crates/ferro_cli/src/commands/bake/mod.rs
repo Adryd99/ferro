@@ -5,7 +5,8 @@
 //! The scene is loaded like `ferro sim` loads it and the renderer's extract of its state right
 //! after loading, without the entities that move, is the bake's input
 //! (`ferro_app::render::bake_input`); the grid is the environment's `probe_volume`. The file is
-//! the one the scene names in `environment.probes`, else `baked/<scene>.probes`.
+//! the one the scene names in `environment.probes`, else `baked/<scene>.probes`; a name that is
+//! on disk with another letter case is never written (ADR-0093).
 
 mod report;
 
@@ -16,9 +17,9 @@ use std::time::Instant;
 use clap::Args;
 use ferro_app::BUILTIN_PREFIX;
 use ferro_app::render::{BakeInput, ExtractIssue, bake_input};
-use ferro_core::{AssetPath, ContentRoot, Diagnostic};
+use ferro_core::{AssetPath, ContentError, ContentRoot, Diagnostic, SourceMap};
 use ferro_render::bake::{self, BakeError, BakeProgress, BakeSettings, PROBE_FILE_EXTENSION};
-use ferro_scene::Environment;
+use ferro_scene::{Environment, ProbeVolume};
 
 use crate::cli::GlobalArgs;
 use crate::games::Project;
@@ -26,6 +27,9 @@ use crate::output::{self, Exit, Failure};
 use crate::scenes;
 
 use report::{BakeSummary, human_summary};
+
+/// Field of a scene that names its light probes.
+const PROBES_FIELD: &str = "environment.probes";
 
 /// Arguments of `ferro bake`.
 #[derive(Debug, Args)]
@@ -148,7 +152,7 @@ pub fn run(args: &BakeArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
     };
     settings
         .validate()
-        .map_err(|error| settings_failure(&error, args))?;
+        .map_err(|error| settings_failure(&loaded.id, &error, args, &volume))?;
     let reference = world
         .get_resource::<Environment>()
         .and_then(|environment| environment.probes.clone());
@@ -218,7 +222,8 @@ pub fn run(args: &BakeArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
 }
 
 /// The file to write: `--out`, else the scene's reference (a `.probes` file), else the
-/// conventional `baked/<scene>.probes` (ADR-0191, ADR-0192).
+/// conventional `baked/<scene>.probes` (ADR-0191, ADR-0192). Inside the content folder, a path
+/// whose file or folders are on disk with another letter case is refused ([`other_spelling`]).
 fn target(
     out: Option<&Path>,
     reference: Option<&AssetPath>,
@@ -226,9 +231,19 @@ fn target(
     root: &ContentRoot,
 ) -> Result<Target, Failure> {
     if let Some(out) = out {
+        let content = content_path_of(root, out);
+        if let Some(spelling) = content.as_ref().and_then(|path| other_spelling(root, path)) {
+            return Err(Failure::usage(format!(
+                "--out `{}`: {}: write the name as it is on disk (`{}`) or choose another one; \
+                 `ferro bake` writes no file under another spelling of a name on disk",
+                out.display(),
+                spelling.error,
+                spelling.on_disk
+            )));
+        }
         return Ok(Target {
             disk: out.to_path_buf(),
-            content: content_path_of(root, out),
+            content,
         });
     }
     let path = match reference {
@@ -241,19 +256,25 @@ fn target(
                  `.{PROBE_FILE_EXTENSION}` file is expected, `ferro bake` does not overwrite \
                  other files"
             );
+            let diagnostic = Diagnostic::error(message.clone())
+                .expected(format!("a `.{PROBE_FILE_EXTENSION}` file"))
+                .found(format!("`{reference}`"));
             return Err(Failure::validation(
-                message.clone(),
-                vec![
-                    Diagnostic::error(message)
-                        .in_file(scene.path())
-                        .field("environment.probes")
-                        .expected(format!("a `.{PROBE_FILE_EXTENSION}` file"))
-                        .found(format!("`{reference}`")),
-                ],
+                message,
+                vec![at_reference(root, scene, diagnostic)],
             ));
         }
         None => bake::probe_path(scene),
     };
+    if let Some(spelling) = other_spelling(root, &path) {
+        return Err(respelled(
+            root,
+            scene,
+            &path,
+            reference.is_some(),
+            &spelling,
+        ));
+    }
     let disk = path
         .path()
         .split('/')
@@ -264,6 +285,107 @@ fn target(
         disk,
         content: Some(path),
     })
+}
+
+/// A name on disk that a probe file's path spells with another letter case.
+#[derive(Debug, Clone, PartialEq)]
+struct OtherSpelling {
+    /// `ContentError::WrongCase` of the file, or of the first of its folders that differs.
+    error: ContentError,
+    /// The whole path with the letter case of the disk.
+    on_disk: String,
+}
+
+/// The file `path`, or the first of its folders, when it is on disk with another letter case:
+/// `ferro bake` must not write `path` then (ADR-0093). Windows would write over that file and
+/// give it the new spelling, Linux would add a second file or folder; either way the disk, the
+/// repository and the scenes that name the old spelling disagree on the other system. `None`
+/// when every part of `path` that exists has exactly this spelling (the write creates the
+/// missing folders).
+fn other_spelling(root: &ContentRoot, path: &AssetPath) -> Option<OtherSpelling> {
+    match root.resolve(path) {
+        Err(error @ ContentError::WrongCase { .. }) => respelling(error, &[]),
+        Err(ContentError::NotFound { .. }) => {
+            // No such file: one of its folders may still be there with another spelling
+            // (listing a folder is how `ContentRoot` checks the letter case of folders).
+            let segments: Vec<&str> = path.path().split('/').collect();
+            for depth in 1..segments.len() {
+                let folder = AssetPath::parse(&segments[..depth].join("/")).ok()?;
+                if let Err(error) = root.list(Some(&folder), Some(PROBE_FILE_EXTENSION)) {
+                    // Another spelling, else missing from here on (the write creates it) or
+                    // unreadable (the write reports it).
+                    return respelling(error, &segments[depth..]);
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+/// `error` if it is a `ContentError::WrongCase`, with the name on disk of the part of the path it
+/// is about followed by the `rest` of the path.
+fn respelling(error: ContentError, rest: &[&str]) -> Option<OtherSpelling> {
+    let ContentError::WrongCase { actual, .. } = &error else {
+        return None;
+    };
+    let on_disk = std::iter::once(actual.as_str())
+        .chain(rest.iter().copied())
+        .collect::<Vec<_>>()
+        .join("/");
+    Some(OtherSpelling { error, on_disk })
+}
+
+/// The failure of the probe file `path` of `scene` (the one it names in `environment.probes`
+/// when `named`, else the conventional one) when a part of it is on disk with another letter
+/// case.
+fn respelled(
+    root: &ContentRoot,
+    scene: &AssetPath,
+    path: &AssetPath,
+    named: bool,
+    spelling: &OtherSpelling,
+) -> Failure {
+    let OtherSpelling { error, on_disk } = spelling;
+    let (message, expected, found) = if named {
+        (
+            format!(
+                "the environment of `{scene}` names the light probes `{path}`, but {error}: fix \
+                 the letter case in `{PROBES_FIELD}` or name another file"
+            ),
+            format!("`{on_disk}`, the name on disk"),
+            format!("`{path}`"),
+        )
+    } else {
+        (
+            format!(
+                "the light probes of `{scene}` go to `{path}` by default, but {error}: rename \
+                 what is on disk, or name another file in `{PROBES_FIELD}`"
+            ),
+            format!("a probe file in `{PROBES_FIELD}`, or `{on_disk}` renamed to `{path}`"),
+            "nothing".to_owned(),
+        )
+    };
+    let message =
+        format!("{message}; `ferro bake` writes no file under another spelling of a name on disk");
+    let diagnostic = Diagnostic::error(message.clone())
+        .expected(expected)
+        .found(found);
+    Failure::validation(message, vec![at_reference(root, scene, diagnostic)])
+}
+
+/// `diagnostic` about the light probes `scene` names: its file, the field and, when the field is
+/// written, the line and column of its value.
+fn at_reference(root: &ContentRoot, scene: &AssetPath, diagnostic: Diagnostic) -> Diagnostic {
+    let diagnostic = diagnostic.in_file(scene.path()).field(PROBES_FIELD);
+    let position = root
+        .read_to_string(scene)
+        .ok()
+        .and_then(|text| SourceMap::new(&text).find(PROBES_FIELD)?.value);
+    match position {
+        Some(at) => diagnostic.at(at.line, at.column),
+        None => diagnostic,
+    }
 }
 
 /// The content path of `file`, a path of the file system, if it lies inside the content folder.
@@ -342,24 +464,55 @@ fn vector(v: [f32; 3]) -> String {
     format!("({}, {}, {})", v[0], v[1], v[2])
 }
 
-/// The failure of settings out of range, named after the option that set them.
-fn settings_failure(error: &BakeError, args: &BakeArgs) -> Failure {
-    let source = match error.field() {
-        Some(field) if field.starts_with("counts") => {
-            if args.counts.is_some() {
-                "--counts"
-            } else if args.spacing.is_some() {
-                "--spacing"
-            } else {
-                "the scene's probe volume"
-            }
+/// The failure of settings out of range, named after what set them: an option (`usage`), or the
+/// probe volume of the scene `scene` (`validation`; its loader already checks it).
+fn settings_failure(
+    scene: &str,
+    error: &BakeError,
+    args: &BakeArgs,
+    volume: &ProbeVolume,
+) -> Failure {
+    let field = error.field().unwrap_or_default();
+    // The counts, and a second probe on a flat axis, come from --counts or --spacing when
+    // given; corners that are not finite always come from the volume.
+    let grid = field.starts_with("counts") || field.starts_with("max[");
+    let option = match field {
+        _ if grid && args.counts.is_some() => "--counts",
+        _ if grid && args.spacing.is_some() => "--spacing",
+        "samples_per_probe" => "--samples",
+        "bounces" => "--bounces",
+        "threads" => "--threads",
+        _ => {
+            let message = format!("the probe volume of `{scene}` cannot be baked: {error}");
+            return Failure::validation(
+                message.clone(),
+                vec![
+                    Diagnostic::error(message)
+                        .in_file(scene)
+                        .field("environment.probe_volume"),
+                ],
+            );
         }
-        Some("samples_per_probe") => "--samples",
-        Some("bounces") => "--bounces",
-        Some("threads") => "--threads",
-        _ => "the scene's probe volume",
     };
-    Failure::usage(format!("{source}: {error}"))
+    let flat = flat_axis(field, volume).map_or_else(String::new, |axis| {
+        format!(
+            "; the scene's probe volume is flat along {axis} (`min` and `max` are equal there), \
+             so it takes a single probe along {axis}"
+        )
+    });
+    Failure::usage(format!("{option}: {error}{flat}"))
+}
+
+/// The axis (`x`, `y` or `z`) of a `max[i]` error when the volume has no size along it: more
+/// than one probe cannot fit there.
+fn flat_axis(field: &str, volume: &ProbeVolume) -> Option<&'static str> {
+    let axis: usize = field
+        .strip_prefix("max[")?
+        .strip_suffix(']')?
+        .parse()
+        .ok()?;
+    let name = ["x", "y", "z"].get(axis)?;
+    (volume.min.get(axis)? == volume.max.get(axis)?).then_some(*name)
 }
 
 /// The failure of a bake that did not run.
@@ -382,9 +535,14 @@ fn millis(start: Instant) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use ferro_core::{AssetPath, ContentRoot};
+    use std::fs;
 
-    use super::{Target, parse_counts, parse_spacing, target};
+    use ferro_core::{AssetPath, ContentError, ContentRoot};
+    use ferro_scene::ProbeVolume;
+
+    use super::{
+        OtherSpelling, Target, flat_axis, other_spelling, parse_counts, parse_spacing, target,
+    };
 
     fn asset(text: &str) -> AssetPath {
         AssetPath::parse(text).expect("path")
@@ -443,5 +601,111 @@ mod tests {
             }
         );
         assert_eq!(out.name(), outside.display().to_string());
+    }
+
+    #[test]
+    fn names_on_disk_with_another_letter_case_are_never_written() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let baked = dir.path().join("baked");
+        fs::create_dir_all(baked.join("Maps")).expect("folders");
+        fs::write(baked.join("flat.probes"), "probes").expect("a probe file");
+        let root = ContentRoot::new(dir.path());
+        let wrong_case = |path: &str, actual: &str| ContentError::WrongCase {
+            path: path.to_owned(),
+            actual: actual.to_owned(),
+        };
+
+        // The file itself, or a folder of a file that is not there yet.
+        assert_eq!(
+            other_spelling(&root, &asset("baked/Flat.probes")),
+            Some(OtherSpelling {
+                error: wrong_case("baked/Flat.probes", "baked/flat.probes"),
+                on_disk: "baked/flat.probes".to_owned(),
+            })
+        );
+        assert_eq!(
+            other_spelling(&root, &asset("Baked/new.probes")),
+            Some(OtherSpelling {
+                error: wrong_case("Baked", "baked"),
+                on_disk: "baked/new.probes".to_owned(),
+            })
+        );
+        assert_eq!(
+            other_spelling(&root, &asset("baked/maps/b/c.probes")).map(|s| s.on_disk),
+            Some("baked/Maps/b/c.probes".to_owned())
+        );
+        // The same spelling, or folders that do not exist yet: written.
+        for fine in [
+            "baked/flat.probes",
+            "baked/new.probes",
+            "baked/Maps/b.probes",
+            "other/deep/x.probes",
+            "top.probes",
+        ] {
+            assert_eq!(other_spelling(&root, &asset(fine)), None, "{fine}");
+        }
+
+        // The scene's reference: a validation error at `environment.probes`, naming the disk.
+        let scene = asset("scenes/case.ron");
+        let named = target(None, Some(&asset("baked/Flat.probes")), &scene, &root)
+            .expect_err("another spelling");
+        assert_eq!(named.kind, "validation");
+        let diagnostic = &named.diagnostics[0];
+        assert_eq!(diagnostic.file.as_deref(), Some("scenes/case.ron"));
+        assert_eq!(diagnostic.field.as_deref(), Some("environment.probes"));
+        assert_eq!(
+            diagnostic.expected.as_deref(),
+            Some("`baked/flat.probes`, the name on disk")
+        );
+        assert!(
+            named
+                .message
+                .contains("differs in letter case from `baked/flat.probes` on disk"),
+            "{}",
+            named.message
+        );
+        // The conventional file of a scene that names none.
+        fs::write(baked.join("Yard.probes"), "probes").expect("a probe file");
+        let conventional =
+            target(None, None, &asset("scenes/yard.ron"), &root).expect_err("another spelling");
+        assert_eq!(conventional.kind, "validation");
+        assert!(
+            conventional.message.starts_with(
+                "the light probes of `scenes/yard.ron` go to `baked/yard.probes` by default"
+            ),
+            "{}",
+            conventional.message
+        );
+        // --out inside the content folder: a usage error.
+        let out = target(Some(&baked.join("FLAT.probes")), None, &scene, &root)
+            .expect_err("another spelling");
+        assert_eq!(out.kind, "usage");
+        assert!(
+            out.message.contains("(`baked/flat.probes`)"),
+            "{}",
+            out.message
+        );
+        // Nothing was renamed or added.
+        let mut names: Vec<String> = fs::read_dir(&baked)
+            .expect("listing")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        names.sort();
+        assert_eq!(names, ["Maps", "Yard.probes", "flat.probes"]);
+    }
+
+    #[test]
+    fn a_flat_axis_takes_one_probe() {
+        let flat = ProbeVolume::new([-1.0, 0.5, -1.0], [1.0, 0.5, 1.0]);
+        assert_eq!(flat_axis("max[1]", &flat), Some("y"));
+        assert_eq!(flat_axis("max[0]", &flat), None, "x has a size");
+        assert_eq!(flat_axis("counts[1]", &flat), None);
+        assert_eq!(flat_axis("max[7]", &flat), None);
     }
 }

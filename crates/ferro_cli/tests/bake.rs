@@ -18,7 +18,7 @@ use serde_json::Value;
 
 /// A small yard: a floor slab with its top at y = 0, a red wall, a lamp, and a bot that moves
 /// (its hitboxes), lit by the procedural sky; probes 1.75 m apart, the lowest layer inside the
-/// floor. Only cubes: the same input on every platform (ADR-0192).
+/// floor. Only cubes, without rotations (`COURT` adds a sphere and a turned cube).
 const YARD: &str = r#"Scene(
     environment: Environment(
         probes: "baked/yard.probes",
@@ -315,6 +315,35 @@ fn errors_follow_the_cli_contract() {
         ],
     );
     assert_eq!(zero["kind"], "usage");
+    // --counts with two layers in a volume without height: the option is to blame, and the flat
+    // axis is named.
+    write(
+        &dir,
+        "scenes/flat.ron",
+        YARD.replace(
+            "min: (-3.5, -0.25, -3.5), max: (3.5, 2.75, 3.5)",
+            "min: (-3.5, 0.5, -3.5), max: (3.5, 0.5, 3.5)",
+        ),
+    );
+    let flat = failure(
+        1,
+        &[
+            "bake",
+            "scenes/flat.ron",
+            "--content",
+            content,
+            "--counts",
+            "2,2,2",
+        ],
+    );
+    assert_eq!(flat["kind"], "usage");
+    let message = flat["message"].as_str().expect("message");
+    assert!(
+        message.starts_with("--counts: bake settings: field `max[1]`")
+            && message.contains("flat along y")
+            && message.contains("a single probe along y"),
+        "{message}"
+    );
 
     // Every probe inside a solid: nothing can fill them.
     write(
@@ -473,6 +502,165 @@ fn broken_and_missing_probe_files_are_errors() {
         ],
     );
     assert_eq!(data["ticks"], 2);
+}
+
+/// The names in the folder `dir`, sorted.
+fn names_in(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .expect("a folder")
+        .map(|entry| {
+            entry
+                .expect("an entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+#[test]
+fn a_name_on_disk_with_another_letter_case_is_never_written() {
+    // Windows would give `baked/yard.probes` the new spelling, Linux would add a second file:
+    // either way the scenes and the disk disagree on the other system (ADR-0093).
+    let dir = yard("case");
+    bake(&dir, "scenes/yard.ron", &[]);
+    let file = dir.join("baked").join("yard.probes");
+    let before = hash_of(&file);
+    write(
+        &dir,
+        "scenes/case.ron",
+        YARD.replace("baked/yard.probes", "baked/Yard.probes"),
+    );
+
+    // `ferro validate` points at the reference and does not send the user to `ferro bake`.
+    let error = failure(1, &["validate", "--content", arg(&dir)]);
+    assert_eq!(
+        diagnostic_lines(&error["diagnostics"]),
+        [
+            "scenes/case.ron:3:17: error: `baked/Yard.probes` differs in letter case from \
+             `baked/yard.probes` on disk; content paths are case-sensitive on every platform (fix \
+             the letter case in `environment.probes`, or name another file) (field \
+             `environment.probes`, expected `baked/yard.probes`, found `baked/Yard.probes`)"
+        ]
+    );
+
+    // `ferro bake` refuses the reference, and a --out spelled differently inside the content
+    // folder; the file on disk keeps its name and its bytes.
+    let refused = failure(1, &["bake", "scenes/case.ron", "--content", arg(&dir)]);
+    assert_eq!(refused["kind"], "validation");
+    let lines = diagnostic_lines(&refused["diagnostics"]);
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].starts_with(
+            "scenes/case.ron:3:17: error: the environment of `scenes/case.ron` names the light \
+             probes `baked/Yard.probes`, but `baked/Yard.probes` differs in letter case from \
+             `baked/yard.probes` on disk"
+        ) && lines[0].ends_with(
+            "expected `baked/yard.probes`, the name on disk, found `baked/Yard.probes`)"
+        ),
+        "{lines:?}"
+    );
+    let respelled = dir.join("baked").join("YARD.probes");
+    let refused = failure(
+        1,
+        &[
+            "bake",
+            "scenes/yard.ron",
+            "--content",
+            arg(&dir),
+            "--out",
+            arg(&respelled),
+        ],
+    );
+    assert_eq!(refused["kind"], "usage");
+    assert!(
+        refused["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("write the name as it is on disk (`baked/yard.probes`)")),
+        "{refused}"
+    );
+    assert_eq!(names_in(&dir.join("baked")), ["yard.probes"]);
+    assert_eq!(hash_of(&file), before);
+}
+
+#[test]
+fn a_scene_that_does_not_load_still_uses_its_probes() {
+    let dir = yard("unloadable");
+    bake(&dir, "scenes/yard.ron", &[]);
+    write(
+        &dir,
+        "scenes/yard.ron",
+        YARD.replace("materials/gray.ron", "materials/gary.ron"),
+    );
+    // The scene's own error, and no claim that nothing uses its probes.
+    let error = failure(1, &["validate", "--content", arg(&dir)]);
+    let lines = diagnostic_lines(&error["diagnostics"]);
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("scenes/yard.ron:") && line.contains("materials/gary.ron")),
+        "{lines:?}"
+    );
+    assert!(
+        !lines.iter().any(|line| line.contains("no scene uses")),
+        "{lines:?}"
+    );
+    // The probe file alone: its scene is found, though it does not load.
+    assert!(validate_lines(&dir, &["baked/yard.probes"]).is_empty());
+    // Its reference is still checked: a missing file is an error at the reference too.
+    fs::remove_file(dir.join("baked").join("yard.probes")).expect("remove");
+    let error = failure(1, &["validate", "--content", arg(&dir)]);
+    let lines = diagnostic_lines(&error["diagnostics"]);
+    assert!(
+        lines.iter().any(|line| line.starts_with(
+            "scenes/yard.ron:3:17: error: `baked/yard.probes` does not exist in the content folder"
+        )),
+        "{lines:?}"
+    );
+    assert!(
+        lines.iter().any(|line| line.contains("materials/gary.ron")),
+        "{lines:?}"
+    );
+}
+
+/// A floor, a ball and a turned crate: a procedural sphere and rotations, whose sines and
+/// cosines come from `libm` (ADR-0190, ADR-0192).
+const COURT: &str = r#"Scene(
+    environment: Environment(
+        probes: "baked/court.probes",
+        probe_volume: ProbeVolume(min: (-2, -0.25, -2), max: (2, 1.75, 2), spacing: 2.0),
+    ),
+    entities: [
+        (name: "floor", transform: (pos: (0, -0.5, 0), scale: (6, 1, 6)),
+         components: { "MeshRenderer": (primitive: Cube, material: "materials/gray.ron") }),
+        (name: "ball", transform: (pos: (0.5, 0.6, 0.5), scale: 1.2),
+         components: { "MeshRenderer": (primitive: Sphere, material: "materials/red.ron") }),
+        (name: "crate", transform: (pos: (-1, 0.4, -1), yaw_deg: 35, pitch_deg: 20, scale: 0.8),
+         components: { "MeshRenderer": (primitive: Cube, material: "materials/gray.ron") }),
+    ],
+)
+"#;
+
+/// The bytes of the court's probe file baked with `--samples 64 --bounces 2`, on every platform.
+const COURT_PROBES_HASH: &str = "bdcc3284c7d93093";
+
+#[test]
+fn spheres_and_rotations_bake_the_same_bytes_on_every_platform() {
+    let dir = yard("court");
+    write(&dir, "scenes/court.ron", COURT);
+    let data = bake(&dir, "scenes/court.ron", &[]);
+    assert_eq!(
+        data["input"]["entities"],
+        serde_json::json!(["floor", "ball", "crate"])
+    );
+    let hash = hash_of(&dir.join("baked").join("court.probes"));
+    eprintln!(
+        "court probe file hash: {hash}, input hash {}",
+        data["input_hash"]
+    );
+    assert_eq!(hash, COURT_PROBES_HASH);
 }
 
 #[test]

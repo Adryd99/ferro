@@ -1,6 +1,10 @@
 //! Procedural meshes and textures for tests, demos and placeholders, in engine conventions:
 //! meters, +Y up, counter-clockwise front faces, UV origin at the top-left, no tangents (they
 //! are generated on upload).
+//!
+//! The meshes take their sines and cosines from `libm`, not from the platform: a scene's
+//! primitives have the same vertices on every system, so its light probe bake has the same
+//! input hash and bytes on Windows and Linux (ADR-0190, ADR-0192).
 
 use std::f32::consts::{PI, TAU};
 
@@ -94,12 +98,7 @@ pub fn uv_sphere(radius: f32, segments: u32, rings: u32) -> MeshData {
         let theta = v * PI;
         for segment in 0..=segments {
             let u = segment as f32 / segments as f32;
-            let phi = u * TAU;
-            let normal = Vec3::new(
-                theta.sin() * phi.sin(),
-                theta.cos(),
-                theta.sin() * phi.cos(),
-            );
+            let normal = unit_from_angles(theta, u * TAU);
             mesh.positions.push((normal * radius).to_array());
             mesh.normals.push(normal.to_array());
             mesh.uvs.push([u, v]);
@@ -121,6 +120,14 @@ pub fn uv_sphere(radius: f32, segments: u32, rings: u32) -> MeshData {
         }
     }
     mesh
+}
+
+/// The unit vector `theta` radians from +Y and `phi` radians around it from +Z towards +X (the
+/// layout of [`uv_sphere`] and [`capsule`]), with `libm` trigonometry.
+fn unit_from_angles(theta: f32, phi: f32) -> Vec3 {
+    let (sin_theta, cos_theta) = libm::sincosf(theta);
+    let (sin_phi, cos_phi) = libm::sincosf(phi);
+    Vec3::new(sin_theta * sin_phi, cos_theta, sin_theta * cos_phi)
 }
 
 /// A capsule along +Y centered on the origin: two hemispheres of `radius` joined by a cylinder of
@@ -145,12 +152,7 @@ pub fn capsule(radius: f32, height: f32, segments: u32, rings: u32) -> MeshData 
         };
         for segment in 0..=segments {
             let u = segment as f32 / segments as f32;
-            let phi = u * TAU;
-            let normal = Vec3::new(
-                theta.sin() * phi.sin(),
-                theta.cos(),
-                theta.sin() * phi.cos(),
-            );
+            let normal = unit_from_angles(theta, u * TAU);
             mesh.positions
                 .push((normal * radius + Vec3::Y * offset).to_array());
             mesh.normals.push(normal.to_array());
@@ -184,8 +186,8 @@ pub fn cylinder(radius: f32, height: f32, segments: u32) -> MeshData {
     let half = height * 0.5;
     let mut mesh = MeshData::default();
     let around = |segment: u32| {
-        let phi = segment as f32 / segments as f32 * TAU;
-        Vec3::new(phi.sin(), 0.0, phi.cos())
+        let (sin, cos) = libm::sincosf(segment as f32 / segments as f32 * TAU);
+        Vec3::new(sin, 0.0, cos)
     };
     for (y, v) in [(half, 0.0), (-half, 1.0)] {
         for segment in 0..=segments {
@@ -388,6 +390,7 @@ pub fn equirect(width: u32, radiance: impl Fn(Vec3) -> [f32; 3]) -> TextureData 
 #[cfg(test)]
 mod tests {
     use ferro_assets::{MeshData, TextureFormat};
+    use ferro_core::Hash64;
     use ferro_core::math::Vec3;
 
     use super::{
@@ -532,6 +535,26 @@ mod tests {
         assert_eq!(mesh.bounds(), Some(([-0.5, -1.0, -0.5], [0.5, 1.0, 0.5])));
         let caps = mesh.normals.iter().filter(|n| n[1].abs() == 1.0).count();
         assert_eq!(caps, 26, "13 vertices per cap face +Y or -Y");
+    }
+
+    #[test]
+    fn meshes_have_the_same_bits_on_every_platform() {
+        // `libm` trigonometry: the same hashes on Windows and Linux (ADR-0190, ADR-0192).
+        let bits = |mesh: &MeshData| {
+            let mut bytes = Vec::new();
+            for value in mesh.positions.iter().chain(&mesh.normals).flatten() {
+                bytes.extend(value.to_le_bytes());
+            }
+            Hash64::of(&bytes).to_string()
+        };
+        assert_eq!(
+            [
+                bits(&uv_sphere(0.5, 24, 12)),
+                bits(&capsule(0.32, 1.16, 32, 12)),
+                bits(&cylinder(0.35, 1.0, 32)),
+            ],
+            ["0da589a306b987b6", "229afab924c2ee63", "7f09eafa6d63cce3"]
+        );
     }
 
     #[test]

@@ -75,15 +75,23 @@ environment: Environment(
   (`probe_path`, ADR-0191) con un avviso che ricorda di aggiungere il riferimento alla scena, che
   `ferro bake` non riscrive. Il file nasce come file nascosto accanto (`.<nome>.tmp`), rinominato
   alla fine: una sessione con la ricarica a caldo non legge mai un file a metà.
+- Un percorso nella cartella dei contenuti il cui file, o una delle sue cartelle, esiste su disco
+  con altre maiuscole (`baked/Flat.probes` con `baked/flat.probes` su disco) non si scrive mai
+  (ADR-0093): Windows riscriverebbe quel file dandogli il nome nuovo, Linux ne aggiungerebbe un
+  secondo, e in tutti e due i casi le scene che usano l'altro nome si rompono sull'altro sistema.
+  Errore `validation` al riferimento (`environment.probes`, con riga e colonna e il nome su disco
+  come atteso), oppure `usage` per un `--out` scritto così.
 - Uscita (ADR-0002): con `--json` scena, file, byte, se la scena lo usa (`referenced`), volume,
   griglia (min, max, conteggi, probe), impostazioni, `input_hash`, l'ingresso (istanze, triangoli,
   materiali, luci, ambiente, entità lasciate fuori con il motivo), il risultato (probe dentro la
   geometria, triangoli e nodi della BVH, raggi, thread) e i tempi (`extract_ms`, `build_seconds`,
   `trace_seconds`, `write_ms`: non entrano mai nel file). Il progresso va nel log ogni 10%.
 - Codici di uscita: scena mancante `not_found`; scena che non si carica, errori dell'estrazione,
-  volume mancante o non valido, tutti i probe dentro la geometria → `validation` (1) con le
-  diagnostiche; impostazioni fuori dai limiti → `usage` (1) con l'opzione; file non scrivibile →
-  `io` (1).
+  volume mancante o non valido, tutti i probe dentro la geometria, file con altre maiuscole →
+  `validation` (1) con le diagnostiche; impostazioni fuori dai limiti → `usage` (1) con l'opzione
+  che le ha date, anche per una griglia che `--counts` o `--spacing` rendono troppo densa o per
+  due probe lungo un asse su cui il volume è piatto (il messaggio nomina l'asse); file non
+  scrivibile → `io` (1).
 
 **Probe nel renderer** (precisa ADR-0113):
 
@@ -110,7 +118,8 @@ environment: Environment(
   `ferro bake` cuoce anche una scena che lo nomina prima del primo bake, e `ferro sim` non ne ha
   bisogno), ma lo registra fra le dipendenze (la ricarica a caldo lo vede apparire). Un file
   mancante, o con altre maiuscole, è un errore di `ferro validate` alla riga del riferimento, con
-  il "did you mean" della `ContentRoot`.
+  il "did you mean" della `ContentRoot`; il consiglio di eseguire `ferro bake` solo per un file
+  mancante, per le maiuscole quello di correggere il riferimento (il bake non lo scriverebbe).
 - Per ogni scena con `environment.probes` e un file che si legge:
   - avviso se la scena non ha `probe_volume` (`ferro bake` non può rifarlo);
   - avviso se `min`, `max` o i conteggi del file non sono quelli del volume (cotto con un altro
@@ -120,17 +129,21 @@ environment: Environment(
     costruisce l'app della scena ed estrae l'ingresso come `ferro bake`; una scena con errori di
     estrazione salta il confronto, un file senza `bake` (fatto a mano) anche.
 - Avviso per un file `.probes` (di solito in `baked/`) che nessuna scena della cartella dei
-  contenuti usa.
+  contenuti usa. Una scena che non si carica (i suoi errori li dà il suo controllo) usa comunque
+  il suo file: il valore di `environment.probes` si legge dal testo da solo e il riferimento si
+  controlla (file mancante, rotto o con altre maiuscole), ma volume e ingresso del bake si
+  confrontano solo quando la scena si carica.
 - Selezione: senza percorsi tutto; con file o cartelle, i file `.probes` scelti e quelli delle
   scene scelte, con le scene che li usano cercate fra tutte le scene della cartella.
 
 **Determinismo**: l'ingresso di una scena viene da RON, primitive, trasformazioni (glam con
 `libm`) e texture decodificate senza funzioni della piattaforma: stesso `input_hash` e stessi byte
-del file su Windows e su Linux (un test della CLI fissa l'hash del file di una piccola scena).
-Eccezione: le mesh procedurali con seno e coseno di `std` (la primitiva `Sphere`) possono cambiare
-l'ultimo bit di qualche vertice fra le piattaforme; una scena che cuoce sfere ha allora un
-`input_hash` diverso su Windows e su Linux, e `ferro validate` la segnala come vecchia
-sull'altra. Nel trainer le sfere sono le teste dei bot, che non entrano nel bake.
+del file su Windows e su Linux. Le mesh procedurali (`uv_sphere`, `capsule` e `cylinder` di
+`ferro_render::procedural`, quindi la primitiva `Sphere`) prendono seno e coseno da `libm`, non
+da `std`: con le funzioni della piattaforma l'ultimo bit di qualche vertice cambiava fra Windows
+e Linux, e con lui l'hash dell'ingresso e i byte del file. I test fissano gli hash dei vertici
+delle tre mesh e quelli del file di due piccole scene, una di soli cubi e una con una sfera e un
+cubo ruotato, uguali sulle due piattaforme.
 
 ## Alternative considerate
 
@@ -170,5 +183,9 @@ sull'altra. Nel trainer le sfere sono le teste dei bot, che non entrano nel bake
   nella luce indiretta e si riduce con `spacing` più piccolo.
 - Test: estrazione dell'ingresso senza GPU (geometria statica, entità che si muovono, trasparenti,
   texture, luci, cielo e HDRI, errori), griglia dei probe nel frame con cache, errori e ricarica a
-  caldo, `ferro bake` end-to-end (JSON, file, hash fissato su Windows e Linux, errori, riferimento),
-  `ferro validate` (file rotto, puntatore LFS, volume diverso, bake vecchio, file non usato).
+  caldo, `ferro bake` end-to-end (JSON, file, hash fissati su Windows e Linux, errori, riferimento,
+  nomi con altre maiuscole), `ferro validate` (file rotto, puntatore LFS, volume diverso, bake
+  vecchio, file non usato, maiuscole, scena che non si carica).
+- `ferro_render::procedural` prende seno e coseno da `libm`: i vertici di sfere, capsule e
+  cilindri possono differire nell'ultimo bit da quelli calcolati prima con `std` (le golden su
+  lavapipe non cambiano).

@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use ferro_app::Game;
 use ferro_app::render::bake_input;
-use ferro_core::{AssetPath, ContentRoot, Diagnostic, Hash64, SourceMap};
+use ferro_core::{AssetPath, ContentError, ContentRoot, Diagnostic, Hash64, RonSlice, SourceMap};
 use ferro_ecs::Registry;
 use ferro_render::bake::{self, BakeRecord, BakeSettings, PROBE_FILE_EXTENSION, ProbeFile};
 use ferro_scene::{ContentKind, ProbeVolume};
@@ -42,6 +42,9 @@ struct SceneProbes {
     text: String,
     /// The probe file it names.
     probes: AssetPath,
+    /// Whether the scene loads. One that does not is reported by its own check: it still uses
+    /// its probe file, whose reference is checked, but the two are not compared.
+    loads: bool,
     /// Its probe volume.
     volume: Option<ProbeVolume>,
 }
@@ -109,35 +112,60 @@ fn scene_files(root: &ContentRoot) -> Vec<AssetPath> {
         .collect()
 }
 
-/// The light probes the scene file `scene` names, if it loads (its own problems are reported by
-/// the scene's check) and names some.
+/// The light probes the scene file `scene` names, if it names some: those of the loaded scene,
+/// or, when it does not load (its check reports why), the value written in its
+/// `environment.probes`, read on its own.
 fn scene_probes(root: &ContentRoot, registry: &Registry, scene: &AssetPath) -> Option<SceneProbes> {
-    let data = ferro_scene::load_scene(root, registry, scene).ok()?;
-    let probes = data.environment.probes?.without_label();
+    let text = root.read_to_string(scene).ok()?;
+    let (probes, volume, loads) = match ferro_scene::load_scene(root, registry, scene) {
+        Ok(data) => (
+            data.environment.probes?,
+            data.environment.probe_volume,
+            true,
+        ),
+        Err(_) => (written_probes(scene, &text)?, None, false),
+    };
     Some(SceneProbes {
         scene: scene.clone(),
-        text: root.read_to_string(scene).ok()?,
-        probes,
-        volume: data.environment.probe_volume,
+        text,
+        probes: probes.without_label(),
+        loads,
+        volume,
     })
 }
 
-/// The problems between the scene `found` and its probe file: missing (an error at the
-/// reference), not a probe file (its own error), without a volume to bake it again, baked from
-/// another volume or from another scene input (warnings).
+/// The probe file named by the `environment.probes` written in the text of `scene`, if it parses.
+fn written_probes(scene: &AssetPath, text: &str) -> Option<AssetPath> {
+    RonSlice::document(scene.path(), text)
+        .field(PROBES_FIELD)?
+        .parse::<Option<AssetPath>>()
+        .ok()
+        .flatten()
+}
+
+/// The problems between the scene `found` and its probe file: missing or with another letter
+/// case (an error at the reference), not a probe file (its own error), and, when the scene
+/// loads, without a volume to bake it again, baked from another volume or from another scene
+/// input (warnings).
 fn check_scene(game: &Game, root: &ContentRoot, found: &SceneProbes) -> Vec<Diagnostic> {
     let SceneProbes {
         scene,
         probes,
+        loads,
         volume,
         ..
     } = found;
     if let Err(error) = root.resolve(probes) {
         let about = error.to_diagnostic();
-        let mut diagnostic = Diagnostic::error(format!(
-            "{} (run `ferro bake {scene}` to bake them)",
-            about.message
-        ));
+        let hint = match error {
+            ContentError::NotFound { .. } => format!(" (run `ferro bake {scene}` to bake them)"),
+            // `ferro bake` writes no file under another spelling of a name on disk (ADR-0093).
+            ContentError::WrongCase { .. } => {
+                format!(" (fix the letter case in `{PROBES_FIELD}`, or name another file)")
+            }
+            _ => String::new(),
+        };
+        let mut diagnostic = Diagnostic::error(format!("{}{hint}", about.message));
         diagnostic.expected = about.expected;
         diagnostic.found = about.found;
         return vec![at_reference(found, diagnostic)];
@@ -146,6 +174,10 @@ fn check_scene(game: &Game, root: &ContentRoot, found: &SceneProbes) -> Vec<Diag
         Ok(file) => file,
         Err(diagnostic) => return vec![diagnostic],
     };
+    if !loads {
+        // Its volume and its bake input are unknown until its own errors are fixed.
+        return Vec::new();
+    }
     let Some(volume) = volume else {
         return vec![at_reference(
             found,
