@@ -2,27 +2,28 @@
 //! window opens. Each test starts the server on a free port of `127.0.0.1`, connects through
 //! `live.json` like `ferro live`, and drives the session's frames on the test thread while a
 //! client thread waits for its answers. Without moving the clock no tick runs, so every call of
-//! a test lands at a known tick boundary. The screenshots need a GPU adapter: without one that
-//! test writes `skipped ...` and passes (ADR-0023).
+//! a test lands at a known tick boundary; [`Session::live_queued`] tells when a call is queued,
+//! for the tests that move the clock in the frame that serves it. The screenshots need a GPU
+//! adapter: without one that test writes `skipped ...` and passes (ADR-0023).
 
 use std::fs;
-use std::io::Write as _;
+use std::io::{BufRead as _, BufReader, Write as _};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use ferro_app::Game;
 use ferro_app::live::{
-    ClientError, LIVE_EDIT, LiveClient, LiveInfo, LiveOptions, LiveServer, QueryFailure, RpcError,
-    code,
+    ClientError, LIVE_EDIT, LiveClient, LiveInfo, LiveOptions, LiveServer, MAX_BATCH,
+    MAX_CONNECTIONS, QueryFailure, RpcError, code,
 };
 use ferro_app::render::Offscreen;
-use ferro_app::session::{FrameView, Session, SessionOptions};
+use ferro_app::session::{FrameView, Session, SessionError, SessionInput, SessionOptions};
+use ferro_app::{Game, Phase};
 use ferro_audio::{AudioEngine, Bus};
-use ferro_core::{AssetPath, ContentRoot, Diagnostic, Tick};
+use ferro_core::{AssetPath, ContentRoot, Diagnostic, SimTime, Tick};
 use ferro_ecs::Snapshot;
-use ferro_input::LookSettings;
+use ferro_input::{InputFrame, Key, LookSettings, RawInput};
 use ferro_render::AdapterRequest;
 use ferro_ui::ScreenSize;
 use serde_json::{Map, Value, json};
@@ -33,6 +34,20 @@ const GAME: Game = Game {
     description: "the engine's content and subsystems alone",
     content_dir: "unused: the tests pass their own content root",
     setup: |_| {},
+};
+
+/// A game whose system panics in tick 6.
+const PANICS: Game = Game {
+    name: "live_panics",
+    description: "a system that panics in tick 6",
+    content_dir: "unused: the tests pass their own content root",
+    setup: |builder| {
+        builder.add_system(Phase::Gameplay, "boom", |world| {
+            if world.resource::<SimTime>().tick == Tick(6) {
+                panic!("boom in tick 6");
+            }
+        });
+    },
 };
 
 const SCENE: &str = "scenes/range.ron";
@@ -74,6 +89,10 @@ const LOOK: &str = "Style(bloom: (intensity: 0.3))\n";
 /// The longest wait of a client: generous, the session answers within a few frames.
 const TIMEOUT: Duration = Duration::from_secs(20);
 
+/// The longest wait of a client for a screenshot: the first lavapipe capture of a loaded
+/// machine is slow.
+const GPU_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// One tick at 128 Hz.
 const TICK_NS: u64 = 7_812_500;
 
@@ -104,9 +123,16 @@ struct Live {
 }
 
 impl Live {
-    /// Starts the server and the session; `change` adjusts the session's options (it gets the
-    /// output folder).
+    /// Starts the server and the session, and runs the first frame; `change` adjusts the
+    /// session's options (it gets the output folder).
     fn start(change: impl FnOnce(SessionOptions, &Path) -> SessionOptions) -> Self {
+        let mut live = Self::new(GAME, change);
+        live.advance();
+        live
+    }
+
+    /// Starts the server and a session of `game`, before its first frame.
+    fn new(game: Game, change: impl FnOnce(SessionOptions, &Path) -> SessionOptions) -> Self {
         let dir = tempfile::tempdir().expect("folder");
         for (file, text) in [
             (SCENE, RANGE),
@@ -117,7 +143,7 @@ impl Live {
             write(dir.path(), file, text);
         }
         let out = dir.path().join("out");
-        let server = LiveServer::start(0, &out, GAME.name, SCENE).expect("the server starts");
+        let server = LiveServer::start(0, &out, game.name, SCENE).expect("the server starts");
         let options = SessionOptions {
             out_dir: Some(out.clone()),
             live: Some(LiveOptions {
@@ -127,16 +153,14 @@ impl Live {
             ..SessionOptions::new(AssetPath::parse(SCENE).expect("a path"))
         };
         let options = change(options, &out);
-        let session = Session::start(GAME, ContentRoot::new(dir.path()), options)
+        let session = Session::start(game, ContentRoot::new(dir.path()), options)
             .unwrap_or_else(|error| panic!("{error}"));
-        let mut live = Self {
+        Self {
             session: Some(session),
             now: Duration::from_millis(1_000),
             out,
             dir,
-        };
-        live.advance();
-        live
+        }
     }
 
     fn session(&mut self) -> &mut Session {
@@ -157,7 +181,37 @@ impl Live {
 
     /// A client connected through `live.json`.
     fn client(&self) -> LiveClient {
-        LiveClient::open(&self.out, TIMEOUT).expect("the client connects")
+        self.client_with(TIMEOUT)
+    }
+
+    /// A client whose waits last at most `timeout`.
+    fn client_with(&self, timeout: Duration) -> LiveClient {
+        LiveClient::open(&self.out, timeout).expect("the client connects")
+    }
+
+    /// Waits, without running a frame, until `calls` calls are queued for the session.
+    fn wait_queued(&mut self, calls: usize) {
+        let started = Instant::now();
+        while self.session().live_queued() < calls {
+            assert!(started.elapsed() < TIMEOUT, "the calls never arrived");
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// A raw connection that sent `line`, and the reader of its answers.
+    fn send_raw(&self, line: &str) -> (TcpStream, BufReader<TcpStream>) {
+        let info = LiveInfo::read(&self.out).expect("live.json");
+        let address = info.address.parse().expect("an address");
+        let mut stream = TcpStream::connect_timeout(&address, TIMEOUT).expect("connect");
+        stream.set_read_timeout(Some(TIMEOUT)).expect("timeout");
+        writeln!(stream, "{line}").expect("write");
+        let reader = BufReader::new(stream.try_clone().expect("clone"));
+        (stream, reader)
+    }
+
+    /// The token of `live.json`.
+    fn token(&self) -> String {
+        LiveInfo::read(&self.out).expect("live.json").token
     }
 
     /// Runs `client` on its own thread while the session serves frames without moving the
@@ -443,6 +497,21 @@ fn a_set_is_applied_at_a_tick_boundary_and_logged_as_a_live_edit() {
         error.message
     );
     assert_eq!(live.session().world().state_hash().expect("hash"), before);
+    // An entity that does not exist is `not_found`, as in `state.inspect`.
+    let nobody = live.error(
+        "state.set",
+        json!({"assignments": ["Environment.sun.intensity=7", "nobody:Camera.fov_y_degrees=50"]}),
+    );
+    assert_eq!(
+        (nobody.code, nobody.kind()),
+        (code::NOT_FOUND, Some("not_found"))
+    );
+    assert!(
+        nobody.message.contains("no entity is called `nobody`"),
+        "{}",
+        nobody.message
+    );
+    assert_eq!(live.session().world().state_hash().expect("hash"), before);
     assert_eq!(live.play(2), 2);
     let report = live.finish();
     assert_eq!(report.live.expect("summary").edits, 2);
@@ -546,6 +615,13 @@ fn settings_change_what_the_session_uses_all_or_none() {
     assert_eq!(settings.bloom.intensity, 0.7);
     assert_eq!(settings.tonemapper, ferro_render::Tonemapper::AcesFitted);
 
+    // Errors name the setting as the client wrote it.
+    let volume = live.error("settings.set", json!({"volume": 120}));
+    assert_eq!(
+        volume.message,
+        "invalid parameters of `settings.set`: setting `volume` expects a volume from 0 to 100, \
+         found 120"
+    );
     // One wrong value: nothing changes.
     for wrong in [
         json!({"fov": 60, "volume": 120}),
@@ -617,6 +693,125 @@ fn pause_resume_and_step_move_the_simulation_only_when_asked() {
         report.run.completed_ticks, 7,
         "2 played, 3 stepped, 2 played"
     );
+}
+
+#[test]
+fn a_pause_before_the_first_frame_starts_the_game_stopped() {
+    // `ferro run --live` writes live.json before the window opens: a client may pause first.
+    let mut live = Live::new(GAME, |options, _| options);
+    let mut client = live.client();
+    let pause = thread::spawn(move || client.call("pause", Map::new()));
+    live.wait_queued(1);
+    assert_eq!(live.advance(), 0, "the first frame runs no tick");
+    let paused = pause.join().expect("the client").expect("paused");
+    assert_eq!(
+        paused,
+        json!({"paused": true, "tick": null, "next_tick": 0})
+    );
+    assert!(live.session().is_paused());
+    assert_eq!(live.play(4), 0, "the clock starts stopped");
+    assert_eq!(live.play(400), 0);
+    assert_eq!(live.ok("resume", json!({}))["paused"], false);
+    assert_eq!(live.play(3), 3, "the game time starts at the resume");
+}
+
+#[test]
+fn a_focus_loss_before_the_first_frame_starts_the_game_stopped() {
+    let mut live = Live::new(GAME, |options, _| options);
+    let now = live.now;
+    live.session().input(now, SessionInput::Focus(false));
+    assert!(live.session().is_paused());
+    assert_eq!(live.advance(), 0);
+    assert_eq!(live.play(4), 0, "the pause menu holds the clock");
+}
+
+#[test]
+fn a_pause_answers_the_tick_where_the_game_stops() {
+    let mut live = Live::start(|options, _| options);
+    live.play(2);
+    let mut client = live.client();
+    let pause = thread::spawn(move || client.call("pause", Map::new()));
+    live.wait_queued(1);
+    // The frame that serves the pause runs the ticks due before it, then pauses.
+    assert_eq!(live.play(3), 3);
+    let paused = pause.join().expect("the client").expect("paused");
+    let next = live.session().app().current_tick().0;
+    assert_eq!(next, 5);
+    assert_eq!(
+        (paused["tick"].clone(), paused["next_tick"].clone()),
+        (json!(next - 1), json!(next)),
+        "the answer names the tick where the game stopped"
+    );
+    assert_eq!(live.play(4), 0, "no tick after the answer");
+    assert_eq!(live.session().app().current_tick().0, next);
+}
+
+#[test]
+fn a_pause_and_a_step_in_one_batch_release_the_keys_first() {
+    let mut live = Live::start(|options, _| options);
+    let now = live.now;
+    live.session()
+        .input(now, SessionInput::Raw(RawInput::key_down(Key::KeyW)));
+    live.play(2);
+    let forward = |live: &mut Live| {
+        live.session()
+            .world()
+            .resource::<InputFrame>()
+            .axis("MoveForward")
+    };
+    assert_eq!(forward(&mut live), 1.0, "W is held");
+    let mut client = live.client();
+    let token = client.token().to_owned();
+    let batch = json!([
+        {"jsonrpc": "2.0", "id": 1, "method": "pause", "params": {"token": token}},
+        {"jsonrpc": "2.0", "id": 2, "method": "step", "params": {"token": token, "ticks": 3}},
+    ])
+    .to_string();
+    let answers = live.serve(move || client.exchange(&batch).expect("the answers"));
+    assert_eq!(answers[1]["result"]["ran"], 3, "{answers}");
+    assert_eq!(
+        forward(&mut live),
+        0.0,
+        "the pause released W before the stepped ticks"
+    );
+}
+
+#[test]
+fn a_step_that_stops_the_simulation_ends_the_session() {
+    let mut live = Live::new(PANICS, |options, _| options);
+    live.advance();
+    live.play(2);
+    live.ok("pause", json!({}));
+    let mut client = live.client();
+    let step = thread::spawn(move || client.call("step", map(json!({"ticks": 10}))));
+    live.wait_queued(1);
+    let now = live.now;
+    let error = live
+        .session()
+        .advance(now)
+        .expect_err("the stepped tick 6 panicked");
+    let SessionError::Stopped(issue) = &error else {
+        panic!("a stopped simulation, found {error}");
+    };
+    assert_eq!(issue.tick, Some(Tick(6)));
+    assert_eq!(issue.system.as_deref(), Some("boom"));
+    assert!(live.session().should_quit(), "the window closes");
+    match step.join().expect("the client") {
+        Err(ClientError::Rpc(error)) => {
+            assert_eq!(error.code, code::INTERNAL_ERROR);
+            assert!(
+                error.message.contains("boom in tick 6")
+                    && error.message.contains("after 4 of 10 ticks"),
+                "{}",
+                error.message
+            );
+        }
+        other => panic!("expected the error of the step, found {other:?}"),
+    }
+    let report = live.finish();
+    let failure = report.run.failure().expect("the run stopped");
+    assert_eq!(failure.tick, Some(Tick(6)));
+    assert!(!report.run.completed);
 }
 
 #[test]
@@ -745,6 +940,124 @@ fn a_connection_beyond_the_limit_is_refused_with_an_answer() {
     drop(open);
 }
 
+#[test]
+fn screenshots_whose_client_left_are_dropped_and_free_their_connection() {
+    let mut live = Live::start(|options, _| options);
+    let line = json!({"jsonrpc": "2.0", "id": 1, "method": "screenshot",
+                      "params": {"token": live.token()}})
+    .to_string();
+    // Every place waits for a frame screenshot that no frame shows.
+    let clients: Vec<_> = (0..MAX_CONNECTIONS).map(|_| live.send_raw(&line)).collect();
+    let started = Instant::now();
+    while live.session().live_waiting() < MAX_CONNECTIONS {
+        assert!(started.elapsed() < TIMEOUT, "the screenshots never arrived");
+        live.advance();
+        thread::sleep(Duration::from_millis(1));
+    }
+    drop(clients);
+    while live.session().live_waiting() > 0 {
+        assert!(
+            started.elapsed() < TIMEOUT,
+            "the abandoned screenshots stayed"
+        );
+        live.advance();
+        thread::sleep(Duration::from_millis(1));
+    }
+    // Their connections closed: a new client is served (the acceptor sees them gone at once,
+    // or within a few polls).
+    let handshake = loop {
+        match live.call("handshake", json!({})) {
+            Ok(handshake) => break handshake,
+            Err(error) => {
+                assert!(
+                    started.elapsed() < TIMEOUT,
+                    "the places stayed taken: {error}"
+                );
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+    };
+    assert_eq!(handshake["game"], GAME.name);
+    let report = live.finish();
+    assert!(report.live.expect("summary").screenshots.is_empty());
+}
+
+#[test]
+fn a_frame_serves_whole_request_lines_up_to_max_batch_calls() {
+    let mut live = Live::start(|options, _| options);
+    let token = live.token();
+    let batch = |calls: usize| {
+        let request = json!({"jsonrpc": "2.0", "id": 1, "method": "handshake",
+                             "params": {"token": token}});
+        Value::Array(vec![request; calls]).to_string()
+    };
+    let (_first, mut first) = live.send_raw(&batch(40));
+    let (_second, mut second) = live.send_raw(&batch(40));
+    live.wait_queued(80);
+    live.advance();
+    assert_eq!(
+        live.session().live_queued(),
+        40,
+        "one batch: two would be 80 calls"
+    );
+    live.advance();
+    assert_eq!(live.session().live_queued(), 0);
+    for reader in [&mut first, &mut second] {
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("the answers");
+        let answers: Value = serde_json::from_str(&line).expect("JSON");
+        assert_eq!(answers.as_array().map(Vec::len), Some(40));
+    }
+    let (_over, mut over) = live.send_raw(&batch(MAX_BATCH + 1));
+    let mut line = String::new();
+    over.read_line(&mut line).expect("the answer");
+    let refused: Value = serde_json::from_str(&line).expect("JSON");
+    assert_eq!(refused["error"]["code"], code::INVALID_REQUEST, "{refused}");
+    assert_eq!(live.session().live_queued(), 0, "nothing of it was queued");
+}
+
+#[test]
+fn a_client_that_timed_out_skips_the_late_answer() {
+    let mut live = Live::start(|options, _| options);
+    let mut client = live.client_with(Duration::from_millis(200));
+    // No frame serves it meanwhile.
+    assert!(matches!(
+        client.call("handshake", Map::new()),
+        Err(ClientError::Timeout { .. })
+    ));
+    client.set_timeout(TIMEOUT).expect("a timeout");
+    let floor = live.serve(move || client.call("state.inspect", map(json!({"entity": "floor"}))));
+    assert_eq!(
+        floor.expect("the answer of the second call")["entity"]["name"],
+        "floor"
+    );
+}
+
+#[test]
+fn a_live_server_in_another_folder_than_the_run_files_is_refused() {
+    let dir = tempfile::tempdir().expect("folder");
+    let elsewhere = dir.path().join("elsewhere");
+    let server = LiveServer::start(0, &elsewhere, GAME.name, SCENE).expect("the server starts");
+    let options = SessionOptions {
+        out_dir: Some(dir.path().join("out")),
+        live: Some(LiveOptions {
+            server,
+            query: None,
+        }),
+        ..SessionOptions::new(AssetPath::parse(SCENE).expect("a path"))
+    };
+    let error =
+        Session::start(GAME, ContentRoot::new(dir.path()), options).expect_err("two folders");
+    assert!(
+        matches!(&error, SessionError::LiveFolder { server, .. } if *server == elsewhere),
+        "{error}"
+    );
+    assert!(
+        !LiveInfo::path(&elsewhere).exists(),
+        "the refused server stopped"
+    );
+}
+
 /// `FERRO_GPU_REQUIRE`: `1` or `true` turns skips into failures.
 fn gpu_required() -> bool {
     matches!(
@@ -778,38 +1091,22 @@ fn screenshots_of_the_frame_and_offscreen_are_written_with_their_sidecars() {
         return;
     };
     live.play(2);
-    let mut client = live.client();
+    // One client that calls at once: idle connections without a request are closed after
+    // `AUTH_WAIT`, and the first lavapipe capture of a loaded machine can take longer.
+    let mut client = live.client_with(GPU_TIMEOUT);
     let shots = thread::spawn(move || {
-        let frame = client.call("screenshot", Map::new());
-        let bare = client.call("screenshot", map(json!({"ui": false})));
-        let shot = client.call(
-            "screenshot",
-            map(json!({"camera": "cam_overview", "view": "albedo", "width": 160, "height": 90})),
-        );
-        let again = client.call(
-            "screenshot",
-            map(json!({"camera": "cam_overview", "view": "albedo", "width": 160, "height": 90})),
-        );
-        let missing = client.call("screenshot", map(json!({"camera": "cam_nowhere"})));
+        let mut call = |params: Value| client.call("screenshot", map(params));
+        let frame = call(json!({}));
+        let bare = call(json!({"ui": false}));
+        let shot =
+            call(json!({"camera": "cam_overview", "view": "albedo", "width": 160, "height": 90}));
+        let again =
+            call(json!({"camera": "cam_overview", "view": "albedo", "width": 160, "height": 90}));
+        let missing = call(json!({"camera": "cam_nowhere"}));
         (frame, bare, shot, again, missing)
     });
-    let size = ScreenSize::new(320, 180);
     while !shots.is_finished() {
-        let session = live.session.as_mut().expect("a session");
-        session.advance(live.now).expect("advance");
-        let frame = session
-            .extract(offscreen.renderer_mut())
-            .expect("a frame to draw");
-        let draw = session.overlay(size);
-        let settings = session.render_settings();
-        let view = FrameView {
-            scene: &frame.scene,
-            settings: &settings,
-            ui: &draw,
-            size: (size.width, size.height),
-            camera: &frame.camera_name,
-        };
-        session.capture_live(offscreen.renderer_mut(), Some(view));
+        present(&mut live, &mut offscreen);
         thread::sleep(Duration::from_millis(1));
     }
     let (frame, bare, shot, again, missing) = shots.join().expect("the client");
@@ -851,8 +1148,59 @@ fn screenshots_of_the_frame_and_offscreen_are_written_with_their_sidecars() {
     for name in ["frame_1.png", "frame_1-2.png", "cam_overview_1_albedo.png"] {
         fs::copy(live.out.join("live").join(name), keep.join(name)).expect("copy");
     }
+    // A world rebuilt by hot reload starts new run files: the session's `run.json` still lists
+    // the screenshots taken before.
+    let now = live.now;
+    let scene = AssetPath::parse(SCENE).expect("a path");
+    live.session()
+        .apply_changes(now, &[scene], offscreen.renderer_mut());
+    assert_eq!(live.session().app().current_tick(), Tick(0), "rebuilt");
+    let mut client = live.client_with(GPU_TIMEOUT);
+    let after = thread::spawn(move || {
+        client.call(
+            "screenshot",
+            map(json!({"camera": "cam_overview", "width": 160, "height": 90})),
+        )
+    });
+    while !after.is_finished() {
+        present(&mut live, &mut offscreen);
+        thread::sleep(Duration::from_millis(1));
+    }
+    let after = after.join().expect("the client").expect("a shot after it");
+    assert_eq!(after["file"], "live/cam_overview_loaded.png");
     let report = live.finish();
-    assert!(report.run.files.contains(&"live/frame_1.png".to_owned()));
-    assert!(report.run.files.contains(&"live/frame_1.json".to_owned()));
-    assert_eq!(report.live.expect("summary").screenshots.len(), 4);
+    for file in [
+        "live/frame_1.png",
+        "live/frame_1.json",
+        "live/cam_overview_1_albedo-2.json",
+        "live/cam_overview_loaded.png",
+    ] {
+        assert!(
+            report.run.files.contains(&file.to_owned()),
+            "{file}: {:?}",
+            report.run.files
+        );
+    }
+    assert_eq!(report.live.expect("summary").screenshots.len(), 5);
+}
+
+/// One frame on screen: advance, extract and overlay, then the live screenshots of it.
+fn present(live: &mut Live, offscreen: &mut Offscreen) {
+    let size = ScreenSize::new(320, 180);
+    let now = live.now;
+    let session = live.session();
+    session.advance(now).expect("advance");
+    let frame = session
+        .extract(offscreen.renderer_mut())
+        .expect("a frame to draw");
+    let draw = session.overlay(size);
+    let settings = session.render_settings();
+    let view = FrameView {
+        scene: &frame.scene,
+        settings: &settings,
+        ui: &draw,
+        size: (size.width, size.height),
+        camera: &frame.camera_name,
+    };
+    session.capture_live(offscreen.renderer_mut(), Some(view));
 }

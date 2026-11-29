@@ -296,7 +296,8 @@ mod windowed {
             SessionError::Output(error) => Failure::io(error.to_string()),
             error @ (SessionError::Recording(_)
             | SessionError::SaveRecording { .. }
-            | SessionError::Stopped(_)) => Failure::internal(error.to_string()),
+            | SessionError::Stopped(_)
+            | SessionError::LiveFolder { .. }) => Failure::internal(error.to_string()),
         }
     }
 

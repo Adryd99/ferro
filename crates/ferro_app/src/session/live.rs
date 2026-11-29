@@ -1,8 +1,9 @@
 //! The live protocol in a session (ADR-0210): the calls the server queued, executed between two
-//! ticks ([`Session::serve_live`], at the start of every frame), and the screenshots, taken after
-//! a frame with the window's renderer ([`Session::capture_live`]).
+//! ticks ([`Session::serve_live`], at the end of every [`Session::advance`], after the ticks
+//! due), and the screenshots, taken after a frame with the window's renderer
+//! ([`Session::capture_live`]).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -14,11 +15,11 @@ use ferro_render::{RenderError, RenderScene, RenderSettings, Renderer, Style};
 use ferro_ui::DrawList;
 use serde_json::{Value, json};
 
-use super::{Session, SettingChange, TickOutcome};
-use crate::assign::{self, Assignment};
+use super::{Session, SessionError, SettingChange, TickOutcome, push_live};
+use crate::assign::{self, AssignErrorKind, Assignment};
 use crate::live::{
-    Call, JobCall, LIVE_EDIT, LiveOptions, LiveServer, METHODS, PROTOCOL_VERSION, QueryFn, Reply,
-    RpcError, SHOTS_FOLDER, STYLE_PREFIX, ScreenshotParams, code,
+    Call, Job, JobCall, LIVE_EDIT, LiveOptions, LiveServer, MAX_BATCH, METHODS, PROTOCOL_VERSION,
+    QueryFn, Reply, RpcError, SHOTS_FOLDER, STYLE_PREFIX, ScreenshotParams, code,
 };
 use crate::output::EventLine;
 use crate::render::{
@@ -26,9 +27,10 @@ use crate::render::{
     UiOverlay, View, shot_stem,
 };
 
-/// Request lines served in one frame at most: a client that floods the game cannot stop its
-/// frames (the rest waits for the next frame).
-const MAX_JOBS_PER_FRAME: usize = 64;
+/// Calls served in one frame at most, so that a client that floods the game cannot stop its
+/// frames (the rest waits for the next frame). A request line is never split: a batch holds
+/// at most as many calls.
+const MAX_CALLS_PER_FRAME: usize = MAX_BATCH;
 
 /// The frame just presented, for the screenshots of the frame on screen
 /// ([`Session::capture_live`]).
@@ -59,12 +61,14 @@ pub struct LiveSummary {
     pub screenshots: Vec<String>,
 }
 
-/// The live side of a session: the server, the screenshots waiting for a frame and the style
-/// values set live.
+/// The live side of a session: the server, the calls taken from it and not served yet, the
+/// screenshots waiting for a frame and the style values set live.
 pub(super) struct LiveLink {
     server: Option<LiveServer>,
     query: Option<QueryFn>,
     folder: PathBuf,
+    /// Request lines taken from the server, served in order by the next frames.
+    queued: VecDeque<Job>,
     /// Screenshots waiting for the next frame, with their answer.
     shots: Vec<(ScreenshotParams, Reply)>,
     /// Style values set live: field path (`bloom.intensity`) to value.
@@ -73,6 +77,9 @@ pub(super) struct LiveLink {
     ui: UiOverlay,
     /// Screenshot names used, for the `-2`, `-3` of a name taken.
     names: BTreeSet<String>,
+    /// The files written (pictures and sidecars), relative to the output folder, for the
+    /// `run.json` of the session.
+    files: Vec<String>,
     summary: LiveSummary,
 }
 
@@ -87,10 +94,12 @@ impl LiveLink {
             folder: options.server.folder().to_path_buf(),
             server: Some(options.server),
             query: options.query,
+            queued: VecDeque::new(),
             shots: Vec::new(),
             style: BTreeMap::new(),
             ui: UiOverlay::new(),
             names: BTreeSet::new(),
+            files: Vec::new(),
             summary,
         }
     }
@@ -100,15 +109,54 @@ impl LiveLink {
         &self.style
     }
 
-    /// Ends the protocol: the screenshots still waiting are answered as ended, then the server
-    /// stops and removes `live.json`. Returns what it did.
-    pub(super) fn close(mut self) -> LiveSummary {
+    /// Takes every request line the server queued.
+    fn pull(&mut self) {
+        if let Some(server) = &self.server {
+            while let Some(job) = server.try_job() {
+                self.queued.push_back(job);
+            }
+        }
+    }
+
+    /// The next request line, if its calls fit in `budget`.
+    fn next_job(&mut self, budget: usize) -> Option<Job> {
+        if self.queued.is_empty() {
+            self.pull();
+        }
+        if self.queued.front()?.calls.len() > budget {
+            return None;
+        }
+        self.queued.pop_front()
+    }
+
+    /// Drops the screenshots whose client left before a frame showed them.
+    fn drop_abandoned_shots(&mut self) {
+        self.shots.retain(|(_, reply)| {
+            let waited = !reply.is_abandoned();
+            if !waited {
+                tracing::info!("live screenshot dropped: its client left before a frame");
+            }
+            waited
+        });
+    }
+
+    /// Ends the protocol: the calls and screenshots still waiting are answered as ended, then
+    /// the server stops and removes `live.json`. Returns what it did and the files it wrote.
+    pub(super) fn close(mut self) -> (LiveSummary, Vec<String>) {
         self.end();
-        std::mem::take(&mut self.summary)
+        (
+            std::mem::take(&mut self.summary),
+            std::mem::take(&mut self.files),
+        )
     }
 
     fn end(&mut self) {
         // Their connections wait for these answers: they go first (`LiveServer::shutdown`).
+        for job in self.queued.drain(..) {
+            for call in job.calls {
+                call.reply.send(Err(RpcError::session_ended()));
+            }
+        }
         for (_, reply) in self.shots.drain(..) {
             reply.send(Err(RpcError::session_ended()));
         }
@@ -127,22 +175,31 @@ impl Drop for LiveLink {
 impl Session {
     /// Serves the calls queued since the last frame, in order, at the boundary between two
     /// ticks: reads see the state after the last tick, changes count from the next one
-    /// (ADR-0210). [`Session::advance`] calls it first; screenshots wait for
+    /// (ADR-0210). [`Session::advance`] calls it after the ticks due, at most
+    /// [`MAX_CALLS_PER_FRAME`] calls (whole request lines); screenshots wait for
     /// [`Session::capture_live`].
     pub(super) fn serve_live(&mut self, now: Duration) {
-        for _ in 0..MAX_JOBS_PER_FRAME {
-            let Some(job) = self
-                .live
-                .as_ref()
-                .and_then(|live| live.server.as_ref())
-                .and_then(LiveServer::try_job)
-            else {
-                return;
+        let mut budget = MAX_CALLS_PER_FRAME;
+        loop {
+            let Some(job) = self.live.as_mut().and_then(|live| live.next_job(budget)) else {
+                break;
             };
+            budget -= job.calls.len();
             for call in job.calls {
                 self.live_call(now, call);
             }
         }
+        if let Some(live) = self.live.as_mut() {
+            live.drop_abandoned_shots();
+        }
+    }
+
+    /// The calls of the live protocol waiting for the next frames (taken from the server now).
+    pub fn live_queued(&mut self) -> usize {
+        self.live.as_mut().map_or(0, |live| {
+            live.pull();
+            live.queued.iter().map(|job| job.calls.len()).sum()
+        })
     }
 
     /// Executes one call and answers it, or keeps a screenshot for the next frame.
@@ -275,8 +332,15 @@ impl Session {
                  --record to edit the state",
             ));
         }
-        let changed = assign::apply_all(self.app.world_mut(), assignments)
-            .map_err(|error| RpcError::invalid_params("state.set", error))?;
+        let changed = assign::apply_all(self.app.world_mut(), assignments).map_err(|error| {
+            match error.kind {
+                // Like `state.inspect` of an entity that does not exist.
+                AssignErrorKind::UnknownEntity => {
+                    RpcError::not_found(format!("`state.set`: {error}"))
+                }
+                AssignErrorKind::Invalid => RpcError::invalid_params("state.set", error),
+            }
+        })?;
         let next = self.app.current_tick();
         // Like a sound line, the line takes the number of the world's events sent before it.
         let seq = self.app.world().event_seq();
@@ -386,7 +450,7 @@ impl Session {
                     )
                 })?;
                 settings
-                    .apply(&format!("settings.{key}"), &menu_value)
+                    .apply_setting(key, &menu_value)
                     .map_err(|message| RpcError::invalid_params(METHOD, message))?
             };
             changes.push(change);
@@ -409,14 +473,21 @@ impl Session {
     }
 
     /// `step`: runs `ticks` ticks of a paused session right away (as `advance` would, with the
-    /// input accumulated); the game clock does not move.
+    /// input accumulated, the release of the pause included); the game clock does not move. A
+    /// tick that stops the simulation ends the session as in `advance`: the call gets the
+    /// error, and so does the `advance` serving it.
     fn live_step(&mut self, ticks: u64) -> Result<Value, RpcError> {
         if !self.is_paused() {
             return Err(RpcError::refused(
                 "`step` runs the ticks of a paused session: call `pause` first",
             ));
         }
+        // The focus loss of a pause served in this frame (a batch `[pause, step]`) releases
+        // the keys before the first stepped tick, as it would before the next frame's.
+        let held = self.timeline.take_open();
+        push_live(self.app.world_mut(), held);
         let mut ran = 0_u64;
+        let mut failure = None;
         for _ in 0..ticks {
             match self.run_tick(Vec::new()) {
                 Ok(TickOutcome::Ran) => ran += 1,
@@ -425,21 +496,32 @@ impl Session {
                     break;
                 }
                 Ok(TickOutcome::Stopped(issue)) => {
-                    let why = issue.map_or_else(
-                        || "the run is over".to_owned(),
-                        |issue| super::SessionError::Stopped(issue).to_string(),
-                    );
-                    return Err(RpcError::internal(format!(
-                        "{why} (after {ran} of {ticks} ticks)"
-                    )));
+                    failure = Some(match issue {
+                        Some(issue) => {
+                            let error = SessionError::Stopped(issue);
+                            (error.to_string(), Some(error))
+                        }
+                        None => ("the run is over".to_owned(), None),
+                    });
+                    break;
                 }
                 Err(error) => {
-                    self.quit = true;
-                    return Err(RpcError::internal(error.to_string()));
+                    let error = SessionError::Output(error);
+                    failure = Some((error.to_string(), Some(error)));
+                    break;
                 }
             }
         }
         self.watch_recording();
+        if let Some((message, error)) = failure {
+            self.quit = true;
+            if self.failure.is_none() {
+                self.failure = error;
+            }
+            return Err(RpcError::internal(format!(
+                "{message} (after {ran} of {ticks} ticks)"
+            )));
+        }
         let (tick, next) = self.live_ticks();
         Ok(json!({ "ran": ran, "tick": tick, "next_tick": next }))
     }
@@ -464,11 +546,12 @@ impl Session {
     /// window's (an offscreen one in tests): offscreen captures of the current state, and, when
     /// `frame` is the frame just presented, captures of that frame. The window calls it after
     /// every frame (`None` for a frame it could not present); without screenshots waiting it
-    /// does nothing.
+    /// does nothing. A screenshot whose client left meanwhile is dropped.
     pub fn capture_live(&mut self, renderer: &mut Renderer, frame: Option<FrameView<'_>>) {
         let Some(live) = self.live.as_mut() else {
             return;
         };
+        live.drop_abandoned_shots();
         if live.shots.is_empty() {
             return;
         }
@@ -595,8 +678,8 @@ impl Session {
     }
 
     /// Writes `shot` into the screenshot folder as `<stem>.png` (or `<stem>-2.png`, ... when the
-    /// name was used in this session) with its JSON sidecar (ADR-0111), lists both in
-    /// `run.json`, and returns the answer.
+    /// name was used in this session) with its JSON sidecar (ADR-0111), keeps both for the
+    /// `run.json` of the session ([`Session::finish`]), and returns the answer.
     fn write_shot(&mut self, shot: &Shot, source: &str, stem: &str) -> Result<Value, RpcError> {
         let tick = self.shown_tick();
         let hash = self
@@ -630,10 +713,8 @@ impl Session {
         let file = format!("{SHOTS_FOLDER}/{name}.png");
         let sidecar_file = format!("{SHOTS_FOLDER}/{name}.json");
         live.summary.screenshots.push(file.clone());
-        if let Some(recorder) = self.recorder.as_mut() {
-            recorder.add_file(file.clone());
-            recorder.add_file(sidecar_file.clone());
-        }
+        live.files.push(file.clone());
+        live.files.push(sidecar_file.clone());
         let path = std::path::absolute(&png).unwrap_or(png);
         tracing::info!(file = %path.display(), source, "live screenshot");
         Ok(json!({

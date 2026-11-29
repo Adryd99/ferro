@@ -34,7 +34,9 @@ nuovo a ogni partita (128 bit dalle chiavi SipHash di `std`, seminate dal genera
 sistema operativo: nessuna dipendenza nuova). Alla chiusura della sessione il server si ferma e
 `live.json` si cancella; quello di una partita andata in crash resta, e `ferro live` dice che
 nessuno ascolta. Una porta occupata o un `live.json` non scrivibile sono un errore `io` prima di
-aprire la finestra.
+aprire la finestra. Il server scrive nella cartella dei file dell'esecuzione: una sessione il cui
+server ha un'altra cartella non parte (`SessionError::LiveFolder`), perché `run.json` elencherebbe
+screenshot che non gli stanno accanto.
 
 **Trasporto.** JSON-RPC 2.0, un messaggio per riga (JSON UTF-8 terminato da `\n`, al massimo
 1 MiB per riga) su una connessione TCP; risponde una riga per richiesta, nell'ordine. Ogni
@@ -42,20 +44,28 @@ richiesta porta il token in `params.token` (i parametri sono sempre un oggetto, 
 token o con un token sbagliato la risposta è l'errore `-32001` e non succede nulla. Membri della
 richiesta diversi da `jsonrpc`, `method`, `params` e `id` sono una richiesta non valida (un
 `token` fuori da `params` riceve il messaggio che dice dove va). Le notifiche (senza `id`) si
-eseguono senza risposta; i batch (array) sono ammessi e le loro chiamate arrivano alla sessione
-insieme, quindi si applicano allo stesso confine fra due tick, nell'ordine. Al massimo 8
-connessioni insieme.
+eseguono senza risposta; i batch (array, al massimo 64 richieste: oltre è `-32600` e non si
+esegue nulla) sono ammessi e le loro chiamate arrivano alla sessione insieme, quindi si
+applicano allo stesso confine fra due tick, nell'ordine. Al massimo 8 connessioni insieme; una
+connessione occupa il suo posto solo finché il client c'è: si chiude (con un errore `-32001`
+senza id) se entro 10 s dall'apertura non manda una richiesta con il token giusto, e quando il
+client chiude mentre aspetta una risposta della sessione smette di aspettarla, così un client
+andato via non tiene il posto.
 
 **Thread.** Un thread accetta le connessioni e uno per connessione legge le righe, controlla
 struttura, token, metodo e parametri (tipizzati, con il nome del campo sbagliato) e mette le
 chiamate valide in una coda verso la sessione. I thread di rete **non toccano mai il mondo**;
 solo `version` (costanti) risponde dal thread di rete, così dice se il server è vivo anche
-quando la sessione non serve. La sessione svuota la coda all'inizio di ogni frame
-(`Session::advance`, prima dei tick dovuti), cioè **fra due tick**: le letture vedono lo stato
-al tick N (dopo l'ultimo tick completato, ADR-0072) e le scritture valgono dal tick N + 1; al
-massimo 64 righe per frame, così un client che inonda la partita non ne ferma i frame. Una
-richiesta aspetta la sua risposta quanto serve (il client ha il suo timeout); alla chiusura della
-sessione le richieste in attesa ricevono l'errore `-32004`.
+quando la sessione non serve. La sessione svuota la coda alla fine di ogni `Session::advance`,
+dopo i tick dovuti del frame e prima che il frame si disegni, cioè **fra due tick**: le letture
+vedono lo stato al tick N (dopo l'ultimo tick completato, ADR-0072), lo stesso che il frame
+disegna, e le scritture valgono dal tick N + 1. Ogni frame serve al massimo 64 chiamate, a righe
+intere (una riga non si divide mai: un batch ne contiene al massimo 64), e il resto aspetta il
+frame dopo; così un client che inonda la partita con molte richieste non ne ferma i frame. Il
+limite conta le chiamate, non il loro costo: uno `step` esegue i suoi tick (fino a 100 000) nel
+frame che lo serve, e un passo lungo ferma i frame perché chi lo chiede lo vuole. Una richiesta
+aspetta la sua risposta quanto serve (il client ha il suo timeout); alla chiusura della sessione
+le richieste in attesa ricevono l'errore `-32004`.
 
 **Metodi.** In ogni risultato `tick` è l'ultimo tick completato (`null` prima del tick 0) e
 `next_tick` il prossimo.
@@ -110,17 +120,30 @@ sessione le richieste in attesa ricevono l'errore `-32004`.
   renderer della finestra e l'estrazione della sessione, servita dopo il frame successivo. I file
   vanno in `<out>/live/` con i nomi di ADR-0111 (`frame_<tick>` per il frame, `<camera>_<tick>`
   o `<camera>_<tick>_<vista>`, `loaded` prima del tick 0), un `-2`, `-3` se il nome è già stato
-  usato nella sessione, e la sidecar JSON di ADR-0111; `run.json` li elenca in `files`.
+  usato nella sessione, e la sidecar JSON di ADR-0111; il `run.json` della sessione li elenca in
+  `files`, anche quelli scattati prima di una ricostruzione del mondo (che riscrive i file
+  dell'esecuzione nella stessa cartella). Uno screenshot del frame il cui client se ne va prima
+  che un frame si presenti non si scatta.
 - **`pause`, `resume`, `step`**: `pause` è Esc (menu di pausa, nessun tick, un `FocusLost` che
-  rilascia tasti e pulsanti), `resume` è `Resume` del menu; entrambi sono idempotenti. `step`
-  funziona solo in pausa (altrimenti `-32003`): esegue subito N tick (al massimo 100 000) come
-  `advance` (pose dell'estrazione, file dell'esecuzione, limite di `--ticks`) con l'input
-  accumulato, e l'orologio della partita non si muove: alla ripresa si continua da lì.
+  rilascia tasti e pulsanti), `resume` è `Resume` del menu; entrambi sono idempotenti. Servita
+  dopo i tick dovuti del frame, la pausa risponde con il tick dove la partita si è fermata, e
+  nessun tick la segue. Una pausa che arriva prima del primo frame (dal protocollo o dalla
+  finestra, che perde il focus prima di disegnare) fa partire l'orologio della partita fermo.
+  `step` funziona solo in pausa (altrimenti `-32003`): esegue subito N tick (al massimo 100 000)
+  come `advance` (pose dell'estrazione, file dell'esecuzione, limite di `--ticks`) con l'input
+  accumulato, compreso il `FocusLost` di una pausa dello stesso frame (un batch `[pause, step]`
+  rilascia i tasti prima del primo tick), e l'orologio della partita non si muove: alla ripresa
+  si continua da lì. Un tick di `step` che ferma la simulazione (un sistema in panic, un file
+  dell'esecuzione non scrivibile) chiude la sessione come in `advance`: la chiamata riceve
+  `-32603` con il motivo e i tick eseguiti, e il `Session::advance` che la serve restituisce
+  l'errore (`SessionError::Stopped`), quindi la finestra si chiude e `ferro run` fallisce.
 
 **Errori.** Codici JSON-RPC (`-32700` JSON non valido, `-32600` richiesta non valida, `-32601`
 metodo sconosciuto con il "forse intendevi" e l'elenco, `-32602` parametri non validi, `-32603`
-interno) e quelli di Ferro (`-32001` token, `-32002` entità o camera inesistente, `-32003`
-rifiutato nello stato della sessione, `-32004` sessione finita, `-32000` troppe connessioni).
+interno) e quelli di Ferro (`-32001` token, `-32002` entità o camera inesistente, anche l'entità
+di un assegnamento di `state.set`, `-32003` rifiutato nello stato della sessione, `-32004`
+sessione finita, `-32000` troppe connessioni). Gli errori di `settings.set` nominano la chiave
+come la scrive il client (`volume`, non la chiave del menu `settings.volume`).
 `error.data.kind` è il tipo di errore della CLI (`usage`, `not_found`, `validation`, `io`,
 `internal`, `gpu_unavailable`, ADR-0002), con `diagnostics` per `validation`.
 
@@ -138,7 +161,9 @@ un oggetto JSON (unito ai parametri) o `nome=valore` (valore JSON, altrimenti te
 per `state.set` ogni PARAM è un assegnamento di `--set`, per `state.query` è l'espressione. Un
 `live.json` mancante, illeggibile, di un altro protocollo o di una partita in cui nessuno ascolta
 è `not_found` (codice 1); gli errori della partita diventano il loro `data.kind`; nessuna
-risposta entro il timeout (default 30 s) è `io`.
+risposta entro il timeout (default 30 s) è `io`. Il client della libreria (`LiveClient`) salta le
+risposte tardive delle sue chiamate scadute, anche quella che il timeout ha interrotto a metà
+riga: una connessione risponde nell'ordine.
 
 ## Alternative considerate
 
@@ -182,7 +207,12 @@ risposta entro il timeout (default 30 s) è `io`.
   metodo contro una sessione con orologio finto e un mondo vero, token mancante o sbagliato, JSON
   non valido, metodo sconosciuto, parametri sbagliati, batch e notifiche, un `state.set` applicato
   al confine di un tick e visibile in `events.jsonl`, rifiuto durante una registrazione, due
-  client, chiusura; gli screenshot con un adapter (saltati senza, ADR-0023). `ferro live` contro
-  una sessione nel processo del test (`crates/ferro_cli/tests/live.rs`).
+  client, chiusura; la pausa prima del primo frame e quella servita nel frame in cui l'orologio
+  si muove, `[pause, step]` in un batch, uno `step` che ferma la simulazione, gli screenshot il
+  cui client se ne va e i posti che liberano, il limite di chiamate per frame, la connessione
+  senza token chiusa dopo la scadenza, il client dopo un timeout (anche a metà di una risposta),
+  un server in un'altra cartella; gli screenshot con un adapter (saltati senza, ADR-0023), anche
+  dopo una ricostruzione del mondo. `ferro live` contro una sessione nel processo del test
+  (`crates/ferro_cli/tests/live.rs`).
 - Precisa ADR-0112 (la sessione serve il protocollo; override di stile in `render_settings`),
   ADR-0099 (`--set` in `ferro_app`) e ADR-0014 (righe `LiveEdit` in `events.jsonl`).

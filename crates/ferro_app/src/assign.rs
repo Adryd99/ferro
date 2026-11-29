@@ -82,8 +82,20 @@ impl fmt::Display for Assignment {
 pub struct AssignError {
     /// The assignment as written.
     pub assignment: String,
+    /// What kind of problem it is.
+    pub kind: AssignErrorKind,
     /// What is wrong and what is valid instead.
     pub message: String,
+}
+
+/// The kinds of [`AssignError`]: the live `state.set` answers an entity that does not exist
+/// as `not_found`, like `state.inspect` (ADR-0210).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AssignErrorKind {
+    /// No entity has the name before `:`.
+    UnknownEntity,
+    /// The type, the field or the value is wrong, or no entity has the component.
+    Invalid,
 }
 
 /// The component or resource name at the start of `path`.
@@ -148,12 +160,15 @@ enum Targets {
 
 /// Finds what `assignment` changes, or why it changes nothing.
 fn targets(world: &World, assignment: &Assignment) -> Result<Targets, AssignError> {
-    let fail = |message: String| AssignError {
+    let error = |kind: AssignErrorKind, message: String| AssignError {
         assignment: assignment.text.clone(),
+        kind,
         message,
     };
+    let fail = |message: String| error(AssignErrorKind::Invalid, message);
     if let Some(name) = &assignment.entity {
-        let entity = find_entity(world, name).map_err(fail)?;
+        let entity = find_entity(world, name)
+            .map_err(|message| error(AssignErrorKind::UnknownEntity, message))?;
         return Ok(Targets::Entities(vec![entity]));
     }
     let name = type_name(&assignment.path);
@@ -180,6 +195,7 @@ fn targets(world: &World, assignment: &Assignment) -> Result<Targets, AssignErro
 fn set(world: &mut World, assignment: &Assignment, targets: &Targets) -> Result<(), AssignError> {
     let fail = |error: &EcsError| AssignError {
         assignment: assignment.text.clone(),
+        kind: AssignErrorKind::Invalid,
         message: explain(error),
     };
     match targets {
@@ -306,7 +322,7 @@ mod tests {
     use serde::{Deserialize, Serialize};
     use serde_json::json;
 
-    use super::{Assignment, apply, apply_all};
+    use super::{AssignErrorKind, Assignment, apply, apply_all};
 
     #[derive(Component, Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
     struct Brain {
@@ -408,16 +424,26 @@ mod tests {
 
     #[test]
     fn errors_name_the_assignment_and_what_is_valid() {
-        let message = |text: &str| {
+        let error = |text: &str| {
             let mut world = world();
-            apply(&mut world, &assignment(text))
-                .expect_err("invalid")
-                .message
+            apply(&mut world, &assignment(text)).expect_err("invalid")
         };
+        let message = |text: &str| error(text).message;
         assert_eq!(
             message("bot_3:Brain.reaction_ms=1"),
             "no entity is called `bot_3`; did you mean `bot_1`? entities: bot_1, bot_2, floor"
         );
+        assert_eq!(
+            error("bot_3:Brain.reaction_ms=1").kind,
+            AssignErrorKind::UnknownEntity
+        );
+        for invalid in [
+            "bot_1:Brain.reaction=1",
+            "Brian.peek=Hold",
+            "floor:Brain.peek=Hold",
+        ] {
+            assert_eq!(error(invalid).kind, AssignErrorKind::Invalid, "{invalid}");
+        }
         assert_eq!(
             message("bot_1:Brain.reaction=1"),
             "`Brain` has no field `reaction`; available: `peek`, `reaction_ms`"

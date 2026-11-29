@@ -19,6 +19,10 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// Longest request line, in bytes (1 MiB).
 pub const MAX_LINE: usize = 1 << 20;
 
+/// Most requests in one batch: a batch is served in one frame, which serves at most this many
+/// calls.
+pub const MAX_BATCH: usize = 64;
+
 /// The methods, in the order of ADR-0210.
 pub const METHODS: [&str; 11] = [
     "version",
@@ -296,6 +300,8 @@ pub(crate) struct Entry {
     pub(crate) id: Id,
     /// What it asks.
     pub(crate) action: Action,
+    /// Whether it carried the right token.
+    pub(crate) authorized: bool,
 }
 
 /// A line read by the network thread.
@@ -305,6 +311,16 @@ pub(crate) enum Incoming {
     Single(Entry),
     /// A batch: its requests in order.
     Batch(Vec<Entry>),
+}
+
+impl Incoming {
+    /// Whether a request of the line carried the right token.
+    pub(crate) fn authorized(&self) -> bool {
+        match self {
+            Self::Single(entry) => entry.authorized,
+            Self::Batch(entries) => entries.iter().any(|entry| entry.authorized),
+        }
+    }
 }
 
 /// Reads one request line with the server's `token`.
@@ -321,6 +337,12 @@ pub(crate) fn read_line(line: &str, token: &str) -> Incoming {
         Value::Array(items) if items.is_empty() => Incoming::Single(error_entry(
             RpcError::invalid_request("an empty batch: send at least one request"),
         )),
+        Value::Array(items) if items.len() > MAX_BATCH => {
+            Incoming::Single(error_entry(RpcError::invalid_request(format!(
+                "a batch holds at most {MAX_BATCH} requests, found {}: split it",
+                items.len()
+            ))))
+        }
         Value::Array(items) => Incoming::Batch(
             items
                 .into_iter()
@@ -336,6 +358,7 @@ fn error_entry(error: RpcError) -> Entry {
     Entry {
         id: Id::Request(Value::Null),
         action: Action::Error(error),
+        authorized: false,
     }
 }
 
@@ -363,15 +386,19 @@ fn read_request(value: Value, token: &str) -> Entry {
             return Entry {
                 id: Id::Request(id.unwrap_or(Value::Null)),
                 action: Action::Error(error),
+                authorized: false,
             };
         }
     };
-    let action = check_token(params.remove("token"), token)
+    let checked = check_token(params.remove("token"), token);
+    let authorized = checked.is_ok();
+    let action = checked
         .and_then(|()| parse_call(&method, params))
         .unwrap_or_else(Action::Error);
     Entry {
         id: id.map_or(Id::Notification, Id::Request),
         action,
+        authorized,
     }
 }
 
@@ -637,7 +664,7 @@ pub(crate) fn version() -> Value {
 mod tests {
     use serde_json::{Value, json};
 
-    use super::{Action, Call, Entry, Id, Incoming, RpcError, code, read_line};
+    use super::{Action, Call, Entry, Id, Incoming, MAX_BATCH, RpcError, code, read_line};
     use crate::render::View;
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";
@@ -770,14 +797,54 @@ mod tests {
                 {{"jsonrpc": "2.0", "id": "b", "method": "pause"}},
                 7]"#
         );
-        let Incoming::Batch(entries) = read_line(&line, TOKEN) else {
+        let incoming = read_line(&line, TOKEN);
+        assert!(incoming.authorized(), "the first request has the token");
+        let Incoming::Batch(entries) = incoming else {
             panic!("a batch");
         };
         assert_eq!(entries.len(), 3);
         assert_eq!(entries[0].action, Action::Version);
+        assert!(entries[0].authorized);
         assert!(
             matches!(&entries[1].action, Action::Error(error) if error.code == code::UNAUTHORIZED)
         );
+        assert!(!entries[1].authorized && !entries[2].authorized);
         assert_eq!(entries[2].id, Id::Request(Value::Null));
+    }
+
+    #[test]
+    fn a_batch_holds_at_most_max_batch_requests() {
+        let request = json!({"jsonrpc": "2.0", "id": 1, "method": "handshake",
+                             "params": {"token": TOKEN}});
+        let full = Value::Array(vec![request.clone(); MAX_BATCH]).to_string();
+        assert!(
+            matches!(read_line(&full, TOKEN), Incoming::Batch(entries) if entries.len() == MAX_BATCH)
+        );
+        let over = Value::Array(vec![request; MAX_BATCH + 1]).to_string();
+        let error = error(&over);
+        assert_eq!(error.code, code::INVALID_REQUEST);
+        assert!(
+            error.message.contains("at most 64 requests, found 65"),
+            "{}",
+            error.message
+        );
+        assert!(!read_line(&over, TOKEN).authorized());
+    }
+
+    #[test]
+    fn only_requests_with_the_token_are_authorized() {
+        assert!(!single("{").authorized);
+        assert!(!single(r#"{"jsonrpc": "2.0", "id": 1, "method": "pause"}"#).authorized);
+        let unknown = format!(
+            r#"{{"jsonrpc": "2.0", "id": 1, "method": "nope", "params": {{"token": "{TOKEN}"}}}}"#
+        );
+        let entry = single(&unknown);
+        assert!(
+            entry.authorized,
+            "an unknown method still carried the token"
+        );
+        assert!(
+            matches!(entry.action, Action::Error(error) if error.code == code::METHOD_NOT_FOUND)
+        );
     }
 }

@@ -32,10 +32,10 @@ use serde_json::Value;
 pub use self::client::{ClientError, LiveClient};
 pub use self::info::{InfoError, LIVE_JSON, LiveInfo};
 pub use self::protocol::{
-    Call, MAX_LINE, MAX_SHOT_SIDE, MAX_STEP, METHODS, PROTOCOL_VERSION, RpcError, SETTINGS,
-    STYLE_PREFIX, ScreenshotParams, code,
+    Call, MAX_BATCH, MAX_LINE, MAX_SHOT_SIDE, MAX_STEP, METHODS, PROTOCOL_VERSION, RpcError,
+    SETTINGS, STYLE_PREFIX, ScreenshotParams, code,
 };
-pub use self::server::{Job, JobCall, LiveServer, MAX_CONNECTIONS, Reply, ServerError};
+pub use self::server::{AUTH_WAIT, Job, JobCall, LiveServer, MAX_CONNECTIONS, Reply, ServerError};
 
 /// The `kind` of the `events.jsonl` line of a live edit (ADR-0210).
 pub const LIVE_EDIT: &str = "LiveEdit";

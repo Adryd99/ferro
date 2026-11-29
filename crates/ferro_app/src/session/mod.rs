@@ -21,9 +21,9 @@
 //! [`Session::finish`] saves the recording and writes the run files.
 //!
 //! With [`SessionOptions::live`] the session also serves the live protocol (ADR-0210): the
-//! calls queued by its server are executed at the start of [`Session::advance`], between two
-//! ticks, and the screenshots they ask for are taken by [`Session::capture_live`] after the
-//! frame.
+//! calls queued by its server are executed at the end of [`Session::advance`], after the ticks
+//! due and before the frame is drawn (between two ticks), and the screenshots they ask for are
+//! taken by [`Session::capture_live`] after the frame.
 
 mod live;
 mod notice;
@@ -36,7 +36,7 @@ mod values;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::num::NonZeroU64;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use ferro_audio::{AudioEngine, Bus};
@@ -113,7 +113,8 @@ pub struct SessionOptions {
     pub hot_reload: bool,
     /// Changes the world after every build (`--set`).
     pub prepare: Option<Prepare>,
-    /// Serves the live protocol (ADR-0210) with this server, started by the caller.
+    /// Serves the live protocol (ADR-0210) with this server, started by the caller in
+    /// `out_dir` (when the session writes run files).
     pub live: Option<LiveOptions>,
 }
 
@@ -187,6 +188,20 @@ pub enum SessionError {
     /// A system panicked or the state could not be serialized: the simulation stopped.
     #[error("the simulation stopped{}: {}", stop_place(.0), .0.message)]
     Stopped(RunIssue),
+    /// The live server writes `live.json` and the screenshots in another folder than the run
+    /// files, so `run.json` would list files that are not next to it.
+    #[error(
+        "the live server writes in `{}`, but the run files go to `{}`: start it in the output \
+         folder of the session",
+        server.display(),
+        out_dir.display()
+    )]
+    LiveFolder {
+        /// The folder of the live server (`live.json`, `live/`).
+        server: PathBuf,
+        /// The output folder of the session.
+        out_dir: PathBuf,
+    },
 }
 
 /// ` at tick 4 in system `fire``.
@@ -353,6 +368,8 @@ pub struct Session {
     logged: BTreeSet<String>,
     /// The live protocol, if served (ADR-0210).
     live: Option<live::LiveLink>,
+    /// Why a live `step` stopped the session: [`Session::advance`] returns it.
+    failure: Option<SessionError>,
 }
 
 impl fmt::Debug for Session {
@@ -377,6 +394,14 @@ impl Session {
         mut options: SessionOptions,
     ) -> Result<Self, SessionError> {
         let mut prepare = options.prepare.take();
+        if let (Some(live), Some(out_dir)) = (&options.live, &options.out_dir)
+            && !same_folder(live.server.folder(), out_dir)
+        {
+            return Err(SessionError::LiveFolder {
+                server: live.server.folder().to_path_buf(),
+                out_dir: out_dir.clone(),
+            });
+        }
         let live = options.live.take().map(live::LiveLink::new);
         let (mut app, dependencies) = build(
             &game,
@@ -455,6 +480,7 @@ impl Session {
             watcher,
             logged: BTreeSet::new(),
             live,
+            failure: None,
         })
     }
 
@@ -718,18 +744,17 @@ impl Session {
         }
     }
 
-    /// Starts a frame at the clock time `now`: first serves the calls of the live protocol
-    /// (between two ticks, ADR-0210), then runs the ticks due (each after the events of its
-    /// interval and after the extract keeps the poses, ADR-0110) and gives the open tick its
-    /// events. Nothing runs while paused.
+    /// Starts a frame at the clock time `now`: runs the ticks due (each after the events of its
+    /// interval and after the extract keeps the poses, ADR-0110), gives the open tick its
+    /// events, then serves the calls of the live protocol (between two ticks, before the frame
+    /// is drawn, ADR-0210). Nothing runs while paused.
     ///
     /// # Errors
     ///
-    /// [`SessionError::Stopped`] if a system panicked (the session then quits; its files are
-    /// written by [`Session::finish`]), [`SessionError::Output`] if a run file cannot be
-    /// written.
+    /// [`SessionError::Stopped`] if a system panicked, in a tick of the frame or of a live
+    /// `step` (the session then quits; its files are written by [`Session::finish`]),
+    /// [`SessionError::Output`] if a run file cannot be written.
     pub fn advance(&mut self, now: Duration) -> Result<Advance, SessionError> {
-        self.serve_live(now);
         self.frame_time = self
             .frame_start
             .map_or(Duration::ZERO, |start| now.saturating_sub(start));
@@ -750,12 +775,6 @@ impl Session {
         }
         push_live(self.app.world_mut(), frame.open);
         self.watch_recording();
-        if self
-            .tick_limit
-            .is_some_and(|limit| self.completed_ticks() >= limit)
-        {
-            self.quit = true;
-        }
         self.last = Advance {
             ticks: ran,
             dropped: frame.dropped,
@@ -765,6 +784,19 @@ impl Session {
         if let Some(issue) = stopped {
             self.quit = true;
             return Err(SessionError::Stopped(issue));
+        }
+        // After the ticks due: a pause answers the tick where the game stops, and reads see
+        // the state this frame draws.
+        self.serve_live(now);
+        if self
+            .tick_limit
+            .is_some_and(|limit| self.completed_ticks() >= limit)
+        {
+            self.quit = true;
+        }
+        if let Some(failure) = self.failure.take() {
+            self.quit = true;
+            return Err(failure);
         }
         Ok(self.last)
     }
@@ -1225,10 +1257,20 @@ impl Session {
     /// written even when saving the recording fails.
     pub fn finish(mut self) -> Result<SessionReport, SessionError> {
         // The live server stops first: nothing can change the world while it is saved.
-        let live = self.live.take().map(live::LiveLink::close);
+        let (live, shots) = match self.live.take().map(live::LiveLink::close) {
+            Some((summary, files)) => (Some(summary), files),
+            None => (None, Vec::new()),
+        };
         let recording = self.save_recording();
         let run = match self.recorder.take() {
-            Some(recorder) => recorder.finish(&self.app)?,
+            Some(mut recorder) => {
+                // The live screenshots of the whole session, also those of a world rebuilt
+                // since: they stay in the output folder.
+                for file in shots {
+                    recorder.add_file(file);
+                }
+                recorder.finish(&self.app)?
+            }
             None => recorder(&self.app, &RunOptions::default())?.finish(&self.app)?,
         };
         Ok(SessionReport {
@@ -1334,6 +1376,12 @@ fn build(
 /// The run recorder of a session: open-ended, with `Extract` on.
 fn recorder(app: &App, run: &RunOptions) -> Result<RunRecorder, OutputError> {
     Ok(RunRecorder::new(app, run)?.until_finished().rendering())
+}
+
+/// Whether `a` and `b` name the same folder (`out` and `./out` do; links are not followed).
+fn same_folder(a: &Path, b: &Path) -> bool {
+    let absolute = |path: &Path| std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    absolute(a) == absolute(b)
 }
 
 /// Gives the master bus of the world's audio engine the volume of `settings`.

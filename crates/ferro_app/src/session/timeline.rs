@@ -93,16 +93,20 @@ impl Timeline {
         self.pending.push((at, input));
     }
 
-    /// Stops the game clock at `now` (no effect if already paused).
+    /// Stops the game clock at `now` (no effect if already paused). Before the first frame the
+    /// clock has not started: the first frame then starts it stopped.
     pub fn pause(&mut self, now: Duration) {
-        if self.origin.is_some() && self.paused_since.is_none() {
+        if self.paused_since.is_none() {
             self.paused_since = Some(now);
         }
     }
 
-    /// Starts the game clock again at `now`: the paused time never counts.
+    /// Starts the game clock again at `now`: the paused time never counts (before the first
+    /// frame there is no game time to keep).
     pub fn resume(&mut self, now: Duration) {
-        if let Some(since) = self.paused_since.take() {
+        if let Some(since) = self.paused_since.take()
+            && self.origin.is_some()
+        {
             self.paused_total += now.saturating_sub(since);
         }
     }
@@ -131,14 +135,28 @@ impl Timeline {
         self.pending.clear();
     }
 
+    /// The raw events not given to a tick yet, as events of the open tick, without moving the
+    /// clock: the ticks a paused session steps (ADR-0210) see them as the next tick would.
+    pub fn take_open(&mut self) -> Vec<RawEvent> {
+        let open = self.open;
+        self.pending
+            .drain(..)
+            .map(|(time, input)| RawEvent::new(fraction(time.saturating_sub(open)), input))
+            .collect()
+    }
+
     /// The frame at the clock time `now`: the ticks due since the last frame, each with the
     /// events of its interval, and the events of the open tick. The first frame starts the
-    /// game clock and runs no tick.
+    /// game clock (stopped, after a pause before it) and runs no tick.
     pub fn frame(&mut self, now: Duration) -> FrameTicks {
         if self.origin.is_none() {
             self.origin = Some(now);
             self.last = Duration::ZERO;
             self.open = 0;
+            // The pause starts with the clock: no time before the first frame counts.
+            if self.paused_since.is_some() {
+                self.paused_since = Some(now);
+            }
         }
         let game = self.game_time(now).max(self.last);
         let steps = self.step.advance(game - self.last);
@@ -305,5 +323,61 @@ mod tests {
         line.push(ms(3), key(Key::KeyW));
         let frame = line.frame(ms(10));
         assert_eq!(frame.open, [RawEvent::new(0.0, key(Key::KeyW))]);
+    }
+
+    #[test]
+    fn a_pause_before_the_first_frame_starts_the_clock_stopped() {
+        let mut line = timeline(8);
+        line.push(ms(2), RawInput::FocusLost);
+        line.pause(ms(3));
+        assert!(line.is_paused());
+        let first = line.frame(ms(10));
+        assert!(first.ticks.is_empty());
+        assert_eq!(first.open, [RawEvent::new(0.0, RawInput::FocusLost)]);
+        assert!(line.frame(ms(500)).ticks.is_empty(), "no tick while paused");
+        assert_eq!(line.game_time(ms(500)), Duration::ZERO);
+        line.resume(ms(500));
+        assert_eq!(
+            line.game_time(ms(500)),
+            Duration::ZERO,
+            "nothing to catch up"
+        );
+        assert!(line.frame(ms(505)).ticks.is_empty());
+        assert_eq!(
+            line.frame(ms(510)).ticks.len(),
+            1,
+            "the clock runs from the resume"
+        );
+    }
+
+    #[test]
+    fn a_pause_and_a_resume_before_the_first_frame_change_nothing() {
+        let mut line = timeline(8);
+        line.pause(ms(1));
+        line.resume(ms(5));
+        assert!(!line.is_paused());
+        line.frame(ms(10));
+        assert_eq!(line.game_time(ms(20)), ms(10));
+        assert_eq!(line.frame(ms(20)).ticks.len(), 1);
+    }
+
+    #[test]
+    fn events_not_given_to_a_tick_are_taken_without_moving_the_clock() {
+        let mut line = timeline(8);
+        line.frame(ms(0));
+        line.frame(ms(14));
+        // The open tick started at 10 ms.
+        line.push(ms(16), RawInput::FocusLost);
+        line.pause(ms(16));
+        let held = line.take_open();
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].input, RawInput::FocusLost);
+        assert!((held[0].at - 0.6).abs() < 1e-6, "{}", held[0].at);
+        let next = line.frame(ms(30));
+        assert!(
+            next.ticks.is_empty() && next.open.is_empty(),
+            "events go once"
+        );
+        assert_eq!(line.game_time(ms(30)), ms(16), "the clock did not move");
     }
 }
