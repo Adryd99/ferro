@@ -1,0 +1,36 @@
+// scenes/drills/duel.ron: one angle and a bot that never misses (ADR-0172, ADR-0175). The
+// geometry of every drill (see scenes/drills/wide.ron): the cover from x = -3.8 to -1.8 around
+// z = -4, the start at the origin, the angle at (-2.75, 0, -5.2); the head shows past 0.52 m.
+//
+// The medium bot with free values that make every time known: it holds, waits 500 ms (64
+// ticks) behind cover, reacts in exactly 250 ms (32 ticks), hits every shot and kills with one
+// (100 damage). The round starts at tick 64; the bot goes out from tick 128 at 4.5 m/s (9/256 m
+// per tick), its head shows at tick 143 (0.527 m out) and it fires at tick 175: a passive
+// player dies then (scenarios/bot_kills_passive_player.ron), a player who shoots its head
+// first wins with a reaction known by construction (scenarios/stats_scripted_kill.ron).
+Scene(
+    seed: 3,
+    style: "style/default.ron",
+    environment: Environment(
+        sun: Sun(direction: (-0.35, -1.0, -0.45), color: (1.0, 0.96, 0.9), intensity: 6.0),
+    ),
+    entities: [
+        (name: "floor", prefab: "prefabs/blockout/floor.ron", transform: (pos: (0, 0, -2))),
+        (name: "cover", prefab: "prefabs/blockout/cover_2.ron", transform: (pos: (-2.8, 0, -4))),
+        (name: "start", components: { "SpawnPoint": () }, transform: (pos: (0, 0, 0))),
+        (name: "angle", components: { "Angle": (start: "start", side: Left) },
+         transform: (pos: (-2.75, 0, -5.2), yaw_deg: 180)),
+        (name: "player", prefab: "prefabs/player.ron"),
+        (name: "bot_1", prefab: "prefabs/bot.ron", transform: (pos: (-2.75, 0, -5.2), yaw_deg: 180)),
+        (name: "session",
+         components: {
+             "SessionPlan": (length: Rounds(1), round_delay_ms: 500, round_timeout_ms: 8000),
+         },
+         children: [
+             (name: "difficulty", prefab: "difficulty/medium.ron",
+              overrides: { "Difficulty": (peek_weights: (hold: 1), cover_pause_ms: (500, 500),
+                                          peek_pause_ms: (500, 500), reaction_ms: (250, 250),
+                                          accuracy: 1.0, damage: 100) }),
+         ]),
+    ],
+)

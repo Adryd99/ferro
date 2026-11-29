@@ -1,0 +1,34 @@
+// scenes/drills/jiggle.ron: one angle, the medium bot, only jiggles (ADR-0172, ADR-0175). The
+// geometry of every drill (see scenes/drills/wide.ron): the cover from x = -3.8 to -1.8 around
+// z = -4, the start at the origin, the angle at (-2.75, 0, -5.2); the head shows past 0.52 m.
+//
+// One round with the preset's values and the free values that make the motion known: only
+// jiggles, 500 ms (64 ticks) behind cover before each peek. The round starts at tick 64 and the
+// bot goes out from tick 128 at the medium speed (4.5 m/s, 9/256 m per tick), 0.8 m out and
+// straight back: its head shows for 16 ticks, less than the medium reaction, so it never
+// fires. scenarios/peek_jiggle.ron and scenarios/preset_medium.ron check it.
+Scene(
+    seed: 3,
+    style: "style/default.ron",
+    environment: Environment(
+        sun: Sun(direction: (-0.35, -1.0, -0.45), color: (1.0, 0.96, 0.9), intensity: 6.0),
+    ),
+    entities: [
+        (name: "floor", prefab: "prefabs/blockout/floor.ron", transform: (pos: (0, 0, -2))),
+        (name: "cover", prefab: "prefabs/blockout/cover_2.ron", transform: (pos: (-2.8, 0, -4))),
+        (name: "start", components: { "SpawnPoint": () }, transform: (pos: (0, 0, 0))),
+        (name: "angle", components: { "Angle": (start: "start", side: Left) },
+         transform: (pos: (-2.75, 0, -5.2), yaw_deg: 180)),
+        (name: "player", prefab: "prefabs/player.ron"),
+        (name: "bot_1", prefab: "prefabs/bot.ron", transform: (pos: (-2.75, 0, -5.2), yaw_deg: 180)),
+        (name: "session",
+         components: {
+             "SessionPlan": (length: Rounds(1), round_delay_ms: 500, round_timeout_ms: 8000),
+         },
+         children: [
+             (name: "difficulty", prefab: "difficulty/medium.ron",
+              overrides: { "Difficulty": (peek_weights: (jiggle: 1), cover_pause_ms: (500, 500),
+                                          peek_pause_ms: (500, 500)) }),
+         ]),
+    ],
+)

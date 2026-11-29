@@ -1,0 +1,13 @@
+// prefabs/blockout/wall_2.ron: a wall segment 2 m long, 3 m high and 0.4 m thick (ADR-0172). A
+// modular piece of fixed size, its origin on the floor at the middle of its length: a scene
+// places it with a position and a yaw (90 runs it along Z), never a scale. The collider is the
+// drawn box (the physics has no scale, ADR-0040); the child `mesh` draws it.
+Prefab(
+    components: {
+        "Collider": (shape: Box(half_extents: (1, 1.5, 0.2)), offset: (translation: (0, 1.5, 0))),
+    },
+    children: [
+        (name: "mesh", transform: (pos: (0, 1.5, 0), scale: (2, 3, 0.4)),
+         components: { "MeshRenderer": (primitive: Cube, material: "materials/blockout_wall.ron") }),
+    ],
+)

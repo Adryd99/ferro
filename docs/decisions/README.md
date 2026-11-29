@@ -112,5 +112,11 @@ Cosa cambia per il codice, i test, la CI e il lavoro dell'agente.
 | [0160](0160-runner-degli-scenari.md) | Runner degli scenari e comando `ferro scenario` | Accettata |
 | [0161](0161-comando-ferro-new.md) | `ferro new <gioco>` — crate del gioco e registrazione nella CLI | Accettata |
 | [0162](0162-input-degli-scenari.md) | Input degli scenari — registrazioni, script, `look_at` e sessione registrata | Accettata |
+| [0170](0170-arma-danni-e-uccisioni-del-trainer.md) | Arma, danni e uccisioni del trainer — dati di gioco come prefab, grilletto, ordine dei sistemi | Accettata |
+| [0171](0171-bot-angoli-e-peek.md) | Bot del trainer — angoli, programmi di peek, vista, reazione e precisione | Accettata |
+| [0172](0172-sessioni-round-difficolta-e-mappa.md) | Sessioni, round e difficoltà del trainer; la mappa blockout | Accettata |
+| [0173](0173-statistiche-del-trainer.md) | Statistiche del trainer — visibilità, reazione, precisione, storico e valori dell'HUD | Accettata |
+| [0174](0174-impostazioni-del-giocatore.md) | Impostazioni del giocatore — sensibilità importata, FOV, mirino, fuori dallo stato simulato | Accettata |
+| [0175](0175-drill-e-scenari-del-trainer.md) | Drill e scenari del trainer — un angolo per scena, tick noti per costruzione | Accettata |
 | [0190](0190-bake-dei-light-probe.md) | Bake dei light probe — path tracer CPU deterministico | Accettata |
 | [0191](0191-file-dei-probe-cotti.md) | File dei light probe cotti (`.probes`) | Accettata |

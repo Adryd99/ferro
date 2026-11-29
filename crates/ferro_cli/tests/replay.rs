@@ -134,7 +134,8 @@ fn the_session_of_m6_replays_with_the_hash_of_its_windows_run_at_every_tick() {
     ] {
         assert!(out.join(file).is_file(), "{file} is written");
     }
-    // The shots of the session, with the names of who fired and what they hit.
+    // The shots of the session, with the names of who fired and what they hit: the press of
+    // tick 40 falls in the fire interval of the trainer's rifle (ADR-0170) and fires nothing.
     let shots = events(&out, "Shot");
     let summary: Vec<(u64, &str, &str, Option<&str>)> = shots
         .iter()
@@ -151,7 +152,6 @@ fn the_session_of_m6_replays_with_the_hash_of_its_windows_run_at_every_tick() {
         summary,
         [
             (36, "player", "bot_1", Some("head")),
-            (40, "player", "bot_1", Some("head")),
             (520, "player", "wall", None)
         ]
     );

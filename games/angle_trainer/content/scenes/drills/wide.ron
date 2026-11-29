@@ -1,0 +1,37 @@
+// scenes/drills/wide.ron: one angle, the easy bot, only wide peeks (ADR-0172, ADR-0175). The
+// drills share their geometry: a floor of 8 x 8 m, a cover wall 2 m long from x = -3.8 to -1.8
+// around z = -4, the player's start at the origin looking along -Z, and the angle 1.2 m behind
+// the cover (x = -2.75, z = -5.2), where the bot faces the player and steps out to its left
+// (+X). The head's center shows to the player once the bot is more than 0.52 m out (the line
+// from the eye to the head passes the cover's back corner at (-1.8, -4.2)).
+//
+// The session is one round with the preset's values and three free values that make the
+// motion known tick by tick: only wide peeks, 500 ms (64 ticks) behind cover before each peek
+// and out at the end of it. The round starts at tick 64 (500 ms after the session), the bot
+// waits until tick 127 and goes out from tick 128 at the easy speed (3 m/s, 3/128 m per tick);
+// scenarios/peek_wide.ron and scenarios/preset_easy.ron check it.
+Scene(
+    seed: 3,
+    style: "style/default.ron",
+    environment: Environment(
+        sun: Sun(direction: (-0.35, -1.0, -0.45), color: (1.0, 0.96, 0.9), intensity: 6.0),
+    ),
+    entities: [
+        (name: "floor", prefab: "prefabs/blockout/floor.ron", transform: (pos: (0, 0, -2))),
+        (name: "cover", prefab: "prefabs/blockout/cover_2.ron", transform: (pos: (-2.8, 0, -4))),
+        (name: "start", components: { "SpawnPoint": () }, transform: (pos: (0, 0, 0))),
+        (name: "angle", components: { "Angle": (start: "start", side: Left) },
+         transform: (pos: (-2.75, 0, -5.2), yaw_deg: 180)),
+        (name: "player", prefab: "prefabs/player.ron"),
+        (name: "bot_1", prefab: "prefabs/bot.ron", transform: (pos: (-2.75, 0, -5.2), yaw_deg: 180)),
+        (name: "session",
+         components: {
+             "SessionPlan": (length: Rounds(1), round_delay_ms: 500, round_timeout_ms: 8000),
+         },
+         children: [
+             (name: "difficulty", prefab: "difficulty/easy.ron",
+              overrides: { "Difficulty": (peek_weights: (wide: 1), cover_pause_ms: (500, 500),
+                                          peek_pause_ms: (500, 500)) }),
+         ]),
+    ],
+)

@@ -1,0 +1,12 @@
+// prefabs/blockout/floor.ron: a floor slab 8 x 8 m and 0.2 m thick (ADR-0172), its top at the
+// origin's height (y = 0 in a scene) and its origin at the middle. The collider is the drawn
+// slab; the child `mesh` draws it.
+Prefab(
+    components: {
+        "Collider": (shape: Box(half_extents: (4, 0.1, 4)), offset: (translation: (0, -0.1, 0))),
+    },
+    children: [
+        (name: "mesh", transform: (pos: (0, -0.1, 0), scale: (8, 0.2, 8)),
+         components: { "MeshRenderer": (primitive: Cube, material: "materials/blockout_floor.ron") }),
+    ],
+)

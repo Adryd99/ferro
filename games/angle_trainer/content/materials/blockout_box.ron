@@ -1,0 +1,9 @@
+// materials/blockout_box.ron: boxes of the training map (ADR-0172), the warm orange of a
+// shipping crate.
+Material(
+    model: StandardPbr,
+    albedo_tint: (0.86, 0.46, 0.16),
+    roughness_scale: 0.75,
+    metallic_scale: 0.0,
+    style: StyleParams(rim: 0.2, wrap: 0.25, specular_clamp: 0.6, saturation: 1.05),
+)

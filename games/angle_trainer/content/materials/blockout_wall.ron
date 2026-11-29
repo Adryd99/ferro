@@ -1,0 +1,9 @@
+// materials/blockout_wall.ron: the walls of the training map (ADR-0172), a warm light gray with
+// a soft rim, like the clean walls of a tactical shooter's blockout.
+Material(
+    model: StandardPbr,
+    albedo_tint: (0.82, 0.8, 0.76),
+    roughness_scale: 0.95,
+    metallic_scale: 0.0,
+    style: StyleParams(rim: 0.12, wrap: 0.25, specular_clamp: 0.5, saturation: 0.95),
+)

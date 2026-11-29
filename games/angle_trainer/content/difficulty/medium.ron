@@ -1,0 +1,16 @@
+// difficulty/medium.ron: the medium bot (design §12, ADR-0172): an average player's reaction,
+// mostly wide peeks, a hit every third shot or so.
+Prefab(
+    components: {
+        "Difficulty": (
+            reaction_ms: (300, 450),
+            accuracy: 0.3,
+            peek_speed: 4.5,
+            peek_weights: (wide: 3, jiggle: 1, shoulder: 1, hold: 2),
+            peek_pause_ms: (450, 900),
+            cover_pause_ms: (600, 1200),
+            fire_interval_ms: 250,
+            damage: 30,
+        ),
+    },
+)

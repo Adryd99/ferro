@@ -1,0 +1,19 @@
+// scenarios/preset_pro.ron: the pro preset applied (ADR-0172). scenes/drills/hold.ron plays
+// difficulty/pro.ron with three free values (only holds, fixed pauses): the other fields are
+// the preset's, and the round of tick 64 gives them to the bot in ticks at 128 Hz.
+Scenario(
+    scene: "scenes/drills/hold.ron",
+    seed: 3,
+    run_ticks: 65,
+    expect: [
+        // The preset with the free values of the scene, field by field.
+        At(tick: 0, entity: "session/difficulty", check: "Difficulty.accuracy == 0.7 && Difficulty.peek_speed == 6.75 && Difficulty.damage == 40 && Difficulty.fire_interval_ms == 110 && Difficulty.reaction_ms[0] == 160 && Difficulty.reaction_ms[1] == 230"),
+        At(tick: 0, entity: "session/difficulty", check: "Difficulty.peek_weights.hold == 1 && Difficulty.peek_weights.jiggle == 0 && Difficulty.cover_pause_ms[0] == 500"),
+        Event(kind: "RoundStarted", entity: "angle", within_ticks: (64, 64)),
+        // 110 ms between shots are 15 ticks (14.08 rounded up); a reaction of 160 to 230 ms is
+        // 21 to 30 ticks.
+        At(tick: 64, entity: "bot_1", check: "BotRound.active && BotRound.accuracy == 0.7 && BotRound.speed == 6.75 && BotRound.damage == 40 && BotRound.fire_interval_ticks == 15"),
+        At(tick: 64, entity: "bot_1", check: "BotRound.reaction_ticks >= 21 && BotRound.reaction_ticks <= 30 && BotBrain.reaction_ms >= 160 && BotBrain.reaction_ms <= 230"),
+        NoErrors,
+    ],
+)

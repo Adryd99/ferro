@@ -1,0 +1,17 @@
+// difficulty/pro.ron: the pro bot (design §12, ADR-0172): a professional's reaction, peeks at
+// running speed (6.75 m/s, ADR-0041), mostly wide swings and jiggles, the rifle's rate of
+// fire and seven hits out of ten.
+Prefab(
+    components: {
+        "Difficulty": (
+            reaction_ms: (160, 230),
+            accuracy: 0.7,
+            peek_speed: 6.75,
+            peek_weights: (wide: 3, jiggle: 3, shoulder: 2, hold: 1),
+            peek_pause_ms: (200, 450),
+            cover_pause_ms: (250, 700),
+            fire_interval_ms: 110,
+            damage: 40,
+        ),
+    },
+)

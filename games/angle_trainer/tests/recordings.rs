@@ -12,7 +12,7 @@
 use std::fs;
 use std::path::PathBuf;
 
-use angle_trainer::GAME;
+use angle_trainer::{GAME, Kill};
 use ferro_app::gameplay::Shot;
 use ferro_app::{App, EngineInput, EngineOptions, Replay, TickHash, engine};
 use ferro_core::{AssetPath, Tick, TickRate, Transform};
@@ -32,9 +32,10 @@ const TICKS: u64 = 768;
 const TO_THE_BOT: f32 = -596.4;
 
 /// A session on `scenes/fps_course.ron` with what a player does: turn to the bot over a
-/// fifth of a second and shoot it twice (the second click with the frame of two ticks before
-/// on screen), turn back, walk, run with a hand that never keeps the mouse still, jump, reach
-/// the wall, strafe along it, shoot the wall, counter-strafe and stop.
+/// fifth of a second and click twice (the second click with the frame of two ticks before on
+/// screen, within the rifle's fire interval: it does not fire), turn back, walk, run with a
+/// hand that never keeps the mouse still, jump, reach the wall, strafe along it, shoot the
+/// wall, counter-strafe and stop.
 fn session() -> ScriptedInput {
     let mut script = ScriptedInput::new(TickRate::DEFAULT, LookSettings::default());
     for tick in 8..32 {
@@ -130,7 +131,7 @@ fn the_session_replays_with_the_hash_of_its_windows_run_at_every_tick() {
 }
 
 #[test]
-fn the_session_hits_the_bot_twice_then_the_wall() {
+fn the_session_kills_the_bot_with_a_headshot_then_hits_the_wall() {
     let mut app = replay_app();
     let world = app.world();
     let (player, bot, wall) = (
@@ -139,10 +140,14 @@ fn the_session_hits_the_bot_twice_then_the_wall() {
         world.find_by_name("wall").expect("wall"),
     );
     let mut shots = Vec::new();
+    let mut kills = Vec::new();
     for _ in 0..TICKS {
         app.tick();
         shots.extend(app.world().events::<Shot>().iter().cloned());
+        kills.extend(app.world().events::<Kill>().iter().cloned());
     }
+    // The click of tick 40 comes 4 ticks after the first shot, within the rifle's fire
+    // interval of 13 ticks: the trigger keeps it from firing (ADR-0170).
     let summary: Vec<(Tick, Option<_>, Option<&str>)> = shots
         .iter()
         .map(|shot| (shot.tick, shot.entity, shot.part.as_deref()))
@@ -151,11 +156,20 @@ fn the_session_hits_the_bot_twice_then_the_wall() {
         summary,
         [
             (Tick(36), Some(bot), Some("head")),
-            (Tick(40), Some(bot), Some("head")),
             (Tick(520), Some(wall), None),
         ]
     );
     assert!(shots.iter().all(|shot| shot.by == player));
+    assert_eq!(
+        kills,
+        [Kill {
+            by: player,
+            target: bot,
+            part: Some("head".to_owned()),
+            tick: Tick(36)
+        }],
+        "160 damage on the head of a bot with 150 hit points"
+    );
     let feet = app
         .world()
         .get::<Transform>(player)

@@ -1,0 +1,28 @@
+// scenarios/stats_scripted_kill.ron: the statistics of a round with scripted input, known by
+// construction (ADR-0173). In scenes/drills/duel.ron the bot's head shows at tick 143 (V), 0.527
+// m out of cover at (-2.223, 1.62, -5.2), while the player holds the angle from the start with
+// the view along -Z: the crosshair is atan2(2.223, 5.2) = 23.14° from the head. The script turns
+// to the head and fires in tick 163, 20 ticks after V: a reaction of 20 × 1000 / 128 = 156.25 ms,
+// before the bot's 32 ticks. The headshot kills: the time to kill is the same 156.25 ms, the
+// first shot hits the head, and the session's summary of its one round says so.
+Scenario(
+    scene: "scenes/drills/duel.ron",
+    seed: 3,
+    input: Script([
+        (tick: 163, look_at: "bot_1/head", action: Fire),
+    ]),
+    run_ticks: 200,
+    expect: [
+        At(tick: 142, entity: "session", check: "SessionStats.current.visible_at == null"),
+        At(tick: 143, entity: "session", check: "SessionStats.current.visible_at == 143 && SessionStats.current.placement_error_deg > 23.13 && SessionStats.current.placement_error_deg < 23.15"),
+        Event(kind: "Kill", by: "player", entity: "bot_1", within_ticks: (163, 163)),
+        Event(kind: "RoundEnded", entity: "angle", within_ticks: (163, 163)),
+        At(tick: 163, entity: "session", check: "SessionStats.current.reaction_ms == 156.25 && SessionStats.current.time_to_kill_ms == 156.25"),
+        At(tick: 163, entity: "session", check: "SessionStats.current.first_shot.tick == 163 && SessionStats.current.first_shot.part == 'head' && SessionStats.current.shots == 1 && SessionStats.current.headshots == 1"),
+        At(tick: 163, entity: "session", check: "SessionStats.summary.rounds == 1 && SessionStats.summary.reaction_ms == 156.25 && SessionStats.summary.accuracy == 100 && SessionStats.summary.first_shot_accuracy == 100 && SessionStats.summary.headshot_rate == 100"),
+        At(tick: 163, entity: "session", check: "SessionState.phase == 'Finished' && SessionState.kills == 1 && SessionState.results[0].stats.reaction_ms == 156.25"),
+        Event(kind: "SessionEnded", entity: "session", within_ticks: (163, 163)),
+        At(tick: 199, entity: "player", check: "Health.current == null"),
+        NoErrors,
+    ],
+)
