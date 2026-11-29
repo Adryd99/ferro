@@ -23,8 +23,8 @@
 const SIMULATE_WORKGROUP: u32 = 64u;
 // Invocations of a sort workgroup; each handles SORT_SIZE / SORT_THREADS elements.
 const SORT_THREADS: u32 = 256u;
-// How far behind the depth surface the start of a step may be for the step to hit it: a
-// margin for rounding and for the pixel the start falls on.
+// How far behind the plane of the surface the start of a step may be for the step to hit it,
+// in meters: a margin for the precision of the depth, of the normals and of the last bounce.
 const COLLISION_THICKNESS: f32 = 0.05;
 // Distance a bouncing particle is put in front of the surface.
 const COLLISION_OFFSET: f32 = 0.002;
@@ -33,6 +33,12 @@ const COLLISION_OFFSET: f32 = 0.002;
 struct Motion {
     position: vec3<f32>,
     velocity: vec3<f32>,
+}
+
+// Where a particle is born and the unit direction it leaves in, in emitter space.
+struct Birth {
+    position: vec3<f32>,
+    direction: vec3<f32>,
 }
 
 // An orthonormal basis whose third column is the unit `n` (Duff et al., 2017).
@@ -55,7 +61,7 @@ fn cone_direction(axis: vec3<f32>, cos_half: f32, u1: f32, u2: f32) -> vec3<f32>
 }
 
 // Birth position and unit direction of particle `index`, in emitter space.
-fn spawn_shape(p: EmitterParams, seed: u32, index: u32) -> Motion {
+fn spawn_shape(p: EmitterParams, seed: u32, index: u32) -> Birth {
     let u1 = particle_random(seed, index, STREAM_DIRECTION_A);
     let u2 = particle_random(seed, index, STREAM_DIRECTION_B);
     let u3 = particle_random(seed, index, STREAM_POSITION_A);
@@ -79,7 +85,7 @@ fn spawn_shape(p: EmitterParams, seed: u32, index: u32) -> Motion {
         }
         default: {}
     }
-    return Motion(position, direction);
+    return Birth(position, direction);
 }
 
 // The motion terms of linear drag `k` over `t` seconds: (f, h) with v(t) = v0 e^-kt + g f and
@@ -99,10 +105,16 @@ fn free_motion(m: Motion, g: vec3<f32>, k: f32, t: f32) -> Motion {
     return Motion(m.position + m.velocity * terms.x + g * terms.y, m.velocity * exp(-k * t) + g * terms.x);
 }
 
-// `m` after a step from `previous`, bounced off the frame's depth where the step crossed a
-// surface: the end is behind the depth at its pixel, the start was not (within
-// COLLISION_THICKNESS), and the particle moves into the surface (ADR-0150).
-fn collide(previous: vec3<f32>, m: Motion, restitution: f32, friction: f32) -> Motion {
+// `m` after a step from `start`, bounced off the frame's depth where the step crossed a surface
+// (ADR-0150). The surface is the plane of the prepass at the pixel of the step's end: through
+// the pixel center's world position, with its normal. The step hits it if the end is behind
+// the plane, the start in front of it (within COLLISION_THICKNESS) and the particle moves into
+// it. The plane, rather than the depth along the particle's own ray, keeps the test exact on
+// flat surfaces whatever the resolution and the angle they are seen at, and lets particles pass
+// behind foreground objects. The particle goes back to where its step crossed the plane,
+// COLLISION_OFFSET in front, with the velocity into the surface reflected by the restitution and
+// the rest slowed by the friction.
+fn collide(start: vec3<f32>, m: Motion, restitution: f32, friction: f32) -> Motion {
     let clip = frame.view_proj * vec4<f32>(m.position, 1.0);
     if clip.w <= frame.ssao.z {
         return m;
@@ -117,25 +129,26 @@ fn collide(previous: vec3<f32>, m: Motion, restitution: f32, friction: f32) -> M
     if depth <= 0.0 {
         return m;
     }
-    let scene_depth = linear_view_depth(depth, frame.ssao.z, frame.ssao.w);
-    let start_depth = (frame.view_proj * vec4<f32>(previous, 1.0)).w;
-    if clip.w <= scene_depth || start_depth > scene_depth + COLLISION_THICKNESS {
-        return m;
-    }
     let normal = textureLoad(prepass_normals, pixel, 0);
     if normal.w < 0.5 {
         return m;
     }
     let n = normalize(normal.xyz);
+    let center = (vec2<f32>(pixel) + vec2<f32>(0.5)) / size;
+    let surface_clip = frame.inv_view_proj * vec4<f32>(center.x * 2.0 - 1.0, 1.0 - center.y * 2.0, depth, 1.0);
+    let surface = surface_clip.xyz / surface_clip.w;
+    let start_height = dot(start - surface, n);
+    let end_height = dot(m.position - surface, n);
     let into = dot(m.velocity, n);
-    if into >= 0.0 {
+    if start_height < -COLLISION_THICKNESS || end_height >= 0.0 || into >= 0.0 {
         return m;
     }
-    let eye = frame.camera_position.xyz;
-    let surface = eye + (m.position - eye) * (scene_depth / clip.w);
+    let crossing = saturate(start_height / max(start_height - end_height, 1e-6));
+    let hit = mix(start, m.position, crossing);
+    let below = min(dot(hit - surface, n), 0.0);
     let normal_part = n * into;
     let tangent_part = m.velocity - normal_part;
-    return Motion(surface + n * COLLISION_OFFSET, tangent_part * (1.0 - friction) - normal_part * restitution);
+    return Motion(hit + n * (COLLISION_OFFSET - below), tangent_part * (1.0 - friction) - normal_part * restitution);
 }
 
 // `m` after `age` seconds in fixed steps of COLLISION_STEP plus a last partial step, each

@@ -167,14 +167,24 @@ fn the_gpu_simulation_matches_the_cpu_reference() {
     let capture = capture(&mut renderer, &scene, &linear());
     let slots = renderer.particle_system().slots().to_vec();
     let found = particles(&renderer);
-    assert!(slots.len() > 40, "a looping emitter at 40 per second: {}", slots.len());
+    assert!(
+        slots.len() > 40,
+        "a looping emitter at 40 per second: {}",
+        slots.len()
+    );
     assert_eq!(found.len(), slots.len());
     assert_eq!(capture.info.metrics.live_particles as usize, slots.len());
     let emitter = &effect.emitters[0];
     let seed = emitter_seed(7, 3, 0);
     for (slot, particle) in slots.iter().zip(&found) {
-        let expected =
-            reference::evaluate(emitter, &transform, seed, slot.index, slot.age, slot.lifetime);
+        let expected = reference::evaluate(
+            emitter,
+            &transform,
+            seed,
+            slot.index,
+            slot.age,
+            slot.lifetime,
+        );
         let position = Vec3::from_slice(&particle.position_size[..3]);
         assert!(
             position.abs_diff_eq(expected.position, 1e-4 * (1.0 + expected.position.length())),
@@ -183,7 +193,11 @@ fn the_gpu_simulation_matches_the_cpu_reference() {
             expected.position
         );
         let close = |a: f32, b: f32| (a - b).abs() <= 1e-4 * (1.0 + b.abs());
-        assert!(close(particle.position_size[3], expected.size), "size {}", slot.index);
+        assert!(
+            close(particle.position_size[3], expected.size),
+            "size {}",
+            slot.index
+        );
         for channel in 0..3 {
             assert!(
                 close(particle.color[channel], expected.color[channel] * 2.0),
@@ -193,8 +207,16 @@ fn the_gpu_simulation_matches_the_cpu_reference() {
                 expected.color
             );
         }
-        assert!(close(particle.color[3], expected.opacity), "opacity {}", slot.index);
-        assert!(close(particle.axis_angle[3], expected.angle), "angle {}", slot.index);
+        assert!(
+            close(particle.color[3], expected.opacity),
+            "opacity {}",
+            slot.index
+        );
+        assert!(
+            close(particle.axis_angle[3], expected.angle),
+            "angle {}",
+            slot.index
+        );
         assert_eq!(particle.info[0], 0, "one emitter draw");
     }
     // Some of them are on screen and add light.
@@ -231,25 +253,38 @@ fn live_counts_follow_the_rate_the_bursts_and_the_pool() {
     for (age, expected) in [(0.2, 5), (0.63, 18), (1.03, 8), (1.55, 18)] {
         scene.time = 100.0 + age;
         scene.particles = vec![ParticleInstance::new(handle, Mat4::IDENTITY, 100.0)];
-        let capture = capture(&mut renderer, &scene, &linear());
-        let metrics = &capture.info.metrics;
+        let frame = capture(&mut renderer, &scene, &linear());
+        let metrics = &frame.info.metrics;
         assert_eq!(metrics.live_particles, expected, "age {age}");
         assert_eq!(metrics.particle_draw_calls, 1);
         let transparent = metrics.pass("transparent").expect("pass");
-        assert_eq!((transparent.draw_calls, transparent.triangles), (1, 2 * u64::from(expected)));
+        assert_eq!(
+            (transparent.draw_calls, transparent.triangles),
+            (1, 2 * u64::from(expected))
+        );
         let read = particles(&renderer);
         assert_eq!(read.len(), expected as usize, "read back from the GPU");
-        assert!(read.iter().all(|p| p.position_size.iter().all(|v| v.is_finite())));
+        assert!(
+            read.iter()
+                .all(|p| p.position_size.iter().all(|v| v.is_finite()))
+        );
         // The pool of 12 keeps the 12 born most recently.
         scene.particles = vec![ParticleInstance::new(small, Mat4::IDENTITY, 100.0)];
         let capped = capture(&mut renderer, &scene, &linear());
-        assert_eq!(capped.info.metrics.live_particles, expected.min(12), "age {age}");
+        assert_eq!(
+            capped.info.metrics.live_particles,
+            expected.min(12),
+            "age {age}"
+        );
     }
     // Before the start nothing lives; the compute pass draws nothing and costs no draw call.
     scene.time = 99.0;
     let capture = capture(&mut renderer, &scene, &linear());
     let metrics = &capture.info.metrics;
-    assert_eq!((metrics.live_particles, metrics.particle_draw_calls), (0, 0));
+    assert_eq!(
+        (metrics.live_particles, metrics.particle_draw_calls),
+        (0, 0)
+    );
     let pass = metrics.pass("particles").expect("the particle pass runs");
     assert_eq!((pass.draw_calls, pass.triangles), (0, 0));
     assert_eq!(metrics.passes.len(), 10);
@@ -267,16 +302,35 @@ fn stopping_ends_births_and_restarting_starts_over() {
     scene.particles = vec![instance];
     // Births at 0.2, 0.25 and 0.3 s are alive at 0.56 s; nothing is born after the stop.
     scene.time = 0.56;
-    assert_eq!(capture(&mut renderer, &scene, &linear()).info.metrics.live_particles, 3);
+    assert_eq!(
+        capture(&mut renderer, &scene, &linear())
+            .info
+            .metrics
+            .live_particles,
+        3
+    );
     scene.time = 0.9;
-    assert_eq!(capture(&mut renderer, &scene, &linear()).info.metrics.live_particles, 0);
-    scene.particles[0].restart(0.8);
+    assert_eq!(
+        capture(&mut renderer, &scene, &linear())
+            .info
+            .metrics
+            .live_particles,
+        0
+    );
+    // 0.12 s into a new start (away from the births at 0, 0.05 and 0.1 s).
+    scene.particles[0].restart(0.78);
     assert_eq!(scene.particles[0].stop_time, None);
     let restarted = capture(&mut renderer, &scene, &linear());
-    assert_eq!(restarted.info.metrics.live_particles, 3, "0.1 s into a new start");
+    assert_eq!(restarted.info.metrics.live_particles, 3, "a new start");
     // Destroying is removing the instance.
     scene.particles.clear();
-    assert_eq!(capture(&mut renderer, &scene, &linear()).info.metrics.live_particles, 0);
+    assert_eq!(
+        capture(&mut renderer, &scene, &linear())
+            .info
+            .metrics
+            .live_particles,
+        0
+    );
 }
 
 const SPARKS: &str = "ParticleEffect(emitters: [(
@@ -324,7 +378,10 @@ fn sparks_bounce_off_the_depth_buffer() {
         let y = particle.position_size[1];
         assert!(y > -0.01 && y < 0.6, "a spark stays above the floor: {y}");
         // The streak points from the head down to the tail: the spark flies up.
-        assert!(particle.axis_angle[1] < 0.0, "rising after the bounce: {particle:?}");
+        assert!(
+            particle.axis_angle[1] < 0.0,
+            "rising after the bounce: {particle:?}"
+        );
     }
     // Much later they have bounced again and again, and lie on the floor.
     scene.time = 1.9;
@@ -387,7 +444,10 @@ fn soft_particles_fade_where_they_meet_the_scene() {
     let hard_value = shade(&mut renderer, &scene);
     scene.particles = vec![ParticleInstance::new(soft, near_wall, 0.0)];
     let soft_value = shade(&mut renderer, &scene);
-    assert!((hard_value - 1.0).abs() < 0.02, "an opaque white sprite: {hard_value}");
+    assert!(
+        (hard_value - 1.0).abs() < 0.02,
+        "an opaque white sprite: {hard_value}"
+    );
     // alpha 0.1: 0.9 of the gray wall and 0.1 of white.
     assert!((soft_value - 0.55).abs() < 0.03, "soft: {soft_value}");
     // Far from the wall the soft sprite is as opaque as the hard one.
@@ -407,7 +467,10 @@ fn additive_light_stays_hdr_and_alpha_covers() {
     let Some(mut renderer) = renderer() else {
         return;
     };
-    let (_, glow) = upload(&mut renderer, &still("Additive", "color: [(0, (8, 8, 8))],"));
+    let (_, glow) = upload(
+        &mut renderer,
+        &still("Additive", "color: [(0, (8, 8, 8))],"),
+    );
     let (_, smoke) = upload(&mut renderer, &still("Alpha", "color: [(0, (0, 0, 0))],"));
     let gray = unlit(&mut renderer, [0.25; 3]);
     let mut scene = dark_scene(Vec3::new(0.0, 0.0, 3.0), Vec3::ZERO);
@@ -429,10 +492,17 @@ fn additive_light_stays_hdr_and_alpha_covers() {
         let (x, y) = pixel_of(&scene, point);
         capture.image.pixel(x, y)
     };
-    assert_eq!(at(left)[..3], [255, 255, 255], "HDR radiance above 1 survives to the tonemap");
-    assert_eq!(at(right)[..3], [0, 0, 0], "an opaque black sprite covers the wall");
+    assert_eq!(
+        at(left)[..3],
+        [255, 255, 255],
+        "HDR radiance above 1 survives to the tonemap"
+    );
     let wall_value = linear_of(at(Vec3::new(0.0, 1.0, 0.0))[0]);
     assert!((wall_value - 0.25 / 8.0).abs() < 0.005, "{wall_value}");
+    // The default soft disc is all but opaque at its center (its mips average in a little of
+    // the edge): an opaque black sprite hides the wall behind it.
+    let covered = linear_of(at(right)[0]);
+    assert!(covered < 0.05 * wall_value, "{covered} over a wall of {wall_value}");
     assert_eq!(capture.info.metrics.particle_draw_calls, 2);
 }
 
@@ -473,7 +543,10 @@ fn alpha_particles_are_sorted_far_to_near_on_the_gpu() {
         depths.windows(2).all(|pair| pair[0] >= pair[1]),
         "farthest first: {depths:?}"
     );
-    assert!(depths[0] - depths[299] > 3.0, "the box is 4 m deep along the view");
+    assert!(
+        depths[0] - depths[299] > 3.0,
+        "the box is 4 m deep along the view"
+    );
 }
 
 #[test]
@@ -541,7 +614,10 @@ fn stretched_particles_trail_their_velocity_from_the_birth_point() {
     // At 0.05 s it has travelled 0.25 m: the streak stops at the birth point.
     scene.time = 0.05;
     assert!(lit(&mut renderer, &scene, 0.12));
-    assert!(!lit(&mut renderer, &scene, -0.12), "never past the birth point");
+    assert!(
+        !lit(&mut renderer, &scene, -0.12),
+        "never past the birth point"
+    );
 }
 
 #[test]
@@ -567,7 +643,8 @@ fn mesh_particles_draw_their_mesh() {
             color: [(0, (0, 1, 0))],
         )])",
     );
-    let missing = renderer.add_particle_effect("particles/m.ron", &effect, &ParticleAssets::default());
+    let missing =
+        renderer.add_particle_effect("particles/m.ron", &effect, &ParticleAssets::default());
     assert!(
         matches!(&missing, Err(RenderError::ParticleEffect { problems, .. })
             if problems[0].field.as_deref() == Some("emitters[0].render")),
@@ -656,7 +733,10 @@ fn atlas_frames_follow_the_life() {
         assert_eq!(particles(&renderer)[0].info[1], frame, "age {age}");
         // The center of the quad shows the center of its frame.
         let pixel = image.pixel(center.0, center.1);
-        let close = pixel[..3].iter().zip(rgb).all(|(&a, b): (&u8, u8)| a.abs_diff(b) < 40);
+        let close = pixel[..3]
+            .iter()
+            .zip(rgb)
+            .all(|(&a, b): (&u8, u8)| a.abs_diff(b) < 40);
         assert!(close, "age {age}: {pixel:?}, expected {rgb:?}");
     }
 }
@@ -670,12 +750,23 @@ fn particles_show_only_in_the_final_and_overdraw_views() {
     let mut scene = dark_scene(Vec3::new(0.0, 0.0, 3.0), Vec3::ZERO);
     scene.time = 1.0;
     scene.particles = vec![ParticleInstance::new(handle, Mat4::IDENTITY, 0.0)];
-    let albedo = capture(&mut renderer, &scene, &RenderSettings::with_view(DebugView::Albedo));
+    let albedo = capture(
+        &mut renderer,
+        &scene,
+        &RenderSettings::with_view(DebugView::Albedo),
+    );
     assert_eq!(albedo.info.metrics.live_particles, 0);
-    let overdraw = capture(&mut renderer, &scene, &RenderSettings::with_view(DebugView::Overdraw));
+    let overdraw = capture(
+        &mut renderer,
+        &scene,
+        &RenderSettings::with_view(DebugView::Overdraw),
+    );
     assert_eq!(overdraw.info.metrics.live_particles, 1);
     let (x, y) = pixel_of(&scene, Vec3::ZERO);
-    assert!(overdraw.image.pixel(x, y)[2] > 100, "one fragment: blue on the ramp");
+    assert!(
+        overdraw.image.pixel(x, y)[2] > 100,
+        "one fragment: blue on the ramp"
+    );
     // Off screen the emitter is culled.
     scene.particles[0].transform = Mat4::from_translation(Vec3::new(0.0, 0.0, 50.0));
     let behind = capture(&mut renderer, &scene, &linear());

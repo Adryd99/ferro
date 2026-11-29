@@ -126,13 +126,18 @@ zero all'età corrente.
   `v(t) = v0·e^(-kt) + g·f`, `p(t) = p0 + v0·f + g·(t - f)/k` con `f = (1 - e^(-kt))/k` (serie di
   Taylor per `kt` piccolo, `k = 0` incluso).
 - Con `collision`: passo fisso di 1/128 s dalla nascita (ogni passo è la stessa forma chiusa, poi un
-  ultimo passo frazionario fino all'età): dopo ogni passo la particella si proietta sullo schermo e
-  si confronta con la profondità a un campione del depth prepass **di questo frame**. Se la fine del
-  passo è dietro la superficie del suo pixel, l'inizio non lo era (entro 5 cm, per gli
-  arrotondamenti e il pixel diverso) e la particella va verso la superficie (normale del prepass),
-  torna sulla superficie lungo il raggio della camera, 2 mm davanti, e rimbalza:
-  `v' = (1 - friction)·v_t - restitution·v_n`. Fuori schermo, dietro la camera, sul cielo o già
-  dietro un oggetto in primo piano non collide.
+  ultimo passo frazionario fino all'età): dopo ogni passo la fine del passo si proietta sullo
+  schermo e si legge il depth prepass a un campione **di questo frame** nel suo pixel. La superficie
+  è il **piano** di quel pixel: passa per la posizione nel mondo del centro del pixel (ricostruita
+  dalla profondità) con la normale del prepass. Il passo la colpisce se la fine è dietro il piano,
+  l'inizio davanti (con 5 cm di margine per le precisioni di profondità, normali e ultimo
+  rimbalzo) e la particella va verso il piano; allora torna dove il passo lo attraversa, 2 mm
+  davanti, e rimbalza: `v' = (1 - friction)·v_t - restitution·v_n`. Il piano, invece della
+  profondità lungo il raggio della particella, rende il test esatto sulle superfici piane a ogni
+  risoluzione e angolo di vista (la profondità del centro del pixel su un pavimento visto di
+  taglio sbaglia di vari centimetri: le scintille veloci lo attraversavano) e lascia passare le
+  particelle dietro gli oggetti in primo piano (l'inizio del passo è molto dietro il loro piano).
+  Fuori schermo, dietro la camera o sul cielo non collide.
 - L'immagine al tempo t dipende solo dalla scena al tempo t (e, con le collisioni, dalla profondità
   dello stesso frame): due renderer danno gli stessi byte, e la storia dei frame non conta.
 
