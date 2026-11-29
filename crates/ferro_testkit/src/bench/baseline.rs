@@ -1,6 +1,7 @@
 //! Comparison of a bench with a baseline (ADR-0203): two reports of the same setup, adapter and
-//! build profile; the medians of every time series against a relative tolerance and an absolute
-//! noise floor, the frame counters for information.
+//! build profile; the minimum of every time series (its cost without the noise, which only adds
+//! time: a lower GPU clock, a busy CPU) against a relative tolerance and an absolute noise floor,
+//! the frame counters for information.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -8,22 +9,22 @@ use thiserror::Error;
 
 use super::report::{BenchReport, BenchSetup, Series};
 
-/// Default relative tolerance of a median: 25 %.
+/// Default relative tolerance of the minimum of a series: 25 %.
 pub const DEFAULT_TOLERANCE: f64 = 0.25;
 
-/// Default noise floor: changes of a median below 0.05 ms are noise.
+/// Default noise floor: changes below 0.05 ms are noise.
 pub const DEFAULT_NOISE_FLOOR_MS: f64 = 0.05;
 
 /// Largest relative tolerance accepted (10 000 %).
 pub const MAX_TOLERANCE: f64 = 100.0;
 
-/// When the change of a median is a regression.
+/// When the change of the minimum of a series is a regression.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Tolerance {
-    /// How much slower a median may get, relative to the baseline (0.25 = 25 %).
+    /// How much slower the minimum of a series may get, relative to the baseline (0.25 = 25 %).
     pub relative: f64,
-    /// Changes of a median smaller than this, in milliseconds, are noise.
+    /// Changes smaller than this, in milliseconds, are noise.
     pub noise_floor_ms: f64,
 }
 
@@ -57,9 +58,9 @@ impl Tolerance {
         Ok(())
     }
 
-    /// The status of a median that went from `baseline` to `current` milliseconds: regressed
+    /// The status of a time that went from `baseline` to `current` milliseconds: regressed
     /// when it grew by more than the relative tolerance and by more than the noise floor,
-    /// improved when the baseline would be such a regression of the new median.
+    /// improved when the baseline would be such a regression of the new time.
     pub fn classify(&self, baseline: f64, current: f64) -> TimeStatus {
         let slower = |from: f64, to: f64| {
             to - from > self.noise_floor_ms && to > from * (1.0 + self.relative)
@@ -110,9 +111,9 @@ pub enum CounterStatus {
 pub struct TimeChange {
     /// The series (`cpu.tick`, `cpu.system.physics_step`, `gpu.pass.opaque`, ...).
     pub series: String,
-    /// Its median in the baseline, in milliseconds.
+    /// Its minimum in the baseline, in milliseconds.
     pub baseline_ms: Option<f64>,
-    /// Its median now, in milliseconds.
+    /// Its minimum now, in milliseconds.
     pub current_ms: Option<f64>,
     /// `current / baseline - 1` (0.1 is 10 % slower), when both exist and the baseline is not 0.
     pub change: Option<f64>,
@@ -175,8 +176,9 @@ pub struct Incompatible {
     pub differences: Vec<String>,
 }
 
-/// `current` compared with `baseline`: an error when they measured different things (scene,
-/// camera, view, size, seed, input, `--set`, adapter, build profile).
+/// `current` compared with `baseline`: the minimum of every time series against `tolerance`,
+/// or an error when they measured different things (scene, camera, view, size, seed, input,
+/// `--set`, adapter, build profile).
 pub fn compare(
     baseline: &BenchReport,
     current: &BenchReport,
@@ -347,17 +349,17 @@ fn warnings(baseline: &BenchReport, current: &BenchReport) -> Vec<String> {
     out.0
 }
 
-/// The median of the series called `name`, if it was measured.
-fn median(series: &[Series<'_>], name: &str) -> Option<f64> {
+/// The minimum of the series called `name`, if it was measured.
+fn minimum(series: &[Series<'_>], name: &str) -> Option<f64> {
     series
         .iter()
         .find(|series| series.full_name() == name)
         .and_then(|series| series.summary)
-        .map(|summary| summary.median)
+        .map(|summary| summary.min)
 }
 
-/// The change of every measured series: those of `current` in order, then those only in
-/// `baseline`.
+/// The change of the minimum of every measured series: those of `current` in order, then those
+/// only in `baseline`.
 fn time_changes(
     baseline: &[Series<'_>],
     current: &[Series<'_>],
@@ -379,7 +381,7 @@ fn time_changes(
     names
         .into_iter()
         .map(|name| {
-            let (before, now) = (median(baseline, &name), median(current, &name));
+            let (before, now) = (minimum(baseline, &name), minimum(current, &name));
             let status = match (before, now) {
                 (Some(before), Some(now)) => tolerance.classify(before, now),
                 (None, _) => TimeStatus::New,
@@ -484,17 +486,17 @@ mod tests {
     }
 
     #[test]
-    fn a_median_regresses_beyond_both_the_tolerance_and_the_noise_floor() {
+    fn a_minimum_regresses_beyond_both_the_tolerance_and_the_noise_floor() {
         let baseline = report();
         let mut current = baseline.clone();
-        // opaque 0.4 -> 0.6 ms: +50 % and +0.2 ms.
+        // opaque 0.3 -> 0.6 ms at the minimum: +100 % and +0.3 ms.
         current.gpu.passes[0].ms = Some(summary(0.6));
         // tonemap 0.1 -> 0.12 ms: +20 %, within the tolerance.
         current.gpu.passes[1].ms = Some(summary(0.12));
-        // physics_step 0.002 -> 0.004 ms: +100 %, below the noise floor.
-        current.cpu.systems[0].ms = summary(0.004);
-        // capture 6 -> 4 ms: the baseline is a regression of the new median.
-        current.cpu.capture_ms = summary(4.0);
+        // physics_step 0.001 -> 0.002 ms: +100 %, below the noise floor.
+        current.cpu.systems[0].ms = summary(0.002);
+        // capture 5 -> 3 ms: the baseline is a regression of the new minimum.
+        current.cpu.capture_ms = summary(3.0);
         let comparison = compare(&baseline, &current, Tolerance::default()).expect("comparable");
         assert!(!comparison.passed());
         assert_eq!((comparison.regressed, comparison.improved), (1, 1));
@@ -514,14 +516,15 @@ mod tests {
             .expect("one");
         assert_eq!(
             (opaque.baseline_ms, opaque.current_ms, opaque.change),
-            (Some(0.4), Some(0.6), Some(0.5))
+            (Some(0.3), Some(0.6), Some(1.0)),
+            "the minimums of the series"
         );
         assert_eq!(
             comparison
                 .with_status(TimeStatus::Improved)
                 .map(|change| change.change)
                 .collect::<Vec<_>>(),
-            [Some(-0.3333)]
+            [Some(-0.4)]
         );
         // A wider tolerance accepts the same numbers.
         let wide = Tolerance {
@@ -531,9 +534,30 @@ mod tests {
         let comparison = compare(&baseline, &current, wide).expect("comparable");
         assert!(comparison.passed(), "{:?}", comparison.times);
         assert_eq!(
-            status(&comparison, "cpu.system.physics_step"),
+            status(&comparison, "gpu.pass.opaque"),
             TimeStatus::Same,
             "+100 % is not above a tolerance of 100 %"
+        );
+    }
+
+    #[test]
+    fn a_slower_clock_moves_the_medians_but_not_the_minimum() {
+        let baseline = report();
+        // Most frames at a lower GPU clock: the median of opaque goes from 0.4 to 0.6 ms
+        // (+50 %), its fastest frame stays at 0.3 ms.
+        let mut slow_clock = baseline.clone();
+        slow_clock.gpu.passes[0].ms = Summary::of(&[0.3, 0.6, 0.6, 0.6]);
+        let comparison = compare(&baseline, &slow_clock, Tolerance::default()).expect("comparable");
+        assert!(comparison.passed(), "{:?}", comparison.times);
+        assert_eq!(status(&comparison, "gpu.pass.opaque"), TimeStatus::Same);
+        // A slower pass is slower in every frame, the fastest one too.
+        let mut slower = baseline.clone();
+        slower.gpu.passes[0].ms = Summary::of(&[0.45, 0.6, 0.6, 0.6]);
+        let comparison = compare(&baseline, &slower, Tolerance::default()).expect("comparable");
+        assert_eq!(
+            status(&comparison, "gpu.pass.opaque"),
+            TimeStatus::Regressed,
+            "0.3 -> 0.45 ms at the minimum: +50 %"
         );
     }
 

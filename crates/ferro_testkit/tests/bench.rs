@@ -222,11 +222,12 @@ fn a_bench_measures_ticks_systems_passes_and_counters() {
     let read = BenchReport::from_json(&text, "bench.json").expect("a report");
     assert_eq!(&read, report);
 
-    // Compared with itself it passes; a baseline four times faster makes it regress.
+    // Compared with itself it passes; a baseline four times faster makes it regress (the
+    // comparison reads the minimum of each series).
     let same = bench::compare(&read, report, Tolerance::default()).expect("comparable");
     assert!(same.passed());
     let mut faster = read.clone();
-    faster.cpu.capture_ms.median /= 4.0;
+    faster.cpu.capture_ms.min /= 4.0;
     let tolerance = Tolerance {
         relative: 0.25,
         noise_floor_ms: 0.0,

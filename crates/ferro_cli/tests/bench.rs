@@ -113,13 +113,16 @@ fn bench_json(dir: &Path, extra: &[&str]) -> (Option<i32>, Option<Value>) {
     (code(&output), doc)
 }
 
-/// Writes `report` with every median and p95 of its times divided by `factor`.
+/// Writes `report` with every statistic of its times divided by `factor` (the comparison reads
+/// the minimums).
 fn faster_baseline(report: &Value, factor: f64, file: &Path) {
     fn scale(value: &mut Value, factor: f64) {
         match value {
             Value::Object(fields) => {
                 for (name, field) in fields.iter_mut() {
-                    if (name == "median" || name == "p95") && field.is_f64() {
+                    let statistic =
+                        ["min", "median", "p95", "max", "mean"].contains(&name.as_str());
+                    if statistic && field.is_f64() {
                         let ms = field.as_f64().expect("a number");
                         *field = Value::from(ms / factor);
                     } else {
@@ -236,10 +239,10 @@ fn a_bench_writes_its_report_and_compares_it_with_baselines() {
         ),
         "{printed}"
     );
-    assert!(printed.contains("\nCPU tick: median "), "{printed}");
+    assert!(printed.contains("\nCPU tick: min "), "{printed}");
     assert!(
         printed.contains(&format!(
-            "\nbaseline {}: passed, 0 regressed",
+            "\nbaseline {}: passed, 0 regressed, 0 improved (the minimum of each series; ",
             base.display()
         )),
         "{printed}"

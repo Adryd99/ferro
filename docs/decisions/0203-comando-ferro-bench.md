@@ -105,30 +105,41 @@ indentato, `\n`, a capo finale):
   (codice 1) elenca le differenze. Versione, sistema operativo, feature, driver, timestamp query,
   `frames`, `warmup` e tick rate diversi sono avvisi: il confronto si fa lo stesso.
 - **Regola**: per ogni serie di tempi presente in entrambe (`cpu.tick`, `cpu.extract`,
-  `cpu.capture`, `cpu.system.<nome>`, `gpu.frame`, `gpu.pass.<nome>`) si confrontano le
-  **mediane**: `regressed` se la mediana nuova supera quella della baseline di più della
+  `cpu.capture`, `cpu.system.<nome>`, `gpu.frame`, `gpu.pass.<nome>`) si confrontano i
+  **minimi**: `regressed` se il minimo nuovo supera quello della baseline di più della
   tolleranza relativa **e** di più della soglia di rumore assoluta; `improved` nel senso opposto;
-  `same` altrimenti; `new` e `missing` per le serie presenti da una parte sola. Default
-  `--tolerance 0.25` (25 %) e `--noise-floor-ms 0.05`, scelti sulle misure: tre esecuzioni
-  consecutive di `ferro bench` per ognuna delle tre scene del trainer (RX 9070 XT, Vulkan,
-  2560 × 1440, build `--release`, 300 frame dopo 30 di riscaldamento) hanno mediane GPU del frame
-  uguali entro lo 0,2 %, mentre il p95 varia fino al 26 % (alcuni frame trovano la GPU a un clock
-  più basso) e le mediane CPU dei tick, di 0,02–0,06 ms, fino al 40 % (la CPU è condivisa con le
-  build di altri processi) restando sotto la soglia di rumore; le misure di M4, con 3 frame di
-  riscaldamento, variavano fino al 40 % fra un'esecuzione e l'altra. Il 25 % segnala un
-  peggioramento vero (una passata o un sistema più lenti di un quarto) senza scattare sul rumore
-  di una macchina condivisa; 0,05 ms sono l'1,2 % del frame da 4,17 ms dei 240 fps. I contatori si
-  confrontano per mediana come `same` o `changed`: informano, non falliscono (cambiano con i
-  contenuti).
+  `same` altrimenti; `new` e `missing` per le serie presenti da una parte sola. Il minimo è il
+  costo di un tick, di un sistema o di una passata senza il rumore, che si somma sempre (un clock
+  della GPU più basso, la CPU occupata da altri processi); l'esecuzione è deterministica, quindi
+  le due misure rendono gli stessi frame. Mediana, p95 e massimo si mostrano soltanto.
+- **Tolleranza**: default `--tolerance 0.25` (25 %) e `--noise-floor-ms 0.05`, scelti sulle misure
+  (RX 9070 XT, Vulkan, 2560 × 1440, build `--release`, 300 frame dopo 30 di riscaldamento):
+  - tre esecuzioni consecutive per ognuna delle tre scene del trainer, con il PC poco carico:
+    mediane GPU del frame uguali entro lo 0,2 %, p95 fino al 26 % (alcuni frame trovano la GPU a
+    un clock più basso), mediane CPU dei tick (0,02–0,06 ms) fino al 40 %, sotto la soglia di
+    rumore; le misure di M4, con 3 frame di riscaldamento, variavano fino al 40 %;
+  - una verifica delle stesse scene con il PC carico di build: in `style_reference` le mediane di
+    tutte le passate sono salite insieme del 17–31 % (la GPU è rimasta a un clock più basso per
+    quasi tutta l'esecuzione: le nuove mediane valevano i p95 della baseline) e quella della
+    cattura del 48 %, mentre i minimi sono rimasti entro il 4,4 % (cattura +0,5 %); in `range_a`
+    minimi e mediane sono scesi del 7–15 % (un clock più alto), in `fps_course` sono rimasti
+    entro il 4 %. Con le mediane quella verifica sarebbe stata una regressione falsa
+    (`gpu.pass.ssao` +27,5 %, `cpu.capture` +47,9 %).
+
+  Il 25 % segnala un peggioramento vero (una passata o un sistema più lenti di un quarto) senza
+  scattare sulle variazioni del clock; 0,05 ms sono l'1,2 % del frame da 4,17 ms dei 240 fps. I
+  contatori si confrontano per mediana come `same` o `changed`: informano, non falliscono
+  (cambiano con i contenuti).
 - Con almeno una regressione il comando esce con 2 (`test_failed`, in `data` lo stesso documento
   del successo); `--save-baseline` scrive comunque il file chiesto, dopo il confronto.
 
-**Uscita**: testo con adapter, build, frame GPU (mediana, p95, massimo, fps), tabella delle
-passate, tick e sistemi della CPU, estrazione e cattura, contatori, file e l'esito del confronto
-con una riga per serie `regressed` o `improved`. Con `--json`, `data` ha `report` (il contenuto di
+**Uscita**: testo con adapter, build, frame GPU (minimo, mediana, p95, massimo, fps), tabella
+delle passate, tick e sistemi della CPU, estrazione e cattura (con le stesse quattro
+statistiche), contatori, file e l'esito del confronto con il minimo prima e dopo di ogni serie
+`regressed`, `improved`, `new` o `missing`. Con `--json`, `data` ha `report` (il contenuto di
 `bench.json`), `out_dir`, `files`, `warnings` (avvisi dell'estrazione e dell'adapter, ognuno una
-volta), `baseline` (`file` e `comparison`: tolleranza, conteggi, serie, contatori, avvisi) e
-`saved_baseline`. Codici (ADR-0002): 0 misura riuscita senza regressioni; 1
+volta), `baseline` (`file` e `comparison`: tolleranza, conteggi, serie con i minimi, contatori,
+avvisi) e `saved_baseline`. Codici (ADR-0002): 0 misura riuscita senza regressioni; 1
 scena, argomenti o baseline non validi o non confrontabili, baseline predefinita mancante; 2
 regressione; 3 nessun adapter (`gpu_unavailable`), errore del GPU o simulazione che si ferma.
 
@@ -140,7 +151,11 @@ regressione; 3 nessun adapter (`gpu_unavailable`), errore del GPU o simulazione 
   GPU per passata sono comunque giusti. Richiesta all'integrazione.
 - Un frame rate reale con più tick per frame e interpolazione: dipende dall'orologio e non si
   ripete; per giocare c'è `ferro run`.
-- Confronto anche dei p95 o dei massimi: molto più rumorosi della mediana; si mostrano soltanto.
+- Confronto delle mediane (la prima versione di questo ADR): sono il costo tipico, ma si spostano
+  tutte insieme con il clock della GPU e con il carico della CPU (la verifica sopra), mentre il
+  minimo cambia quando cambia il lavoro. Una regressione che tocca solo una parte dei frame non
+  sposta il minimo: si vede nelle mediane e nei p95, che l'uscita mostra.
+- Confronto dei p95 o dei massimi: ancora più rumorosi della mediana; si mostrano soltanto.
 - Contatori che falliscono il confronto: ogni modifica ai contenuti richiederebbe una nuova
   baseline senza che il gioco vada più lento.
 - Chiave dell'adapter con la versione del driver o la CPU: baseline orfane a ogni aggiornamento,
@@ -169,7 +184,8 @@ regressione; 3 nessun adapter (`gpu_unavailable`), errore del GPU o simulazione 
 - Una baseline si rinnova con `ferro bench <scena> --save-baseline` (build `--release`) dopo un
   cambiamento voluto del renderer o dei contenuti che la rende `improved` o non confrontabile.
 - Test: statistiche, report e confronto con numeri sintetici (regressione, miglioramento, soglia
-  di rumore, serie nuove e mancanti, contatori, incompatibilità); una misura breve su una scena
+  di rumore, un clock più basso che sposta le mediane ma non il minimo, serie nuove e mancanti,
+  contatori, incompatibilità); una misura breve su una scena
   piccola con un GPU (saltata senza adapter, salvo `FERRO_GPU_REQUIRE=1`), con `bench.json`, i file,
   una baseline salvata e riletta, una regressione (codice 2) e una baseline non confrontabile
   (codice 1).

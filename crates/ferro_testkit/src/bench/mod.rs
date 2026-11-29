@@ -8,8 +8,9 @@
 //! median, p95, min, max, mean) of the tick and system times read back from `metrics.jsonl`, of
 //! the extract and the capture, of the GPU time of each pass and of the whole frame, and the
 //! [`CounterRange`] of every counter of the frame metrics. [`compare`] checks a report against a
-//! baseline (a saved report): medians beyond the [`Tolerance`] are regressions. Baselines live
-//! in the game's content folder as [`baseline_path`] (`bench/<scene>.<adapter key>.json`).
+//! baseline (a saved report): a series whose minimum got slower beyond the [`Tolerance`] is a
+//! regression (noise only adds time, so the fastest sample is the steadiest cost). Baselines
+//! live in the game's content folder as [`baseline_path`] (`bench/<scene>.<adapter key>.json`).
 
 mod baseline;
 mod key;

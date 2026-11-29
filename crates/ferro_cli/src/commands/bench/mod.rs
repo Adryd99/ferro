@@ -84,11 +84,12 @@ pub struct BenchArgs {
     #[arg(long, value_name = "FILE")]
     pub save_baseline: Option<Option<PathBuf>>,
 
-    /// How much slower a median may get before it is a regression (0.25 = 25 %).
+    /// How much slower the minimum of a time series (tick, system, pass, frame) may get than in
+    /// the baseline before it is a regression (0.25 = 25 %).
     #[arg(long, value_name = "R", default_value_t = DEFAULT_TOLERANCE)]
     pub tolerance: f64,
 
-    /// Changes of a median smaller than this many milliseconds are noise.
+    /// Changes of a minimum smaller than this many milliseconds are noise.
     #[arg(long, value_name = "MS", default_value_t = DEFAULT_NOISE_FLOOR_MS)]
     pub noise_floor_ms: f64,
 }
