@@ -1,18 +1,26 @@
 //! The UI screens of a session (ADR-0112): the game's `ui/hud.ron` and menus (`ui/<name>.ron`),
 //! the engine's menus for those the game lacks, and the runner's own notice panel; with the
-//! keys that drive the menus.
+//! keys that drive the menus. The player's crosshair replaces the HUD's (ADR-0176).
 
 use std::collections::BTreeMap;
 
 use ferro_core::{AssetPath, ContentError, ContentRoot, Diagnostic};
 use ferro_input::Key;
-use ferro_ui::{MenuInput, Screen, parse_screen};
+use ferro_ui::{CrosshairStyle, MenuInput, Node, Screen, parse_screen};
 
 /// The runner's notice panel (a `notice.text` binding shown while `notice.visible`).
 pub const NOTICE_SCREEN: &str = include_str!("notice.ron");
 
 /// Name of the pause menu, opened with Esc.
 pub const PAUSE: &str = "pause";
+
+/// Name of the start menu, opened before the first tick when the game has `ui/start.ron`
+/// (ADR-0176).
+pub const START: &str = "start";
+
+/// Name of the results screen, opened when one of the game's sessions ends and the game has
+/// `ui/results.ron` (ADR-0176).
+pub const RESULTS: &str = "results";
 
 /// The content path of the screen `name`: `ui/<name>.ron`.
 pub fn screen_path(name: &str) -> Option<AssetPath> {
@@ -53,7 +61,12 @@ struct Loaded {
 #[derive(Debug, Clone)]
 pub struct Screens {
     root: ContentRoot,
+    /// The HUD as its file holds it.
     hud: Option<Loaded>,
+    /// The HUD drawn: the file's with the player's crosshair.
+    shown_hud: Option<Screen>,
+    /// The player's crosshair, if they chose one.
+    crosshair: Option<CrosshairStyle>,
     menus: BTreeMap<String, Loaded>,
     notice: Screen,
 }
@@ -77,12 +90,14 @@ impl Screens {
         let mut screens = Self {
             root: root.clone(),
             hud: None,
+            shown_hud: None,
+            crosshair: None,
             menus: BTreeMap::new(),
             notice,
         };
         let mut problems = Vec::new();
         match screens.read("hud") {
-            Ok(Some(hud)) => screens.hud = Some(hud),
+            Ok(Some(hud)) => screens.put("hud", Some(hud)),
             Ok(None) => tracing::info!("the game has no `ui/hud.ron`: no HUD"),
             Err(problem) => problems.push(problem),
         }
@@ -92,9 +107,45 @@ impl Screens {
         (screens, problems)
     }
 
-    /// The HUD, if the game has one.
+    /// The HUD, if the game has one, with the player's crosshair.
     pub fn hud(&self) -> Option<&Screen> {
-        self.hud.as_ref().map(|loaded| &loaded.screen)
+        self.shown_hud.as_ref()
+    }
+
+    /// Draws the player's crosshair (`None`: the HUD file's) on every crosshair of the HUD,
+    /// now and after every reload.
+    pub fn set_crosshair(&mut self, crosshair: Option<&CrosshairStyle>) {
+        self.crosshair = crosshair.cloned();
+        self.shown_hud = self.styled_hud();
+    }
+
+    /// The crosshair of the HUD file (its first), or the default one: where a player's change
+    /// starts from.
+    pub fn hud_crosshair(&self) -> CrosshairStyle {
+        self.hud
+            .as_ref()
+            .and_then(|loaded| {
+                loaded.screen.nodes.iter().find_map(|node| match node {
+                    Node::Crosshair { style, .. } => Some(style.clone()),
+                    _ => None,
+                })
+            })
+            .unwrap_or_default()
+    }
+
+    /// The HUD of the file with the player's crosshair.
+    fn styled_hud(&self) -> Option<Screen> {
+        let mut screen = self.hud.as_ref()?.screen.clone();
+        if let Some(style) = &self.crosshair {
+            screen.set_crosshair_style(style);
+        }
+        Some(screen)
+    }
+
+    /// Whether the game's content folder has the screen `name` (`ui/<name>.ron`), loadable or
+    /// not: the start menu and the results screen are the game's only (ADR-0176).
+    pub fn has_game_screen(&self, name: &str) -> bool {
+        screen_path(name).is_some_and(|path| self.root.exists(&path))
     }
 
     /// The notice panel.
@@ -204,6 +255,7 @@ impl Screens {
     fn put(&mut self, name: &str, loaded: Option<Loaded>) {
         if name == "hud" {
             self.hud = loaded;
+            self.shown_hud = self.styled_hud();
         } else {
             match loaded {
                 Some(loaded) => {
@@ -232,9 +284,51 @@ mod tests {
 
     use ferro_core::{AssetPath, ContentRoot};
     use ferro_input::Key;
-    use ferro_ui::MenuInput;
+    use ferro_ui::{CrosshairStyle, MenuInput, Node};
 
-    use super::{NOTICE_SCREEN, PAUSE, ScreenSource, Screens, menu_input};
+    use super::{NOTICE_SCREEN, PAUSE, START, ScreenSource, Screens, menu_input};
+
+    #[test]
+    fn the_players_crosshair_replaces_the_huds_and_survives_a_reload() {
+        let dir = tempfile::tempdir().expect("folder");
+        fs::create_dir_all(dir.path().join("ui")).expect("folder");
+        let hud = dir.path().join("ui/hud.ron");
+        fs::write(
+            &hud,
+            r##"Screen(nodes: [Crosshair(id: "c", style: (color: "#00FFFF", gap: 4))])"##,
+        )
+        .expect("write");
+        let root = ContentRoot::new(dir.path());
+        let (mut screens, _) = Screens::load(&root);
+        assert_eq!(screens.hud_crosshair().gap, 4.0);
+        let player = CrosshairStyle {
+            gap: 1.0,
+            ..CrosshairStyle::default()
+        };
+        screens.set_crosshair(Some(&player));
+        let style = |screens: &Screens| match screens.hud().and_then(|s| s.node("c")) {
+            Some(Node::Crosshair { style, .. }) => style.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(style(&screens), player);
+        assert_eq!(screens.hud_crosshair().gap, 4.0, "the file's stays");
+        fs::write(
+            &hud,
+            r#"Screen(nodes: [Crosshair(id: "c", style: (gap: 9))])"#,
+        )
+        .expect("write");
+        let path = AssetPath::parse("ui/hud.ron").expect("path");
+        assert!(screens.reload(std::slice::from_ref(&path))[0].1.is_ok());
+        assert_eq!(style(&screens), player, "kept after a reload");
+        assert_eq!(screens.hud_crosshair().gap, 9.0);
+        screens.set_crosshair(None);
+        assert_eq!(style(&screens).gap, 9.0);
+        assert!(screens.has_game_screen("hud"));
+        assert!(
+            !screens.has_game_screen(START),
+            "the engine's start is not the game's"
+        );
+    }
 
     #[test]
     fn menu_keys() {

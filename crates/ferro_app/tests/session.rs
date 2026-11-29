@@ -21,6 +21,7 @@ use ferro_audio::{AudioEngine, Bus};
 use ferro_core::{AssetPath, ContentRoot, Tick};
 use ferro_input::{
     InputFrame, InputRecording, Key, LookSettings, MouseButton, RawInput, Sensitivity,
+    SensitivitySetting,
 };
 use ferro_render::{
     EnvironmentHandle, Lut3d, LutHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderError,
@@ -511,14 +512,16 @@ fn the_settings_menu_changes_what_the_session_uses() {
     assert_eq!(session.menus().current(), Some("settings"));
     // The engine's settings menu: sensitivity, fov, volume, resolution, frame cap, back.
     press(&mut session, Key::ArrowRight);
-    let look = *session.world().resource::<LookSettings>();
-    let sens = look.sensitivity.valorant_sens();
-    assert!(
-        (sens - 0.41).abs() < 1e-9,
-        "one step up from Valorant 0.4: {sens}"
+    assert_eq!(
+        session.settings().sensitivity,
+        SensitivitySetting::Valorant(0.41),
+        "one step up from Valorant 0.4"
     );
-    assert_ne!(look.sensitivity, Sensitivity::default());
-    assert_eq!(session.settings().sensitivity, look.sensitivity);
+    assert_eq!(
+        session.world().resource::<LookSettings>().sensitivity,
+        Sensitivity::default(),
+        "the world plays on with its look settings: they change from the next world (ADR-0176)"
+    );
     press(&mut session, Key::ArrowDown);
     press(&mut session, Key::ArrowRight);
     assert_eq!(
@@ -950,7 +953,7 @@ fn the_world_is_not_rebuilt_while_recording() {
 }
 
 #[test]
-fn a_sensitivity_change_ends_the_recording_and_keeps_the_ticks_before() {
+fn a_look_change_in_the_world_ends_the_recording_and_keeps_the_ticks_before() {
     let dir = content();
     let file = dir.path().join("rec.input.ron");
     let mut session = start(
@@ -963,7 +966,7 @@ fn a_sensitivity_change_ends_the_recording_and_keeps_the_ticks_before() {
     let mut gpu = FakeGpu::default();
     frame(&mut session, &mut gpu, ms(0));
     frame(&mut session, &mut gpu, at(ms(0), 3.5));
-    change_sensitivity(&mut session, ms(30));
+    change_look(&mut session);
     frame(&mut session, &mut gpu, ms(60));
     assert!(session.notices().contains("recording"));
     assert!(!session.is_recording());
@@ -974,8 +977,14 @@ fn a_sensitivity_change_ends_the_recording_and_keeps_the_ticks_before() {
     assert!(InputRecording::load(&file).is_ok());
 }
 
-/// Opens the settings from the pause menu and raises the sensitivity one step, then plays on:
-/// the recorder of a recorded session stops at the next tick (ADR-0052).
+/// Changes the world's look settings between two ticks (as a game or a tool could): the
+/// recorder of a recorded session stops at the next tick (ADR-0052).
+fn change_look(session: &mut Session) {
+    let look = LookSettings::new(Sensitivity::valorant(0.41).expect("valid"));
+    session.world_mut().insert_resource(look);
+}
+
+/// Opens the settings from the pause menu and raises the sensitivity one step, then plays on.
 fn change_sensitivity(session: &mut Session, from: Duration) {
     for (step, name) in [
         Key::Escape,
@@ -994,7 +1003,7 @@ fn change_sensitivity(session: &mut Session, from: Duration) {
 }
 
 #[test]
-fn a_recording_stopped_by_a_setting_survives_a_scene_change() {
+fn a_sensitivity_change_in_the_menu_never_stops_a_recording() {
     let dir = content();
     let file = dir.path().join("rec.input.ron");
     let mut session = start(
@@ -1008,6 +1017,36 @@ fn a_recording_stopped_by_a_setting_survives_a_scene_change() {
     frame(&mut session, &mut gpu, ms(0));
     frame(&mut session, &mut gpu, at(ms(0), 3.5));
     change_sensitivity(&mut session, ms(30));
+    frame(&mut session, &mut gpu, ms(60));
+    assert!(session.is_recording(), "the world keeps its look settings");
+    assert!(!session.notices().contains("recording"));
+    assert_eq!(
+        session.settings().sensitivity,
+        SensitivitySetting::Valorant(0.41)
+    );
+    let report = session.finish().expect("finish");
+    let saved = report.recording.expect("saved");
+    assert_eq!(saved.stopped, None);
+    assert_eq!(saved.ticks, report.run.completed_ticks, "every tick");
+    let recording = InputRecording::load(&file).expect("valid");
+    assert_eq!(recording.look.sensitivity, Sensitivity::default());
+}
+
+#[test]
+fn a_stopped_recording_survives_a_scene_change() {
+    let dir = content();
+    let file = dir.path().join("rec.input.ron");
+    let mut session = start(
+        dir.path(),
+        SessionOptions {
+            record: Some(file.clone()),
+            ..options()
+        },
+    );
+    let mut gpu = FakeGpu::default();
+    frame(&mut session, &mut gpu, ms(0));
+    frame(&mut session, &mut gpu, at(ms(0), 3.5));
+    change_look(&mut session);
     frame(&mut session, &mut gpu, ms(60));
     assert!(!session.is_recording(), "the recorder stopped");
     let tick = session.app().current_tick();
@@ -1081,7 +1120,7 @@ fn a_recorder_stopped_before_the_first_tick_saves_nothing() {
     );
     let mut gpu = FakeGpu::default();
     frame(&mut session, &mut gpu, ms(0));
-    change_sensitivity(&mut session, ms(1));
+    change_look(&mut session);
     frame(&mut session, &mut gpu, ms(30));
     let text = session.notices().text();
     assert!(

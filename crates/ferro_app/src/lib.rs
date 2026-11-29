@@ -37,6 +37,9 @@
 //!   settings, recording, the run files ([`RunRecorder`]) and hot reload, all driven by the
 //!   caller's clock; `window` (feature `window`) opens the winit window of `ferro run`
 //!   around it.
+//! - [`hooks`] are what a game gives the runners besides its systems (ADR-0176): its live
+//!   settings, its HUD values, the end of its sessions with the files to write, and what its
+//!   start menu chooses; the game's setup registers them on the builder.
 //!
 //! ```
 //! use ferro_app::{App, Phase, RunOptions, run_headless};
@@ -64,6 +67,7 @@ mod fixed_step;
 mod game;
 pub mod gameplay;
 mod headless;
+pub mod hooks;
 pub mod output;
 mod phase;
 mod recorder;
@@ -83,6 +87,7 @@ pub use game::{Game, PROPAGATE_TRANSFORMS, SceneApp, SceneAppError, SceneId, add
 pub use headless::{
     HeadlessRun, IssueKind, RunIssue, RunOptions, RunReport, SystemSummary, run_headless,
 };
+pub use hooks::{GameFile, GameHooks, LiveSettings, OutputReason};
 pub use output::{EventLine, FrameLine, MetricsEntry, MetricsLine, OutputError, TickHash};
 pub use phase::{Phase, UnknownPhase};
 pub use recorder::RunRecorder;

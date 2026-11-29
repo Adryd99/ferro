@@ -11,6 +11,7 @@ use thiserror::Error;
 use crate::app::App;
 use crate::builder::{AppBuilder, BuildError};
 use crate::engine::{self, EngineError, EngineOptions, InputSetup};
+use crate::hooks::{GameHooks, LiveSettings};
 use crate::phase::Phase;
 use crate::scene::BUILTIN_PREFIX;
 
@@ -129,6 +130,25 @@ impl Game {
     /// Every type an app of the game registers (for `ferro schema` and `ferro validate`).
     pub fn registry(&self) -> Registry {
         self.builder().registry().clone()
+    }
+
+    /// The hooks the game's setup registers for the runners (ADR-0176), read without building
+    /// an app.
+    pub fn hooks(&self) -> GameHooks {
+        *self.builder().hooks()
+    }
+
+    /// The game's live settings for a played session, from its content folder `root`: `None`
+    /// for a game without them (ADR-0176).
+    ///
+    /// # Errors
+    ///
+    /// The problems of the game's settings (file, line, field).
+    pub fn live_settings(
+        &self,
+        root: &ContentRoot,
+    ) -> Option<Result<LiveSettings, Vec<Diagnostic>>> {
+        self.hooks().live_settings.map(|hook| hook(root))
     }
 
     /// Loads and checks the scene file `scene` under `root` with the game's types.
