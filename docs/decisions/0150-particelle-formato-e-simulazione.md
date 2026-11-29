@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-29
 - Milestone: M8 (parte render)
+- Precisata da: [ADR-0154](0154-emettitori-e-decals-nelle-scene.md) (tempo della scena `(N + alpha) / rate` nell'estrazione, emettitori delle scene)
 
 ## Contesto
 

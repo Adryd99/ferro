@@ -1,7 +1,9 @@
-//! The extract (ADR-0110, ADR-0113): turns the world into the renderer's [`RenderScene`] every
-//! frame, with the camera, the instances of every `MeshRenderer` (with their highlights), the
-//! local lights, the environment's sun and skies and the scene's look, at the poses
-//! interpolated between two ticks. It reads the world and never writes it.
+//! The extract (ADR-0110, ADR-0113, ADR-0154): turns the world into the renderer's
+//! [`RenderScene`] every frame, with the camera, the instances of every `MeshRenderer` (with
+//! their highlights), the local lights, the particle effects of the emitters and of the shots,
+//! the decals and bullet holes with their atlas, the environment's sun and skies and the scene's
+//! look, at the poses interpolated between two ticks and at the scene time of the frame. It
+//! reads the world and never writes it.
 
 use std::collections::BTreeMap;
 
@@ -16,6 +18,7 @@ use crate::render::backend::RenderBackend;
 use crate::render::cache::{GpuCache, Loading, MeshKey, ReloadReport, Used};
 use crate::render::camera::{CameraChoice, display_name, select_camera};
 use crate::render::convert;
+use crate::render::effects::{frame_effects, scene_time, used_effects};
 use crate::render::environment::skies;
 use crate::render::error::{ExtractError, ExtractIssue};
 use crate::render::lights::lights;
@@ -139,6 +142,15 @@ impl RenderExtract {
         );
         issues.append(&mut later);
         let lights = lights(world, &self.poses, request.alpha, &mut issues);
+        let time = scene_time(world, request.alpha);
+        let effects = frame_effects(
+            world,
+            &mut self.cache,
+            &mut load,
+            (&self.poses, request.alpha),
+            time,
+            &mut issues,
+        );
         let skies = skies(world, &mut self.cache, &mut load, &mut issues);
         let look = match world
             .get_resource::<Style>()
@@ -168,9 +180,11 @@ impl RenderExtract {
                 probes: None,
                 lights,
                 instances,
-                // Scene time, particles and decals come with the effects in the extract
-                // (ADR-0150, ADR-0153); until then the frame has none.
-                ..RenderScene::default()
+                time,
+                particles: effects.particles,
+                decal_atlas: effects.atlas,
+                decals: effects.decals,
+                bullet_holes: effects.bullet_holes,
             },
             look,
             camera,
@@ -235,9 +249,11 @@ impl RenderExtract {
         }
     }
 
-    /// Rebuilds the renderer's resources of the changed files (`ReloadPlan::renderer`,
-    /// ADR-0098): materials in place, textures, meshes, sky images and LUTs uploaded again,
-    /// styles read again; a file that no longer loads keeps its last good version.
+    /// Rebuilds the renderer's resources of the changed files (`ReloadPlan::renderer`, and the
+    /// `unused` ones, which include the textures of particle effects; ADR-0098, ADR-0154):
+    /// materials and particle effects in place, textures, meshes, sky images and LUTs uploaded
+    /// again, styles read again, the decal atlas decided again; a file that no longer loads
+    /// keeps its last good version.
     pub fn reload(&mut self, changed: &[AssetPath], gpu: &mut dyn RenderBackend) -> ReloadReport {
         let mut load = Loading {
             content: &self.content,
@@ -252,6 +268,7 @@ impl RenderExtract {
     pub fn world_rebuilt(&mut self, world: &World) {
         self.poses.clear();
         let mut used = Used {
+            effects: used_effects(world),
             sky: world
                 .get_resource::<Environment>()
                 .and_then(|environment| environment.sky_hdri.clone()),
@@ -273,6 +290,11 @@ impl RenderExtract {
     /// Number of cached meshes, textures and materials (failures included).
     pub fn cached_counts(&self) -> (usize, usize, usize) {
         self.cache.counts()
+    }
+
+    /// Number of cached particle effect files (failures included).
+    pub fn cached_effects(&self) -> usize {
+        self.cache.effect_count()
     }
 }
 

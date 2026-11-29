@@ -337,15 +337,15 @@ fn the_broken_examples_give_the_expected_diagnostics() {
              prefab that does not contain itself, found prefabs/loop_a.ron -> \
              prefabs/loop_b.ron -> prefabs/loop_a.ron)",
             // The trainer's components and those of the engine's subsystems (ADR-0140),
-            // gameplay (ADR-0121) and content (ADR-0110, ADR-0113).
+            // gameplay (ADR-0121) and content (ADR-0110, ADR-0113, ADR-0154, ADR-0155).
             "scenes/broken.ron:5:24: error: unknown component `BotBrian`; did you mean \
              `BotBrain`? (field `entities[0].components.BotBrian`, expected one of \
              `AudioEmitter`, `AudioListener`, `BodyVelocity`, `BotBrain`, `Camera`, \
-             `CharacterController`, `Collider`, `CollisionFile`, `CollisionLayers`, `Eye`, \
-             `Health`, `Highlight`, `Hitboxes`, `Hitscan`, `InputControlled`, `MeshRenderer`, \
-             `MoveIntent`, `MoveState`, `MovementParams`, `PeekMotion`, `PointLight`, \
-             `PoseHistory`, `RigidBody`, `SpawnPoint`, `SpotLight`, `TickStartView`, \
-             `ViewAngles`, found `BotBrian`)",
+             `CharacterController`, `Collider`, `CollisionFile`, `CollisionLayers`, `Decal`, \
+             `Eye`, `Health`, `Highlight`, `Hitboxes`, `Hitscan`, `InputControlled`, \
+             `MeshRenderer`, `MoveIntent`, `MoveState`, `MovementParams`, `ParticleEmitter`, \
+             `PeekMotion`, `PointLight`, `PoseHistory`, `RigidBody`, `ShotEffects`, \
+             `SpawnPoint`, `SpotLight`, `TickStartView`, `ViewAngles`, found `BotBrian`)",
             "scenes/broken.ron:6:54: error: `BotBrain` has no field `peak`; available: \
              `peek`, `reaction_ms`; did you mean `peek`? (field \
              `entities[0].overrides.BotBrain.peak`, expected one of `peek`, `reaction_ms`, \

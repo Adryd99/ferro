@@ -1,10 +1,17 @@
-//! Content types to the renderer's plain data, field by field (ADR-0096, ADR-0110, ADR-0113):
-//! materials, the environment's sun and skies, cameras, local lights and highlights.
+//! Content types to the renderer's plain data, field by field (ADR-0096, ADR-0110, ADR-0113,
+//! ADR-0154): materials, the environment's sun and skies, cameras, local lights, highlights and
+//! decals.
 
 use ferro_core::Transform;
-use ferro_core::math::Vec3;
-use ferro_render::{EnvironmentHandle, MaterialDesc, MaterialModel, StyleParams, TextureHandle};
-use ferro_scene::{Environment, Highlight, Material, PointLight, SpotLight};
+use ferro_core::math::{Mat4, Vec3};
+use ferro_render::decals::AtlasDecal;
+use ferro_render::{
+    DecalDesc, EnvironmentHandle, MaterialDesc, MaterialModel, StyleParams, TextureHandle,
+};
+use ferro_scene::{
+    BulletHole, Decal, DecalCell, DecalFade, DecalImage, Environment, Highlight, Material,
+    PointLight, SpotLight,
+};
 
 /// The renderer's model for a content material model: the five models of design §5 have the
 /// same names on both sides (ADR-0101).
@@ -45,9 +52,7 @@ pub(crate) fn material_desc(material: &Material, textures: MaterialTextures) -> 
         emissive: material.emissive,
         alpha_cutoff: material.alpha_cutoff,
         opacity: material.opacity,
-        // The content Material has no `receive_decals` yet (ADR-0153): every content material
-        // receives decals until ferro_scene mirrors the field.
-        receive_decals: true,
+        receive_decals: material.receive_decals,
         style: StyleParams {
             rim: material.style.rim,
             wrap: material.style.wrap,
@@ -128,15 +133,88 @@ pub(crate) fn highlight(highlight: &Highlight) -> ferro_render::Highlight {
     }
 }
 
+/// The renderer's cell of the engine's decal atlas for a content cell (the same cells).
+pub(crate) fn atlas_cell(cell: DecalCell) -> AtlasDecal {
+    match cell {
+        DecalCell::BulletHole => AtlasDecal::BulletHole,
+        DecalCell::Scorch => AtlasDecal::Scorch,
+        DecalCell::Dirt => AtlasDecal::Dirt,
+        DecalCell::Arrow => AtlasDecal::Arrow,
+    }
+}
+
+/// The rectangle of the atlas a decal image shows: `[u_min, v_min, u_max, v_max]`.
+pub(crate) fn decal_rect(image: &DecalImage) -> [f32; 4] {
+    match *image {
+        DecalImage::Cell(cell) => atlas_cell(cell).rect(),
+        DecalImage::Rect {
+            u_min,
+            v_min,
+            u_max,
+            v_max,
+        } => [u_min, v_min, u_max, v_max],
+    }
+}
+
+/// The renderer's fade of a content decal fade (the same fields).
+pub(crate) fn decal_fade(fade: &DecalFade) -> ferro_render::DecalFade {
+    ferro_render::DecalFade {
+        lifetime: fade.lifetime,
+        fade_out: fade.fade_out,
+        angle_start_degrees: fade.angle_start_degrees,
+        angle_end_degrees: fade.angle_end_degrees,
+    }
+}
+
+/// The renderer's decal of a static `Decal` whose entity is at `transform`: the entity's box
+/// scaled by `size`, from the start of the scene (time 0, ADR-0154).
+pub(crate) fn decal(decal: &Decal, transform: &Transform) -> DecalDesc {
+    DecalDesc {
+        transform: transform.matrix() * Mat4::from_scale(Vec3::from_array(decal.size)),
+        rect: decal_rect(&decal.image),
+        color: decal.color,
+        opacity: decal.opacity,
+        roughness: decal.roughness,
+        normal_strength: decal.normal_strength,
+        start_time: 0.0,
+        fade: decal_fade(&decal.fade),
+    }
+}
+
+/// The renderer's decal of a bullet hole on the surface at `point` facing `normal`, made at
+/// scene time `start_time` and turned by `spin_degrees` around the normal (ADR-0155).
+pub(crate) fn bullet_hole(
+    hole: &BulletHole,
+    point: Vec3,
+    normal: Vec3,
+    start_time: f64,
+    spin_degrees: f32,
+) -> DecalDesc {
+    DecalDesc {
+        rect: decal_rect(&hole.image),
+        color: hole.color,
+        opacity: hole.opacity,
+        roughness: hole.roughness,
+        normal_strength: hole.normal_strength,
+        start_time,
+        fade: decal_fade(&hole.fade),
+        ..DecalDesc::on_surface(point, normal, Vec3::splat(hole.size), spin_degrees)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use ferro_core::Transform;
     use ferro_core::math::{Quat, Vec3};
-    use ferro_render::{EnvironmentHandle, Light, MaterialDesc, MaterialModel};
-    use ferro_scene::{Environment, Highlight, Material, PointLight, SpotLight, StyleParams};
+    use ferro_render::{DecalDesc, EnvironmentHandle, Light, MaterialDesc, MaterialModel};
+    use ferro_scene::{
+        Decal, DecalFade, DecalImage, Environment, Highlight, Material, PointLight, SpotLight,
+        StyleParams,
+    };
 
     use super::{
-        MaterialTextures, camera, hdri, highlight, material_desc, point_light, sky, spot_light, sun,
+        MaterialTextures, camera, decal, decal_fade, hdri, highlight, material_desc, point_light,
+        sky, spot_light, sun,
     };
 
     /// The environment handle of index `index` (handles serialize as plain integers).
@@ -165,6 +243,26 @@ mod tests {
             highlight(&Highlight::default()),
             ferro_render::Highlight::default()
         );
+        assert_eq!(
+            decal_fade(&DecalFade::default()),
+            ferro_render::DecalFade::default()
+        );
+        let whole = DecalImage::Rect {
+            u_min: 0.0,
+            v_min: 0.0,
+            u_max: 1.0,
+            v_max: 1.0,
+        };
+        assert_eq!(
+            decal(&Decal::new(whole), &Transform::IDENTITY),
+            DecalDesc::default(),
+            "the content decal mirrors the renderer's (ADR-0154)"
+        );
+        let skin = Material {
+            receive_decals: false,
+            ..Material::default()
+        };
+        assert!(!material_desc(&skin, MaterialTextures::default()).receive_decals);
         assert_eq!(
             point_light(&PointLight::default(), &Transform::IDENTITY),
             Light::Point(ferro_render::PointLight::default())
@@ -290,5 +388,72 @@ mod tests {
             panic!("a point light");
         };
         assert_eq!((lamp.position, lamp.range), (transform.translation, 4.0));
+    }
+}
+
+#[cfg(test)]
+mod decal_tests {
+    use ferro_core::Transform;
+    use ferro_core::math::{Mat4, Quat, Vec3};
+    use ferro_render::DecalDesc;
+    use ferro_render::decals::AtlasDecal;
+    use ferro_scene::{BulletHole, Decal, DecalCell, DecalImage};
+
+    use super::{atlas_cell, bullet_hole, decal, decal_rect};
+
+    #[test]
+    fn cells_are_the_engine_atlas_cells() {
+        let cells = DecalCell::ALL.map(atlas_cell);
+        assert_eq!(cells, AtlasDecal::ALL, "same cells in the same order");
+        assert_eq!(
+            decal_rect(&DecalImage::Cell(DecalCell::Arrow)),
+            AtlasDecal::Arrow.rect()
+        );
+        let rect = DecalImage::Rect {
+            u_min: 0.1,
+            v_min: 0.2,
+            u_max: 0.3,
+            v_max: 0.4,
+        };
+        assert_eq!(decal_rect(&rect), [0.1, 0.2, 0.3, 0.4]);
+    }
+
+    #[test]
+    fn a_decal_box_is_the_entity_scaled_by_its_size() {
+        let on_wall = Transform {
+            translation: Vec3::new(1.0, 1.5, -2.0),
+            rotation: Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
+            scale: Vec3::ONE,
+        };
+        let sign = Decal {
+            size: [0.5, 0.2, 0.8],
+            roughness: Some(0.4),
+            ..Decal::new(DecalImage::Cell(DecalCell::Arrow))
+        };
+        let desc = decal(&sign, &on_wall);
+        let expected = on_wall.matrix() * Mat4::from_scale(Vec3::new(0.5, 0.2, 0.8));
+        assert!(desc.transform.abs_diff_eq(expected, 1e-6));
+        let facing = desc.transform.transform_vector3(Vec3::Y).normalize();
+        assert!(facing.abs_diff_eq(Vec3::Z, 1e-6), "pitch 90: faces +Z");
+        let down = desc.transform.transform_vector3(Vec3::Z).normalize();
+        assert!(down.abs_diff_eq(Vec3::NEG_Y, 1e-6), "upright: v runs down");
+        assert_eq!((desc.roughness, desc.start_time), (Some(0.4), 0.0));
+        assert_eq!(desc.rect, AtlasDecal::Arrow.rect());
+    }
+
+    #[test]
+    fn a_bullet_hole_sits_on_the_surface_at_its_time() {
+        let hole = BulletHole {
+            roughness: Some(0.95),
+            ..BulletHole::default()
+        };
+        let point = Vec3::new(0.0, 1.0, -5.0);
+        let desc = bullet_hole(&hole, point, Vec3::Z, 2.5, 30.0);
+        let placed = DecalDesc::on_surface(point, Vec3::Z, Vec3::splat(0.07), 30.0);
+        assert_eq!(desc.transform, placed.transform);
+        assert_eq!(desc.rect, AtlasDecal::BulletHole.rect());
+        assert_eq!((desc.start_time, desc.roughness), (2.5, Some(0.95)));
+        assert_eq!(desc.opacity_at(2.4), 0.0, "before the round arrives");
+        assert_eq!(desc.opacity_at(2.5), 1.0);
     }
 }

@@ -8,7 +8,7 @@ use std::fs;
 use std::path::Path;
 
 use ferro_app::engine::{self, BINDINGS_FILE, INPUT_BRIDGE, PHYSICS_REBUILD, default_bindings};
-use ferro_app::gameplay::{EYE_PITCH, FIRE_HITSCAN, RECORD_POSES};
+use ferro_app::gameplay::{EYE_PITCH, FIRE_HITSCAN, RECORD_POSES, SHOT_EFFECTS};
 use ferro_app::{
     App, AudioOutput, EngineError, EngineInput, EngineOptions, EventLine, Game,
     PROPAGATE_TRANSFORMS, Phase, Replay, RestoreError, RunOptions, SceneAppError, run_headless,
@@ -769,6 +769,7 @@ fn the_engine_systems_surround_the_game_systems_in_every_phase() {
         (Phase::Physics, "physics_write_back"),
         (Phase::Physics, "game_physics"),
         (Phase::PostUpdate, PROPAGATE_TRANSFORMS),
+        (Phase::PostUpdate, SHOT_EFFECTS),
         (Phase::PostUpdate, "game_post_update"),
         (Phase::PostUpdate, "audio_listener"),
         (Phase::PostUpdate, "audio_requests"),

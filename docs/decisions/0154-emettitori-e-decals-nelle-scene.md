@@ -73,7 +73,8 @@ l'immagine `shot_1` di ADR-0152. Decals statici ed emettitori contano da 0, l'in
   interpolata; `start_time` 0. Un valore fuori dai limiti, o un box senza volume, è un errore
   `entità:Decal.campo` e il decal si salta (il renderer rifiuterebbe l'intero frame). Oltre
   `MAX_DECALS` (1024) si tengono i primi, con un errore per il primo escluso, come per le luci.
-- **Atlas**: uno per mondo, caricato al primo frame con un decal (statico o foro, ADR-0155): se la
+- **Atlas**: uno per mondo, caricato al primo frame con un decal (statico o foro, ADR-0155) o con
+  un tiratore i cui spari lasciano fori (così il primo foro non aspetta l'atlas): se la
   cartella dei contenuti ha `textures/decal_atlas.png` è quello (sRGB) con
   `textures/decal_atlas_normal.png` se c'è (lineare), passando dalla cache delle texture;
   altrimenti l'atlas dell'engine generato con `decals::engine_atlas(ATLAS_CELL)`, gli stessi byte
