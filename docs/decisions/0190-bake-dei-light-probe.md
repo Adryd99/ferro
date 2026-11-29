@@ -49,11 +49,12 @@ della traccia runtime, è una fase successiva: qui c'è la libreria.
     riferimento lo rende più luminoso del 6,5% e il pavimento mostra i probe come macchie; con la
     copia i probe di uno stesso spazio aperto differiscono meno del 2%. La banda 2 delle SH perde
     meno dell'1% per la sfocatura.
-  - Corrispondenza con i modelli di materiale (per l'estrazione di `ferro bake`): `StandardPbr`
-    albedo medio lineare (texture × tint) × (1 − metallic) ed `emissive`; `Foliage` lo stesso
-    con `double_sided` (il test alfa è ignorato: la foglia è opaca); `Emissive` albedo 0 ed
-    emissione albedo × `emissive`; `Unlit` albedo 0 ed emissione albedo + `emissive`;
-    `Transparent` escluso (come nel renderer non fa ombra).
+  - Corrispondenza con i modelli di materiale (per l'estrazione di `ferro bake`,
+    `BakeMaterial::from_material(&MaterialDesc, media dell'albedo, media del metallic)`):
+    `StandardPbr` albedo medio lineare (texture × tint, limitato a 0..1) × (1 − metallic) ed
+    `emissive`; `Foliage` lo stesso con `double_sided` (il test alfa è ignorato: la foglia è
+    opaca); `Emissive` albedo 0 ed emissione albedo × `emissive`; `Unlit` albedo 0 ed emissione
+    albedo + `emissive`; `Transparent` escluso (come nel renderer non fa ombra).
 - **Cosa contiene un probe**: gli SH L2 della radianza che arriva nel suo centro da ogni
   direzione: la radianza dell'ambiente dove il raggio esce dalla scena, altrimenti quella uscente
   dalla superficie colpita (emissione più luce diffusa riflessa). Sole e luci locali sono luci

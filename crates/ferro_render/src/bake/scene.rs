@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::error::BakeError;
 use crate::error::RenderError;
 use crate::lights::Light;
+use crate::material::{MaterialDesc, MaterialModel};
 use crate::scene::{Sky, Sun};
 
 /// Smallest height of an environment image, as for `Renderer::add_environment` (ADR-0102).
@@ -63,6 +64,35 @@ impl BakeMaterial {
             albedo: [0.0; 3],
             emissive: radiance,
             double_sided: false,
+        }
+    }
+
+    /// How the bake sees a renderer material (ADR-0190). `albedo_mean` is the mean linear color
+    /// of its albedo texture and `metallic_mean` the mean metallic channel of its ORM texture
+    /// (white and 1 without textures). `StandardPbr` reflects albedo × tint × (1 − metallic),
+    /// `Foliage` the same on both faces (its alpha test is ignored), `Emissive` and `Unlit`
+    /// only emit (albedo × emissive, albedo + emissive). `Transparent` gives `None`: like in the
+    /// renderer it casts no shadow, so the bake leaves it out.
+    pub fn from_material(
+        material: &MaterialDesc,
+        albedo_mean: [f32; 3],
+        metallic_mean: f32,
+    ) -> Option<Self> {
+        let color: [f32; 3] = std::array::from_fn(|i| albedo_mean[i] * material.albedo_tint[i]);
+        let diffuse = 1.0 - (material.metallic_scale * metallic_mean).clamp(0.0, 1.0);
+        let reflecting = |double_sided| Self {
+            albedo: color.map(|c| c.clamp(0.0, 1.0) * diffuse),
+            emissive: material.emissive.map(|c| c.max(0.0)),
+            double_sided,
+        };
+        let emitting = |emission: [f32; 3]| Some(Self::emitter(emission.map(|c| c.max(0.0))));
+        let emissive = material.emissive;
+        match material.model {
+            MaterialModel::StandardPbr => Some(reflecting(false)),
+            MaterialModel::Foliage => Some(reflecting(true)),
+            MaterialModel::Emissive => emitting(std::array::from_fn(|i| color[i] * emissive[i])),
+            MaterialModel::Unlit => emitting(std::array::from_fn(|i| color[i] + emissive[i])),
+            MaterialModel::Transparent => None,
         }
     }
 }
@@ -395,6 +425,7 @@ mod tests {
 
     use super::{BakeEnvironment, BakeMaterial, BakeScene, BakeTriangle, EquirectImage};
     use crate::lights::{Light, PointLight};
+    use crate::material::{MaterialDesc, MaterialModel};
     use crate::procedural;
     use crate::scene::Sky;
 
@@ -549,6 +580,65 @@ mod tests {
             .expect_err("index out of range");
         assert_eq!(err.field(), Some("mesh"));
         assert_eq!(BakeScene::default().bounds(), None);
+    }
+
+    #[test]
+    fn renderer_materials_map_to_what_the_bake_sees() {
+        let solid = |model| MaterialDesc {
+            albedo_tint: [0.8, 0.5, 2.0],
+            emissive: [0.1, 0.2, 0.3],
+            ..MaterialDesc::solid(model, [1.0; 3])
+        };
+        let mean = [0.5, 1.0, 0.25];
+        let pbr = BakeMaterial::from_material(&solid(MaterialModel::StandardPbr), mean, 1.0);
+        let expected = BakeMaterial {
+            albedo: [0.4, 0.5, 0.5],
+            emissive: [0.1, 0.2, 0.3],
+            double_sided: false,
+        };
+        assert_eq!(pbr, Some(expected));
+        let foliage = BakeMaterial::from_material(&solid(MaterialModel::Foliage), mean, 1.0);
+        assert_eq!(
+            foliage,
+            Some(BakeMaterial {
+                double_sided: true,
+                ..expected
+            })
+        );
+        // A metal reflects no diffuse light; half metal half of it.
+        let metal = MaterialDesc {
+            metallic_scale: 1.0,
+            ..solid(MaterialModel::StandardPbr)
+        };
+        let half = BakeMaterial::from_material(&metal, mean, 0.5).expect("a material");
+        assert_eq!(half.albedo, [0.2, 0.25, 0.25]);
+        let full = BakeMaterial::from_material(&metal, mean, 1.0).expect("a material");
+        assert_eq!(full.albedo, [0.0; 3]);
+        // Emitters only emit; transparent surfaces are left out.
+        let emits = |model, expected: [f32; 3]| {
+            let material = BakeMaterial::from_material(&solid(model), mean, 1.0);
+            let material = material.expect("an emitter");
+            assert_eq!((material.albedo, material.double_sided), ([0.0; 3], false));
+            let found = Vec3::from(material.emissive);
+            assert!(
+                found.abs_diff_eq(Vec3::from(expected), 1e-6),
+                "{model:?}: {found}"
+            );
+        };
+        emits(MaterialModel::Emissive, [0.04, 0.1, 0.15]);
+        emits(MaterialModel::Unlit, [0.5, 0.7, 0.8]);
+        let glass = BakeMaterial::from_material(&solid(MaterialModel::Transparent), mean, 1.0);
+        assert_eq!(glass, None);
+        // Every mapped material passes the scene's validation.
+        for model in MaterialModel::ALL {
+            if let Some(material) = BakeMaterial::from_material(&solid(model), mean, 1.0) {
+                let scene = BakeScene {
+                    materials: vec![material],
+                    ..BakeScene::default()
+                };
+                assert_eq!(scene.validate(), Ok(()), "{model:?}");
+            }
+        }
     }
 
     #[test]
