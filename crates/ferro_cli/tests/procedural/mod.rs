@@ -180,6 +180,31 @@ pub fn poster_glb() -> Vec<u8> {
     write_glb(&model).expect("glb")
 }
 
+/// The model of `glb` as a `.gltf` whose buffer is the external file `bin`: the glTF JSON (the
+/// GLB's, with the buffer's `uri`) and the bytes of `bin` (the GLB's binary chunk, images
+/// included).
+pub fn gltf_with_buffer(glb: &[u8], bin: &str) -> (Vec<u8>, Vec<u8>) {
+    let word = |at: usize| {
+        let bytes: [u8; 4] = glb[at..at + 4].try_into().expect("4 bytes");
+        u32::from_le_bytes(bytes) as usize
+    };
+    assert_eq!(&glb[..4], b"glTF", "a GLB");
+    // Header (12 bytes), then the JSON chunk and the BIN chunk: length, type, data.
+    let json_length = word(12);
+    assert_eq!(&glb[16..20], b"JSON");
+    let json = &glb[20..20 + json_length];
+    let chunk = 20 + json_length;
+    assert_eq!(&glb[chunk + 4..chunk + 8], b"BIN\0");
+    let mut data = glb[chunk + 8..chunk + 8 + word(chunk)].to_vec();
+    let mut document: serde_json::Value = serde_json::from_slice(json).expect("glTF JSON");
+    let buffer = &mut document["buffers"][0];
+    let length = buffer["byteLength"].as_u64().expect("byteLength");
+    data.truncate(usize::try_from(length).expect("a small buffer"));
+    buffer["uri"] = serde_json::Value::from(bin);
+    let text = serde_json::to_vec_pretty(&document).expect("JSON");
+    (text, data)
+}
+
 /// PNG bytes of `image`.
 pub fn png(image: &Rgba8Image) -> Vec<u8> {
     let mut out = Vec::new();

@@ -9,8 +9,10 @@ mod procedural;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use common::{arg, code, failure, ferro, json_stdout, stderr, stdout, success, temp_dir, write};
+use ferro_assets::{AssetMeta, ImportProfile, ImportSettings};
 use ferro_core::math::Vec3;
 use ferro_core::{AssetPath, ContentRoot, SimTime};
 use ferro_ecs::World;
@@ -340,23 +342,38 @@ fn an_imported_prop_collides_in_a_scene() {
 )
 "#,
     );
-    let ball = success(
+    let out = ferro(&[
         "inspect",
-        &[
-            "scenes/drop.ron",
-            "--tick",
-            "128",
-            "--entity",
-            "ball",
-            "--content",
-            arg(&content),
-        ],
-    );
+        "scenes/drop.ron",
+        "--tick",
+        "128",
+        "--entity",
+        "ball",
+        "--content",
+        arg(&content),
+        "--json",
+    ]);
+    assert_eq!(code(&out), Some(0), "{}", stderr(&out));
+    let ball = json_stdout(&out)["data"].clone();
     let height = ball["entity"]["components"]["Transform"]["translation"][1]
         .as_f64()
         .unwrap_or_else(|| panic!("the ball's height: {ball}"));
     // Falling freely it would be 1.9 m below the origin after one second.
     assert!(height > 0.5, "the ball fell through the crate: {height}");
+    // The physics had the content folder from the start: no problem was logged on the way.
+    assert!(!stderr(&out).contains("physics_sync"), "{}", stderr(&out));
+    let out = ferro(&[
+        "sim",
+        "scenes/drop.ron",
+        "--ticks",
+        "4",
+        "--content",
+        arg(&content),
+        "--out",
+        arg(&dir.join("sim")),
+    ]);
+    assert_eq!(code(&out), Some(0), "{}", stderr(&out));
+    assert!(!stderr(&out).contains("WARN"), "{}", stderr(&out));
 }
 
 #[test]
@@ -393,8 +410,88 @@ fn licenses_and_options_are_checked_before_anything_is_written() {
             "{options:?}: {error}"
         );
     }
+    // Outputs and license values the pipeline would refuse are `usage` errors that name the
+    // option, found before the copy into raw/ (ADR-0131).
+    let set = dir.join("downloads").join("rock");
+    procedural::material_set(&set, 16);
+    let albedo = set.join("rock_Color.png");
     let sky = dir.join("downloads").join("sky.hdr");
     fs::write(&sky, procedural::hdri(16)).expect("write");
+    let model: &[&str] = &["--profile", "prop", "--no-blender"];
+    let line = |parts: &[&[&'static str]]| parts.concat();
+    let refused: [(&Path, Vec<&str>, &str); 6] = [
+        (
+            &download,
+            line(&[model, &["--output", "processed/props/crate.ktx2"], &LICENSE]),
+            "--output `processed/props/crate.ktx2`: the output of a model is a whole `name.glb` \
+             file under `processed/`",
+        ),
+        (
+            &download,
+            line(&[model, &["--output", "raw/props/big.glb"], &LICENSE]),
+            "--output `raw/props/big.glb`: the output of a model",
+        ),
+        (
+            &albedo,
+            line(&[&["--output", "raw/materials/granite"], &LICENSE]),
+            "--output `raw/materials/granite`: the output of a material is the prefix of its \
+             textures under `processed/`",
+        ),
+        (
+            &sky,
+            line(&[&["--output", "processed/hdri/sky.hdr"], &LICENSE]),
+            "--output `processed/hdri/sky.hdr`: the output of an HDRI is a whole `name.ktx2` \
+             file under `processed/`",
+        ),
+        (
+            &download,
+            line(&[
+                model,
+                &[
+                    "--license",
+                    "",
+                    "--author",
+                    "Ferro tests",
+                    "--source",
+                    "generated",
+                ],
+            ]),
+            "--license: license field is empty (expected an SPDX identifier such as `CC0-1.0`, \
+             or the license name; found an empty string)",
+        ),
+        (
+            &download,
+            line(&[
+                model,
+                &[
+                    "--license",
+                    "CC0-1.0",
+                    "--author",
+                    " ",
+                    "--source",
+                    "generated",
+                ],
+                &["--url", "ftp://example.org/crate"],
+            ]),
+            "--author: license field is empty (expected the author or rights holder; found an \
+             empty string); --url: license URL is not a web address (expected an http(s) URL; \
+             found `ftp://example.org/crate`)",
+        ),
+    ];
+    for (source, options, expected) in refused {
+        let error = failure(
+            1,
+            &args(&import_line(arg(source), &content, &dir, &options)),
+        );
+        assert_eq!(error["kind"], "usage", "{options:?}: {error}");
+        assert!(
+            error["message"]
+                .as_str()
+                .is_some_and(|m| m.contains(expected)),
+            "{options:?}: {error}"
+        );
+        assert!(!content.join("raw").exists(), "{options:?}: nothing staged");
+    }
     let mut options = vec!["--profile", "prop", "--stylize"];
     options.extend(LICENSE);
     let error = failure(1, &args(&import_line(arg(&sky), &content, &dir, &options)));
@@ -643,6 +740,222 @@ fn tileable_materials_and_hdris_are_imported() {
     );
     let summary = format!("2 imported assets under 1 license in {}", arg(&content));
     assert!(text.trim_end().ends_with(&summary), "{text}");
+}
+
+#[test]
+fn a_material_set_is_imported_by_its_bare_name_inside_its_folder() {
+    let dir = temp_dir("ferro_import", "bare_name");
+    let content = dir.join("content");
+    fs::create_dir_all(&content).expect("content");
+    let set = dir.join("downloads").join("rock");
+    procedural::material_set(&set, 16);
+    // `cd downloads/rock && ferro import rock_Color.png --output processed/materials/granite`.
+    let out = Command::new(env!("CARGO_BIN_EXE_ferro"))
+        .current_dir(&set)
+        .args([
+            "import",
+            "rock_Color.png",
+            "--output",
+            "processed/materials/granite",
+        ])
+        .args(LICENSE)
+        .args([
+            "--content",
+            arg(&content),
+            "--out",
+            arg(&dir.join("out")),
+            "--json",
+        ])
+        .output()
+        .expect("the ferro binary should start");
+    assert_eq!(code(&out), Some(0), "{}", stdout(&out));
+    let data = json_stdout(&out)["data"].clone();
+    assert_eq!(
+        strings(&data["staged"]),
+        [
+            "raw/materials/rock_Color.png",
+            "raw/materials/rock_NormalGL.png",
+            "raw/materials/rock_Roughness.png"
+        ],
+        "the whole set, found next to the albedo"
+    );
+    // `--output` is the prefix of the textures.
+    let textures: Vec<&str> = data["textures"]
+        .as_array()
+        .expect("textures")
+        .iter()
+        .map(|t| t["path"].as_str().expect("path"))
+        .collect();
+    assert_eq!(
+        textures,
+        [
+            "processed/materials/granite_albedo.ktx2",
+            "processed/materials/granite_normal.ktx2",
+            "processed/materials/granite_orm.ktx2"
+        ]
+    );
+    assert_eq!(
+        data["manifest"],
+        "processed/materials/granite_albedo.ktx2.meta.ron"
+    );
+}
+
+#[test]
+fn a_model_follows_its_output_height_and_stylize_options() {
+    let (dir, content, download) = folders("model_options");
+    fs::write(&download, procedural::prop_glb(8, 16, 16)).expect("write");
+    let mut options = vec![
+        "--profile",
+        "prop",
+        "--no-blender",
+        "--no-preview",
+        "--height",
+        "2.5",
+        "--stylize",
+        "--output",
+        "processed/props/big_crate.glb",
+    ];
+    options.extend(LICENSE);
+    let data = imported(&import_line(arg(&download), &content, &dir, &options));
+    let outputs: Vec<&str> = data["outputs"]
+        .as_array()
+        .expect("outputs")
+        .iter()
+        .map(|o| o["path"].as_str().expect("path"))
+        .collect();
+    assert_eq!(
+        outputs,
+        [
+            "processed/props/big_crate.glb",
+            "processed/props/big_crate_albedo.ktx2",
+            "processed/props/big_crate_normal.ktx2",
+            "processed/props/big_crate_orm.ktx2",
+            "processed/props/big_crate.collision.ron"
+        ]
+    );
+    assert_eq!(data["manifest"], "processed/props/big_crate.glb.meta.ron");
+    assert!(
+        data["work"]
+            .as_str()
+            .is_some_and(|work| Path::new(work).ends_with(Path::new("import").join("big_crate"))),
+        "{data}"
+    );
+    // LOD0 is 2.5 m tall (the 1 m source scaled up), its pivot at the center of its base.
+    let model = ferro_assets::load_gltf_file(&content.join("processed/props/big_crate.glb"))
+        .expect("the processed model");
+    let (min, max) = model.meshes[0].bounds().expect("bounds");
+    assert!(min[1].abs() < 1e-5, "{min:?}");
+    assert!((max[1] - 2.5).abs() < 1e-3, "{max:?}");
+    assert!(
+        (min[0] + max[0]).abs() < 1e-3 && (min[2] + max[2]).abs() < 1e-3,
+        "{min:?} {max:?}"
+    );
+    // The manifest records the settings, so a re-import repeats them.
+    let manifest = AssetMeta::load(
+        &ContentRoot::new(&content),
+        &asset("processed/props/big_crate.glb.meta.ron"),
+    )
+    .expect("the manifest");
+    assert_eq!(
+        manifest.settings,
+        ImportSettings {
+            profile: Some(ImportProfile::Prop),
+            height: Some(2.5),
+            stylize: true,
+        }
+    );
+    assert_eq!(manifest.source, asset("raw/props/crate.glb"));
+}
+
+#[test]
+fn a_gltf_from_outside_is_copied_into_raw_with_its_buffer() {
+    let dir = temp_dir("ferro_import", "gltf");
+    let content = dir.join("content");
+    fs::create_dir_all(&content).expect("content");
+    let downloads = dir.join("downloads");
+    fs::create_dir_all(&downloads).expect("downloads");
+    let (gltf, bin) = procedural::gltf_with_buffer(&procedural::prop_glb(8, 16, 16), "crate.bin");
+    fs::write(downloads.join("crate.gltf"), gltf).expect("write");
+    fs::write(downloads.join("crate.bin"), bin).expect("write");
+    let mut options = vec!["--profile", "prop", "--no-blender", "--no-preview"];
+    options.extend(LICENSE);
+    let data = imported(&import_line(
+        arg(&downloads.join("crate.gltf")),
+        &content,
+        &dir,
+        &options,
+    ));
+    assert_eq!(
+        strings(&data["staged"]),
+        ["raw/props/crate.gltf", "raw/props/crate.bin"]
+    );
+    assert_eq!(data["source"], "raw/props/crate.gltf");
+    assert_eq!(data["outputs"][0]["path"], "processed/props/crate.glb");
+    // The buffer is an input of the import: changing it asks for another one.
+    let manifest = AssetMeta::load(
+        &ContentRoot::new(&content),
+        &asset("processed/props/crate.glb.meta.ron"),
+    )
+    .expect("the manifest");
+    let inputs: Vec<String> = manifest
+        .inputs
+        .iter()
+        .map(|input| input.path.to_string())
+        .collect();
+    assert_eq!(inputs, ["raw/props/crate.bin"]);
+    assert_eq!(
+        success("validate", &["--content", arg(&content)])["errors"],
+        0
+    );
+}
+
+#[test]
+fn a_broken_manifest_is_named_when_the_license_needs_it() {
+    let (dir, content, download) = folders("broken_manifest");
+    fs::write(&download, procedural::prop_glb(8, 16, 16)).expect("write");
+    let mut options = vec!["--profile", "prop", "--no-blender", "--no-preview"];
+    options.extend(LICENSE);
+    imported(&import_line(arg(&download), &content, &dir, &options));
+    let manifest = content.join("processed/props/crate.glb.meta.ron");
+    let text = fs::read_to_string(&manifest).expect("manifest");
+    fs::write(&manifest, text.replacen("source_hash:", "source_hsh:", 1)).expect("write");
+
+    // The license is recorded, but in a manifest that does not parse: that is the reason given.
+    let reimport = ["--profile", "prop", "--no-blender", "--no-preview"];
+    let error = failure(
+        1,
+        &args(&import_line(
+            "raw/props/crate.glb",
+            &content,
+            &dir,
+            &reimport,
+        )),
+    );
+    assert_eq!(error["kind"], "validation", "{error}");
+    assert_eq!(
+        error["message"],
+        "the manifest `processed/props/crate.glb.meta.ron` cannot be read, so the license of \
+         `raw/props/crate.glb` is unknown: fix the manifest, or give --license, --author, --source"
+    );
+    let lines = common::diagnostic_lines(&error["diagnostics"]);
+    assert!(
+        lines[0].starts_with("processed/props/crate.glb.meta.ron:")
+            && lines[0].contains("source_hash"),
+        "{lines:?}"
+    );
+    // With the license given again, the import rewrites the manifest.
+    let mut options = reimport.to_vec();
+    options.extend(LICENSE);
+    imported(&import_line(
+        "raw/props/crate.glb",
+        &content,
+        &dir,
+        &options,
+    ));
+    assert_eq!(
+        success("validate", &["--content", arg(&content)])["errors"],
+        0
+    );
 }
 
 #[test]

@@ -35,13 +35,18 @@ impl<'a> AssetChecks<'a> {
     }
 
     /// The problems of `file` (text `text`) of an asset format, each with file, line, column
-    /// and field.
+    /// and field. A manifest whose budgets cannot be checked, because `import.ron` has
+    /// problems, says so in a warning (the file may not be among those checked).
     pub fn check(&mut self, format: Format, file: &AssetPath, text: &str) -> Vec<Diagnostic> {
         let name = file.path();
         match format {
             Format::AssetMeta => {
                 let config = self.config().cloned();
-                audit_manifest(self.content, file, text, config.as_ref())
+                let mut problems = audit_manifest(self.content, file, text, config.as_ref());
+                if config.is_none() {
+                    problems.push(unchecked_budgets(name));
+                }
+                problems
             }
             Format::Collision => match CollisionShapes::from_ron(text, name) {
                 Ok(shapes) => shapes.warnings().to_vec(),
@@ -76,9 +81,31 @@ fn import_config(text: &str, file: &str) -> Result<ImportConfig, Vec<Diagnostic>
     ImportConfig::from_ron(text, file)
 }
 
+/// The warning of the manifest `file` whose budgets are not checked because the import
+/// configuration cannot be read.
+fn unchecked_budgets(file: &str) -> Diagnostic {
+    Diagnostic::warning(format!(
+        "the budgets of this asset are not checked: the import configuration `{CONFIG_FILE}` \
+         has problems (`ferro validate {CONFIG_FILE}` lists them)"
+    ))
+    .in_file(file)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::import_config;
+    use super::{import_config, unchecked_budgets};
+
+    #[test]
+    fn unchecked_budgets_name_the_configuration() {
+        let warning = unchecked_budgets("processed/props/crate.glb.meta.ron");
+        assert!(!warning.is_error());
+        assert_eq!(
+            warning.to_string(),
+            "processed/props/crate.glb.meta.ron: warning: the budgets of this asset are not \
+             checked: the import configuration `import.ron` has problems (`ferro validate \
+             import.ron` lists them)"
+        );
+    }
 
     #[test]
     fn configuration_problems_have_positions() {

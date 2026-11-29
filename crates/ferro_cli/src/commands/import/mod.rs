@@ -251,8 +251,9 @@ fn check_options(kind: ImportKind, args: &ImportArgs) -> Result<(), Failure> {
     Ok(())
 }
 
-/// What to import, decided before anything is written: the output, its manifest, the
-/// settings and the license.
+/// What to import, decided and checked before anything is written (ADR-0131): the output, its
+/// manifest, the settings and the license, with the values the pipeline would refuse rejected
+/// here, naming their option, so that a bad command line copies nothing into `raw/`.
 struct Plan {
     kind: ImportKind,
     /// The processed GLB or KTX2, or the prefix of a material's textures.
@@ -286,12 +287,14 @@ impl Plan {
                 .map_err(|error| Failure::usage(format!("--output `{output}`: {error}")))?,
             _ => output.clone(),
         };
+        check_output(kind, &primary, args.output.as_deref())?;
         let license = license::resolve(args, root, &primary, raw)?;
         let settings = ImportSettings {
             profile: args.profile,
             height: args.height,
             stylize: args.stylize,
         };
+        check_request(&args.file, raw, &settings, &license)?;
         let file = output.path().rsplit('/').next().unwrap_or(output.path());
         let name = match kind {
             ImportKind::Material => file,
@@ -346,6 +349,93 @@ impl Plan {
             ),
         }
     }
+}
+
+/// Rejects an output the pipeline would refuse (`pipeline::source::check_output`): a whole
+/// `.glb` (models) or `.ktx2` (HDRIs, and the albedo `<prefix>_albedo.ktx2` of a material) under
+/// `processed/`. `primary` is that file; `given` is the `--output` text, if any.
+fn check_output(kind: ImportKind, primary: &AssetPath, given: Option<&str>) -> Result<(), Failure> {
+    let (extension, what) = match kind {
+        ImportKind::Model => (
+            "glb",
+            "the output of a model is a whole `name.glb` file under `processed/`",
+        ),
+        ImportKind::Hdri => (
+            "ktx2",
+            "the output of an HDRI is a whole `name.ktx2` file under `processed/`",
+        ),
+        ImportKind::Material => (
+            "ktx2",
+            "the output of a material is the prefix of its textures under `processed/`, without \
+             `#label` (`processed/materials/rock` writes `processed/materials/rock_albedo.ktx2`, \
+             ...)",
+        ),
+    };
+    match pipeline::source::check_output(primary, extension) {
+        Ok(()) => Ok(()),
+        Err(error) => Err(match given {
+            Some(text) => Failure::usage(format!("--output `{text}`: {what}")),
+            // The default output mirrors a source under `raw/`, which the pipeline accepts.
+            None => import_failure(error),
+        }),
+    }
+}
+
+/// The options behind the fields that `ferro_assets::meta::validate_request` checks.
+const REQUEST_OPTIONS: [(&str, &str); 5] = [
+    ("license.name", "--license"),
+    ("license.author", "--author"),
+    ("license.source", "--source"),
+    ("license.url", "--url"),
+    ("settings.height", "--height"),
+];
+
+/// Rejects license and settings values the pipeline would refuse for the source `raw` (ADR-0031:
+/// empty license fields, a URL that is no web address, a height that is not positive) as a
+/// `usage` failure that names each option, whether its value was given or taken from the
+/// previous manifest; `file` is the source as the command line names it.
+fn check_request(
+    file: &str,
+    raw: &AssetPath,
+    settings: &ImportSettings,
+    license: &ferro_assets::License,
+) -> Result<(), Failure> {
+    let problems: Vec<Diagnostic> =
+        ferro_assets::meta::validate_request(raw, settings, license, &[])
+            .into_iter()
+            .filter(Diagnostic::is_error)
+            .collect();
+    if problems.is_empty() {
+        return Ok(());
+    }
+    let mut named = Vec::with_capacity(problems.len());
+    for problem in &problems {
+        let option = REQUEST_OPTIONS
+            .iter()
+            .find(|(field, _)| problem.field.as_deref() == Some(*field))
+            .map(|(_, option)| *option);
+        let Some(option) = option else {
+            // A problem of the source itself (`#label`): the pipeline's own diagnostics.
+            let diagnostics = problems
+                .iter()
+                .map(|problem| problem.clone().in_file(raw.path()))
+                .collect();
+            return Err(Failure::validation(
+                format!("cannot import `{raw}`"),
+                diagnostics,
+            ));
+        };
+        named.push(format!(
+            "{option}: {} (expected {}; found {})",
+            problem.message,
+            problem.expected.as_deref().unwrap_or("a valid value"),
+            problem.found.as_deref().unwrap_or("something else")
+        ));
+    }
+    Err(Failure::usage(format!(
+        "cannot import `{file}`: {}",
+        named.join("; ")
+    )))
 }
 
 /// A material set of only its albedo, for its default prefix.

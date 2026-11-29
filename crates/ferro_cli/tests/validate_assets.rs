@@ -230,6 +230,15 @@ fn budgets_follow_the_current_configuration() {
             && errors[0].contains("did you mean `prop`?"),
         "{errors:?}"
     );
+    // The manifest says that its budgets were not checked: on its own, nothing else would.
+    let unchecked = format!(
+        "{MANIFEST}: warning: the budgets of this asset are not checked: the import \
+         configuration `import.ron` has problems (`ferro validate import.ron` lists them)"
+    );
+    assert!(lines.contains(&unchecked), "{lines:?}");
+    let one = success("validate", &[MANIFEST, "--content", arg(&content)]);
+    let lines = diagnostic_lines(&one["diagnostics"]);
+    assert!(lines.contains(&unchecked), "{lines:?}");
 }
 
 #[test]

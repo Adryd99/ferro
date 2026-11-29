@@ -136,7 +136,11 @@ fn stage_material(
         source_path: shown.clone(),
         reason,
     };
-    let dir = file.parent().unwrap_or_else(|| Path::new(""));
+    // A bare file name (`rock_Color.png`, run inside the set's folder) has an empty parent.
+    let dir = file
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
     let name = file_name(file).map_err(source_error)?;
     let albedo = AssetPath::parse(name).map_err(|error| source_error(error.to_string()))?;
     let maps = MaterialMaps::discover(&ContentRoot::new(dir), &albedo)?;

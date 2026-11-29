@@ -8,9 +8,9 @@ use ferro_app::{
     App, BUILTIN_PREFIX, BuiltinScene, EngineError, EngineOptions, Replay, SceneAppError, demo,
     find_builtin,
 };
-use ferro_core::{AssetPath, ContentError, Diagnostic};
-use ferro_ecs::{Snapshot, SnapshotError};
-use ferro_physics::CollisionFiles;
+use ferro_core::{AssetPath, ContentError, ContentRoot, Diagnostic};
+use ferro_ecs::{Snapshot, SnapshotError, World};
+use ferro_physics::{CollisionFiles, PhysicsWorld};
 
 use crate::games::Project;
 use crate::output::Failure;
@@ -82,13 +82,7 @@ pub fn load_with_engine(
     }
     match project.game.scene_app_with(root, &path, seed, options) {
         Ok(mut built) => {
-            // Collision files are read through the content folder (ADR-0130). The game's app
-            // does not insert it yet, so the CLI does before tick 0 (the resource is derived:
-            // not in snapshots or hashes).
-            built
-                .app
-                .world_mut()
-                .insert_resource(CollisionFiles::new(root.clone()));
+            give_collision_files(built.app.world_mut(), root);
             Ok(Loaded {
                 app: built.app,
                 id: path.to_string(),
@@ -111,6 +105,20 @@ pub fn load_with_engine(
                 .collect::<Vec<_>>()
                 .join("; ")
         ))),
+    }
+}
+
+/// Gives the physics of a game's app the content folder its collision files are read from
+/// (ADR-0130), then rebuilds the physics world from the components, as a restore does: the
+/// bodies of `CollisionFile` entities exist before tick 0, so the gameplay of that tick sees
+/// them, and a fresh run matches one restored from its first snapshot. The app was built (and
+/// its physics world rebuilt once) without the folder, because `ferro_app` does not insert it
+/// yet; that rebuild logs nothing, and this one leaves only real problems for the first
+/// `physics_sync` to log. The resource is derived: not in snapshots or hashes.
+fn give_collision_files(world: &mut World, root: &ContentRoot) {
+    world.insert_resource(CollisionFiles::new(root.clone()));
+    if world.contains_resource::<PhysicsWorld>() {
+        ferro_physics::ecs::rebuild(world);
     }
 }
 
@@ -265,7 +273,64 @@ pub fn restore(app: &mut App, file: &Path) -> Result<(), Failure> {
 
 #[cfg(test)]
 mod tests {
-    use super::find;
+    use std::fs;
+
+    use ferro_core::math::Vec3;
+    use ferro_physics::{PhysicsWorld, QueryFilter, Ray};
+
+    use super::{find, load};
+    use crate::cli::{GlobalArgs, LogLevel};
+    use crate::games::Project;
+
+    /// A 1 m cube with its base at the origin, as `ferro import` writes it.
+    const CUBE: &str = "CollisionAsset(\n    shapes: [\n        ConvexHull(points: [(-0.5, 0, -0.5), (0.5, 0, -0.5), (-0.5, 1, -0.5), (0.5, 1, -0.5), (-0.5, 0, 0.5), (0.5, 0, 0.5), (-0.5, 1, 0.5), (0.5, 1, 0.5)]),\n    ],\n)\n";
+
+    #[test]
+    fn collision_files_have_their_bodies_before_tick_0() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        for (file, text) in [
+            ("processed/props/crate.collision.ron", CUBE),
+            (
+                "prefabs/crate.ron",
+                "Prefab(components: {\"CollisionFile\": (collision: \
+                 \"processed/props/crate.collision.ron\")})\n",
+            ),
+            (
+                "scenes/props.ron",
+                "Scene(entities: [(name: \"crate\", prefab: \"prefabs/crate.ron\", transform: \
+                 (pos: (2, 0, 0)))])\n",
+            ),
+        ] {
+            let path = dir.path().join(file);
+            fs::create_dir_all(path.parent().expect("a parent")).expect("folders");
+            fs::write(path, text).expect("write");
+        }
+        let global = GlobalArgs {
+            json: false,
+            log_level: LogLevel::Info,
+            game: None,
+            content: Some(dir.path().to_path_buf()),
+        };
+        let project = Project::select(&global).expect("the game");
+        let loaded = load(&project, "scenes/props.ron", None).expect("the scene loads");
+        assert_eq!(loaded.app.current_tick().0, 0, "no tick ran");
+        let world = loaded.app.world();
+        // The collision file was read through the content folder: no issue, and the gameplay
+        // of tick 0 (which runs before the physics of that tick) already hits the prop.
+        let issues = world.resource::<PhysicsWorld>().issues();
+        assert!(issues.is_empty(), "{issues:?}");
+        let prop = world.find_by_name("crate").expect("the prop");
+        let hit = ferro_physics::ecs::raycast(
+            world,
+            Ray::new(Vec3::new(-5.0, 0.5, 0.0), Vec3::X),
+            100.0,
+            &QueryFilter::default(),
+        );
+        assert_eq!(
+            hit.map(|(entity, ray)| (entity, ray.collider)),
+            Some((prop, 0))
+        );
+    }
 
     #[test]
     fn builtin_scenes_are_found_and_unknown_ones_listed() {

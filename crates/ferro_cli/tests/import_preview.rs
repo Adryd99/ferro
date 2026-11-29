@@ -217,6 +217,20 @@ fn no_preview_skips_the_contact_sheet() {
     );
     assert!(!content.join("processed/previews").exists());
 
+    // The sheet of an earlier import would show its LODs and maps, not the new ones: an import
+    // that writes none removes it, and says so.
+    let sheet = content.join("processed/previews/props/crate.png");
+    fs::create_dir_all(sheet.parent().expect("a parent")).expect("folders");
+    fs::write(&sheet, b"an earlier sheet").expect("write");
+    let data = imported(&import(
+        &download,
+        &dir,
+        &["--profile", "prop", "--no-blender", "--no-preview"],
+        &[],
+    ));
+    assert_eq!(data["removed"][0], "processed/previews/props/crate.png");
+    assert!(!sheet.exists());
+
     // Only models have previews.
     let sky = dir.join("downloads").join("sky.hdr");
     fs::write(&sky, procedural::hdri(16)).expect("write");

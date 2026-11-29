@@ -40,16 +40,24 @@ le opzioni della pipeline e nient'altro:
   file fuori dalla cartella dei contenuti si copia prima in `raw/` con `stage_source` (ADR-0032):
   modelli in `raw/<weapons|characters|props|architecture>/` secondo il profilo, materiali in
   `raw/materials/` insieme alle altre mappe del set trovate accanto all'albedo
-  (`MaterialMaps::discover` sulla cartella d'origine), HDRI in `raw/hdri/`. Un file dentro
-  `content/` ma fuori da `raw/` non si copia: la pipeline chiede di spostarlo. La copia avviene
-  dopo i controlli di riga di comando, configurazione, licenza e Blender, subito prima
-  dell'import: se l'import poi fallisce (per esempio una mesh piatta per una collisione
-  convessa) il sorgente resta in `raw/`, perché un sorgente grezzo non si cancella mai, e il
-  comando successivo lo riusa (stessi byte) o lo importa direttamente da `raw/`.
+  (`MaterialMaps::discover` sulla cartella d'origine, la cartella corrente per un nome senza
+  cartella come `rock_Color.png`), HDRI in `raw/hdri/`. Un file dentro `content/` ma fuori da
+  `raw/` non si copia: la pipeline chiede di spostarlo. La copia avviene dopo i controlli di riga
+  di comando, configurazione, licenza e Blender, subito prima dell'import. Fra questi ci sono
+  anche quelli della richiesta che la pipeline ripeterebbe dopo la copia: la forma di `--output`
+  (un `.glb` intero sotto `processed/` per un modello, un `.ktx2` per un HDRI, un prefisso sotto
+  `processed/` per un materiale) e i valori di licenza e impostazioni (`validate_request`: campi
+  vuoti, un URL che non è un indirizzo web), errori `usage` che nominano l'opzione. Se l'import
+  poi fallisce (per esempio una mesh piatta per una collisione convessa) il sorgente resta in
+  `raw/`, perché un sorgente grezzo non si cancella mai, e il comando successivo lo riusa (stessi
+  byte) o lo importa direttamente da `raw/`.
 - **Licenza**: ogni opzione sostituisce il suo campo; i campi non dati vengono dal manifest
   esistente dello stesso output **se** ha lo stesso sorgente, così reimportare (budget o
   configurazione cambiati) non richiede di riscrivere la licenza. Per un asset nuovo `--license`,
-  `--author` e `--source` sono obbligatori (errore `usage` con le opzioni mancanti).
+  `--author` e `--source` sono obbligatori (errore `usage` con le opzioni mancanti). Un manifest
+  che esiste ma non si legge non è una licenza mai registrata: se manca un'opzione il comando
+  fallisce con `validation` e la diagnostica del manifest ("fix the manifest, or give ..."); con
+  le tre opzioni l'import procede e lo riscrive.
 - **Configurazione**: `import.ron` alla radice dei contenuti se esiste (`ImportConfig::load`,
   registrato come input del manifest), altrimenti i default del design.
 - **Blender** si cerca solo per i modelli senza `--no-blender` (`Blender::locate`: `FERRO_BLENDER`,
@@ -87,7 +95,8 @@ del fallimento); i soli warning non fanno fallire.
 | `import.ron` alla radice | `import_config` | `ImportConfig::from_ron` |
 
 - **Budget** (ADR-0032, ADR-0033) con la configurazione della cartella (`import.ron` o i default;
-  se `import.ron` ha errori i budget non si controllano e bastano i suoi errori): per un manifest
+  se `import.ron` ha errori i budget non si controllano: lo dicono i suoi errori e un warning su
+  ogni manifest controllato, che vale anche quando `import.ron` non è fra i file scelti): per un manifest
   con profilo, LOD0 (mesh 0 del GLB fra gli output) oltre il massimo di triangoli è un **errore**,
   sotto il minimo un warning, e i LOD che non semplificano danno gli stessi warning dell'import; ogni
   texture oltre `texture_size` del profilo è un errore; le texture di un materiale tileable (senza
@@ -121,6 +130,8 @@ del fallimento); i soli warning non fanno fallire.
 - ADR-0002, ADR-0031, ADR-0032 e ADR-0099 ricevono la riga "Precisata da: ADR-0131".
 - Test end-to-end in `crates/ferro_cli/tests/`: import di un modello procedurale con
   `--no-blender` (testo, JSON, codici, licenza riusata, copia in `raw/`, sorgente che resta in
-  `raw/` dopo un import fallito, fuori budget), lo stesso con Blender se è installato
-  (altrimenti `skipped`), materiali e HDRI, `assets licenses`, e `validate` con manifest,
-  collisioni e budget, compresi i casi rotti.
+  `raw/` dopo un import fallito, fuori budget, `--output`, `--height` e `--stylize`, un `.gltf`
+  con il buffer esterno, un manifest illeggibile, output e licenze rifiutati prima della copia),
+  lo stesso con Blender se è installato (altrimenti `skipped`), materiali (anche per nome dalla
+  cartella del set, con `--output` come prefisso) e HDRI, `assets licenses`, e `validate` con
+  manifest, collisioni e budget, compresi i casi rotti.
