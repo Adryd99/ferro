@@ -54,11 +54,12 @@ impl Camera {
             "a finite distance > 0",
             self.near,
         );
-        checks.require(
+        checks.require_related(
             "far",
+            "near",
             self.far.is_finite() && self.far > self.near,
             "a finite distance greater than `near`",
-            self.far,
+            format_args!("{} (`near` is {})", self.far, self.near),
         );
         checks.finish()
     }
@@ -96,8 +97,12 @@ mod tests {
             far: 1.0,
             primary: false,
         };
-        let fields: Vec<&str> = camera.issues().iter().map(|issue| issue.field).collect();
+        let issues = camera.issues();
+        let fields: Vec<&str> = issues.iter().map(|issue| issue.field).collect();
         assert_eq!(fields, ["fov_y_degrees", "far"]);
+        assert_eq!(issues[1].related, Some("near"), "far is compared with near");
+        assert_eq!(issues[1].found, "1 (`near` is 2)");
+        assert_eq!(issues[0].related, None);
         let broken = Camera {
             near: f32::NAN,
             ..Camera::default()

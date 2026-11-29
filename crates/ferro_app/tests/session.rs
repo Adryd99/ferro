@@ -963,17 +963,7 @@ fn a_sensitivity_change_ends_the_recording_and_keeps_the_ticks_before() {
     let mut gpu = FakeGpu::default();
     frame(&mut session, &mut gpu, ms(0));
     frame(&mut session, &mut gpu, at(ms(0), 3.5));
-    for (time, name) in [
-        (30, Key::Escape),
-        (31, Key::ArrowDown),
-        (32, Key::Enter),
-        (33, Key::ArrowRight),
-        (34, Key::Escape),
-        (35, Key::Escape),
-    ] {
-        session.input(ms(time), key(name));
-    }
-    assert!(!session.is_paused());
+    change_sensitivity(&mut session, ms(30));
     frame(&mut session, &mut gpu, ms(60));
     assert!(session.notices().contains("recording"));
     assert!(!session.is_recording());
@@ -982,6 +972,126 @@ fn a_sensitivity_change_ends_the_recording_and_keeps_the_ticks_before() {
     assert_eq!(saved.ticks, 3, "the ticks before the change");
     assert!(saved.stopped.is_some());
     assert!(InputRecording::load(&file).is_ok());
+}
+
+/// Opens the settings from the pause menu and raises the sensitivity one step, then plays on:
+/// the recorder of a recorded session stops at the next tick (ADR-0052).
+fn change_sensitivity(session: &mut Session, from: Duration) {
+    for (step, name) in [
+        Key::Escape,
+        Key::ArrowDown,
+        Key::Enter,
+        Key::ArrowRight,
+        Key::Escape,
+        Key::Escape,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        session.input(from + ms(step as u64), key(name));
+    }
+    assert!(!session.is_paused());
+}
+
+#[test]
+fn a_recording_stopped_by_a_setting_survives_a_scene_change() {
+    let dir = content();
+    let file = dir.path().join("rec.input.ron");
+    let mut session = start(
+        dir.path(),
+        SessionOptions {
+            record: Some(file.clone()),
+            ..options()
+        },
+    );
+    let mut gpu = FakeGpu::default();
+    frame(&mut session, &mut gpu, ms(0));
+    frame(&mut session, &mut gpu, at(ms(0), 3.5));
+    change_sensitivity(&mut session, ms(30));
+    frame(&mut session, &mut gpu, ms(60));
+    assert!(!session.is_recording(), "the recorder stopped");
+    let tick = session.app().current_tick();
+    assert!(tick > Tick(3), "the session plays on: {tick:?}");
+
+    // The recorder stopped, but its ticks are still in the world: no rebuild.
+    session.apply_changes(ms(61), &[path("prefabs/player.ron")], &mut gpu);
+    assert!(session.notices().contains("scene"));
+    assert_eq!(
+        session.app().current_tick(),
+        tick,
+        "the world played goes on"
+    );
+    frame(&mut session, &mut gpu, ms(70));
+    let report = session.finish().expect("finish");
+    assert_eq!(report.reloads.world, 0);
+    let saved = report.recording.expect("saved");
+    assert_eq!(saved.ticks, 3, "the ticks before the change");
+    assert!(saved.stopped.is_some());
+    let recording = InputRecording::load(&file).expect("saved and valid");
+    assert_eq!(recording.ticks, 3);
+}
+
+#[test]
+fn a_session_without_ticks_saves_no_recording() {
+    let dir = content();
+    // The window never opened: no frame, no tick.
+    let file = dir.path().join("recordings/range-001.input.ron");
+    let session = start(
+        dir.path(),
+        SessionOptions {
+            record: Some(file.clone()),
+            out_dir: Some(dir.path().join("out")),
+            ..options()
+        },
+    );
+    let report = session.finish().expect("finish");
+    assert_eq!(report.recording, None);
+    assert!(!file.exists(), "no empty recording in the content folder");
+    assert!(
+        dir.path().join("out/run.json").is_file(),
+        "the run files are written"
+    );
+
+    // A frame that runs no tick (the first one starts the clock) records nothing either.
+    let mut session = start(
+        dir.path(),
+        SessionOptions {
+            record: Some(file.clone()),
+            ..options()
+        },
+    );
+    let mut gpu = FakeGpu::default();
+    assert_eq!(frame(&mut session, &mut gpu, ms(5)), 0);
+    let report = session.finish().expect("finish");
+    assert_eq!(report.frames, 1);
+    assert_eq!(report.recording, None);
+    assert!(!file.exists());
+}
+
+#[test]
+fn a_recorder_stopped_before_the_first_tick_saves_nothing() {
+    let dir = content();
+    let file = dir.path().join("rec.input.ron");
+    let mut session = start(
+        dir.path(),
+        SessionOptions {
+            record: Some(file.clone()),
+            ..options()
+        },
+    );
+    let mut gpu = FakeGpu::default();
+    frame(&mut session, &mut gpu, ms(0));
+    change_sensitivity(&mut session, ms(1));
+    frame(&mut session, &mut gpu, ms(30));
+    let text = session.notices().text();
+    assert!(
+        text.contains("the recording stopped before its first tick: nothing will be saved"),
+        "{text}"
+    );
+    let report = session.finish().expect("finish");
+    assert!(report.run.completed_ticks > 0, "the session played");
+    assert_eq!(report.recording, None);
+    assert!(!file.exists());
 }
 
 #[test]

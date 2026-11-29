@@ -1,5 +1,5 @@
-// ui/pause.ron: il menu di pausa del trainer, aperto da Esc in `ferro run` (ADR-0080, ADR-0112).
-// Disegnato sopra l'HUD e sul gioco fermo; Esc o Backspace tornano al gioco.
+// ui/pause.ron: the trainer's pause menu, opened with Esc in `ferro run` (ADR-0080, ADR-0112).
+// Drawn over the HUD and the paused game; Esc or Backspace go back to the game.
 Screen(
     nodes: [
         Rect(id: "dim", color: "#000000A6"),

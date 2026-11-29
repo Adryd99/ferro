@@ -1,7 +1,7 @@
-// ui/settings.ron: le impostazioni del trainer (ADR-0080, ADR-0112). I valori sono le chiavi
-// `settings.*` del runner: la sensibilità è quella di Valorant (0,07 gradi per count per il
-// valore), il campo visivo in gradi verticali, il volume da 0 a 100, il limite di fps (0 = nessuno)
-// e la sincronia verticale. Frecce o WASD cambiano il valore, Esc torna alla pausa.
+// ui/settings.ron: the trainer's settings (ADR-0080, ADR-0112). The values are the runner's
+// `settings.*` keys: the sensitivity is Valorant's (0.07 degrees per count times the value), the
+// field of view in vertical degrees, the volume from 0 to 100, the fps cap (0 = none) and
+// vertical sync. Arrows or WASD change the value, Esc goes back to the pause menu.
 Screen(
     nodes: [
         Rect(id: "dim", color: "#000000B3"),

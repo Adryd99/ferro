@@ -383,6 +383,28 @@ fn a_sheet_has_a_labeled_cell_per_camera_and_view() {
             ("cam_overview", "normals")
         ]
     );
+
+    // The default view alone: still one row per camera (the same two rows), in one column
+    // (narrower: the labels set the width of a cell).
+    let Some(data) = render_ok(&[
+        "sheet",
+        "scenes/range_a.ron",
+        "--width",
+        "96",
+        "--height",
+        "54",
+        "--out",
+        arg(&dir),
+    ]) else {
+        return;
+    };
+    assert_eq!(data["shots"][0]["views"], serde_json::json!(["lit"]));
+    let (lit_width, lit_height) = load(&dir.join("shots/sheet_loaded.png")).dimensions();
+    assert_eq!(lit_height, height, "two rows: {lit_width}x{lit_height}");
+    assert!(
+        lit_width < width / 2 + 16,
+        "one column: {lit_width}x{lit_height} (two columns: {width}x{height})"
+    );
 }
 
 #[test]

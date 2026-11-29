@@ -111,7 +111,10 @@ registrazione fermata. Ogni problema va anche nel log, una volta.
 (il primo numero libero da 001, mai sovrascritto), così `ferro sim <scena> --input
 recordings/range_a-001.input.ron` la ritrova come percorso di contenuto (ADR-0140); i file di
 esecuzione vanno in `--run-out` (default `out/`). Una partita registrata con `--hash-every 1` e il
-suo replay con `ferro sim --input --hash-every 1` hanno lo stesso `hashes.jsonl`.
+suo replay con `ferro sim --input --hash-every 1` hanno lo stesso `hashes.jsonl`. Una
+registrazione senza tick (finestra o GPU che non si aprono, partita chiusa prima del primo tick,
+registrazione fermata al tick 0) non si salva: non c'è niente da riprodurre e `ferro record`
+lascerebbe un file vuoto numerato in `recordings/`; il riassunto lo dice.
 
 **File di `out/`** (`--out`, default `out/`): gli stessi di `ferro sim` (ADR-0014): `events.jsonl`
 con `event_lines`, `hashes.jsonl` (ogni K tick con `--hash-every`, sempre l'ultimo tick alla
@@ -131,8 +134,10 @@ prende in prestito l'app e può tenere accesa la fase `Extract`.
   `--set`, `world_rebuilt` e i file di `out/` ripartono dal tick 0 (descrivono sempre il mondo
   corrente); se la scena non si carica la partita continua nel mondo vecchio con l'avviso e il
   cambiamento successivo riprova (`ReloadPlan::after_failed_load`);
-- mentre si registra il mondo non si ricostruisce (avviso): la registrazione resta quella della
-  partita giocata. `input/bindings.ron` e i suoni valgono dalla ricostruzione successiva.
+- in una partita registrata il mondo non si ricostruisce (avviso), neanche dopo che la
+  registrazione si è fermata (per esempio per un cambio di sensibilità): la registrazione vive nel
+  mondo e resta quella della partita giocata, come i file di `out/`. `input/bindings.ron` e i
+  suoni valgono dalla ricostruzione successiva.
 
 **Finestra.** Titolo `<gioco>: <scena>`, `--size WxH` (default 1280 × 720) o `--fullscreen`
 (senza bordi). Istanza, superficie e device come l'esempio `window` (ADR-0026); nessun adapter
@@ -151,8 +156,10 @@ FPS] [--sensitivity V] [--fov G] [--volume P] [--no-reload]` e `ferro record <sc
 [--run-out DIR] ...` con le stesse opzioni. Senza la feature `window`: errore `usage` (ADR-0001).
 Problemi della scena → `validation`, camera sconosciuta → `not_found`, prima di aprire la
 finestra. `ferro render`, `ferro shot` e `ferro sheet` accettano `--input <registrazione>`
-come `ferro sim` (ADR-0140): l.immagine mostra lo stato del replay. Con `--json`: scena, seed, tick rate, tick, frame presentati e saltati, hash finale,
-durata, file, adapter, registrazione (file, tick, problema) e ricariche.
+come `ferro sim` (ADR-0140): l'immagine mostra lo stato del replay. Con `--json`: scena, seed,
+tick rate, tick, frame presentati e saltati, hash finale, durata, file, adapter, registrazione
+(file, tick, problema; `null` se non salvata) e ricariche. Se la finestra si ferma per un errore,
+il messaggio dice cosa è stato scritto, o perché la chiusura della partita non è riuscita.
 
 ## Alternative considerate
 

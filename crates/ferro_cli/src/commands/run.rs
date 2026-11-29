@@ -353,6 +353,7 @@ mod windowed {
     ) -> Result<Exit, Failure> {
         let root = project.content()?.clone();
         let scene = options.scene.clone();
+        let recording_asked = options.record.is_some();
         let session = Session::start(project.game, root.clone(), options)
             .map_err(|error| start_failure(&scene, error))?;
         let outcome = window::run(
@@ -365,15 +366,11 @@ mod windowed {
             },
         );
         if let Some(error) = outcome.error {
-            return Err(match error {
-                WindowError::Render(error) if error.is_no_adapter() => {
-                    Failure::gpu_unavailable(error.to_string())
-                }
-                WindowError::Session(SessionError::Output(error)) => Failure::io(error.to_string()),
-                other => Failure::internal(format!(
-                    "{other}; the run files and the recording were written"
-                )),
-            });
+            let finished = outcome
+                .report
+                .as_ref()
+                .map(|report| report.recording.as_ref());
+            return Err(window_failure(error, finished));
         }
         let report = outcome.report.map_err(|error| match error {
             SessionError::Output(_) | SessionError::SaveRecording { .. } => {
@@ -411,9 +408,41 @@ mod windowed {
         if global.json {
             output::print_success(command, &summary)?;
         } else {
-            output::print_text(&human_summary(&summary))?;
+            output::print_text(&human_summary(&summary, recording_asked))?;
         }
         Ok(Exit::Ok)
+    }
+
+    /// The failure of a window that stopped early with `error`. `finished` is how the session
+    /// ended after it (`Session::finish`): the recording saved, if any, or why the session
+    /// could not finish, which the message adds and the log gets (`finish` logs nothing).
+    pub(super) fn window_failure(
+        error: WindowError,
+        finished: Result<Option<&RecordingReport>, &SessionError>,
+    ) -> Failure {
+        let after = match finished {
+            Ok(None) => "; the run files were written".to_owned(),
+            Ok(Some(recording)) => format!(
+                "; the run files were written and the recording was saved to `{}` ({} ticks)",
+                recording.file.display(),
+                recording.ticks
+            ),
+            Err(problem) => {
+                tracing::error!("the session could not finish: {problem}");
+                format!("; the session could not finish either: {problem}")
+            }
+        };
+        match error {
+            // The adapter message says what to install or set; only a failed finish is added.
+            WindowError::Render(error) if error.is_no_adapter() => match finished {
+                Ok(_) => Failure::gpu_unavailable(error.to_string()),
+                Err(_) => Failure::gpu_unavailable(format!("{error}{after}")),
+            },
+            WindowError::Session(SessionError::Output(error)) => {
+                Failure::io(format!("{error}{after}"))
+            }
+            other => Failure::internal(format!("{other}{after}")),
+        }
     }
 
     /// The recording in the output, with its content path when it lies in the content folder.
@@ -431,8 +460,9 @@ mod windowed {
         }
     }
 
-    /// The text printed without `--json`.
-    pub(super) fn human_summary(summary: &PlayOutput<'_>) -> String {
+    /// The text printed without `--json`; `recording_asked` says that the session was recorded
+    /// (a recording without ticks is not saved).
+    pub(super) fn human_summary(summary: &PlayOutput<'_>, recording_asked: bool) -> String {
         let adapter = summary
             .adapter
             .as_ref()
@@ -464,6 +494,8 @@ mod windowed {
                 "\nreplay it with: ferro sim {} --input {input}",
                 summary.scene
             ));
+        } else if recording_asked {
+            text.push_str("\nno recording saved: no tick was recorded");
         }
         let reloads = &summary.reloads;
         if reloads.renderer + reloads.ui + reloads.world + reloads.failed > 0 {
@@ -483,7 +515,53 @@ mod windowed {
 
     #[cfg(test)]
     mod tests {
-        use super::{PlayOutput, RecordingLine, ReloadLine, human_summary};
+        use std::path::PathBuf;
+
+        use ferro_app::session::{RecordingReport, SessionError};
+        use ferro_app::window::WindowError;
+
+        use super::{PlayOutput, RecordingLine, ReloadLine, human_summary, window_failure};
+
+        #[test]
+        fn a_window_failure_says_what_was_written() {
+            let window = || WindowError::Window("no display".to_owned());
+            let failure = window_failure(window(), Ok(None));
+            assert_eq!(failure.kind, "internal");
+            assert_eq!(
+                failure.message,
+                "cannot open the window: no display; the run files were written"
+            );
+            let recording = RecordingReport {
+                file: PathBuf::from("rec.input.ron"),
+                ticks: 12,
+                stopped: None,
+            };
+            let failure = window_failure(window(), Ok(Some(&recording)));
+            assert_eq!(
+                failure.message,
+                "cannot open the window: no display; the run files were written and the \
+                 recording was saved to `rec.input.ron` (12 ticks)"
+            );
+            // A session that could not finish says so instead of claiming its files.
+            let problem = SessionError::SaveRecording {
+                file: PathBuf::from("rec.input.ron"),
+                message: "disk full".to_owned(),
+            };
+            let failure = window_failure(window(), Err(&problem));
+            assert_eq!(
+                failure.message,
+                "cannot open the window: no display; the session could not finish either: \
+                 cannot save the recording `rec.input.ron`: disk full"
+            );
+            let failure = window_failure(WindowError::EventLoop("gone".to_owned()), Err(&problem));
+            assert!(
+                failure.message.starts_with(
+                    "the window's event loop failed: gone; the session could not finish"
+                ),
+                "{}",
+                failure.message
+            );
+        }
 
         #[test]
         fn the_summary_says_how_to_replay_the_recording() {
@@ -509,9 +587,16 @@ mod windowed {
                 },
             };
             assert_eq!(
-                human_summary(&summary),
+                human_summary(&summary, false),
                 "scenes/range_a.ron: 1280 ticks at 128 Hz, seed 42, 2400 frames (3 skipped)\n\
                  final hash none\n\
+                 run files in out (run.json)"
+            );
+            assert_eq!(
+                human_summary(&summary, true),
+                "scenes/range_a.ron: 1280 ticks at 128 Hz, seed 42, 2400 frames (3 skipped)\n\
+                 final hash none\n\
+                 no recording saved: no tick was recorded\n\
                  run files in out (run.json)"
             );
             summary.recording = Some(RecordingLine {
@@ -521,7 +606,7 @@ mod windowed {
                 stopped: None,
             });
             summary.reloads.world = 1;
-            let text = human_summary(&summary);
+            let text = human_summary(&summary, true);
             assert!(
                 text.contains(
                     "\nreplay it with: ferro sim scenes/range_a.ron --input \

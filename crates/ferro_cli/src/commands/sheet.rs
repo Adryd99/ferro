@@ -119,6 +119,16 @@ struct Layout<'a> {
     height: u32,
 }
 
+/// The grid of the sheet: one column per view, so one row per camera (ADR-0111), even with a
+/// single view, under `title`.
+fn sheet_options(views: usize, title: String) -> SheetOptions {
+    SheetOptions {
+        columns: u32::try_from(views).ok().filter(|columns| *columns > 0),
+        title: Some(title),
+        ..SheetOptions::default()
+    }
+}
+
 /// Captures every cell of `world`, composes and writes the sheet; returns its files and line.
 fn capture_sheet(
     offscreen: &mut Offscreen,
@@ -177,13 +187,7 @@ fn capture_sheet(
         || "after loading".to_owned(),
         |tick| format!("tick {}", tick.0),
     );
-    let options = SheetOptions {
-        columns: u32::try_from(layout.views.len())
-            .ok()
-            .filter(|columns| *columns > 1),
-        title: Some(format!("{scene} {tick_label}")),
-        ..SheetOptions::default()
-    };
+    let options = sheet_options(layout.views.len(), format!("{scene} {tick_label}"));
     let sheet = contact_sheet(&sheet_cells, &options)
         .map_err(|error| Failure::usage(format!("cannot compose the sheet: {error}")))?;
     let stem = sheet_stem(tick);
@@ -295,4 +299,32 @@ pub fn run(args: &SheetArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
         output::print_text(&text)?;
     }
     Ok(Exit::Ok)
+}
+
+#[cfg(test)]
+mod tests {
+    use ferro_testkit::{Rgba, RgbaImage, SheetCell, contact_sheet};
+
+    use super::sheet_options;
+
+    #[test]
+    fn rows_are_cameras_and_columns_are_views() {
+        let cell = RgbaImage::from_pixel(96, 54, Rgba([90, 120, 200, 255]));
+        let sheet = |cameras: usize, views: usize| {
+            let cells: Vec<SheetCell<'_>> = (0..cameras * views)
+                .map(|_| SheetCell::new("cam lit", &cell))
+                .collect();
+            contact_sheet(&cells, &sheet_options(views, "scene".to_owned()))
+                .expect("a sheet")
+                .dimensions()
+        };
+        // One view: the cameras go down one column, not into a square-ish grid.
+        let (width, height) = sheet(2, 1);
+        assert!(width < 2 * 96 && height > 2 * 54, "{width}x{height}");
+        let (width, height) = sheet(3, 1);
+        assert!(width < 2 * 96 && height > 3 * 54, "{width}x{height}");
+        // Three views: three columns for each camera row.
+        let (width, height) = sheet(1, 3);
+        assert!(width > 3 * 96 && height < 2 * 54 + 60, "{width}x{height}");
+    }
 }

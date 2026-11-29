@@ -88,7 +88,8 @@ pub struct SessionOptions {
     pub settings: PlayerSettings,
     /// Where the sounds go.
     pub audio: AudioOutput,
-    /// Records the session's input into this file (saved by [`Session::finish`]).
+    /// Records the session's input into this file (saved by [`Session::finish`] if it holds a
+    /// tick); a recorded session never rebuilds its world.
     pub record: Option<PathBuf>,
     /// Folder of the run files (ADR-0014); `None` writes none.
     pub out_dir: Option<PathBuf>,
@@ -273,7 +274,7 @@ pub struct SessionReport {
     pub frames: u64,
     /// Frames the window could not present (occluded, minimized).
     pub skipped_frames: u64,
-    /// The recording, if the session was recorded.
+    /// The recording saved, if the session was recorded and recorded at least one tick.
     pub recording: Option<RecordingReport>,
     /// What hot reload did.
     pub reloads: ReloadCounts,
@@ -746,22 +747,30 @@ impl Session {
             .map_or(0, RunRecorder::completed_ticks)
     }
 
-    /// Shows, once, that the recorder stopped (the ticks before the problem will be saved).
+    /// Shows, once, that the recorder stopped (the ticks before the problem will be saved, if
+    /// there are any).
     fn watch_recording(&mut self) {
         if self.record.is_none() || self.notices.contains("recording") {
             return;
         }
-        let problem = self
+        let stopped = self
             .app
             .world()
             .get_resource::<ActiveRecorder>()
-            .and_then(|recorder| recorder.problem().map(ToString::to_string));
-        if let Some(problem) = problem {
+            .and_then(|recorder| {
+                let problem = recorder.problem()?.to_string();
+                Some((problem, recorder.recording().ticks))
+            });
+        if let Some((problem, ticks)) = stopped {
+            let title = if ticks == 0 {
+                "the recording stopped before its first tick: nothing will be saved"
+            } else {
+                "the recording stopped: the ticks before the problem will be saved"
+            };
             self.notices.set(
                 "recording",
                 Notice {
-                    title: "the recording stopped: the ticks before the problem will be saved"
-                        .to_owned(),
+                    title: title.to_owned(),
                     lines: vec![problem],
                 },
             );
@@ -1000,8 +1009,9 @@ impl Session {
     /// Applies the files changed in the content folder (ADR-0098, ADR-0112): materials,
     /// textures and meshes reloaded by the renderer and UI screens read again (a file that does
     /// not load keeps its last good version and is shown with its diagnostics); a changed scene
-    /// or prefab rebuilds the world at tick 0 with the run files, unless the session is being
-    /// recorded.
+    /// or prefab rebuilds the world at tick 0 with the run files, unless the session is
+    /// recorded: then the world is never rebuilt, not even after its recorder stopped, because
+    /// the recording lives in the world and describes the world played.
     pub fn apply_changes(
         &mut self,
         now: Duration,
@@ -1073,13 +1083,14 @@ impl Session {
                 .map(ToString::to_string)
                 .collect::<Vec<_>>()
                 .join(", ");
-            if self.is_recording() {
+            // `record`, not `is_recording`: a stopped recorder still holds the ticks to save.
+            if self.record.is_some() {
                 self.notices.set(
                     "scene",
                     Notice {
                         title: format!(
-                            "{files} changed: the world is not rebuilt while the session is \
-                             recorded; start again to see the change"
+                            "{files} changed: the world of a recorded session is not rebuilt; \
+                             start again to see the change"
                         ),
                         lines: Vec::new(),
                     },
@@ -1112,8 +1123,10 @@ impl Session {
     }
 
     /// Builds the world again from the scene file (tick 0, same seed, settings and `--set`);
-    /// the run files restart with it. On failure the current world goes on.
+    /// the run files restart with it. On failure the current world goes on. Never for a
+    /// recorded session: the recording would go with the old world.
     fn rebuild(&mut self, now: Duration) -> Result<(), Vec<String>> {
+        debug_assert!(self.record.is_none(), "a recorded session is never rebuilt");
         let (app, dependencies) = build(
             &self.game,
             &self.root,
@@ -1149,7 +1162,7 @@ impl Session {
     }
 
     /// Ends the session: saves the recording (with the ticks before a problem, if the recorder
-    /// stopped) and writes the run files of the current world.
+    /// stopped; none without ticks) and writes the run files of the current world.
     ///
     /// # Errors
     ///
@@ -1170,7 +1183,10 @@ impl Session {
         })
     }
 
-    /// Ends the recording, if any, and saves it.
+    /// Ends the recording, if any, and saves it. A recording without ticks (the window or the
+    /// GPU did not open, the session ended before its first tick, the recorder stopped at
+    /// tick 0) is not saved: it replays nothing, and `ferro record` would leave an empty
+    /// numbered file in the content folder.
     fn save_recording(&mut self) -> Result<Option<RecordingReport>, SessionError> {
         let Some(file) = self.record.clone() else {
             return Ok(None);
@@ -1182,6 +1198,14 @@ impl Session {
             }
             Err(error) => return Err(SessionError::Recording(error)),
         };
+        if recording.ticks == 0 {
+            let why = stopped.map_or_else(
+                || "no tick ran".to_owned(),
+                |problem| format!("it stopped before the first tick: {problem}"),
+            );
+            tracing::warn!(file = %file.display(), "no recording saved: {why}");
+            return Ok(None);
+        }
         let save_error = |message: String| SessionError::SaveRecording {
             file: file.clone(),
             message,

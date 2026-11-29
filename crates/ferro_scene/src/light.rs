@@ -81,11 +81,12 @@ impl SpotLight {
         let mut checks = Checks::default();
         common(&mut checks, self.color, self.intensity, self.range);
         let (inner, outer) = (self.inner_angle_degrees, self.outer_angle_degrees);
-        checks.require(
+        checks.require_related(
             "inner_angle_degrees",
+            "outer_angle_degrees",
             inner >= 0.0 && inner <= outer,
             "degrees between 0 and `outer_angle_degrees`",
-            inner,
+            format_args!("{inner} (`outer_angle_degrees` is {outer})"),
         );
         checks.require(
             "outer_angle_degrees",
@@ -159,7 +160,8 @@ mod tests {
             ..SpotLight::default()
         };
         assert_eq!(narrow.issues()[0].field, "inner_angle_degrees");
-        assert_eq!(narrow.issues()[0].found, "30");
+        assert_eq!(narrow.issues()[0].related, Some("outer_angle_degrees"));
+        assert_eq!(narrow.issues()[0].found, "30 (`outer_angle_degrees` is 20)");
         let nan = SpotLight {
             inner_angle_degrees: f32::NAN,
             ..SpotLight::default()

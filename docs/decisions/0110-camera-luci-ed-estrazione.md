@@ -36,6 +36,10 @@ dell'engine, ADR-0096: sono nello snapshot e nell'hash come `MeshRenderer`):
   camera (una spot che illumina in basso ha `pitch_deg: -90`).
 - Il caricatore controlla questi limiti dove il valore è scritto o sovrascritto, con file, riga,
   colonna e campo, come per i materiali; l'estrazione li ricontrolla a runtime (`--set`, sistemi).
+  Un limite fra due campi (`far > near`, `inner ≤ outer`) si rompe anche scrivendo solo l'altro
+  campo: un override di un prefab che scrive solo `near` (o solo `outer_angle_degrees`) e lo
+  rompe è un errore nel punto del campo scritto, che nomina il campo del limite con i due valori
+  (`` `Camera` field `near` puts `far` out of range ``).
 
 **Scelta della camera** (`CameraChoice`): con un nome (`--camera cam_overview`) l'entità con quel
 nome completo, che deve avere `Camera`; altrimenti la prima entità, in ordine di entità, con

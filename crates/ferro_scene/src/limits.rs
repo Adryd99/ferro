@@ -16,9 +16,12 @@ use crate::light::{PointLight, SpotLight};
 pub struct FieldIssue {
     /// Field path inside the value (`fov_y_degrees`, `color`).
     pub field: &'static str,
+    /// The other field the limit compares `field` with (`near` for `far > near`), if any:
+    /// writing either one can break it.
+    pub related: Option<&'static str>,
     /// What a valid value looks like.
     pub expected: &'static str,
-    /// The value found.
+    /// The value found (with the related field's value, if any).
     pub found: String,
 }
 
@@ -37,9 +40,35 @@ impl Checks {
         expected: &'static str,
         found: impl fmt::Display,
     ) {
+        self.push(field, None, valid, expected, found);
+    }
+
+    /// Records an issue for `field` unless `valid`, for a limit that compares it with the
+    /// field `related` (`far > near`); `found` should show both values.
+    pub(crate) fn require_related(
+        &mut self,
+        field: &'static str,
+        related: &'static str,
+        valid: bool,
+        expected: &'static str,
+        found: impl fmt::Display,
+    ) {
+        self.push(field, Some(related), valid, expected, found);
+    }
+
+    /// Records the issue unless `valid`.
+    fn push(
+        &mut self,
+        field: &'static str,
+        related: Option<&'static str>,
+        valid: bool,
+        expected: &'static str,
+        found: impl fmt::Display,
+    ) {
         if !valid {
             self.issues.push(FieldIssue {
                 field,
+                related,
                 expected,
                 found: found.to_string(),
             });
@@ -95,18 +124,34 @@ mod tests {
         checks.non_negative("intensity", -1.0);
         checks.color("color", [0.5, f32::NAN, 1.0]);
         checks.require("range", true, "a distance > 0", 3.0);
+        checks.require_related(
+            "far",
+            "near",
+            false,
+            "greater than `near`",
+            "1 (`near` is 2)",
+        );
+        checks.require_related("inner", "outer", true, "at most `outer`", 3.0);
         assert_eq!(
             checks.finish(),
             [
                 FieldIssue {
                     field: "intensity",
+                    related: None,
                     expected: "a finite value >= 0",
                     found: "-1".to_owned()
                 },
                 FieldIssue {
                     field: "color",
+                    related: None,
                     expected: "finite values >= 0",
                     found: "[0.5, NaN, 1.0]".to_owned()
+                },
+                FieldIssue {
+                    field: "far",
+                    related: Some("near"),
+                    expected: "greater than `near`",
+                    found: "1 (`near` is 2)".to_owned()
                 }
             ]
         );

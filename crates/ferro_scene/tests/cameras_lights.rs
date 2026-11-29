@@ -107,6 +107,85 @@ fn out_of_range_values_are_reported_where_they_are_written() {
 }
 
 #[test]
+fn a_limit_between_two_fields_is_reported_at_the_field_written() {
+    let content = Content::new();
+    content
+        .file(
+            "prefabs/rig.ron",
+            "Prefab(\n    components: {\n        \"Camera\": (),\n        \"SpotLight\": \
+             (inner_angle_degrees: 25),\n    },\n)\n",
+        )
+        .file(
+            "prefabs/bad_spot.ron",
+            "Prefab(\n    components: { \"SpotLight\": (inner_angle_degrees: 40) },\n)\n",
+        )
+        .file(
+            "scenes/rigs.ron",
+            r#"Scene(
+    entities: [
+        (name: "a", prefab: "prefabs/rig.ron",
+         overrides: { "Camera": (near: 2000), "SpotLight": (outer_angle_degrees: 20) }),
+        (name: "b", components: { "Camera": (near: 2000) }),
+        (name: "c", prefab: "prefabs/rig.ron",
+         overrides: { "SpotLight": (inner_angle_degrees: 30, outer_angle_degrees: 28) }),
+        (name: "d", prefab: "prefabs/bad_spot.ron", overrides: { "SpotLight": (intensity: 5) }),
+    ],
+)
+"#,
+        );
+    let world = world();
+    let error = load_scene(&content.root(), world.registry(), &asset("scenes/rigs.ron"))
+        .expect_err("out of range");
+    let diagnostics = &error.diagnostics;
+    assert_eq!(diagnostics.len(), 5, "{}", listing(diagnostics));
+
+    // An override that writes only `near` breaks `far > near`: reported at `near`.
+    let near = at(diagnostics, "scenes/rigs.ron", 4, 40);
+    assert_eq!(
+        near.to_string(),
+        "scenes/rigs.ron:4:40: error: `Camera` field `near` puts `far` out of range (field \
+         `entities[0].overrides.Camera.near`, expected `far`: a finite distance greater than \
+         `near`, found `far` 1000 (`near` is 2000))"
+    );
+    let outer = at(diagnostics, "scenes/rigs.ron", 4, 82);
+    assert_eq!(
+        outer.message,
+        "`SpotLight` field `outer_angle_degrees` puts `inner_angle_degrees` out of range"
+    );
+    assert_eq!(
+        outer.field.as_deref(),
+        Some("entities[0].overrides.SpotLight.outer_angle_degrees")
+    );
+    assert_eq!(
+        outer.found.as_deref(),
+        Some("`inner_angle_degrees` 25 (`outer_angle_degrees` is 20)")
+    );
+    // The same in `components`, where `far` takes its default.
+    let defaults = at(diagnostics, "scenes/rigs.ron", 5, 52);
+    assert_eq!(
+        defaults.field.as_deref(),
+        Some("entities[1].components.Camera.near")
+    );
+    // Both fields written: at the field the limit is about.
+    let inner = at(diagnostics, "scenes/rigs.ron", 7, 58);
+    assert_eq!(
+        inner.message,
+        "`SpotLight` field `inner_angle_degrees` is out of range"
+    );
+    assert_eq!(
+        inner.found.as_deref(),
+        Some("30 (`outer_angle_degrees` is 28)")
+    );
+    // A prefab's own broken value is reported once, in the prefab; an override that writes
+    // neither field cannot have broken it.
+    let prefab = at(diagnostics, "prefabs/bad_spot.ron", 2, 54);
+    assert_eq!(
+        prefab.field.as_deref(),
+        Some("components.SpotLight.inner_angle_degrees")
+    );
+}
+
+#[test]
 fn the_environment_and_highlights_load_and_their_ranges_are_checked() {
     let content = Content::new();
     content.file(

@@ -73,7 +73,8 @@ pub enum WindowError {
 /// How a window session ended.
 #[derive(Debug)]
 pub struct WindowOutcome {
-    /// The end of the session: run files and recording written (also after a window error).
+    /// The end of the session, also after a window error: the run files written, and the
+    /// recording if it holds a tick (a window that never opened records none).
     pub report: Result<SessionReport, SessionError>,
     /// The adapter that rendered, once the window opened.
     pub adapter: Option<AdapterInfo>,
@@ -82,8 +83,8 @@ pub struct WindowOutcome {
 }
 
 /// Plays `session` in a window until it ends (quit from the menu, window closed, `--ticks` or
-/// `--frames` reached, or an error), then finishes it: the run files and the recording are
-/// written in every case.
+/// `--frames` reached, or an error), then finishes it: the run files are written in every case,
+/// the recording whenever it holds a tick (`Session::finish`).
 pub fn run(session: Session, options: WindowOptions) -> WindowOutcome {
     let event_loop = match EventLoop::new() {
         Ok(event_loop) => event_loop,
