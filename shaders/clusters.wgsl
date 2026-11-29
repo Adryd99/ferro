@@ -1,5 +1,6 @@
 // Light clusters of the Forward+ shading (ADR-0100): the grid, the GPU light and the cluster
-// of a fragment. Shared by the culling compute shader and the forward pass.
+// of a fragment. Shared by the culling compute shader and the forward pass, which also find the
+// decals of a cluster with it (ADR-0153).
 #include "common.wgsl"
 
 // Grid of 16 x 9 screen tiles and 24 exponential depth slices (Rust: `CLUSTER_*`).
@@ -9,6 +10,10 @@ const CLUSTER_Z: u32 = 24u;
 // Words of a cluster's record: the number of lights, then up to 127 light indices.
 const CLUSTER_STRIDE: u32 = 128u;
 const MAX_LIGHTS_PER_CLUSTER: u32 = 127u;
+// Words of a cluster's decal record: the number of decals, then up to 63 decal indices from
+// the newest (Rust: `DECAL_CLUSTER_STRIDE`).
+const DECAL_CLUSTER_STRIDE: u32 = 64u;
+const MAX_DECALS_PER_CLUSTER: u32 = 63u;
 
 // A local light (Rust: `GpuLight`). Point lights are spots whose cone covers every direction.
 struct Light {

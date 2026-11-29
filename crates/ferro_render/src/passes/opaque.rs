@@ -1,7 +1,8 @@
 //! Opaque pass (ADR-0024, ADR-0028): the camera's opaque models into the multisampled HDR
-//! target, lit by the sun with its shadows, the clustered lights and the indirect light occluded
-//! by the SSAO (ADR-0102, ADR-0103), then the highlight outlines. The overdraw and wireframe
-//! views replace the shading here.
+//! target, with the projected decals of their clusters (ADR-0153), lit by the sun with its
+//! shadows, the clustered lights and the indirect light occluded by the SSAO (ADR-0102,
+//! ADR-0103), then the highlight outlines. The overdraw and wireframe views replace the shading
+//! here.
 
 use super::{DrawCounts, FrameContext, FrameResource, OPAQUE, PassInfo, pass_counters};
 use crate::capture::PassMetrics;
@@ -14,6 +15,7 @@ pub(crate) const INFO: PassInfo = PassInfo {
     reads: &[
         FrameResource::ShadowMap,
         FrameResource::LightClusters,
+        FrameResource::DecalClusters,
         FrameResource::AmbientOcclusion,
     ],
     writes: &[FrameResource::SceneColor, FrameResource::SceneDepth],

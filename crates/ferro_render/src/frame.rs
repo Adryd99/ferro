@@ -1,6 +1,6 @@
 //! The per-frame uniform shared by every pass (group 0, ADR-0021): camera, sun, environment and
 //! sky (ADR-0102), shadow cascades (ADR-0029), cluster parameters (ADR-0100), SSAO (ADR-0103),
-//! post chain (ADR-0104) and options.
+//! post chain (ADR-0104), options and the number of decals (ADR-0153).
 
 use bytemuck::{Pod, Zeroable};
 
@@ -10,7 +10,7 @@ use crate::passes::light_culling::CLUSTER_Z;
 use crate::scene::RenderScene;
 use crate::settings::{MAX_CASCADES, RenderSettings};
 
-/// GPU mirror of the WGSL `Frame` struct (752 bytes).
+/// GPU mirror of the WGSL `Frame` struct (768 bytes).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Pod, Zeroable)]
 pub(crate) struct FrameUniform {
@@ -37,6 +37,7 @@ pub(crate) struct FrameUniform {
     clusters: [f32; 4],
     options: [u32; 4],
     features: [u32; 4],
+    decals: [u32; 4],
 }
 
 /// `rgb` extended with a zero fourth component.
@@ -59,6 +60,8 @@ pub(crate) struct FrameInputs<'a> {
     pub ssao: bool,
     /// Levels of the bloom chain this frame, 0 without bloom.
     pub bloom_levels: u32,
+    /// Decals sent to the GPU (ADR-0153).
+    pub decal_count: u32,
 }
 
 impl FrameUniform {
@@ -183,6 +186,7 @@ impl FrameUniform {
                 u32::from(inputs.ssao),
                 inputs.bloom_levels,
             ],
+            decals: [inputs.decal_count, 0, 0, 0],
         }
     }
 }
@@ -217,6 +221,7 @@ impl FrameUniform {
             ("clusters", offset_of!(Self, clusters)),
             ("options", offset_of!(Self, options)),
             ("features", offset_of!(Self, features)),
+            ("decals", offset_of!(Self, decals)),
         ]
     }
 }
@@ -241,12 +246,22 @@ mod tests {
             probes: false,
             ssao: false,
             bloom_levels: 0,
+            decal_count: 0,
         }
     }
 
     #[test]
-    fn frame_uniform_is_752_bytes() {
-        assert_eq!(size_of::<FrameUniform>(), 752);
+    fn frame_uniform_is_768_bytes() {
+        assert_eq!(size_of::<FrameUniform>(), 768);
+        let uniform = FrameUniform::new(
+            &RenderScene::default(),
+            &RenderSettings::default(),
+            FrameInputs {
+                decal_count: 12,
+                ..inputs(16, 9)
+            },
+        );
+        assert_eq!(uniform.decals, [12, 0, 0, 0]);
     }
 
     #[test]

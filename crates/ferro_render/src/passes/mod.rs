@@ -35,6 +35,8 @@ pub(crate) enum FrameResource {
     PrepassNormals,
     /// Light indices per cluster (ADR-0100).
     LightClusters,
+    /// Decal indices per cluster (ADR-0153).
+    DecalClusters,
     /// Half-resolution screen-space occlusion (ADR-0103).
     AmbientOcclusion,
     /// Multisampled HDR color.
@@ -377,6 +379,13 @@ mod tests {
         let opaque = FRAME_PASSES[OPAQUE];
         assert!(opaque.reads.contains(&FrameResource::ShadowMap));
         assert!(opaque.reads.contains(&FrameResource::LightClusters));
+        // The light culling assigns the decals too; the opaque pass applies them (ADR-0153).
+        assert!(opaque.reads.contains(&FrameResource::DecalClusters));
+        assert!(
+            FRAME_PASSES[LIGHT_CULLING]
+                .writes
+                .contains(&FrameResource::DecalClusters)
+        );
         assert!(opaque.reads.contains(&FrameResource::AmbientOcclusion));
         assert!(FRAME_PASSES[TONEMAP].reads.contains(&FrameResource::Bloom));
         // The transparent pass draws the simulated particles, soft against the prepass depth.

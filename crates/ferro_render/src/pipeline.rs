@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 
+use crate::decals::gpu::{DECAL_CLUSTER_STRIDE, GpuDecal, GpuDecalBounds};
 use crate::draw::InstanceRaw;
 use crate::error::RenderError;
 use crate::frame::FrameUniform;
@@ -45,11 +46,13 @@ pub(crate) struct Layouts {
     pub frame: wgpu::BindGroupLayout,
     /// Group 1 of the mesh passes: material uniform, albedo, normal and ORM textures, sampler.
     pub material: wgpu::BindGroupLayout,
-    /// Group 2 of the forward passes: shadow map, its comparison sampler, lights and clusters.
+    /// Group 2 of the forward passes: shadow map, its comparison sampler, lights and clusters,
+    /// decals and their clusters, the decal atlas and its sampler.
     pub lighting: wgpu::BindGroupLayout,
     /// Group 3 of the forward passes: SSAO, environment maps, BRDF LUT, probes (ADR-0102).
     pub indirect: wgpu::BindGroupLayout,
-    /// Group 1 of the light culling pass: light bounds and the cluster records it writes.
+    /// Group 1 of the light culling pass: light and decal bounds and the cluster records it
+    /// writes.
     pub culling: wgpu::BindGroupLayout,
     /// Group 2 of the shadow pass: the cascade being drawn.
     pub shadow_pass: wgpu::BindGroupLayout,
@@ -192,6 +195,12 @@ impl Layouts {
                     },
                     storage_entry(2, fragment, true, size_of::<GpuLight>() as u64),
                     storage_entry(3, fragment, true, u64::from(CLUSTER_STRIDE) * 4),
+                    // The decals of the opaque pass and their atlas (ADR-0153).
+                    storage_entry(4, fragment, true, u64::from(DECAL_CLUSTER_STRIDE) * 4),
+                    storage_entry(5, fragment, true, size_of::<GpuDecal>() as u64),
+                    texture_entry(6, true),
+                    texture_entry(7, true),
+                    sampler_entry(8),
                 ],
             ),
             indirect: layout(
@@ -213,6 +222,13 @@ impl Layouts {
                 &[
                     storage_entry(0, Stages::COMPUTE, true, 16),
                     storage_entry(1, Stages::COMPUTE, false, u64::from(CLUSTER_STRIDE) * 4),
+                    storage_entry(2, Stages::COMPUTE, true, size_of::<GpuDecalBounds>() as u64),
+                    storage_entry(
+                        3,
+                        Stages::COMPUTE,
+                        false,
+                        u64::from(DECAL_CLUSTER_STRIDE) * 4,
+                    ),
                 ],
             ),
             shadow_pass: layout(

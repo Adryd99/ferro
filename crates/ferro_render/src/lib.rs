@@ -11,15 +11,17 @@
 //! in ADR-0023, the HDR frame in ADR-0024 and the stylized shading model in ADR-0025.
 //!
 //! A frame is an explicit list of passes (ADR-0028): `shadow` (cascaded shadow maps of the sun,
-//! ADR-0029), `depth_prepass`, `light_culling` (clustered Forward+ point and spot lights,
-//! ADR-0100), `ssao` (GTAO, ADR-0103), `opaque`, `sky`, `transparent`, `bloom` and `tonemap`
-//! (the post chain, ADR-0104), then the caller's overlay. Material models, the enemy
-//! highlight, frustum culling and the diagnostic debug views are in ADR-0101; the indirect
-//! light (HDR environments, the procedural sky baked as one, light probes) in ADR-0102. The
-//! look of a game comes from its style file ([`Style`], ADR-0105); the [`reference`] scene fixes
-//! the default look and its golden images protect it (ADR-0106). GPU [`particles`] defined in
-//! RON are simulated by the `particles` pass and drawn in the transparent one (ADR-0150,
-//! ADR-0151); the [`effects`] scene shows the reference effects at frozen times (ADR-0152).
+//! ADR-0029), `depth_prepass`, `light_culling` (clustered Forward+ point and spot lights and
+//! decals, ADR-0100, ADR-0153), `ssao` (GTAO, ADR-0103), `opaque`, `sky`, `particles`,
+//! `transparent`, `bloom` and `tonemap` (the post chain, ADR-0104), then the caller's overlay.
+//! Material models, the enemy highlight, frustum culling and the diagnostic debug views are in
+//! ADR-0101; the indirect light (HDR environments, the procedural sky baked as one, light
+//! probes) in ADR-0102. The look of a game comes from its style file ([`Style`], ADR-0105); the
+//! [`reference`] scene fixes the default look and its golden images protect it (ADR-0106). GPU
+//! [`particles`] defined in RON are simulated by the `particles` pass and drawn in the
+//! transparent one (ADR-0150, ADR-0151); box-projected [`decals`] (the scene's and a ring of
+//! bullet holes) are assigned to the light clusters and applied by the opaque pass (ADR-0153);
+//! the [`effects`] scene shows the reference effects and decals at frozen times (ADR-0152).
 //!
 //! ```no_run
 //! use ferro_render::{AdapterRequest, Gpu, RenderSettings, Renderer, demo};
@@ -32,6 +34,7 @@
 //! # Ok::<(), ferro_render::RenderError>(())
 //! ```
 
+pub mod decals;
 pub mod demo;
 pub mod effects;
 pub mod particles;
@@ -73,6 +76,7 @@ mod texture;
 mod timing;
 
 pub use capture::{Capture, CaptureInfo, FrameMetrics, Image, PassMetrics};
+pub use decals::{DecalAtlas, DecalDesc, DecalFade, DecalRing};
 pub use error::RenderError;
 pub use gpu::{AdapterInfo, AdapterRequest, Gpu, GpuBackend, GpuDeviceType, GpuFeatures};
 pub use handle::{

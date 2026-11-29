@@ -1,11 +1,12 @@
-//! Per-frame input of the renderer: camera, lights, sky, environment, probes and instances as
-//! plain data (ADR-0020, ADR-0102).
+//! Per-frame input of the renderer: camera, lights, sky, environment, probes, instances,
+//! particles and decals as plain data (ADR-0020, ADR-0102, ADR-0150, ADR-0153).
 
 use ferro_core::Transform;
 use ferro_core::math::{Mat3, Mat4, Quat, Vec3, Vec4};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::decals::{DecalAtlas, DecalDesc, DecalRing, MAX_DECALS};
 use crate::error::RenderError;
 use crate::handle::{EnvironmentHandle, MaterialHandle, MeshHandle, ProbeGridHandle};
 use crate::lights::{Light, MAX_LIGHTS};
@@ -372,6 +373,17 @@ pub struct RenderScene {
     /// Particle effects running in the frame (ADR-0150).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub particles: Vec<ParticleInstance>,
+    /// The atlas the decals sample (ADR-0153); none draws them in plain white, colored by
+    /// their `color`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decal_atlas: Option<DecalAtlas>,
+    /// Static decals of the scene (dirt, cracks, signage), at most [`MAX_DECALS`], drawn in
+    /// this order before the bullet holes (ADR-0153).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub decals: Vec<DecalDesc>,
+    /// The ring of bullet holes, drawn from the oldest (ADR-0153).
+    #[serde(skip_serializing_if = "crate::decals::is_default_ring")]
+    pub bullet_holes: DecalRing,
 }
 
 /// What [`check_non_negative`] and [`check_color`] accept.
@@ -409,8 +421,8 @@ fn check_color(field: &str, color: [f32; 3]) -> Result<(), RenderError> {
 }
 
 impl RenderScene {
-    /// Checks camera, lights, sky, local lights and instances (handles are checked by the
-    /// renderer); errors name the offending field.
+    /// Checks camera, lights, sky, local lights, instances, particles and decals (handles are
+    /// checked by the renderer); errors name the offending field.
     pub fn validate(&self) -> Result<(), RenderError> {
         self.camera.validate()?;
         if !(self.sun.direction.is_finite() && self.sun.direction.length() > 1e-6) {
@@ -457,7 +469,17 @@ impl RenderScene {
         for (index, particles) in self.particles.iter().enumerate() {
             particles.validate(index)?;
         }
-        Ok(())
+        if self.decals.len() > MAX_DECALS {
+            return Err(invalid(
+                "decals",
+                format!("at most {MAX_DECALS} static decals (ADR-0153)"),
+                format!("{} decals", self.decals.len()),
+            ));
+        }
+        for (index, decal) in self.decals.iter().enumerate() {
+            decal.validate(&|| format!("decals[{index}]"))?;
+        }
+        self.bullet_holes.validate()
     }
 }
 

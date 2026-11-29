@@ -73,6 +73,8 @@ struct Frame {
     // x: 1 when the background is an HDR environment map; y: 1 with a light probe grid; z: 1
     // when the SSAO texture holds occlusion; w: levels of the bloom chain (0 = no bloom).
     features: vec4<u32>,
+    // x: decals of the frame (ADR-0153), in drawing order; yzw: unused.
+    decals: vec4<u32>,
 }
 
 @group(0) @binding(0) var<uniform> frame: Frame;

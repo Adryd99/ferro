@@ -86,7 +86,7 @@ impl Image {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct PassMetrics {
     /// Pass name (`shadow`, `depth_prepass`, `light_culling`, `ssao`, `opaque`, `sky`,
-    /// `transparent`, `bloom`, `tonemap`).
+    /// `particles`, `transparent`, `bloom`, `tonemap`).
     pub name: String,
     /// Draw calls issued by the pass (0 for compute passes).
     pub draw_calls: u32,
@@ -96,12 +96,13 @@ pub struct PassMetrics {
     pub gpu_ms: Option<f64>,
 }
 
-/// Frame counters that do not come from the passes (ADR-0028, ADR-0151).
+/// Frame counters that do not come from the passes (ADR-0028, ADR-0151, ADR-0153).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct FrameCounters {
     pub instances: u32,
     pub culled_instances: u32,
     pub visible_lights: u32,
+    pub visible_decals: u32,
     pub live_particles: u32,
     pub particle_draw_calls: u32,
     pub texture_bytes: u64,
@@ -121,6 +122,9 @@ pub struct FrameMetrics {
     pub culled_instances: u32,
     /// Local lights in the camera frustum, sent to the light culling.
     pub visible_lights: u32,
+    /// Decals shown at the frame's time whose box meets the camera frustum, sent to the light
+    /// culling (ADR-0153).
+    pub visible_decals: u32,
     /// Particles simulated and drawn (ADR-0151).
     pub live_particles: u32,
     /// Draw calls of the particle emitters, part of the `transparent` pass's.
@@ -146,6 +150,7 @@ impl FrameMetrics {
             instances: counters.instances,
             culled_instances: counters.culled_instances,
             visible_lights: counters.visible_lights,
+            visible_decals: counters.visible_decals,
             live_particles: counters.live_particles,
             particle_draw_calls: counters.particle_draw_calls,
             triangles: passes.iter().map(|pass| pass.triangles).sum(),
@@ -265,6 +270,7 @@ mod tests {
                         instances: 2,
                         culled_instances: 1,
                         visible_lights: 3,
+                        visible_decals: 5,
                         live_particles: 40,
                         particle_draw_calls: 2,
                         texture_bytes: 4096,
@@ -299,6 +305,7 @@ mod tests {
         assert_eq!(metrics.pass("tonemap").map(|p| p.gpu_ms), Some(Some(0.25)));
         assert!(metrics.pass("sky").is_none());
         assert_eq!((metrics.culled_instances, metrics.visible_lights), (1, 3));
+        assert_eq!(metrics.visible_decals, 5);
         assert_eq!(
             (metrics.live_particles, metrics.particle_draw_calls),
             (40, 2)
@@ -308,7 +315,7 @@ mod tests {
         let old: FrameMetrics =
             serde_json::from_str(r#"{"draw_calls":1,"instances":1,"triangles":2,"passes":[]}"#)
                 .expect("old metrics");
-        assert_eq!(old.visible_lights, 0);
+        assert_eq!((old.visible_lights, old.visible_decals), (0, 0));
     }
 
     #[test]

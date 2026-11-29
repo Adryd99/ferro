@@ -36,6 +36,7 @@ const SOURCES: &[SourceFile] = &[
     source!("ggx.wgsl"),
     source!("indirect.wgsl"),
     source!("lighting.wgsl"),
+    source!("decals.wgsl"),
     source!("forward.wgsl"),
     source!("shadow.wgsl"),
     source!("light_culling.wgsl"),
@@ -569,6 +570,9 @@ mod tests {
         Directive, SOURCES, ShaderError, ShaderProgram, SourceFile, directive, expand, expand_from,
         parse_and_validate, source, source_names, validate,
     };
+    use crate::decals::gpu::{
+        DECAL_CLUSTER_STRIDE, GpuDecal, GpuDecalBounds, MAX_DECALS_PER_CLUSTER,
+    };
     use crate::frame::FrameUniform;
     use crate::ibl::{BakeUniform, EnvironmentShUniform};
     use crate::lights::GpuLight;
@@ -843,7 +847,15 @@ mod tests {
             GpuParticleFrame::field_offsets(),
             size_of::<GpuParticleFrame>(),
         );
+        let decal = ("Decal", GpuDecal::field_offsets(), size_of::<GpuDecal>());
+        let decal_bounds = (
+            "DecalBounds",
+            GpuDecalBounds::field_offsets(),
+            size_of::<GpuDecalBounds>(),
+        );
         let checks = [
+            ("forward.wgsl", &decal),
+            ("light_culling.wgsl", &decal_bounds),
             ("forward.wgsl", &material),
             ("shadow.wgsl", &material),
             ("forward.wgsl", &light),
@@ -947,6 +959,8 @@ mod tests {
             ("CLUSTER_Z".to_owned(), CLUSTER_Z),
             ("CLUSTER_STRIDE".to_owned(), CLUSTER_STRIDE),
             ("MAX_LIGHTS_PER_CLUSTER".to_owned(), MAX_LIGHTS_PER_CLUSTER),
+            ("DECAL_CLUSTER_STRIDE".to_owned(), DECAL_CLUSTER_STRIDE),
+            ("MAX_DECALS_PER_CLUSTER".to_owned(), MAX_DECALS_PER_CLUSTER),
             ("VERTEX_FLOATS".to_owned(), VERTEX_FLOATS),
         ]);
         for (name, value) in &expected {
@@ -961,6 +975,10 @@ mod tests {
         assert_eq!(
             wgsl_u32_constant(&culling, "CLUSTER_STRIDE"),
             CLUSTER_STRIDE
+        );
+        assert_eq!(
+            wgsl_u32_constant(&culling, "DECAL_CLUSTER_STRIDE"),
+            DECAL_CLUSTER_STRIDE
         );
         let (_, tonemap) = parse_and_validate("tonemap.wgsl").expect("valid");
         for tonemapper in Tonemapper::ALL {

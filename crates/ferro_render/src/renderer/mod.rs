@@ -1,8 +1,9 @@
 //! The renderer: owns GPU resources and turns a [`RenderScene`] into a frame through the pass
-//! list of ADR-0028 (shadow, depth prepass, light culling, SSAO, opaque, sky, transparent,
-//! bloom, tonemap), captured offscreen (ADR-0020) or presented to a window (ADR-0026),
-//! optionally with the caller's overlay (the HUD) on top (ADR-0027).
+//! list of ADR-0028 (shadow, depth prepass, light culling, SSAO, opaque, sky, particles,
+//! transparent, bloom, tonemap), captured offscreen (ADR-0020) or presented to a window
+//! (ADR-0026), optionally with the caller's overlay (the HUD) on top (ADR-0027).
 
+mod decals;
 mod particles;
 mod upload;
 
@@ -11,6 +12,7 @@ use ferro_core::math::Vec3;
 use crate::capture::{Capture, CaptureInfo, FrameCounters, FrameMetrics, Image};
 use crate::cascades::{self, Cascade, CascadeView};
 use crate::culling::{Frustum, Sphere};
+use crate::decals::FrameDecals;
 use crate::draw::{self, FramePlan, PlanScratch, PlannedInstance};
 use crate::error::RenderError;
 use crate::frame::{FrameInputs, FrameUniform};
@@ -41,6 +43,8 @@ use upload::DefaultTextures;
 struct PreparedFrame {
     plan: FramePlan,
     visible_lights: u32,
+    /// Decals sent to the GPU (ADR-0153).
+    visible_decals: u32,
     /// The SSAO pass computes occlusion.
     ssao: bool,
     /// The depth prepass draws (for the SSAO or the particles).
@@ -71,6 +75,7 @@ struct FrameScratch {
     plan: FramePlan,
     draw: PlanScratch,
     lights: FrameLights,
+    decals: FrameDecals,
     /// Distances of the particle draws, and the transparent order lent to the frame.
     emitter_distances: Vec<f32>,
     transparent: Vec<TransparentItem>,
@@ -164,7 +169,12 @@ impl Renderer {
                     resource: frame_uniform.as_entire_binding(),
                 }],
             });
-            let resources = FrameResources::new(&device, &queue, &layouts);
+            let resources = FrameResources::new(
+                &device,
+                &queue,
+                &layouts,
+                decals::atlas_views(None, &[], &defaults),
+            );
             let timer = GpuTimer::new(&device, &queue, FRAME_PASSES.len() as u32);
             let mut baker = Baker::new(&device)?;
             let brdf_lut = baker.bake_brdf_lut(&device, &queue)?;
@@ -506,6 +516,7 @@ impl Renderer {
             instances: frame.plan.drawn(),
             culled_instances: frame.plan.culled,
             visible_lights: frame.visible_lights,
+            visible_decals: frame.visible_decals,
             live_particles: frame.particles.live,
             particle_draw_calls: frame.particles.draws,
             texture_bytes: self.texture_bytes,
@@ -571,12 +582,22 @@ impl Renderer {
             camera.transform.translation,
             &scratch.cascades,
         );
+        let view_matrix = camera.view_matrix();
         scratch
             .lights
-            .refill(&scene.lights, &camera.view_matrix(), |bounds| {
+            .refill(&scene.lights, &view_matrix, |bounds| {
                 frustum.intersects(bounds)
             });
         let visible_lights = scratch.lights.count();
+        let atlas_normals = scene
+            .decal_atlas
+            .is_some_and(|atlas| atlas.normal.is_some());
+        scratch
+            .decals
+            .refill(scene, &view_matrix, atlas_normals, |bounds| {
+                frustum.intersects(bounds)
+            });
+        let visible_decals = scratch.decals.count();
         let cascade_count = scratch.cascades.len();
 
         let view = settings.debug_view;
@@ -610,16 +631,22 @@ impl Renderer {
             Ok(layers) if layers > 0 => (settings.shadows.resolution, layers),
             _ => (1, 1),
         };
-        catch_errors(&device, "creating the shadow map", || {
-            self.resources
-                .ensure_shadow_map(&device, &self.layouts, resolution, layers);
-        })?;
+        let atlas = decals::atlas_views(scene.decal_atlas, &self.textures, &self.defaults);
+        catch_errors(
+            &device,
+            "creating the shadow map and the lighting group",
+            || {
+                self.resources
+                    .ensure(&device, &self.layouts, (resolution, layers), atlas);
+            },
+        )?;
         if scene.environment.is_none() && self.sky_baked != Some(scene.sky) {
             self.bake_sky(&scene.sky)?;
         }
 
         let queue = self.gpu.queue();
         self.resources.lights.write(queue, &self.scratch.lights);
+        self.resources.decals.write(queue, &self.scratch.decals);
         let inputs = FrameInputs {
             width,
             height,
@@ -628,6 +655,7 @@ impl Renderer {
             probes: scene.probes.is_some(),
             ssao,
             bloom_levels,
+            decal_count: visible_decals,
         };
         queue.write_buffer(
             &self.frame_uniform,
@@ -639,6 +667,7 @@ impl Renderer {
             PreparedFrame {
                 plan,
                 visible_lights,
+                visible_decals,
                 ssao,
                 prepass,
                 particles,
@@ -767,6 +796,7 @@ impl Renderer {
                 ));
             }
         }
+        self.check_decal_atlas(scene.decal_atlas)?;
         if let Some(lut) = settings.lut
             && lut.slot() >= self.luts.len()
         {
