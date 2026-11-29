@@ -132,7 +132,8 @@ impl ContentRoot {
     }
 
     /// The file `asset` names (its `#label` is ignored), when every segment of its path is the
-    /// name of an entry on disk with the same letter case and the last one is a file.
+    /// name of an entry on disk with the same letter case and the last one is a file. An entry
+    /// that is neither a file nor a folder (a link whose target is missing) is `Unreadable`.
     pub fn resolve(&self, asset: &AssetPath) -> Result<PathBuf, ContentError> {
         let path = asset.path();
         let resolved = self.walk(path, Case::Exact)?;
@@ -141,7 +142,10 @@ impl ContentRoot {
             Walk::Found(file) if file.is_dir() => Err(ContentError::NotAFile {
                 path: path.to_owned(),
             }),
-            Walk::Found(_) => Err(self.not_found(path, None)),
+            Walk::Found(entry) => Err(ContentError::Unreadable {
+                path: path.to_owned(),
+                reason: neither_file_nor_folder(&entry),
+            }),
             Walk::Missing { depth } => Err(self.explain_missing(path, depth, Entry::File)),
         }
     }
@@ -365,6 +369,18 @@ fn is_file(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|meta| meta.is_file())
 }
 
+/// Why `entry`, which a folder lists, is neither a file nor a folder: a link whose target is
+/// missing, what the system says about it, or another kind of entry.
+fn neither_file_nor_folder(entry: &Path) -> String {
+    match fs::metadata(entry) {
+        Err(_) if fs::symlink_metadata(entry).is_ok_and(|meta| meta.file_type().is_symlink()) => {
+            "a link whose target does not exist".to_owned()
+        }
+        Err(error) => error.to_string(),
+        Ok(_) => "neither a file nor a folder (a device, a pipe or a socket)".to_owned(),
+    }
+}
+
 /// A folder that is not a link (links to folders are not followed while listing, so a loop of
 /// links cannot hang the listing).
 fn is_real_dir(path: &Path) -> bool {
@@ -534,6 +550,46 @@ mod tests {
             })
         );
         assert!(root.list(Some(&asset("prefabs/bot.ron")), None).is_err());
+    }
+
+    /// Makes `link` a symbolic link to `target`.
+    #[cfg(unix)]
+    fn link(target: &Path, link: &Path) -> std::io::Result<()> {
+        std::os::unix::fs::symlink(target, link)
+    }
+
+    /// Makes `link` a symbolic link to `target` (Windows allows it with developer mode or the
+    /// symbolic-link privilege).
+    #[cfg(windows)]
+    fn link(target: &Path, link: &Path) -> std::io::Result<()> {
+        std::os::windows::fs::symlink_file(target, link)
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn a_broken_link_is_unreadable_not_missing() {
+        let (dir, root) = content();
+        let sounds = dir.path().join("sounds");
+        if let Err(error) = link(&sounds.join("deleted.wav"), &sounds.join("gone.wav")) {
+            eprintln!("skipped a_broken_link_is_unreadable_not_missing: no links here: {error}");
+            return;
+        }
+        let error = root.resolve(&asset("sounds/gone.wav")).expect_err("broken");
+        assert_eq!(
+            error,
+            ContentError::Unreadable {
+                path: "sounds/gone.wav".to_owned(),
+                reason: "a link whose target does not exist".to_owned(),
+            }
+        );
+        assert_eq!(
+            error.to_string(),
+            "`sounds/gone.wav` cannot be read: a link whose target does not exist"
+        );
+        assert!(!root.exists(&asset("sounds/gone.wav")));
+        // Listings skip it.
+        let listed = root.list(Some(&asset("sounds")), None).expect("list");
+        assert_eq!(listed.files, [asset("sounds/shot.wav")]);
     }
 
     #[test]

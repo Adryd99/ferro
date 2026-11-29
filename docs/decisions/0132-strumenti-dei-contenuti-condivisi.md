@@ -43,7 +43,10 @@ messaggi che cambiano.
 
 - I file audio si trovano con `ContentRoot::resolve`; il `found` della diagnostica di un file
   che manca è il messaggio di `ContentError` (percorso, nome su disco con altre maiuscole, "did
-  you mean").
+  you mean"). Una voce che esiste ma non è né un file né una cartella (un collegamento simbolico
+  rotto) è `ContentError::Unreadable` con il motivo ("a link whose target does not exist"), non
+  un file mancante: la `ContentRoot` di `ferro_core` lo dice per tutti i formati, come prima il
+  solo `files.rs` di `ferro_audio`.
 - `SoundDef::from_ron` legge con `RonSlice`: un errore di sintassi ha il percorso del campo
   (`volum`, prima `SoundDef.volum`). I problemi trovati dopo la lettura (validazione, file audio
   in `AudioEngine::load`) si posizionano con `RonSlice::place` sul loro percorso completo
