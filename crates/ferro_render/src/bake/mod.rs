@@ -7,7 +7,8 @@
 //! local lights and the environment with the renderer's units), the quality is in
 //! [`BakeSettings`]. Every probe traces stratified directions through a BVH; paths reflect
 //! diffusely with next-event estimation of the sun and the local lights, misses see the
-//! environment, and the incident radiance is projected on SH L2 (the renderer convolves it).
+//! environment (an HDR map through a filtered 64 × 32 copy), and the incident radiance is
+//! projected on SH L2 (the renderer convolves it).
 //! Probes inside geometry are filled from their neighbours. The same input gives the same
 //! bytes with any number of threads, on Windows and Linux.
 //!

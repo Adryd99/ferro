@@ -144,7 +144,9 @@ impl ProbeFile {
         let first_line_end = bytes.iter().position(|&b| b == b'\n');
         let first_line = &bytes[..first_line_end.unwrap_or(bytes.len().min(32))];
         if first_line != PROBE_FILE_MAGIC.as_bytes() {
-            let found = String::from_utf8_lossy(first_line).into_owned();
+            // At most 32 bytes of whatever the file starts with.
+            let shown = &first_line[..first_line.len().min(32)];
+            let found = String::from_utf8_lossy(shown).into_owned();
             let message = if found.starts_with("FERRO-PROBES ") {
                 "unsupported probe file version"
             } else {
@@ -357,6 +359,13 @@ mod tests {
         let d = diagnostic(b"P3\n1 1\n255\n");
         assert_eq!(d.message, "not a probe file");
         assert_eq!(d.line, Some(1));
+        let mut long = vec![b'x'; 5000];
+        long.push(b'\n');
+        let d = diagnostic(&long);
+        assert_eq!(
+            d.found.as_deref(),
+            Some(format!("`{}`", "x".repeat(32)).as_str())
+        );
         let mut newer = good.clone();
         newer[13] = b'2';
         let d = diagnostic(&newer);

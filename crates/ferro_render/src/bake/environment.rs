@@ -176,8 +176,8 @@ mod tests {
 
     use super::{Environment, equirect_uv, filtered};
     use crate::bake::scene::{BakeEnvironment, EquirectImage};
-    use crate::procedural;
     use crate::scene::Sky;
+    use crate::{procedural, sh};
 
     fn near(a: Vec3, b: Vec3, tolerance: f32) -> bool {
         a.abs_diff_eq(b, tolerance)
@@ -289,6 +289,35 @@ mod tests {
                 f64::from(texel[0]) * theta.sin() * texel_area
             })
             .sum()
+    }
+
+    #[test]
+    fn the_filtered_copy_keeps_what_the_probes_store() {
+        // The probes keep SH L2 only: a map with strong band 1 and band 2 terms projects to the
+        // same coefficients through its 64 x 32 copy, each within 1% of its exact value.
+        let radiance = |d: Vec3| {
+            let value = 1.0 + 0.4 * d.y + 0.3 * (3.0 * d.z * d.z - 1.0) + 0.3 * d.x * d.y;
+            [value, 0.5 * value, 0.25]
+        };
+        let image =
+            EquirectImage::from_texture(&procedural::equirect(1024, radiance)).expect("valid map");
+        let lookup = Environment::new(&BakeEnvironment::Map {
+            image,
+            intensity: 1.0,
+            rotation_degrees: 0.0,
+        });
+        let exact = sh::project(radiance, 64);
+        let filtered = sh::project(|d| lookup.radiance(d).to_array(), 64);
+        for (k, (found, expected)) in filtered.iter().zip(&exact).enumerate() {
+            for channel in 0..3 {
+                let (found, expected) = (found[channel], expected[channel]);
+                let tolerance = 0.01 * expected.abs() + 1e-3 * exact[0][channel];
+                assert!(
+                    (found - expected).abs() <= tolerance,
+                    "coefficient {k}[{channel}]: {found} vs {expected}"
+                );
+            }
+        }
     }
 
     #[test]

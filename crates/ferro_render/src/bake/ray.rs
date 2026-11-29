@@ -108,15 +108,29 @@ impl Ray {
 /// every rounding of the slab distances (PBRT, "Robust ray-bounds intersections").
 const BOX_MARGIN: f32 = 1.0 + 2.0 * (3.0 * f32::EPSILON * 0.5) / (1.0 - 3.0 * f32::EPSILON * 0.5);
 
-/// The distance where `ray` enters the box `min`..`max`, if it does before `t_max`.
+/// The distance where `ray` enters the box `min`..`max`, if it does before `t_max`. A ray
+/// lying in the plane of a slab (0 × ∞ is NaN) is not limited by that slab, as in PBRT.
 pub(super) fn box_entry(ray: &Ray, min: Vec3, max: Vec3, t_max: f32) -> Option<f32> {
-    let t0 = (min - ray.origin) * ray.inv_direction;
-    let t1 = (max - ray.origin) * ray.inv_direction;
-    let near = t0.min(t1);
-    let far = t0.max(t1) * BOX_MARGIN;
-    let enter = near.x.max(near.y).max(near.z).max(0.0);
-    let exit = far.x.min(far.y).min(far.z).min(t_max);
-    (enter <= exit).then_some(enter)
+    let (mut enter, mut exit) = (0.0f32, t_max);
+    for axis in 0..3 {
+        let mut near = (min[axis] - ray.origin[axis]) * ray.inv_direction[axis];
+        let mut far = (max[axis] - ray.origin[axis]) * ray.inv_direction[axis];
+        if near > far {
+            std::mem::swap(&mut near, &mut far);
+        }
+        far *= BOX_MARGIN;
+        // Comparisons with NaN are false: a NaN bound never narrows the interval.
+        if near > enter {
+            enter = near;
+        }
+        if far < exit {
+            exit = far;
+        }
+        if enter > exit {
+            return None;
+        }
+    }
+    Some(enter)
 }
 
 /// The origin of a ray leaving a surface at `point` on the side of the unit normal `normal`:
@@ -227,6 +241,15 @@ mod tests {
             10.0,
         );
         assert_eq!(entry, Some(3.0));
+        // A ray in the plane of a face, not moving across it (0 × ∞ is NaN), still enters.
+        for origin in [Vec3::new(-1.0, 3.0, 0.0), Vec3::new(1.0, 3.0, 1.0)] {
+            let grazing = Ray::new(origin, Vec3::NEG_Y);
+            assert_eq!(
+                box_entry(&grazing, min, max, f32::INFINITY),
+                Some(2.0),
+                "{origin}"
+            );
+        }
     }
 
     #[test]
