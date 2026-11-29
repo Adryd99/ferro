@@ -261,6 +261,12 @@ fn a_frame_that_cannot_be_rendered_ends_the_bench_with_its_files() {
     .expect("JSON");
     assert_eq!(run["completed"], false);
     assert!(!dir.join("out").join(BENCH_JSON).exists());
+    assert!(
+        run["files"]
+            .as_array()
+            .is_some_and(|files| !files.iter().any(|file| file == BENCH_JSON)),
+        "run.json does not list a report that was not written: {run}"
+    );
     let mut zero = options(&dir, None);
     zero.frames = 0;
     assert!(matches!(

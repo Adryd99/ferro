@@ -584,19 +584,29 @@ pub(crate) mod tests {
         assert_eq!(passes, [("opaque", 31, 11_403), ("tonemap", 1, 1)]);
         assert_eq!(gpu.passes[0].ms.map(|ms| ms.median), Some(0.4));
         let counters: Vec<&str> = report.counters.keys().map(String::as_str).collect();
-        assert_eq!(
-            counters,
-            [
-                "culled_instances",
-                "draw_calls",
-                "instances",
-                "target_bytes",
-                "texture_bytes",
-                "triangles",
-                "visible_lights"
-            ],
-            "every integer field of the metrics but the passes"
-        );
+        // Every integer field of the metrics but the passes: the counters of ADR-0028 and any
+        // the renderer adds (live particles and visible decals with the effects of M8).
+        let metrics = serde_json::to_value(FrameMetrics::default()).expect("JSON");
+        let mut integers: Vec<&str> = metrics
+            .as_object()
+            .expect("an object")
+            .iter()
+            .filter(|(_, value)| value.is_u64())
+            .map(|(name, _)| name.as_str())
+            .collect();
+        integers.sort_unstable();
+        assert_eq!(counters, integers);
+        for counter in [
+            "culled_instances",
+            "draw_calls",
+            "instances",
+            "target_bytes",
+            "texture_bytes",
+            "triangles",
+            "visible_lights",
+        ] {
+            assert!(counters.contains(&counter), "{counter} in {counters:?}");
+        }
         let culled = report.counters["culled_instances"];
         assert_eq!((culled.min, culled.median, culled.max), (0, 0, 1));
         assert_eq!(report.counters["draw_calls"].median, 32);
@@ -655,6 +665,92 @@ pub(crate) mod tests {
                 "gpu.pass.opaque",
                 "gpu.pass.tonemap"
             ]
+        );
+    }
+
+    /// The field names of the object `value`, sorted.
+    fn fields(value: &serde_json::Value) -> Vec<&str> {
+        let mut names: Vec<&str> = value
+            .as_object()
+            .unwrap_or_else(|| panic!("an object: {value}"))
+            .keys()
+            .map(String::as_str)
+            .collect();
+        names.sort_unstable();
+        names
+    }
+
+    #[test]
+    fn bench_json_has_the_shape_of_the_adr() {
+        let json = serde_json::to_value(report()).expect("JSON");
+        assert_eq!(
+            fields(&json),
+            [
+                "adapter", "build", "counters", "cpu", "gpu", "setup", "version"
+            ]
+        );
+        assert_eq!(
+            fields(&json["setup"]),
+            [
+                "camera",
+                "frames",
+                "height",
+                "input",
+                "scene",
+                "seed",
+                "set",
+                "tick_rate",
+                "view",
+                "warmup",
+                "width"
+            ]
+        );
+        assert_eq!(
+            fields(&json["build"]),
+            ["arch", "features", "os", "profile", "version"]
+        );
+        assert_eq!(
+            fields(&json["adapter"]),
+            [
+                "backend",
+                "device_type",
+                "driver",
+                "driver_info",
+                "key",
+                "name",
+                "timestamp_queries"
+            ]
+        );
+        assert_eq!(json["adapter"]["backend"], "vulkan");
+        assert_eq!(json["adapter"]["device_type"], "discrete_gpu");
+        assert_eq!(
+            fields(&json["cpu"]),
+            ["capture_ms", "extract_ms", "systems", "tick_ms"]
+        );
+        let summary = ["max", "mean", "median", "min", "p95", "samples"];
+        for series in [
+            &json["cpu"]["tick_ms"],
+            &json["cpu"]["extract_ms"],
+            &json["cpu"]["capture_ms"],
+            &json["cpu"]["systems"][0]["ms"],
+            &json["gpu"]["frame_ms"],
+            &json["gpu"]["passes"][0]["ms"],
+        ] {
+            assert_eq!(fields(series), summary, "{series}");
+        }
+        assert_eq!(fields(&json["cpu"]["systems"][0]), ["ms", "name", "phase"]);
+        assert_eq!(json["cpu"]["systems"][0]["phase"], "Physics");
+        assert_eq!(
+            fields(&json["gpu"]),
+            ["fps_median", "fps_p95", "frame_ms", "passes"]
+        );
+        assert_eq!(
+            fields(&json["gpu"]["passes"][0]),
+            ["draw_calls", "ms", "name", "triangles"]
+        );
+        assert_eq!(
+            fields(&json["counters"]["draw_calls"]),
+            ["max", "median", "min"]
         );
     }
 

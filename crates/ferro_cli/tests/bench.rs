@@ -203,7 +203,8 @@ fn a_bench_writes_its_report_and_compares_it_with_baselines() {
     );
     BenchReport::from_json(&saved, "base.json").expect("a report");
 
-    // The same setup against itself, with a tolerance nothing exceeds: passed, in text.
+    // The same setup against itself, with a tolerance and a noise floor nothing exceeds (a
+    // loaded machine can make a tick of microseconds many times slower): passed, in text.
     let content_dir = dir.join("content");
     let text = ferro(&[
         "bench",
@@ -224,6 +225,8 @@ fn a_bench_writes_its_report_and_compares_it_with_baselines() {
         arg(&base),
         "--tolerance",
         "100",
+        "--noise-floor-ms",
+        "1000",
     ]);
     assert_eq!(code(&text), Some(0), "{}", stderr(&text));
     let printed = stdout(&text);
@@ -289,7 +292,16 @@ fn a_bench_writes_its_report_and_compares_it_with_baselines() {
     assert_eq!(status, Some(0), "{doc:?}");
     let default = content_dir.join("bench").join(format!("box.{key}.json"));
     assert!(default.is_file(), "{}", default.display());
-    let (status, doc) = bench_json(&dir, &["--baseline", "--tolerance", "100"]);
+    let (status, doc) = bench_json(
+        &dir,
+        &[
+            "--baseline",
+            "--tolerance",
+            "100",
+            "--noise-floor-ms",
+            "1000",
+        ],
+    );
     let doc = doc.expect("the GPU is still there");
     assert_eq!(status, Some(0), "{doc}");
     assert_eq!(

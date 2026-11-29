@@ -108,7 +108,7 @@ fn the_trainer_content_is_valid() {
     let out = ferro(&["validate"]);
     assert_eq!(code(&out), Some(0), "{}", stderr(&out));
     let text = stdout(&out);
-    assert!(!text.contains("warning"), "{text}");
+    assert!(!text.contains(": warning: "), "{text}");
     assert!(
         text.lines()
             .last()
@@ -297,7 +297,8 @@ fn problems_of_every_format_point_into_their_files() {
         "{}",
         scenario[2]
     );
-    assert_eq!(lines.len(), 8, "{lines:#?}");
+    // Nothing else: the trainer's style is validated too (ADR-0204), without a warning.
+    assert_eq!(lines.len(), 7, "{lines:#?}");
 }
 
 #[test]

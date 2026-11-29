@@ -178,7 +178,11 @@ pub fn run(
             }
         }
     }
-    run.add_file(BENCH_JSON);
+    // `bench.json` is written after `run.json`, from it; it is listed only when every frame
+    // was measured (a run that stops early has no report).
+    if failure.is_none() && index == total {
+        run.add_file(BENCH_JSON);
+    }
     let report = run.finish()?;
     if let Some(failure) = failure {
         return Err(failure);
