@@ -54,7 +54,7 @@ Prefab(
             tracer_speed: 250.0,
             impact: ["particles/impact_sparks.ron", "particles/dust.ron"],
             blood: ["particles/blood.ron"],
-            hole: (size: 0.07, roughness: 0.95, fade: (lifetime: 45.0, fade_out: 15.0)),
+            hole: (size: 0.1, roughness: 0.95, fade: (lifetime: 45.0, fade_out: 15.0)),
             sound: "sounds/gunshot.ron",
         ),
         "Health": (max: 100),

@@ -12,16 +12,19 @@ use common::{
 };
 use serde_json::Value;
 
-/// Bindings with the actions the trainer's scenarios press (its rifle reloads, ADR-0170).
+/// Bindings with the actions the trainer's scenarios press (its rifle reloads, ADR-0170; the
+/// player of the M8 scenario runs, ADR-0156).
 const BINDINGS: &str = r#"Bindings(
     actions: [
         (name: "Fire", kind: Button),
         (name: "Reload", kind: Button),
+        (name: "MoveForward", kind: Axis1),
         (name: "Look", kind: Axis2),
     ],
     bindings: [
         (action: "Fire", input: MouseButton(Left)),
         (action: "Reload", input: Key("KeyR")),
+        (action: "MoveForward", input: Key("KeyW")),
         (action: "Look", input: MouseMotion),
     ],
 )
@@ -30,7 +33,7 @@ const BINDINGS: &str = r#"Bindings(
 const RECORDING: &str = r#"InputRecording(
     version: 1,
     tick_rate: 128,
-    bindings_hash: "298292069b0d64e1",
+    bindings_hash: "9ff1a3eb4896cdd5",
     look: (sensitivity: 0.028, invert_y: false, max_pitch: 89.0),
     ticks: 32,
     frames: [
@@ -94,10 +97,11 @@ fn the_trainer_content_is_valid() {
     let data = success("validate", &[]);
     assert_eq!(data["errors"], 0);
     assert_eq!(data["warnings"], 1, "{data}");
-    // Scenes, prefabs and materials, and the example scenarios (ADR-0160).
+    // Scenes, prefabs and materials, the example scenarios (ADR-0160), the particle effects and
+    // the gunshot (ADR-0156).
     assert_eq!(
         (data["validated"].as_u64(), data["not_validated"].as_u64()),
-        (Some(59), Some(1))
+        (Some(67), Some(1))
     );
     assert!(
         formats(&data).contains(&("scenarios/bot_peeks_wide.ron".to_owned(), "scenario".into()))
@@ -121,8 +125,8 @@ fn the_trainer_content_is_valid() {
     assert!(
         text.lines()
             .last()
-            .is_some_and(|l| l.starts_with("checked 60 files in ")
-                && l.ends_with(": 59 validated, 1 not validated; no errors, 1 warning")),
+            .is_some_and(|l| l.starts_with("checked 68 files in ")
+                && l.ends_with(": 67 validated, 1 not validated; no errors, 1 warning")),
         "{text}"
     );
 }
@@ -154,8 +158,8 @@ fn every_format_is_validated() {
     }
     assert_eq!(format_of("style/default.ron"), Value::Null);
     assert_eq!(
-        data["validated"], 63,
-        "the example scenarios and the trainer's three UI screens included"
+        data["validated"], 71,
+        "the example scenarios, the trainer's three UI screens, effects and sound included"
     );
 }
 
@@ -278,7 +282,7 @@ fn problems_of_every_format_point_into_their_files() {
     };
     let bindings = one("input/bindings.ron:");
     assert!(
-        bindings.starts_with("input/bindings.ron:10:33: error: "),
+        bindings.starts_with("input/bindings.ron:12:33: error: "),
         "{bindings}"
     );
     assert!(bindings.contains("MouseMotoin"), "{bindings}");
@@ -545,8 +549,8 @@ fn folder_arguments_may_end_with_a_separator_or_be_the_content_folder() {
     let itself = data_of(&["validate", "--content", arg(&dir), arg(&dir)]);
     assert_eq!(formats(&itself), formats(&all));
     assert_eq!(
-        itself["validated"], 59,
-        "with the example scenarios and the three UI screens"
+        itself["validated"], 67,
+        "with the example scenarios, the three UI screens, the effects and the sound"
     );
     let out = Command::new(env!("CARGO_BIN_EXE_ferro"))
         .args(common::with_game(&[

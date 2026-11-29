@@ -42,10 +42,10 @@ Scene(
         (name: "floor_arrow",
          components: { "Decal": (image: Cell(Arrow), size: (0.6, 0.2, 1.0), roughness: 0.55) },
          transform: (pos: (0, 0, -3.5))),
-        // A column of smoke beyond the right end of the wall, already risen at the first frame:
-        // it started 4 s before the scene.
+        // A column of smoke to the right of the course, in front of the right end of the wall,
+        // already risen at the first frame: it started 4 s before the scene.
         (name: "smoke",
          components: { "ParticleEmitter": (effect: "particles/smoke.ron", start_delay: -4.0) },
-         transform: (pos: (8, 0, -17))),
+         transform: (pos: (6.5, 0, -9))),
     ],
 )

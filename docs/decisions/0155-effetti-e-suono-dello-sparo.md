@@ -3,6 +3,8 @@
 - Stato: Accettata
 - Data: 2026-11-29
 - Milestone: M8 (parte ECS)
+- Precisata da: [ADR-0156](0156-effetti-del-trainer-e-dod-di-m8.md) (effetti e suono dello sparo
+  del trainer, scenario e verifica della DoD di M8)
 
 ## Contesto
 
