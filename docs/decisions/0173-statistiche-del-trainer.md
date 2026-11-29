@@ -80,14 +80,19 @@ dopo i valori liberi), ogni round con l'angolo per nome, il peek, l'esito, i tic
 totali e il riepilogo. `SessionSummary::write(path)` lo scrive in JSON leggibile (LF, newline
 finale). Lo chiama chi esegue il gioco, alla fine della sessione (`SessionEnded`): il runner con
 finestra, uno strumento o un test, che sceglie il nome del file, anche con data e ora. La
-simulazione non legge l'orologio e non scrive file.
+simulazione non legge l'orologio e non scrive file. Oggi lo chiamano solo i test: i runner
+generici (`ferro sim`, `ferro scenario`, poi `ferro run`) non conoscono i tipi del trainer, e un
+`Game` non ha un aggancio per scrivere i suoi file alla fine di un'esecuzione (richiesta sotto).
 
 **Valori dell'HUD.** `hud::values(world)` restituisce un `ferro_ui::Values` (chiave → numero,
 testo o booleano, ADR-0080) letto dallo stato simulato, mai scritto: il gioco in finestra lo
 passa al layout a ogni frame. La sessione è la prima entità con `SessionState`, il giocatore
 quello della sessione (senza sessione il primo `InputControlled`), l'arma il suo figlio con
-`Weapon`. Una chiave senza valore (niente sessione, nessuna reazione misurata) manca, e l'HUD
-mostra `--`. Le chiavi, in `hud::KEYS`:
+`Weapon`. Una chiave senza valore (niente sessione, nessuna reazione misurata, una riserva
+infinita) manca, e l'HUD mostra `--`. Ogni chiave ha sempre lo stesso tipo di valore, qualunque
+sia il contenuto: `hud::KEYS` le elenca con il tipo (`ValueKind`: `Number`, `Text`, `Bool`) e
+`hud::kind_of` lo dà per nome, così l'HUD sa se una chiave va in un numero formattato, in una
+barra o in un testo. Le chiavi:
 
 | Chiave | Valore |
 |--------|--------|
@@ -98,7 +103,8 @@ mostra `--`. Le chiavi, in `hud::KEYS`:
 | `session.next_round_in` | secondi al prossimo round, fra un round e l'altro |
 | `session.kills`, `session.deaths`, `session.timeouts` | i round finiti così |
 | `player.health`, `player.health_max`, `player.alive` | la salute del giocatore |
-| `weapon.ammo`, `weapon.magazine`, `weapon.reserve`, `weapon.reloading` | l'arma; `reserve` è `∞` per una riserva infinita |
+| `weapon.ammo`, `weapon.magazine`, `weapon.reserve`, `weapon.reloading` | l'arma (numeri; `reloading` booleano); `reserve` manca per una riserva infinita |
+| `weapon.reserve_infinite` | booleano: la riserva è infinita (l'HUD mostra `∞`) |
 | `round.visible` | la testa si è vista nel round |
 | `round.reaction_ms`, `round.time_to_kill_ms`, `round.placement_error_deg` | le misure del round |
 | `round.first_shot` | la parte colpita dal primo colpo (`head`, `body`, `legs`) o `miss` |
@@ -141,6 +147,11 @@ mostra `--`. Le chiavi, in `hud::KEYS`:
   controller FPS no, perché lì non c'è una sessione.
 - La crate del trainer dipende da `ferro_ui` (i valori dell'HUD e il mirino, ADR-0174), `libm`,
   `serde_json` e `thiserror`.
+- Richiesta all'engine (`ferro_app`, CLI): un aggancio del `Game` chiamato alla fine di
+  un'esecuzione (o a ogni `SessionEnded`) con `&World` e la cartella di output, dove il gioco
+  scrive i suoi file e il runner sceglie il nome (`ferro sim --out`, `ferro scenario --out`, il
+  runner con finestra). Finché manca, nessun comando scrive lo storico JSON: lo producono
+  `SessionSummary::of` e `write`, chiamati dai test (`tests/session.rs`).
 - Test: unitari della visibilità (davanti, dietro, fuori dal frustum, muro in mezzo), dell'errore
   del mirino, dei tempi, del riepilogo e dei valori dell'HUD; gli scenari con input scriptato
   (reazione ed errore del mirino noti per costruzione); il riepilogo JSON di una sessione intera.

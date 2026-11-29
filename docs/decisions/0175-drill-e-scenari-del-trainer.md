@@ -49,6 +49,7 @@ arriva al bot del round.
 | `preset_easy`, `preset_medium`, `preset_hard`, `preset_pro` | drill | i valori del preset con quelli liberi e i parametri del round in tick |
 | `bot_kills_passive_player` | `duel` | il bot spara e uccide al tick della sua reazione |
 | `stats_scripted_kill` | `duel` | reazione, tempo per uccidere, primo colpo ed errore del mirino noti per costruzione (ADR-0173) |
+| `round_first_tick` | `duel` | il round è piazzato alla fine del tick prima (ADR-0172): visuale e camera dritte già nello stato del tick 63, `look_at` e sparo del tick 64 dalla partenza, nella copertura e non nel pavimento guardato prima |
 | `standard_session` | mappa | una sessione standard intera: uccisioni, una morte, timeout e il riepilogo |
 
 **Valori `f32`.** Lo stato in JSON scrive ogni `f32` con il decimale più corto che si rilegge
@@ -81,8 +82,8 @@ uguali su Windows e Linux.
 
 ## Conseguenze
 
-- Cinque scene nuove, quattordici scenari. I conteggi dei file di `ferro validate` nei test della
-  CLI cambiano (richiesta a chi possiede la CLI); `ferro scenario --all` sul trainer li esegue
+- Cinque scene nuove, quindici scenari. I conteggi dei file di `ferro validate` nei test della
+  CLI cambiano con loro (valori fissati aggiornati); `ferro scenario --all` sul trainer li esegue
   tutti.
 - Al runner servirebbero: override dei componenti nello scenario, un'aspettativa di assenza
   (`NoEvent`, oggi si prova con lo stato: munizioni, salute) e la cattura degli screenshot

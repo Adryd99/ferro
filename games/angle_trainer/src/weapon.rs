@@ -2,6 +2,7 @@
 //! trigger that lets the engine fire only the shots the weapon can fire.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU32;
 
 use ferro_app::gameplay::Hitscan;
 use ferro_core::{SimTime, Tick};
@@ -32,11 +33,11 @@ pub struct Weapon {
     /// `damage_multiplier` of the hitbox hit.
     #[serde(default)]
     pub multipliers: BTreeMap<String, f32>,
-    /// Ticks between two shots, at least 1: after a shot at tick T the next fires from tick
-    /// T + interval.
-    pub fire_interval_ticks: u32,
-    /// Rounds per magazine, at least 1.
-    pub magazine: u32,
+    /// Ticks between two shots, at least 1 (a file with 0 does not load): after a shot at tick
+    /// T the next fires from tick T + interval.
+    pub fire_interval_ticks: NonZeroU32,
+    /// Rounds per magazine, at least 1 (a file with 0 does not load).
+    pub magazine: NonZeroU32,
     /// Ticks a reload takes.
     pub reload_ticks: u32,
     /// Rounds in reserve beyond the magazine.
@@ -80,20 +81,11 @@ impl Weapon {
         }
     }
 
-    /// The values the trigger cannot use: a zero interval or magazine, a multiplier that is
-    /// negative or not finite.
+    /// The values the weapon cannot use: a damage multiplier that is negative or not finite. A
+    /// zero interval or magazine cannot even be written: the file does not load, and
+    /// `ferro validate` names its line and field (ADR-0170).
     pub fn problems(&self) -> Vec<Problem> {
         let mut problems = Vec::new();
-        if self.fire_interval_ticks == 0 {
-            problems.push(Problem::new(
-                "Weapon.fire_interval_ticks",
-                "at least 1 tick",
-                0,
-            ));
-        }
-        if self.magazine == 0 {
-            problems.push(Problem::new("Weapon.magazine", "at least 1 round", 0));
-        }
         for (part, multiplier) in &self.multipliers {
             if !(multiplier.is_finite() && *multiplier >= 0.0) {
                 problems.push(Problem::new(
@@ -129,7 +121,7 @@ impl WeaponState {
     /// A full magazine and reserve, ready to fire at `now`.
     pub fn full(weapon: &Weapon, now: Tick) -> Self {
         Self {
-            ammo: weapon.magazine,
+            ammo: weapon.magazine.get(),
             reserve: match weapon.reserve {
                 Reserve::Infinite => None,
                 Reserve::Rounds(rounds) => Some(rounds),
@@ -142,7 +134,7 @@ impl WeaponState {
     /// Whether a reload could take rounds from the reserve to fill the magazine.
     fn can_reload(&self, weapon: &Weapon) -> bool {
         self.reload_until.is_none()
-            && self.ammo < weapon.magazine
+            && self.ammo < weapon.magazine.get()
             && self.reserve.is_none_or(|rounds| rounds > 0)
     }
 
@@ -152,7 +144,7 @@ impl WeaponState {
             return;
         }
         self.reload_until = None;
-        let missing = weapon.magazine.saturating_sub(self.ammo);
+        let missing = weapon.magazine.get().saturating_sub(self.ammo);
         let taken = self.reserve.map_or(missing, |rounds| rounds.min(missing));
         self.ammo += taken;
         if let Some(rounds) = &mut self.reserve {
@@ -203,21 +195,31 @@ pub fn refill(world: &mut World, shooter: Entity, now: Tick) {
 }
 
 /// `trainer_trigger` (phase `PreUpdate`, before the engine fires in `Gameplay`, ADR-0170):
-/// gives every new weapon its [`WeaponState`] and ends the reloads that are due; then, for every
-/// input-controlled shooter with a `Hitscan` and a weapon, goes through the tick's presses in
-/// order: the reload action starts a reload, and a press of the fire action is kept only if
-/// the weapon can fire it (shooter alive, not reloading, a round in the magazine, `next_fire`
-/// reached), taking a round and starting a reload when the magazine empties. The presses it
-/// cannot fire are removed from the `InputFrame`, so the engine's `gameplay_fire_hitscan` fires
-/// exactly the shots that went off. A shooter without a weapon is not limited.
+/// gives every new weapon its [`WeaponState`], logging as an error the values it cannot use
+/// ([`Weapon::problems`], once: when it adds the state), and ends the reloads that are due;
+/// then, for every input-controlled shooter with a `Hitscan` and a weapon, goes through the
+/// tick's presses in order: the reload action starts a reload, and a press of the fire action
+/// is kept only if the weapon can fire it (shooter alive, not reloading, a round in the
+/// magazine, `next_fire` reached), taking a round and starting a reload when the magazine
+/// empties. The presses it cannot fire are removed from the `InputFrame`, so the engine's
+/// `gameplay_fire_hitscan` fires exactly the shots that went off. A shooter without a weapon is
+/// not limited.
 pub fn trigger(world: &mut World) {
     let now = world.resource::<SimTime>().tick;
-    let new: Vec<(Entity, WeaponState)> = world
+    let new: Vec<(Entity, WeaponState, Vec<Problem>)> = world
         .query_filtered::<&Weapon, Without<WeaponState>>()
         .iter()
-        .map(|(entity, weapon)| (entity, WeaponState::full(weapon, now)))
+        .map(|(entity, weapon)| (entity, WeaponState::full(weapon, now), weapon.problems()))
         .collect();
-    for (entity, state) in new {
+    for (entity, state, problems) in new {
+        if !problems.is_empty() {
+            let problems: Vec<String> = problems.iter().map(ToString::to_string).collect();
+            tracing::error!(
+                weapon = world.name_of(entity).unwrap_or("?"),
+                problems = %problems.join("; "),
+                "the weapon's values cannot be used"
+            );
+        }
         // Alive: the query just found it.
         let _ = world.insert(entity, state);
     }
@@ -268,7 +270,7 @@ fn pull(world: &mut World, shooter: Entity, weapon: Entity, fire_action: &str, n
                 alive && state.reload_until.is_none() && state.ammo > 0 && now >= state.next_fire;
             if ready {
                 state.ammo -= 1;
-                state.next_fire = after(now, definition.fire_interval_ticks.max(1));
+                state.next_fire = after(now, definition.fire_interval_ticks.get());
                 if state.ammo == 0 && state.can_reload(&definition) {
                     reloads.push(start_reload(&mut state, &definition, now));
                 }
@@ -309,6 +311,7 @@ fn start_reload(state: &mut WeaponState, weapon: &Weapon, now: Tick) -> Tick {
 #[cfg(test)]
 pub(crate) mod tests {
     use std::collections::BTreeMap;
+    use std::num::NonZeroU32;
 
     use ferro_app::gameplay::Hitscan;
     use ferro_core::{SimTime, Tick, Transform};
@@ -319,12 +322,17 @@ pub(crate) mod tests {
     use super::{RELOAD, ReloadStarted, Reserve, Weapon, WeaponState, refill, trigger, weapon_of};
     use crate::components::Health;
 
+    /// `value`, which the tests never give as 0.
+    pub(crate) fn nonzero(value: u32) -> NonZeroU32 {
+        NonZeroU32::new(value).expect("not 0")
+    }
+
     pub(crate) fn rifle() -> Weapon {
         Weapon {
             damage: 40,
             multipliers: BTreeMap::from([("head".to_owned(), 4.0), ("legs".to_owned(), 0.85)]),
-            fire_interval_ticks: 13,
-            magazine: 3,
+            fire_interval_ticks: nonzero(13),
+            magazine: nonzero(3),
             reload_ticks: 10,
             reserve: Reserve::Rounds(4),
             reload_action: RELOAD.to_owned(),
@@ -398,19 +406,67 @@ pub(crate) mod tests {
         assert_eq!(rifle.damage_on("arm", -1.0), 0);
         assert!(rifle.problems().is_empty());
         let broken = Weapon {
-            fire_interval_ticks: 0,
-            magazine: 0,
-            multipliers: BTreeMap::from([("head".to_owned(), -1.0)]),
+            multipliers: BTreeMap::from([
+                ("head".to_owned(), -1.0),
+                ("legs".to_owned(), f32::INFINITY),
+                ("body".to_owned(), 0.0),
+            ]),
             ..rifle
         };
-        let fields: Vec<String> = broken.problems().into_iter().map(|p| p.field).collect();
+        let problems: Vec<String> = broken.problems().iter().map(ToString::to_string).collect();
         assert_eq!(
-            fields,
+            problems,
             [
-                "Weapon.fire_interval_ticks",
-                "Weapon.magazine",
-                "Weapon.multipliers.head"
+                "`Weapon.multipliers.head`: expected a finite number >= 0, found -1",
+                "`Weapon.multipliers.legs`: expected a finite number >= 0, found inf"
             ]
+        );
+    }
+
+    #[test]
+    fn a_weapon_without_rounds_or_interval_does_not_load() {
+        let file = |magazine: u32, interval: u32| {
+            format!(
+                "(damage: 40, fire_interval_ticks: {interval}, magazine: {magazine}, \
+                 reload_ticks: 10)"
+            )
+        };
+        let weapon: Weapon = ferro_core::from_ron(&file(25, 13), "weapons/w.ron").expect("valid");
+        assert_eq!(
+            (weapon.magazine.get(), weapon.fire_interval_ticks.get()),
+            (25, 13)
+        );
+        assert_eq!(weapon.reserve, Reserve::Infinite);
+        assert_eq!(weapon.reload_action, RELOAD);
+        for (magazine, interval) in [(0, 13), (25, 0)] {
+            let error = ferro_core::from_ron::<Weapon>(&file(magazine, interval), "weapons/w.ron")
+                .expect_err("a zero");
+            let text = error.to_string();
+            assert!(
+                text.starts_with("weapons/w.ron:1:") && text.contains("nonzero"),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_trigger_reports_a_weapon_it_cannot_use_once() {
+        let weapon = Weapon {
+            multipliers: BTreeMap::from([("head".to_owned(), f32::NAN)]),
+            ..rifle()
+        };
+        let (mut world, _, child) = world(weapon);
+        // Reported as an error when the state is added, not again; the weapon still fires.
+        let logged = crate::logs::errors(|| {
+            assert_eq!(tick(&mut world, 0, &["Fire"]), ["Fire"]);
+            tick(&mut world, 1, &[]);
+        });
+        assert_eq!(state(&world, child).ammo, 2);
+        assert_eq!(logged.len(), 1, "{logged:?}");
+        assert!(
+            logged[0].starts_with("the weapon's values cannot be used; weapon=?; problems=")
+                && logged[0].contains("`Weapon.multipliers.head`: expected a finite number"),
+            "{logged:?}"
         );
     }
 
@@ -497,9 +553,9 @@ pub(crate) mod tests {
     #[test]
     fn an_infinite_reserve_and_an_instant_reload() {
         let weapon = Weapon {
-            magazine: 1,
+            magazine: nonzero(1),
             reload_ticks: 0,
-            fire_interval_ticks: 1,
+            fire_interval_ticks: nonzero(1),
             reserve: Reserve::Infinite,
             ..rifle()
         };

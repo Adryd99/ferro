@@ -11,7 +11,7 @@
 //! - the bots: the [`Angle`]s of the map, the peek programs and the free peek ([`bot_peek`]),
 //!   their line of sight, reaction and accuracy ([`bot_sight`], [`bot_fire`]) (ADR-0171);
 //! - sessions of rounds from a session file with a [`Difficulty`] preset, as simulated state on
-//!   the session's entity ([`session`], [`round_end`], ADR-0172);
+//!   the session's entity ([`session`], [`round_end`], [`round_start`], ADR-0172);
 //! - the statistics of every round and of the session ([`stats`], [`SessionStats`]), the
 //!   values the HUD binds ([`hud::values`]) and the JSON summary of a session
 //!   ([`SessionSummary`]) (ADR-0173);
@@ -32,6 +32,7 @@
 //! |-------|---------|
 //! | `PreUpdate` | [`SESSION`], [`TRIGGER`] |
 //! | `Gameplay` | [`DAMAGE`], [`BOT_PEEK`], [`BOT_SIGHT`], [`BOT_FIRE`], [`STATS`], [`ROUND_END`] |
+//! | `Physics` | [`ROUND_START`] |
 
 mod angle;
 mod bot;
@@ -39,6 +40,8 @@ mod components;
 mod damage;
 mod difficulty;
 pub mod hud;
+#[cfg(test)]
+mod logs;
 mod peek;
 mod problem;
 mod session;
@@ -62,8 +65,9 @@ pub use difficulty::{Difficulty, PeekWeights, draw_ms};
 pub use peek::{BOT_PEEK, bot_peek, step_program};
 pub use problem::Problem;
 pub use session::{
-    AngleOrder, ROUND_END, RoundEnded, RoundOutcome, RoundResult, RoundStarted, SESSION,
-    SessionEnded, SessionLength, SessionPhase, SessionPlan, SessionState, round_end, session,
+    AngleOrder, ROUND_END, ROUND_START, RoundEnded, RoundOutcome, RoundResult, RoundStarted,
+    SESSION, SessionEnded, SessionLength, SessionPhase, SessionPlan, SessionState, round_end,
+    round_start, session,
 };
 pub use settings::{FovSetting, Settings};
 pub use stats::{
@@ -116,5 +120,6 @@ pub fn setup(builder: &mut AppBuilder) {
         .add_system(Phase::Gameplay, BOT_SIGHT, bot_sight)
         .add_system(Phase::Gameplay, BOT_FIRE, bot_fire)
         .add_system(Phase::Gameplay, STATS, stats)
-        .add_system(Phase::Gameplay, ROUND_END, round_end);
+        .add_system(Phase::Gameplay, ROUND_END, round_end)
+        .add_system(Phase::Physics, ROUND_START, round_start);
 }

@@ -178,9 +178,9 @@ fn the_rifle_is_the_vandal_at_128_ticks_per_second() {
         "the Vandal's damage"
     );
     // 9.75 rounds per second in Valorant: 13 ticks at 128 Hz (9.85 per second).
-    assert_eq!(rifle.fire_interval_ticks, 13);
+    assert_eq!(rifle.fire_interval_ticks.get(), 13);
     assert_eq!(
-        (rifle.magazine, rifle.reload_ticks),
+        (rifle.magazine.get(), rifle.reload_ticks),
         (25, 320),
         "2.5 s to reload"
     );

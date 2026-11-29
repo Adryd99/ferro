@@ -389,3 +389,38 @@ fn the_broken_examples_give_the_expected_diagnostics() {
         lines.join("\n")
     );
 }
+
+#[test]
+fn a_weapon_without_rounds_does_not_load_and_says_where() {
+    // A weapon file with an empty magazine and no interval, as `ferro validate` and every
+    // command read it (ADR-0170): the loader names the file, the line and the field.
+    let dir = tempfile::tempdir().expect("a folder");
+    let write = |path: &str, text: &str| {
+        let file = dir.path().join(path);
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("folders");
+        std::fs::write(file, text).expect("written");
+    };
+    write(
+        "weapons/broken.ron",
+        "Prefab(\n    components: {\n        \"Weapon\": (\n            damage: 40,\n            \
+         fire_interval_ticks: 13,\n            magazine: 0,\n            reload_ticks: 320,\n        \
+         ),\n    },\n)\n",
+    );
+    write(
+        "scenes/s.ron",
+        "Scene(\n    entities: [\n        (name: \"rifle\", prefab: \"weapons/broken.ron\"),\n    ],\n)\n",
+    );
+    let root = ContentRoot::new(dir.path());
+    let error = GAME
+        .load_scene(&root, &AssetPath::parse("scenes/s.ron").expect("path"))
+        .expect_err("an empty magazine");
+    let lines: Vec<String> = error.diagnostics.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        lines,
+        [
+            "weapons/broken.ron:6:23: error: Expected a nonzero u32 but found the unsigned \
+             integer `0` instead (field `components.Weapon.magazine`, expected a nonzero u32, \
+             found the unsigned integer `0`)"
+        ]
+    );
+}

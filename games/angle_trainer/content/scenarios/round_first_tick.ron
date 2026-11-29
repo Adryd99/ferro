@@ -1,0 +1,30 @@
+// scenarios/round_first_tick.ron: the first tick of a round starts from the placed player
+// (ADR-0172). In scenes/drills/duel.ron the player looks down at the floor from tick 10 (pitch
+// -39°). The session places the round of tick 64 at the end of tick 63: the state of tick 63,
+// what the screen shows when tick 64 starts, already has the player at its start with a level
+// view along -Z and the camera (the eye) level too. The input of tick 64 turns from there: the
+// look_at at the bot's head turns the view 27.87° to the left, level, and the shot of the same
+// tick goes from the start along that view into the cover in front of the bot, not into the
+// floor the player looked at before the round.
+Scenario(
+    scene: "scenes/drills/duel.ron",
+    seed: 3,
+    input: Script([
+        (tick: 10, look_at: "floor"),
+        (tick: 64, look_at: "bot_1/head", action: Fire),
+    ]),
+    run_ticks: 70,
+    expect: [
+        At(tick: 62, entity: "session", check: "SessionState.phase == 'Waiting'"),
+        At(tick: 62, entity: "player", check: "ViewAngles.pitch < -38 && ViewAngles.pitch > -40"),
+        At(tick: 63, entity: "session", check: "SessionState.phase == 'Live' && SessionState.round == 1 && SessionState.round_started == 64"),
+        At(tick: 63, entity: "player", check: "ViewAngles.yaw == 0 && ViewAngles.pitch == 0"),
+        At(tick: 63, entity: "player/eye", check: "Attachment.local.rotation[0] == 0 && Transform.rotation[0] == 0"),
+        Event(kind: "RoundStarted", entity: "angle", within_ticks: (64, 64)),
+        At(tick: 64, entity: "player", check: "TickStartView.yaw == 0 && TickStartView.pitch == 0"),
+        At(tick: 64, entity: "player", check: "ViewAngles.yaw > 27.8 && ViewAngles.yaw < 27.9 && ViewAngles.pitch == 0"),
+        Event(kind: "Shot", by: "player", entity: "cover", within_ticks: (64, 64)),
+        At(tick: 64, entity: "session", check: "SessionStats.current.shots == 1 && SessionStats.current.hits == 0"),
+        NoErrors,
+    ],
+)

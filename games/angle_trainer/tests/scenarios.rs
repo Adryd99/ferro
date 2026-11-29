@@ -21,10 +21,11 @@ const FINAL_HASHES: &[(&str, &str)] = &[
     ("peek_jiggle", "b57bd19c5b9781cf"),
     ("peek_shoulder", "a4d6a71b01e4143a"),
     ("peek_wide", "b2f908ca37f3f0d2"),
-    ("preset_easy", "a8efe921ab33337b"),
-    ("preset_hard", "ed308e31a66df71c"),
-    ("preset_medium", "2391923b96d8b5d3"),
-    ("preset_pro", "9fb0209fad8494a9"),
+    ("preset_easy", "622056d84ac8867e"),
+    ("preset_hard", "a74197ec356fa15b"),
+    ("preset_medium", "ee31afdde80831bc"),
+    ("preset_pro", "a42cf0fe7ff718a4"),
+    ("round_first_tick", "ae8b3983a3717647"),
     ("stats_scripted_kill", "08cef32416261a75"),
 ];
 
@@ -35,7 +36,7 @@ const SESSION: &str = "scenarios/standard_session.ron";
 const SESSION_HASH: &str = "b7162ac8430fbafb";
 
 /// Hash of the per-tick hashes of [`SESSION`]; Windows and Linux must agree.
-const SESSION_CHAIN: &str = "2c3b074de5fdd802";
+const SESSION_CHAIN: &str = "768845a48b324445";
 
 /// Every scenario file of the trainer, in path order.
 fn scenario_files() -> Vec<String> {
@@ -109,6 +110,7 @@ fn every_scenario_of_the_trainer_passes_with_its_final_state() {
         "preset_medium",
         "preset_hard",
         "preset_pro",
+        "round_first_tick",
     ] {
         assert!(
             FINAL_HASHES.iter().any(|(name, _)| *name == required),

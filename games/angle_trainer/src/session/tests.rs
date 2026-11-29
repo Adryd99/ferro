@@ -2,8 +2,8 @@
 
 use std::collections::BTreeSet;
 
-use ferro_app::gameplay::PoseHistory;
-use ferro_core::math::Vec3;
+use ferro_app::gameplay::{Eye, PoseHistory, eye_rotation};
+use ferro_core::math::{Quat, Vec3};
 use ferro_core::{SimTime, Tick, TickRate, Transform, WorldRng};
 use ferro_ecs::{Entity, Name, World};
 use ferro_input::ViewAngles;
@@ -13,12 +13,13 @@ use ferro_scene::Attachment;
 use super::start::yaw_degrees;
 use super::{
     AngleOrder, RoundEnded, RoundOutcome, RoundStarted, SessionEnded, SessionLength, SessionPhase,
-    SessionPlan, SessionState, round_end, session,
+    SessionPlan, SessionState, round_end, round_start, session,
 };
 use crate::angle::{Angle, Side};
 use crate::bot::BotRound;
 use crate::components::{BotBrain, Health, Peek, PeekMotion, PeekPhase, SpawnPoint};
 use crate::difficulty::Difficulty;
+use crate::logs::errors;
 use crate::stats::{RoundStats, SessionStats, StatsSummary};
 use crate::weapon::{Weapon, WeaponState};
 
@@ -125,6 +126,20 @@ impl Session {
             .expect("player");
         world
             .spawn((
+                Name::new("player/eye"),
+                Eye {},
+                Attachment {
+                    parent: player,
+                    local: Transform {
+                        translation: Vec3::new(0.0, 1.62, 0.0),
+                        rotation: eye_rotation(ViewAngles::new(90.0, 10.0)),
+                        ..Transform::default()
+                    },
+                },
+            ))
+            .expect("eye");
+        world
+            .spawn((
                 Name::new("player/weapon"),
                 crate::weapon::tests::rifle(),
                 Attachment {
@@ -144,11 +159,13 @@ impl Session {
     }
 
     /// Runs the session's systems for one tick, as the app does: events of the previous tick
-    /// dropped, then `PreUpdate` and the end of `Gameplay`, then the clock.
+    /// dropped, then `PreUpdate`, the end of `Gameplay` and the end of `Physics`, then the
+    /// clock.
     fn tick(&mut self) {
         self.world.clear_events();
         session(&mut self.world);
         round_end(&mut self.world);
+        round_start(&mut self.world);
         self.world.resource_mut::<SimTime>().advance();
     }
 
@@ -189,7 +206,7 @@ impl Session {
 }
 
 #[test]
-fn a_session_waits_then_places_the_bot_and_the_player() {
+fn a_session_waits_then_places_the_round_at_the_end_of_the_tick_before() {
     let mut s = Session::new(plan(SessionLength::Rounds(3), AngleOrder::Fixed));
     s.tick();
     let state = s.state();
@@ -211,14 +228,10 @@ fn a_session_waits_then_places_the_bot_and_the_player() {
         .clone();
     assert_eq!((waiting.active, waiting.target), (false, Some(s.player)));
     s.tick();
-    s.tick();
     assert_eq!(s.state().phase, SessionPhase::Waiting);
+    // Tick 2 places the round whose first tick is 3, at its end.
+    s.tick();
     assert_eq!(s.now(), 3);
-    s.world.clear_events();
-    super::session(&mut s.world);
-    let started = s.world.events::<RoundStarted>().to_vec();
-    assert_eq!(started.len(), 1);
-    assert_eq!((started[0].round, started[0].angle), (1, s.angles[0]));
     let state = s.state();
     assert_eq!(
         (
@@ -229,6 +242,10 @@ fn a_session_waits_then_places_the_bot_and_the_player() {
         ),
         (SessionPhase::Live, 1, Tick(3), Tick(13))
     );
+    assert!(
+        s.world.events::<RoundStarted>().is_empty(),
+        "announced in its first tick"
+    );
     // The bot behind the first angle, facing as it faces, with the round's draws.
     let bot = s
         .world
@@ -237,10 +254,10 @@ fn a_session_waits_then_places_the_bot_and_the_player() {
         .translation;
     assert_eq!(bot, Vec3::new(-5.0, 0.0, 0.0));
     let brain = s.world.get::<BotBrain>(s.bot).expect("brain").clone();
-    assert_eq!(brain.peek, started[0].peek);
     assert!((250..=350).contains(&brain.reaction_ms), "{brain:?}");
     let round = s.world.get::<BotRound>(s.bot).expect("round").clone();
     assert!(round.active);
+    assert_eq!(round.next_shot, Tick(3), "from the round's first tick");
     assert_eq!(
         round.reaction_ticks,
         crate::ticks::ticks_for_ms(brain.reaction_ms, TickRate::DEFAULT)
@@ -254,19 +271,109 @@ fn a_session_waits_then_places_the_bot_and_the_player() {
         !s.world.contains::<PoseHistory>(s.bot),
         "a new history from the new pose"
     );
-    // The player at the angle's start, looking where it looks, still.
+    // The player at the angle's start, looking where it looks, level, still: the eye has the
+    // level view too, so the screen shows it when the round's first tick starts.
     let player = *s.world.get::<Transform>(s.player).expect("transform");
     assert_eq!(player.translation, Vec3::new(-5.0, 0.0, 10.0));
     let view = *s.world.get::<ViewAngles>(s.player).expect("view");
     assert_eq!((view.yaw, view.pitch), (0.0, 0.0));
+    let eye = s.world.find_by_name("player/eye").expect("eye");
+    let local = s.world.get::<Attachment>(eye).expect("attached").local;
+    assert_eq!(local.rotation, Quat::IDENTITY, "pitch 0");
+    assert_eq!(local.translation, Vec3::new(0.0, 1.62, 0.0), "where it was");
     assert_eq!(
         s.world.get::<MoveState>(s.player).expect("move").velocity,
         Vec3::ZERO
     );
     let weapon = s.world.find_by_name("player/weapon").expect("weapon");
+    let refilled = s
+        .world
+        .get::<WeaponState>(weapon)
+        .expect("refilled")
+        .clone();
+    assert_eq!((refilled.ammo, refilled.next_fire), (3, Tick(3)));
+    // Tick 3, the round's first: the session announces it.
+    s.world.clear_events();
+    super::session(&mut s.world);
+    let started = s.world.events::<RoundStarted>().to_vec();
+    assert_eq!(started.len(), 1);
     assert_eq!(
-        s.world.get::<WeaponState>(weapon).expect("refilled").ammo,
-        3
+        (started[0].round, started[0].angle, started[0].tick),
+        (1, s.angles[0], Tick(3))
+    );
+    assert_eq!(
+        (started[0].peek, started[0].reaction_ms),
+        (brain.peek, brain.reaction_ms)
+    );
+    s.world.resource_mut::<SimTime>().advance();
+    s.world.clear_events();
+    super::session(&mut s.world);
+    assert!(
+        s.world.events::<RoundStarted>().is_empty(),
+        "once: the next tick is no round's first"
+    );
+}
+
+#[test]
+fn a_round_ends_in_the_state_of_its_last_tick_even_without_a_pause() {
+    let mut s = Session::new(SessionPlan {
+        round_delay_ms: 0,
+        ..plan(SessionLength::Rounds(2), AngleOrder::Fixed)
+    });
+    s.tick();
+    // The first round is placed at the end of the session's first tick.
+    let state = s.state();
+    assert_eq!(
+        (state.phase, state.round_started),
+        (SessionPhase::Live, Tick(1))
+    );
+    s.kill(s.bot);
+    s.tick();
+    // The state of tick 1 still shows the dead bot; the next round is placed at the end of
+    // tick 2.
+    let state = s.state();
+    assert_eq!(
+        (state.phase, state.kills, state.next_round_at),
+        (SessionPhase::Waiting, 1, Tick(3))
+    );
+    assert_eq!(
+        s.world.get::<Health>(s.bot).expect("health").current,
+        Some(0)
+    );
+    s.tick();
+    let state = s.state();
+    assert_eq!(
+        (state.phase, state.round, state.round_started),
+        (SessionPhase::Live, 2, Tick(3))
+    );
+    assert_eq!(s.world.get::<Health>(s.bot).expect("health").current, None);
+}
+
+#[test]
+fn a_timed_session_ends_between_rounds_in_its_last_tick() {
+    // 1 second (128 ticks), and a pause of 2 s before the first round: no round ever starts.
+    let mut s = Session::new(SessionPlan {
+        round_delay_ms: 2000,
+        ..plan(SessionLength::Seconds(1), AngleOrder::Fixed)
+    });
+    let mut ended = Vec::new();
+    for _ in 0..140 {
+        let tick = s.now();
+        s.tick();
+        ended.extend(
+            s.world
+                .events::<SessionEnded>()
+                .iter()
+                .map(|e| (tick, e.clone())),
+        );
+    }
+    assert_eq!(ended.len(), 1);
+    let (tick, summary) = &ended[0];
+    assert_eq!((*tick, summary.rounds, summary.ticks), (127, 0, 128));
+    let state = s.state();
+    assert_eq!(
+        (state.phase, state.ended),
+        (SessionPhase::Finished, Some(Tick(127)))
     );
 }
 
@@ -274,8 +381,9 @@ fn a_session_waits_then_places_the_bot_and_the_player() {
 fn rounds_end_on_a_kill_a_death_or_a_timeout() {
     let mut s = Session::new(plan(SessionLength::Rounds(3), AngleOrder::Fixed));
     s.until(SessionPhase::Live, 10);
-    // The round started in tick 3; tick 4 is about to run.
+    // The round was placed at the end of tick 2; tick 3, its first, is about to run.
     let first = s.now();
+    assert_eq!(first, 3);
     s.kill(s.bot);
     s.world.clear_events();
     round_end(&mut s.world);
@@ -285,7 +393,7 @@ fn rounds_end_on_a_kill_a_death_or_a_timeout() {
         (ended[0].round, ended[0].outcome, ended[0].angle),
         (1, RoundOutcome::Kill, s.angles[0])
     );
-    assert_eq!((ended[0].started.0, ended[0].ended.0), (first - 1, first));
+    assert_eq!((ended[0].started.0, ended[0].ended.0), (first, first));
     let state = s.state();
     assert_eq!((state.phase, state.kills), (SessionPhase::Waiting, 1));
     assert_eq!(
@@ -294,6 +402,8 @@ fn rounds_end_on_a_kill_a_death_or_a_timeout() {
         "the delay after the round"
     );
     assert!(!s.world.get::<BotRound>(s.bot).expect("round").active);
+    round_start(&mut s.world);
+    assert_eq!(s.state().phase, SessionPhase::Waiting, "not yet");
     s.world.resource_mut::<SimTime>().advance();
 
     // The second round: the bot is healed and goes behind the second angle; the player dies.
@@ -315,9 +425,9 @@ fn rounds_end_on_a_kill_a_death_or_a_timeout() {
         s.world.get::<Health>(s.player).expect("health").current,
         None
     );
-    let start = s.now() - 1;
+    let start = s.now();
     let ran = s.until(SessionPhase::Finished, 20);
-    assert_eq!(ran, 9, "the rest of the round's 10 ticks");
+    assert_eq!(ran, 10, "the round's 10 ticks");
     let state = s.state();
     let last = state.results.last().expect("a result").clone();
     assert_eq!(
@@ -418,7 +528,7 @@ fn a_session_that_cannot_run_says_why() {
     {
         difficulty.accuracy = 2.0;
     }
-    s.tick();
+    let logged = errors(|| s.tick());
     let state = s.state();
     assert_eq!(state.phase, SessionPhase::Finished);
     assert_eq!(
@@ -434,6 +544,35 @@ fn a_session_that_cannot_run_says_why() {
     );
     assert_eq!(s.world.events::<SessionEnded>()[0].rounds, 0);
     assert!(!s.world.contains::<BotRound>(s.bot), "the bot stays free");
+    // Logged as an error: nothing else reports these values (`ferro validate` does not
+    // check them).
+    assert_eq!(logged.len(), 1, "{logged:?}");
+    assert!(
+        logged[0].starts_with("the session cannot run; session=session; problems=")
+            && logged[0].contains("`SessionPlan.bot`"),
+        "{logged:?}"
+    );
+}
+
+#[test]
+fn a_session_does_not_run_with_a_weapon_it_cannot_use() {
+    let mut s = Session::new(plan(SessionLength::Rounds(1), AngleOrder::Fixed));
+    let weapon = s.world.find_by_name("player/weapon").expect("weapon");
+    if let Some(weapon) = s.world.get_mut::<Weapon>(weapon) {
+        weapon.multipliers.insert("head".to_owned(), f32::NAN);
+    }
+    let logged = errors(|| s.tick());
+    let state = s.state();
+    assert_eq!(state.phase, SessionPhase::Finished);
+    assert_eq!(
+        state.problems,
+        ["`player/weapon: Weapon.multipliers.head`: expected a finite number >= 0, found NaN"]
+    );
+    assert_eq!(logged.len(), 1, "{logged:?}");
+    assert!(
+        logged[0].contains("player/weapon: Weapon.multipliers.head"),
+        "{logged:?}"
+    );
 }
 
 #[test]
@@ -446,7 +585,7 @@ fn a_second_session_of_the_scene_does_not_run() {
             plan(SessionLength::Rounds(1), AngleOrder::Fixed),
         ))
         .expect("other");
-    s.tick();
+    let logged = errors(|| s.tick());
     assert_eq!(s.state().phase, SessionPhase::Waiting);
     let refused = s.world.get::<SessionState>(other).expect("refused").clone();
     assert_eq!(refused.phase, SessionPhase::Finished);
@@ -454,6 +593,7 @@ fn a_second_session_of_the_scene_does_not_run() {
         refused.problems,
         ["another session of the scene is running"]
     );
+    assert!(logged.is_empty(), "a warning, not an error: {logged:?}");
 }
 
 #[test]
@@ -515,5 +655,8 @@ fn yaws_follow_the_view_convention() {
     );
     // The player's weapon is refilled to its own magazine.
     let rifle: Weapon = crate::weapon::tests::rifle();
-    assert_eq!(WeaponState::full(&rifle, Tick(4)).ammo, rifle.magazine);
+    assert_eq!(
+        WeaponState::full(&rifle, Tick(4)).ammo,
+        rifle.magazine.get()
+    );
 }

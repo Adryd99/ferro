@@ -25,7 +25,7 @@ const MAP: &str = "scenes/trainer_map.ron";
 /// ticks); Windows and Linux must agree. It changes with the map, the standard session, the
 /// medium preset, the player's prefab or the trainer's systems: run the test on both systems,
 /// then update both constants.
-const SESSION_CHAIN: &str = "80bb20857d9f197e";
+const SESSION_CHAIN: &str = "5a77ce41c566d39b";
 
 /// State hash at the end of that session; Windows and Linux must agree.
 const SESSION_HASH: &str = "3fe46c6b347d9143";
@@ -249,7 +249,9 @@ fn each_peek_shows_what_it_should_of_the_bot() {
         );
         let bot = entity(app.world(), "bot_1");
         let (mut farthest, mut distance, mut seen, mut shots) = (0.0_f32, None, false, 0);
-        loop {
+        // The first round ends within 1.5 s of pause and 8 s of round: 1216 ticks.
+        for tick in 0.. {
+            assert!(tick < 5_000, "{peek:?}: the first round never ended");
             app.tick();
             let world = app.world();
             if let Some(round) = world.get::<BotRound>(bot).filter(|round| round.active) {
@@ -424,21 +426,19 @@ fn the_whole_standard_session() {
     assert_eq!(chained.to_string(), SESSION_CHAIN);
 }
 
-#[test]
-fn a_session_restored_in_the_middle_of_a_round_continues_the_same() {
-    let fed = Fed::default();
-    let mut original = map(&fed);
-    // In the middle of the third round or so.
-    play(&mut original, &fed, 1000);
-    let state = original
-        .world()
-        .get::<SessionState>(entity(original.world(), "session"))
+/// The state of the session of `app`.
+fn session_state(app: &App) -> SessionState {
+    app.world()
+        .get::<SessionState>(entity(app.world(), "session"))
         .expect("a session")
-        .clone();
-    eprintln!(
-        "snapshot at tick 999: {:?} round {}",
-        state.phase, state.round
-    );
+        .clone()
+}
+
+/// Restores a snapshot of `original` (taken through its JSON file) into a new app of the map,
+/// then plays `ticks` ticks in both with the scripted player: they must give the same hash at
+/// every tick.
+fn restore_and_compare(original: &mut App, fed: &Fed, ticks: u64) -> App {
+    let at = original.world().resource::<ferro_core::SimTime>().tick.0;
     let text = original
         .world()
         .snapshot()
@@ -448,13 +448,58 @@ fn a_session_restored_in_the_middle_of_a_round_continues_the_same() {
     let refed = Fed::default();
     let mut restored = map(&refed);
     restored.restore(&snapshot).expect("restore");
-    let expected = play(&mut original, &fed, 1500);
-    let continued = play(&mut restored, &refed, 1500);
+    let expected = play(original, fed, ticks);
+    let continued = play(&mut restored, &refed, ticks);
     if let Some(index) = expected.iter().zip(&continued).position(|(a, b)| a != b) {
-        panic!("restored at tick 999, it diverges at tick {}", 1000 + index);
+        panic!(
+            "restored before tick {at}, it diverges at tick {}",
+            at + index as u64
+        );
     }
+    restored
+}
+
+#[test]
+fn a_session_restored_in_the_middle_of_a_round_continues_the_same() {
+    let fed = Fed::default();
+    let mut original = map(&fed);
+    // In the middle of the third round.
+    play(&mut original, &fed, 1000);
+    let state = session_state(&original);
+    assert_eq!(
+        (state.phase, state.round),
+        (SessionPhase::Live, 3),
+        "the snapshot of tick 999 is in a round"
+    );
+    assert!(state.round_started.0 < 999 && state.round_ends_at.0 > 1000);
+    let restored = restore_and_compare(&mut original, &fed, 1500);
     let weapon = entity(restored.world(), "player/weapon");
     assert!(restored.world().get::<WeaponState>(weapon).is_some());
+}
+
+#[test]
+fn a_session_restored_right_after_a_round_is_placed_continues_the_same() {
+    // The round is placed at the end of the tick before its first (ADR-0172): the snapshot of
+    // that tick has the player at its start and its body still where the physics left it, which
+    // the restored app rebuilds at the start.
+    let fed = Fed::default();
+    let mut original = map(&fed);
+    let mut placed = 0;
+    for _ in 0..3000 {
+        play(&mut original, &fed, 1);
+        let state = session_state(&original);
+        let next = original.world().resource::<ferro_core::SimTime>().tick;
+        if state.phase == SessionPhase::Live && state.round_started == next {
+            placed += 1;
+            if placed == 2 {
+                break;
+            }
+        }
+    }
+    assert_eq!(placed, 2, "the second round is placed");
+    let state = session_state(&original);
+    assert_eq!((state.phase, state.round), (SessionPhase::Live, 2));
+    restore_and_compare(&mut original, &fed, 600);
 }
 
 /// The scenario of design §9 as a content file (`scenarios/bot_dies_to_headshot.ron`, written as

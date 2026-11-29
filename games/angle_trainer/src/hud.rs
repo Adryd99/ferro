@@ -3,53 +3,90 @@
 
 use ferro_core::{SimTime, Tick};
 use ferro_ecs::{Entity, World};
-use ferro_ui::Values;
+use ferro_ui::{Value, Values};
 
 use crate::components::{BotBrain, Health};
 use crate::session::{RoundOutcome, SessionLength, SessionPhase, SessionPlan, SessionState};
 use crate::stats::SessionStats;
 use crate::weapon::{Weapon, WeaponState, weapon_of};
 
-/// Every key [`values`] can give, in the order of ADR-0173. A key without a value (no
-/// session, nothing measured yet) is left out, and the HUD shows its missing placeholder.
-pub const KEYS: &[&str] = &[
-    "session.phase",
-    "session.round",
-    "session.rounds",
-    "session.time_left",
-    "session.round_time_left",
-    "session.next_round_in",
-    "session.kills",
-    "session.deaths",
-    "session.timeouts",
-    "player.health",
-    "player.health_max",
-    "player.alive",
-    "weapon.ammo",
-    "weapon.magazine",
-    "weapon.reserve",
-    "weapon.reloading",
-    "round.visible",
-    "round.reaction_ms",
-    "round.time_to_kill_ms",
-    "round.placement_error_deg",
-    "round.first_shot",
-    "round.peek",
-    "round.outcome",
-    "stats.rounds",
-    "stats.shots",
-    "stats.hits",
-    "stats.headshots",
-    "stats.accuracy",
-    "stats.first_shot_accuracy",
-    "stats.headshot_rate",
-    "stats.reaction_ms",
-    "stats.time_to_kill_ms",
-    "stats.placement_error_deg",
+/// The type of the value of a HUD key: a key always has the same one, whatever the content.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ValueKind {
+    /// A number ([`Value::Number`]): counts, seconds, milliseconds, degrees, percentages.
+    Number,
+    /// A text ([`Value::Text`]): one of the words its key lists.
+    Text,
+    /// A flag ([`Value::Bool`]).
+    Bool,
+}
+
+impl ValueKind {
+    /// The kind of `value`.
+    pub fn of(value: &Value) -> Self {
+        match value {
+            Value::Number(_) => Self::Number,
+            Value::Text(_) => Self::Text,
+            Value::Bool(_) => Self::Bool,
+        }
+    }
+}
+
+/// Every key [`values`] can give with the type of its value, in the order of ADR-0173. A key
+/// without a value (no session, nothing measured yet, a reserve that is infinite) is left out,
+/// and the HUD shows its missing placeholder.
+pub const KEYS: &[(&str, ValueKind)] = &[
+    // `waiting`, `live` or `finished`.
+    ("session.phase", ValueKind::Text),
+    ("session.round", ValueKind::Number),
+    ("session.rounds", ValueKind::Number),
+    // Seconds.
+    ("session.time_left", ValueKind::Number),
+    ("session.round_time_left", ValueKind::Number),
+    ("session.next_round_in", ValueKind::Number),
+    ("session.kills", ValueKind::Number),
+    ("session.deaths", ValueKind::Number),
+    ("session.timeouts", ValueKind::Number),
+    ("player.health", ValueKind::Number),
+    ("player.health_max", ValueKind::Number),
+    ("player.alive", ValueKind::Bool),
+    ("weapon.ammo", ValueKind::Number),
+    ("weapon.magazine", ValueKind::Number),
+    // Rounds in reserve; left out when the reserve is infinite.
+    ("weapon.reserve", ValueKind::Number),
+    ("weapon.reserve_infinite", ValueKind::Bool),
+    ("weapon.reloading", ValueKind::Bool),
+    ("round.visible", ValueKind::Bool),
+    // Milliseconds, degrees.
+    ("round.reaction_ms", ValueKind::Number),
+    ("round.time_to_kill_ms", ValueKind::Number),
+    ("round.placement_error_deg", ValueKind::Number),
+    // `head`, `body`, `legs` or `miss`.
+    ("round.first_shot", ValueKind::Text),
+    // `wide`, `jiggle`, `shoulder` or `hold`.
+    ("round.peek", ValueKind::Text),
+    // `kill`, `death` or `timeout`.
+    ("round.outcome", ValueKind::Text),
+    ("stats.rounds", ValueKind::Number),
+    ("stats.shots", ValueKind::Number),
+    ("stats.hits", ValueKind::Number),
+    ("stats.headshots", ValueKind::Number),
+    // Percentages.
+    ("stats.accuracy", ValueKind::Number),
+    ("stats.first_shot_accuracy", ValueKind::Number),
+    ("stats.headshot_rate", ValueKind::Number),
+    // Means in milliseconds and degrees.
+    ("stats.reaction_ms", ValueKind::Number),
+    ("stats.time_to_kill_ms", ValueKind::Number),
+    ("stats.placement_error_deg", ValueKind::Number),
 ];
 
-/// The text of an infinite reserve.
-pub const INFINITE: &str = "∞";
+/// The type of the value of `key`, if [`values`] can give it.
+pub fn kind_of(key: &str) -> Option<ValueKind> {
+    KEYS.iter()
+        .find(|(name, _)| *name == key)
+        .map(|(_, kind)| *kind)
+}
 
 /// The HUD's values of `world` between two ticks: the first session in entity order, its
 /// player (without a session, the first input-controlled entity) and the player's weapon.
@@ -177,16 +214,16 @@ fn player_values(world: &World, player: Entity, values: &mut Values) {
         return;
     };
     if let Some(definition) = world.get::<Weapon>(weapon) {
-        values.set("weapon.magazine", definition.magazine);
+        values.set("weapon.magazine", definition.magazine.get());
     }
     if let Some(state) = world.get::<WeaponState>(weapon) {
         values
             .set("weapon.ammo", state.ammo)
-            .set("weapon.reloading", state.reload_until.is_some());
-        match state.reserve {
-            Some(rounds) => values.set("weapon.reserve", rounds),
-            None => values.set("weapon.reserve", INFINITE),
-        };
+            .set("weapon.reloading", state.reload_until.is_some())
+            .set("weapon.reserve_infinite", state.reserve.is_none());
+        if let Some(rounds) = state.reserve {
+            values.set("weapon.reserve", rounds);
+        }
     }
 }
 
@@ -198,12 +235,35 @@ mod tests {
     use ferro_scene::Attachment;
     use ferro_ui::{Value, ValueSource};
 
-    use super::{INFINITE, KEYS, values};
+    use super::{KEYS, ValueKind, kind_of, values};
     use crate::components::{BotBrain, Health, Peek};
     use crate::session::tests_support::live_state;
     use crate::session::{SessionLength, SessionPhase, SessionPlan, SessionState};
     use crate::stats::{FirstShot, RoundStats, SessionStats, StatsSummary};
     use crate::weapon::{WeaponState, tests::rifle};
+
+    /// Every value of `values` is under a listed key, with the kind the key lists.
+    fn assert_listed(values: &ferro_ui::Values) {
+        for (key, value) in &values.0 {
+            assert_eq!(
+                kind_of(key),
+                Some(ValueKind::of(value)),
+                "{key} = {value:?} is listed with its kind"
+            );
+        }
+    }
+
+    #[test]
+    fn keys_are_listed_once() {
+        let mut names: Vec<&str> = KEYS.iter().map(|(name, _)| *name).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), KEYS.len());
+        assert_eq!(kind_of("weapon.reserve"), Some(ValueKind::Number));
+        assert_eq!(kind_of("weapon.reserve_infinite"), Some(ValueKind::Bool));
+        assert_eq!(kind_of("session.phase"), Some(ValueKind::Text));
+        assert_eq!(kind_of("stats.nothing"), None);
+    }
 
     fn world() -> (World, Entity, Entity) {
         let mut world = World::new();
@@ -236,11 +296,13 @@ mod tests {
         assert_eq!(values.number("weapon.ammo"), Some(3.0));
         assert_eq!(values.number("weapon.magazine"), Some(3.0));
         assert_eq!(values.number("weapon.reserve"), Some(4.0));
+        assert_eq!(
+            values.value("weapon.reserve_infinite"),
+            Some(Value::Bool(false))
+        );
         assert_eq!(values.value("weapon.reloading"), Some(Value::Bool(false)));
         assert_eq!(values.value("session.round"), None, "no session");
-        for key in values.0.keys() {
-            assert!(KEYS.contains(&key.as_str()), "{key} is listed");
-        }
+        assert_listed(&values);
     }
 
     #[test]
@@ -308,9 +370,7 @@ mod tests {
         assert_eq!(values.number("stats.accuracy"), Some(50.0));
         assert_eq!(values.value("stats.reaction_ms"), None, "nothing measured");
         assert_eq!(values.number("stats.rounds"), Some(2.0));
-        for key in values.0.keys() {
-            assert!(KEYS.contains(&key.as_str()), "{key} is listed");
-        }
+        assert_listed(&values);
         // Between rounds: the time to the next one and the last outcome.
         let session = world.query::<&SessionState>().entities()[0];
         if let Some(state) = world.get_mut::<SessionState>(session) {
@@ -333,18 +393,22 @@ mod tests {
             Some(Value::Text("death".into()))
         );
         assert_eq!(waiting.value("session.round_time_left"), None);
+        assert_listed(&waiting);
     }
 
     #[test]
-    fn an_infinite_reserve_is_a_text() {
+    fn an_infinite_reserve_is_a_flag_without_a_number() {
         let (mut world, _, _) = world();
         let weapon = world.query::<&WeaponState>().entities()[0];
         if let Some(state) = world.get_mut::<WeaponState>(weapon) {
             state.reserve = None;
         }
+        let values = values(&world);
+        assert_eq!(values.value("weapon.reserve"), None);
         assert_eq!(
-            values(&world).value("weapon.reserve"),
-            Some(Value::Text(INFINITE.into()))
+            values.value("weapon.reserve_infinite"),
+            Some(Value::Bool(true))
         );
+        assert_listed(&values);
     }
 }

@@ -1,6 +1,7 @@
 //! The order of the trainer's systems among the engine's (ADR-0121, ADR-0140, ADR-0170,
-//! ADR-0173): the session and the trigger after the eye's pitch and before the engine fires;
-//! damage, bots, statistics and the end of rounds after the shots, before the physics.
+//! ADR-0172, ADR-0173): the session and the trigger after the eye's pitch and before the engine
+//! fires; damage, bots, statistics and the end of rounds after the shots, before the physics;
+//! the start of the next round after the physics, before the transforms propagate.
 
 use angle_trainer::GAME;
 use ferro_app::Phase;
@@ -33,6 +34,21 @@ fn the_trainer_systems_run_in_their_places() {
             "trainer_stats",
             "trainer_round_end"
         ]
+    );
+    assert_eq!(
+        of(Phase::Physics),
+        [
+            "physics_sync",
+            "physics_characters",
+            "physics_step",
+            "physics_write_back",
+            "trainer_round_start"
+        ]
+    );
+    assert_eq!(
+        of(Phase::PostUpdate).first().map(String::as_str),
+        Some("propagate_transforms"),
+        "after the round start: the placed eye and weapon follow at the end of the tick"
     );
     let registry = app.world().registry();
     for component in [

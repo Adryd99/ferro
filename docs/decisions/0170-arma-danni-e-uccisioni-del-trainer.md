@@ -40,6 +40,14 @@ figlia è anche il posto naturale del suo modello quando arriverà (M7/M8).
 | `multipliers` | moltiplicatore per parte di hitbox (`{"head": 4.0, "legs": 0.85}`); una parte non elencata usa il `damage_multiplier` della hitbox colpita (ADR-0040) |
 | `fire_interval_ticks` | tick fra due spari (almeno 1): uno sparo al tick T, il prossimo dal tick T + intervallo |
 | `magazine` | colpi per caricatore (almeno 1) |
+
+`fire_interval_ticks` e `magazine` sono `NonZeroU32`: un file con 0 **non si carica**, e il
+caricatore delle scene, quindi `ferro validate` e ogni comando, dice file, riga, colonna e campo
+(`weapons/w.ron:6:23: error: Expected a nonzero u32 ... (field
+`components.Weapon.magazine`, ...)`); lo schema dice `minimum: 1`. I valori che si leggono ma
+l'arma non può usare (un moltiplicatore negativo o non finito: `Weapon::problems`) fermano una
+sessione all'avvio (ADR-0172) e, in ogni scena, il grilletto li scrive nel log come errore,
+con il nome dell'arma, quando le dà il suo stato (una volta).
 | `reload_ticks` | durata della ricarica in tick |
 | `reserve` | `Infinite` oppure `Rounds(n)`: colpi di riserva oltre al caricatore |
 | `reload_action` | l'azione `Button` che ricarica (default `Reload`, tasto R nei binding del trainer) |
@@ -93,6 +101,7 @@ sua `Health` nel prefab (100, come in Valorant senza armatura) e muore come i bo
 |------|--------------------------------|
 | `PreUpdate` | `trainer_session` (ADR-0172), `trainer_trigger` |
 | `Gameplay` | `trainer_damage`, `bot_peek`, `bot_sight`, `bot_fire` (ADR-0171), `trainer_stats` (ADR-0173), `trainer_round_end` (ADR-0172) |
+| `Physics` | `trainer_round_start` (ADR-0172), dopo i sistemi della fisica |
 
 Gli spari del giocatore di un tick si risolvono prima di quelli dei bot: un bot ucciso nel tick
 non spara più in quel tick.
@@ -123,12 +132,14 @@ non spara più in quel tick.
   (tick 36) uccide `bot_1` e la pressione del tick 40 cade nell'intervallo dell'arma: restano gli
   spari dei tick 36 e 520. Gli hash della sessione (`course_session.hashes.jsonl`) si rigenerano
   come dice M6.md; il test end-to-end della CLI che elenca gli spari della sessione
-  (`crates/ferro_cli/tests/replay.rs`) va aggiornato da chi possiede la CLI.
+  (`crates/ferro_cli/tests/replay.rs`) ha i due spari che restano, e i binding minimi dei test di
+  `ferro validate` hanno `Reload`, che gli scenari del trainer premono.
 - I binding del trainer hanno l'azione `Reload` (tasto R): l'hash dei binding cambia e la
   registrazione della sessione di M6 si riscrive con `FERRO_RECORDING_BLESS=1`.
 - Richiesta all'engine: un aggancio per limitare gli spari di `gameplay_fire_hitscan` senza
   modificare l'`InputFrame`, e un caricatore di file di gioco con la loro validazione.
 - Test: unitari del grilletto (intervallo, caricatore, ricarica automatica e a comando, riserva
-  finita e infinita, tiratore morto, tiratore senza arma) e dei danni (moltiplicatori dell'arma e
-  della hitbox, uccisione una sola volta, bersaglio morto ignorato); l'esempio del design sul
-  trainer (`Kill` di `player`, `Health.current == 0`).
+  finita e infinita, tiratore morto, tiratore senza arma, valori che l'arma non può usare scritti
+  nel log una volta) e dei danni (moltiplicatori dell'arma e della hitbox, uccisione una sola
+  volta, bersaglio morto ignorato); un file d'arma con caricatore vuoto che non si carica, con la
+  sua posizione; l'esempio del design sul trainer (`Kill` di `player`, `Health.current == 0`).

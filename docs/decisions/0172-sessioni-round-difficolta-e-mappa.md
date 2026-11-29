@@ -64,35 +64,57 @@ l'angolo del round (`angle`), i tick (`started`, `ends_at` per una sessione a te
 peek, esito, tick di inizio e fine) e i `problems`. Tutto è stato simulato: snapshot, hash e
 ripristino come il resto del mondo.
 
-**Macchina a stati.** `trainer_session` (prima di `PreUpdate` del trainer) e
-`trainer_round_end` (ultimo di `Gameplay`):
+**Macchina a stati.** Tre sistemi: `trainer_session` (il primo del trainer in `PreUpdate`),
+`trainer_round_end` (l'ultimo di `Gameplay`) e `trainer_round_start` (fase `Physics`, dopo i
+sistemi della fisica dell'engine):
 
-1. **Avvio** (il primo tick con un `SessionPlan` senza stato): risolve bot, giocatore, angoli con
-   il loro `start` e la difficoltà, controlla i valori (`Difficulty::problems`,
-   `SessionPlan::problems`, `Angle::problems`); con un problema la sessione finisce subito
-   (`Finished`, problemi nello stato e nel log, `SessionEnded` con zero round). Altrimenti mette
-   `BotRound` inattivo sul bot (da qui il bot non fa più il peek libero), prepara l'ordine e
-   aspetta `round_delay_ms` (`Waiting`).
-2. **Inizio di un round** (al tick `next_round_at`): il prossimo angolo dell'ordine; dallo stream
-   `trainer_session`, nell'ordine, il tipo di peek (pesi), la reazione, la pausa allo scoperto e
-   quella in copertura. Il bot va alla copertura dell'angolo con la sua rotazione, salute piena,
-   `BotBrain` con reazione e tipo estratti, `BotRound` attivo e `PeekMotion` in `Waiting` con la
-   pausa in copertura. Il giocatore va allo `start` dell'angolo, guardando dove guarda lo `start`
-   (visuale con pitch 0), fermo (`MoveState`), con salute piena e caricatore pieno. A entrambi si
-   toglie la `PoseHistory`, che riparte dalla nuova posa (ADR-0120): uno sparo non prova le
-   hitbox a metà del salto. `phase` diventa `Live`, evento `RoundStarted`.
+1. **Avvio** (`trainer_session`, il primo tick con un `SessionPlan` senza stato): risolve bot,
+   giocatore, angoli con il loro `start` e la difficoltà, controlla i valori
+   (`Difficulty::problems`, `SessionPlan::problems`, `Angle::problems` e `Weapon::problems`
+   dell'arma del giocatore, ADR-0170); con un problema la sessione finisce subito (`Finished`,
+   problemi nello stato e nel log come **errore**, `SessionEnded` con zero round): `ferro validate`
+   non controlla questi valori, e il log è l'unico avviso (una seconda sessione della scena è
+   solo un avviso). Altrimenti mette `BotRound` inattivo sul bot (da qui il bot non fa più il peek
+   libero), prepara l'ordine e aspetta `round_delay_ms` (`Waiting`), almeno fino alla fine del
+   tick di avvio.
+2. **Inizio di un round** (`trainer_round_start`, **alla fine del tick prima** di
+   `next_round_at`): il prossimo angolo dell'ordine; dallo stream `trainer_session`, nell'ordine,
+   il tipo di peek (pesi), la reazione, la pausa allo scoperto e quella in copertura. Il bot va
+   alla copertura dell'angolo con la sua rotazione, salute piena, `BotBrain` con reazione e tipo
+   estratti, `BotRound` attivo e `PeekMotion` in `Waiting` con la pausa in copertura. Il
+   giocatore va allo `start` dell'angolo, guardando dove guarda lo `start` (visuale con pitch 0,
+   lo stesso pitch all'occhio `Eye`), fermo (`MoveState`), con salute piena e caricatore pieno
+   pronto dal primo tick del round. A entrambi si toglie la `PoseHistory`, che riparte dalla
+   nuova posa (ADR-0120): uno sparo non prova le hitbox a metà del salto. `phase` diventa
+   `Live`, con `round_started` = `next_round_at`; `trainer_session` invia `RoundStarted` nel
+   primo tick del round.
 3. **Fine di un round** (`trainer_round_end`, nello stesso tick dell'uccisione): bot morto →
    `Kill`; giocatore morto → `Death`; altrimenti allo scadere di `round_timeout_ms` (o del tempo
    della sessione) → `Timeout`. Il bot torna inattivo e resta dov'è, evento `RoundEnded` con
-   l'esito e la durata, poi `Waiting` fino a `next_round_at` = tick dopo la fine + pausa.
+   l'esito e la durata, poi `Waiting` fino a `next_round_at` = tick dopo la fine + pausa, e
+   almeno due tick dopo la fine: anche con pausa 0, lo stato del tick in cui il round finisce
+   mostra come è finito (il bot morto, `Health.current == 0`).
 4. **Fine della sessione**: dopo `n` round, o quando scade il tempo (un round in corso finisce
-   come `Timeout`, nessun round nuovo parte): `Finished` ed evento `SessionEnded` con round,
-   uccisioni, morti, timeout e durata. Le statistiche per round (reazione, tempo per uccidere,
-   precisione del primo colpo, errore del mirino) e il riepilogo JSON scritto fuori dalla
-   simulazione arrivano nella seconda fase di M9, negli stessi eventi e in un componente accanto
-   allo stato.
+   come `Timeout`; fra un round e l'altro la sessione finisce nel suo ultimo tick, in
+   `trainer_round_start`; nessun round nuovo parte): `Finished` ed evento `SessionEnded` con
+   round, uccisioni, morti, timeout e durata, inviato nell'ultimo tick della sessione. Le
+   statistiche per round e il riepilogo JSON sono di ADR-0173.
 
-Un round dura esattamente `ceil(timeout × Hz / 1000)` tick, dal tick in cui parte.
+Un round dura esattamente `ceil(timeout × Hz / 1000)` tick, dal suo primo tick.
+
+**Perché il round si piazza alla fine del tick prima.** L'input di un tick (fase `Input`)
+parte dallo stato che lo schermo mostra quando il tick inizia: `input_look` copia la visuale in
+`TickStartView`, da cui parte la mira sub-tick di ogni pressione (ADR-0009), `input_bridge` fa
+l'intento di movimento dallo yaw (ADR-0140), `gameplay_eye_pitch` dà il pitch all'occhio
+(ADR-0121), e il `look_at` di uno scenario calcola il movimento del mouse dallo stato del tick
+prima (ADR-0162). Un round piazzato in `PreUpdate`, dopo l'input, lasciava tutto questo alla posa
+e alla visuale di prima: un clic nel primo tick del round partiva dalla nuova partenza verso dove
+il giocatore non guardava più, un `look_at` di quel tick andava perso e la camera teneva il
+vecchio pitch per un tick. Piazzato dopo la fisica e prima di `propagate_transforms` (il primo
+sistema di `PostUpdate`), lo stato alla fine di quel tick è già il round, con l'occhio e l'arma
+del giocatore e i figli del bot al loro posto, e il primo tick del round è un tick come gli
+altri. Il corpo del giocatore nella fisica raggiunge la partenza al `physics_sync` del tick dopo,
+come in un mondo ricostruito da uno snapshot di quello stato (un test ripristina proprio lì).
 
 **Mappa** (`scenes/trainer_map.ron`, seed 9): quattro corsie affiancate di 8 × 16 m, una per
 drill, chiuse da muri alti 3 m, con il giocatore che parte in fondo a ciascuna guardando verso −Z:
@@ -127,6 +149,14 @@ camere per gli screenshot arrivano quando il componente `Camera` è in `main` (o
   punto di vista.
 - **Round che parte subito al tick dell'uccisione**: niente tempo per vedere l'esito; la pausa
   fra i round è nel piano.
+- **Round piazzato in `PreUpdate` rimettendo a posto lo stato dell'input** (`TickStartView`, il
+  pitch dell'occhio, `MoveIntent`): tre stati derivati dell'engine riscritti dal gioco, e il
+  movimento del mouse del primo tick resterebbe quello calcolato per la visuale di prima (un
+  `look_at` girerebbe di quanto serviva dalla vecchia visuale). Piazzare alla fine del tick prima
+  non tocca niente dell'engine.
+- **Round piazzato in `PostUpdate`**: dopo `propagate_transforms`, occhio, arma e figli del bot
+  resterebbero dove erano fino alla fine del tick dopo (e il `look_at` mirerebbe dal vecchio
+  occhio).
 - **Una mappa unica a corridoi intrecciati**: più bella, ma ogni angolo dipende dagli altri; le
   corsie separate fanno di ogni angolo un drill indipendente e verificabile.
 - **Pezzi della mappa dal `block.ron` scalato** (come il percorso): misure scritte due volte
@@ -137,10 +167,14 @@ camere per gli screenshot arrivano quando il componente `Camera` è in `main` (o
 - Nuovi componenti registrati: `Angle`, `BotRound`, `Difficulty`, `SessionPlan`, `SessionState`,
   `Weapon`, `WeaponState`; eventi `BotShot`, `Damage`, `Kill`, `ReloadStarted`, `RoundStarted`,
   `RoundEnded`, `SessionEnded`. Le diagnostiche che elencano i componenti del gioco e i conteggi
-  dei file dei test della CLI cambiano (richiesta per chi possiede la CLI).
-- Test: unitari della macchina a stati (avvio, inizio, fine per uccisione, morte e timeout,
-  pausa, sessione a round e a tempo, ordine fisso e rimescolato, problemi), dell'estrazione dei
-  parametri e dei preset; i contenuti (ogni file valido e usato, la mappa, gli angoli con la loro
-  linea di vista, i preset ordinati, la sessione standard risolta); il determinismo di una sessione
-  intera (hash identici in due esecuzioni, dopo un ripristino a metà sessione, fissati e uguali su
-  Windows e Linux).
+  dei file nei test della CLI cambiano: i valori fissati sono aggiornati con i contenuti.
+- Un sistema del trainer nella fase `Physics`, `trainer_round_start`, dopo quelli della fisica.
+- Test: unitari della macchina a stati (avvio, piazzamento alla fine del tick prima, annuncio nel
+  primo tick, fine per uccisione, morte e timeout, pausa anche nulla, sessione a round e a tempo
+  anche fra due round, ordine fisso e rimescolato, problemi nel log come errori, arma che non si
+  può usare), dell'estrazione dei parametri e dei preset; i contenuti (ogni file valido e usato,
+  la mappa, gli angoli con la loro linea di vista, i preset ordinati, la sessione standard
+  risolta); lo scenario del primo tick di un round (`round_first_tick`: `look_at` e sparo dalla
+  partenza, camera dritta già alla fine del tick prima); il determinismo di una sessione intera
+  (hash identici in due esecuzioni, dopo un ripristino a metà di un round e subito dopo un
+  piazzamento, fissati e uguali su Windows e Linux).

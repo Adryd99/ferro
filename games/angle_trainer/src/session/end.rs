@@ -15,12 +15,12 @@ use crate::ticks::{after, ticks_for_ms};
 /// Name of the [`round_end`] system.
 pub const ROUND_END: &str = "trainer_round_end";
 
-/// `trainer_round_end` (phase `Gameplay`, the last trainer system): a round in progress ends
-/// in the tick of the bot's death (`Kill`), else of the player's (`Death`), else in its last
-/// tick before the timeout or the end of the session's time (`Timeout`). The bot stops where it
-/// is, the round's statistics go into its result and into `RoundEnded`, the session's summary
-/// is computed again from every result, and the session waits for the next round or finishes
-/// (ADR-0172, ADR-0173).
+/// `trainer_round_end` (phase `Gameplay`, the last trainer system of the phase): a round in
+/// progress ends in the tick of the bot's death (`Kill`), else of the player's (`Death`), else
+/// in its last tick before the timeout or the end of the session's time (`Timeout`). The bot
+/// stops where it is, the round's statistics go into its result and into `RoundEnded`, the
+/// session's summary is computed again from every result, and the session waits for the next
+/// round, at least one tick, or finishes (ADR-0172, ADR-0173).
 pub fn round_end(world: &mut World) {
     let time = *world.resource::<SimTime>();
     let now = time.tick;
@@ -105,7 +105,9 @@ fn close(
     );
     let delay = plan.map_or(0, |plan| ticks_for_ms(plan.round_delay_ms, rate));
     state.phase = SessionPhase::Waiting;
-    state.next_round_at = after(Tick(now.0 + 1), delay);
+    // At least one tick of pause: the next round is placed at the end of the tick before its
+    // first, so the state of this tick still shows how this round ended.
+    state.next_round_at = after(Tick(now.0 + 1), delay).max(Tick(now.0 + 2));
     if let Some(slot) = world.get_mut::<SessionState>(session) {
         *slot = state;
     }

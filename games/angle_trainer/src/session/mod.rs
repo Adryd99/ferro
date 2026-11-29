@@ -1,9 +1,11 @@
 //! Sessions and rounds (ADR-0172): a session file's plan, the state of the session on its
 //! entity, and the events of rounds and sessions, with the statistics of ADR-0173.
 //!
-//! [`session`] (phase `PreUpdate`) starts sessions and rounds and places the bot and the
-//! player; [`round_end`] (the last trainer system of `Gameplay`) ends rounds on a kill, a death
-//! or a timeout, keeps their statistics and ends the session.
+//! [`session`] (phase `PreUpdate`) starts sessions and announces the rounds in their first
+//! tick; [`round_end`] (the last trainer system of `Gameplay`) ends rounds on a kill, a death
+//! or a timeout, keeps their statistics and ends the session; [`round_start`] (phase
+//! `Physics`, after the engine's physics) places the next round, the bot and the player, at the
+//! end of the tick before its first, or ends a session whose time is up.
 
 mod end;
 mod start;
@@ -14,7 +16,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub use end::{ROUND_END, round_end};
-pub use start::{SESSION, session};
+pub use start::{ROUND_START, SESSION, round_start, session};
 
 use crate::components::Peek;
 use crate::problem::Problem;
@@ -40,7 +42,8 @@ pub struct SessionPlan {
     /// The order of the angles.
     #[serde(default)]
     pub order: AngleOrder,
-    /// Pause before every round, the first included, in milliseconds.
+    /// Pause before every round, the first included, in milliseconds; at least one tick, as a
+    /// round is placed at the end of the tick before its first (ADR-0172).
     pub round_delay_ms: u32,
     /// A round without a kill or a death ends after this long, in milliseconds.
     pub round_timeout_ms: u32,
@@ -148,7 +151,8 @@ pub struct SessionState {
     pub round_started: Tick,
     /// The first tick after the timeout of the round in progress.
     pub round_ends_at: Tick,
-    /// The tick the next round starts, while `Waiting`.
+    /// The first tick of the next round, while `Waiting`: the round is placed at the end of the
+    /// tick before.
     pub next_round_at: Tick,
     /// Rounds that ended with the bot's death.
     pub kills: u32,
@@ -169,7 +173,8 @@ pub struct SessionState {
 pub enum SessionPhase {
     /// Between rounds (and before the first): waiting for `next_round_at`.
     Waiting,
-    /// A round is in progress.
+    /// A round is in progress: from the end of the tick before its first tick, when the bot and
+    /// the player are placed, to the end of its last tick.
     Live,
     /// Over.
     Finished,
@@ -207,7 +212,8 @@ pub enum RoundOutcome {
     Timeout,
 }
 
-/// A round started: the bot is behind `angle`, the player at its start.
+/// A round started: the bot is behind `angle`, the player at its start. Sent in the round's
+/// first tick; the session placed them at the end of the tick before.
 #[derive(Event, Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RoundStarted {
