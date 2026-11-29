@@ -7,13 +7,15 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::limits::{Checks, FieldIssue};
+use crate::probe_volume::ProbeVolume;
 
 /// Sky, sun and light probes of a scene: `environment: Environment(...)` in a scene file. A
 /// scene without one gets the default: the renderer's procedural sky and sun.
 ///
 /// The indirect light comes from the sky (the image of `sky_hdri`, else the procedural `sky`)
 /// and the probes (ADR-0102); its overall strength is the style's `indirect_intensity`
-/// (ADR-0105). There is no uniform ambient light (ADR-0113).
+/// (ADR-0105). There is no uniform ambient light (ADR-0113). `ferro bake` fills `probe_volume`
+/// with the probes it writes to `probes` (ADR-0192).
 #[derive(Resource, Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Environment {
@@ -34,9 +36,13 @@ pub struct Environment {
     /// The directional sun light.
     #[serde(default)]
     pub sun: Sun,
-    /// Baked light probes (`baked/<scene>.probes`, M10).
+    /// Baked light probes (`baked/<scene>.probes`, written by `ferro bake`, ADR-0191).
     #[serde(default)]
     pub probes: Option<AssetPath>,
+    /// The box `ferro bake` fills with probes (ADR-0192); a scene without one cannot be baked.
+    /// Left out of snapshots when unset, so it does not change the state of other scenes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub probe_volume: Option<ProbeVolume>,
 }
 
 fn one() -> f32 {
@@ -53,13 +59,15 @@ impl Default for Environment {
             sky: Sky::default(),
             sun: Sun::default(),
             probes: None,
+            probe_volume: None,
         }
     }
 }
 
 impl Environment {
     /// Every field outside its valid range, in field order (`sky.intensity`): the limits of the
-    /// renderer's scene validation (ADR-0102).
+    /// renderer's scene validation (ADR-0102), then those of the probe volume
+    /// (`probe_volume.spacing`, ADR-0192), which only the bake uses.
     pub fn issues(&self) -> Vec<FieldIssue> {
         let mut checks = Checks::default();
         checks.non_negative("hdri_intensity", self.hdri_intensity);
@@ -83,6 +91,9 @@ impl Environment {
         );
         checks.color("sun.color", self.sun.color);
         checks.non_negative("sun.intensity", self.sun.intensity);
+        if let Some(volume) = &self.probe_volume {
+            volume.check(&mut checks);
+        }
         checks.finish()
     }
 }
@@ -152,6 +163,7 @@ mod tests {
     use ferro_core::RonSlice;
 
     use super::{Environment, Sky, Sun};
+    use crate::probe_volume::ProbeVolume;
 
     #[test]
     fn the_design_environment_parses_as_written() {
@@ -249,5 +261,38 @@ mod tests {
                 "sun.intensity"
             ]
         );
+        let volume = Environment {
+            probe_volume: Some(ProbeVolume {
+                spacing: -1.0,
+                ..ProbeVolume::new([0.0; 3], [1.0; 3])
+            }),
+            ..Environment::default()
+        };
+        let fields: Vec<&str> = volume.issues().iter().map(|i| i.field).collect();
+        assert_eq!(fields, ["probe_volume.spacing"]);
+    }
+
+    #[test]
+    fn the_probe_volume_is_written_next_to_the_probes_and_only_when_set() {
+        let text = r#"Environment(
+        probes: "baked/fps_course.probes",
+        probe_volume: ProbeVolume(min: (-19.5, -0.25, -19.5), max: (19.5, 3.5, 19.5)),
+    )"#;
+        let environment: Environment = RonSlice::document("s.ron", text).parse().expect("valid");
+        let volume = environment.probe_volume.expect("a volume");
+        assert_eq!(volume.min, [-19.5, -0.25, -19.5]);
+        assert_eq!(volume.spacing, 1.0, "the default spacing");
+        assert!(environment.issues().is_empty());
+        // Unset, it is not in the JSON of snapshots: the state of scenes without a volume (and
+        // their hashes) stays what it was.
+        let plain = serde_json::to_value(Environment::default()).expect("json");
+        assert!(plain.get("probe_volume").is_none(), "{plain}");
+        assert_eq!(plain["probes"], serde_json::Value::Null);
+        let with = serde_json::to_value(&environment).expect("json");
+        assert_eq!(with["probe_volume"]["max"][1], 3.5);
+        let back: Environment = serde_json::from_value(with).expect("round trip");
+        assert_eq!(back, environment);
+        let back: Environment = serde_json::from_value(plain).expect("round trip");
+        assert_eq!(back, Environment::default());
     }
 }

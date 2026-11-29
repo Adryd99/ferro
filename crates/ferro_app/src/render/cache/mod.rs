@@ -1,17 +1,19 @@
-//! GPU resources of the extract (ADR-0110, ADR-0113): meshes, textures and materials, and the
-//! look of the scene (style files, their LUTs, sky images), uploaded once per asset and kept by
-//! key, failures included (a broken file is not read again every frame), updated in place when
-//! their files change and pruned when a new world stops using them.
+//! GPU resources of the extract (ADR-0110, ADR-0113, ADR-0192): meshes, textures and
+//! materials, the look of the scene (style files, their LUTs, sky images) and its baked light
+//! probes, uploaded once per asset and kept by key, failures included (a broken file is not read
+//! again every frame), updated in place when their files change and pruned when a new world
+//! stops using them.
 
 mod look;
+mod probes;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use ferro_assets::{AssetDb, AssetError, ColorSpace};
 use ferro_core::{AssetPath, ContentRoot, Diagnostic};
 use ferro_render::{
-    EnvironmentHandle, LutHandle, MaterialHandle, MeshHandle, RenderError, TextureHandle,
-    procedural,
+    EnvironmentHandle, LutHandle, MaterialHandle, MeshHandle, ProbeGridHandle, RenderError,
+    TextureHandle, procedural,
 };
 use ferro_scene::{Material, Primitive};
 
@@ -131,6 +133,8 @@ pub(crate) struct GpuCache {
     styles: BTreeMap<AssetPath, StyleSlot>,
     /// Color grading LUTs of the styles.
     luts: BTreeMap<AssetPath, Result<LutHandle, Failure>>,
+    /// Baked light probe grids (ADR-0191).
+    probe_grids: BTreeMap<AssetPath, Result<ProbeGridHandle, Failure>>,
 }
 
 /// What a reload did so far: the files rebuilt and those that failed (the first failure of each
@@ -267,10 +271,10 @@ impl GpuCache {
         Ok(MaterialEntry { handle, material })
     }
 
-    /// Rebuilds what the changed files feed (ADR-0098, ADR-0113): textures, meshes, sky images
-    /// and LUTs are uploaded again (new handles), materials are updated in place (same
-    /// handles), styles are read again, and a file that no longer loads keeps its last good
-    /// version. Materials and styles that failed before are retried.
+    /// Rebuilds what the changed files feed (ADR-0098, ADR-0113, ADR-0192): textures, meshes,
+    /// sky images, LUTs and probe grids are uploaded again (new handles), materials are updated
+    /// in place (same handles), styles are read again, and a file that no longer loads keeps its
+    /// last good version. Materials and styles that failed before are retried.
     pub(crate) fn reload(&mut self, changed: &[AssetPath], load: &mut Loading<'_>) -> ReloadReport {
         let files: BTreeSet<AssetPath> = changed.iter().map(AssetPath::without_label).collect();
         // Each cached asset the changes drop, with the changed file that dropped it (a model
@@ -366,6 +370,7 @@ impl GpuCache {
         }
 
         self.reload_looks(&files, load, &mut outcome);
+        self.reload_probes(&files, load, &mut outcome);
         let skipped = files
             .iter()
             .filter(|file| !outcome.reloaded.contains(*file) && !outcome.failed.contains_key(*file))
@@ -379,19 +384,21 @@ impl GpuCache {
     }
 
     /// Keeps only what a new world uses (`used`): its meshes and materials, the textures of the
-    /// materials kept, its sky image, its style and that style's LUT, and the asset database
-    /// entries they come from. The GPU memory of what is dropped stays allocated (the v1
-    /// renderer frees nothing, ADR-0020).
+    /// materials kept, its sky image, its style and that style's LUT, its probe file, and the
+    /// asset database entries they come from. The GPU memory of what is dropped stays allocated
+    /// (the v1 renderer frees nothing, ADR-0020).
     pub(crate) fn retain(&mut self, used: &Used, assets: &mut AssetDb) {
         let Used {
             meshes,
             materials,
             sky,
             style,
+            probes,
         } = used;
         self.meshes.retain(|key, _| meshes.contains(key));
         self.materials.retain(|path, _| materials.contains(path));
         self.retain_looks(sky.as_ref(), style.as_ref());
+        self.retain_probes(probes.as_ref());
         let textures: BTreeSet<AssetPath> = self
             .materials
             .values()
@@ -436,6 +443,8 @@ pub(crate) struct Used {
     pub(crate) sky: Option<AssetPath>,
     /// Its style file.
     pub(crate) style: Option<AssetPath>,
+    /// The probe file of its `Environment`.
+    pub(crate) probes: Option<AssetPath>,
 }
 
 /// Uploads the meshes of `key`: the unit primitive, or every primitive of the glTF mesh.

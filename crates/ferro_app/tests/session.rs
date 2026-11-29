@@ -23,8 +23,8 @@ use ferro_input::{
     InputFrame, InputRecording, Key, LookSettings, MouseButton, RawInput, Sensitivity,
 };
 use ferro_render::{
-    EnvironmentHandle, Lut3d, LutHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderError,
-    RenderSettings, TextureHandle, Tonemapper,
+    EnvironmentHandle, Lut3d, LutHandle, MaterialDesc, MaterialHandle, MeshHandle, ProbeGrid,
+    ProbeGridHandle, RenderError, RenderSettings, TextureHandle, Tonemapper,
 };
 use ferro_ui::ScreenSize;
 
@@ -172,6 +172,7 @@ struct FakeGpu {
     updates: Vec<(MaterialHandle, MaterialDesc)>,
     environments: usize,
     luts: usize,
+    probe_grids: usize,
 }
 
 /// A handle with index `index` (handles serialize as plain integers, ADR-0020).
@@ -224,6 +225,15 @@ impl RenderBackend for FakeGpu {
     fn add_lut(&mut self, _label: &str, _lut: &Lut3d) -> Result<LutHandle, RenderError> {
         self.luts += 1;
         Ok(handle(self.luts - 1))
+    }
+
+    fn add_probe_grid(
+        &mut self,
+        _label: &str,
+        _grid: &ProbeGrid,
+    ) -> Result<ProbeGridHandle, RenderError> {
+        self.probe_grids += 1;
+        Ok(handle(self.probe_grids - 1))
     }
 }
 

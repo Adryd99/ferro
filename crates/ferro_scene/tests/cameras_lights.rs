@@ -270,3 +270,81 @@ fn the_environment_and_highlights_load_and_their_ranges_are_checked() {
     );
     assert_eq!(outline.expected.as_deref(), Some("pixels between 0 and 16"));
 }
+
+#[test]
+fn probe_volumes_load_and_their_limits_are_checked_at_the_field() {
+    let content = Content::new();
+    content.file(
+        "scenes/baked.ron",
+        r#"Scene(
+    environment: Environment(
+        probe_volume: ProbeVolume(min: (-4, -0.25, -4), max: (4, 3, 4), spacing: 0.5),
+    ),
+)
+"#,
+    );
+    let world = world();
+    let scene = load_scene(
+        &content.root(),
+        world.registry(),
+        &asset("scenes/baked.ron"),
+    )
+    .unwrap_or_else(|error| panic!("{}", listing(&error.diagnostics)));
+    let volume = scene.environment.probe_volume.expect("a volume");
+    assert_eq!(volume.counts(volume.spacing), [17, 8, 17]);
+
+    content.file(
+        "scenes/bad_volume.ron",
+        r#"Scene(
+    environment: Environment(
+        probe_volume: ProbeVolume(
+            min: (-4, 0, -4),
+            max: (4, -1, 4),
+            spacing: 0,
+        ),
+    ),
+)
+"#,
+    );
+    let error = load_scene(
+        &content.root(),
+        world.registry(),
+        &asset("scenes/bad_volume.ron"),
+    )
+    .expect_err("out of range");
+    let diagnostics = &error.diagnostics;
+    assert_eq!(diagnostics.len(), 2, "{}", listing(diagnostics));
+    let max = at(diagnostics, "scenes/bad_volume.ron", 5, 18);
+    assert_eq!(max.field.as_deref(), Some("environment.probe_volume.max"));
+    assert_eq!(
+        max.found.as_deref(),
+        Some("[4.0, -1.0, 4.0] (`min` is [-4.0, 0.0, -4.0])")
+    );
+    let spacing = at(diagnostics, "scenes/bad_volume.ron", 6, 22);
+    assert_eq!(
+        spacing.field.as_deref(),
+        Some("environment.probe_volume.spacing")
+    );
+
+    // Too many probes for the renderer's grid (ADR-0102): reported at the spacing.
+    content.file(
+        "scenes/dense.ron",
+        "Scene(environment: Environment(probe_volume: (min: (0, 0, 0), max: (40, 40, 40), \
+         spacing: 0.5)))\n",
+    );
+    let error = load_scene(
+        &content.root(),
+        world.registry(),
+        &asset("scenes/dense.ron"),
+    )
+    .expect_err("too dense");
+    let dense = &error.diagnostics[0];
+    assert_eq!(
+        dense.field.as_deref(),
+        Some("environment.probe_volume.spacing")
+    );
+    assert_eq!(
+        dense.found.as_deref(),
+        Some("0.5 (531441 probes, 81 x 81 x 81)")
+    );
+}

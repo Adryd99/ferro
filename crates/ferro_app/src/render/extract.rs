@@ -1,7 +1,8 @@
-//! The extract (ADR-0110, ADR-0113): turns the world into the renderer's [`RenderScene`] every
-//! frame, with the camera, the instances of every `MeshRenderer` (with their highlights), the
-//! local lights, the environment's sun and skies and the scene's look, at the poses
-//! interpolated between two ticks. It reads the world and never writes it.
+//! The extract (ADR-0110, ADR-0113, ADR-0192): turns the world into the renderer's
+//! [`RenderScene`] every frame, with the camera, the instances of every `MeshRenderer` (with
+//! their highlights), the local lights, the environment's sun, skies and baked light probes and
+//! the scene's look, at the poses interpolated between two ticks. It reads the world and never
+//! writes it.
 
 use std::collections::BTreeMap;
 
@@ -16,7 +17,7 @@ use crate::render::backend::RenderBackend;
 use crate::render::cache::{GpuCache, Loading, MeshKey, ReloadReport, Used};
 use crate::render::camera::{CameraChoice, display_name, select_camera};
 use crate::render::convert;
-use crate::render::environment::skies;
+use crate::render::environment::{probes, skies};
 use crate::render::error::{ExtractError, ExtractIssue};
 use crate::render::lights::lights;
 use crate::render::look::Look;
@@ -136,10 +137,15 @@ impl RenderExtract {
             (&self.poses, request.alpha),
             &highlights,
             &mut issues,
-        );
+            &|_| true,
+        )
+        .into_iter()
+        .map(|(_, instance)| instance)
+        .collect();
         issues.append(&mut later);
-        let lights = lights(world, &self.poses, request.alpha, &mut issues);
+        let lights = lights(world, &self.poses, request.alpha, &mut issues, &|_| true);
         let skies = skies(world, &mut self.cache, &mut load, &mut issues);
+        let probes = probes(world, &mut self.cache, &mut load, &mut issues);
         let look = match world
             .get_resource::<Style>()
             .map(|style| style.file.clone())
@@ -165,7 +171,7 @@ impl RenderExtract {
                 sun: skies.sun,
                 sky: skies.sky,
                 environment: skies.environment,
-                probes: None,
+                probes,
                 lights,
                 instances,
             },
@@ -233,8 +239,9 @@ impl RenderExtract {
     }
 
     /// Rebuilds the renderer's resources of the changed files (`ReloadPlan::renderer`,
-    /// ADR-0098): materials in place, textures, meshes, sky images and LUTs uploaded again,
-    /// styles read again; a file that no longer loads keeps its last good version.
+    /// ADR-0098): materials in place, textures, meshes, sky images, LUTs and light probe grids
+    /// uploaded again, styles read again; a file that no longer loads keeps its last good
+    /// version.
     pub fn reload(&mut self, changed: &[AssetPath], gpu: &mut dyn RenderBackend) -> ReloadReport {
         let mut load = Loading {
             content: &self.content,
@@ -248,10 +255,14 @@ impl RenderExtract {
     /// forgets the previous poses and drops the resources `world` no longer uses.
     pub fn world_rebuilt(&mut self, world: &World) {
         self.poses.clear();
+        let environment = world.get_resource::<Environment>();
         let mut used = Used {
-            sky: world
-                .get_resource::<Environment>()
+            sky: environment
+                .as_ref()
                 .and_then(|environment| environment.sky_hdri.clone()),
+            probes: environment
+                .as_ref()
+                .and_then(|environment| environment.probes.clone()),
             style: world
                 .get_resource::<Style>()
                 .map(|style| style.file.clone()),
@@ -282,20 +293,24 @@ fn mesh_key(renderer: &MeshRenderer) -> Option<MeshKey> {
     }
 }
 
-/// The instances of every entity with a `MeshRenderer` and a `Transform`, in entity order (one
-/// per mesh part), at their poses blended by `alpha` and with their highlights.
-fn instances(
+/// The instances of every entity with a `MeshRenderer` and a `Transform` that `keep` accepts, in
+/// entity order (one per mesh part) with the entity they come from, at their poses blended by
+/// `alpha` and with their highlights. The bake keeps only the entities that do not move
+/// (ADR-0192).
+pub(crate) fn instances(
     world: &World,
     cache: &mut GpuCache,
     load: &mut Loading<'_>,
     (poses, alpha): (&Poses, f32),
     highlights: &BTreeMap<Entity, Option<ferro_render::Highlight>>,
     issues: &mut Vec<ExtractIssue>,
-) -> Vec<RenderInstance> {
+    keep: &dyn Fn(Entity) -> bool,
+) -> Vec<(Entity, RenderInstance)> {
     let drawn: Vec<(Entity, MeshRenderer, Transform)> = {
         let mut query = world.query::<(&MeshRenderer, &Transform)>();
         query
             .iter()
+            .filter(|(entity, _)| keep(*entity))
             .map(|(entity, (renderer, transform))| (entity, renderer.clone(), *transform))
             .collect()
     };
@@ -333,9 +348,12 @@ fn instances(
         };
         let matrix = poses.pose(entity, &transform, alpha).matrix();
         let highlight = highlight_of(world, highlights, entity);
-        instances.extend(meshes.into_iter().map(|mesh| RenderInstance {
-            highlight,
-            ..RenderInstance::new(mesh, material, matrix)
+        instances.extend(meshes.into_iter().map(|mesh| {
+            let instance = RenderInstance {
+                highlight,
+                ..RenderInstance::new(mesh, material, matrix)
+            };
+            (entity, instance)
         }));
     }
     instances

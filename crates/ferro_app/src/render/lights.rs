@@ -18,21 +18,23 @@ struct Found {
     light: Light,
 }
 
-/// The renderer's lights of `world` in entity order (a point before a spot of the same
-/// entity), at their poses blended by `alpha`. Lights with a field out of range are left out
-/// with an error each, in entity order; beyond [`MAX_LIGHTS`] the first ones are kept and the
-/// first one left out is an error that says how many there are.
+/// The renderer's lights of the entities of `world` that `keep` accepts (the bake keeps those
+/// that do not move, ADR-0192), in entity order (a point before a spot of the same entity), at
+/// their poses blended by `alpha`. Lights with a field out of range are left out with an error
+/// each, in entity order; beyond [`MAX_LIGHTS`] the first ones are kept and the first one left
+/// out is an error that says how many there are.
 pub(crate) fn lights(
     world: &World,
     poses: &Poses,
     alpha: f32,
     issues: &mut Vec<ExtractIssue>,
+    keep: &dyn Fn(Entity) -> bool,
 ) -> Vec<Light> {
     let mut found: Vec<Found> = Vec::new();
     let mut problems: Vec<(Entity, ExtractIssue)> = Vec::new();
     {
         let mut points = world.query::<(&PointLight, &Transform)>();
-        for (entity, (light, transform)) in points.iter() {
+        for (entity, (light, transform)) in points.iter().filter(|(entity, _)| keep(*entity)) {
             match light.issues().into_iter().next() {
                 Some(issue) => {
                     problems.push((entity, light_issue(world, entity, "PointLight", &issue)));
@@ -47,7 +49,7 @@ pub(crate) fn lights(
     }
     {
         let mut spots = world.query::<(&SpotLight, &Transform)>();
-        for (entity, (light, transform)) in spots.iter() {
+        for (entity, (light, transform)) in spots.iter().filter(|(entity, _)| keep(*entity)) {
             match light.issues().into_iter().next() {
                 Some(issue) => {
                     problems.push((entity, light_issue(world, entity, "SpotLight", &issue)));

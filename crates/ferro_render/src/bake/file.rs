@@ -44,16 +44,23 @@ pub struct ProbeFile {
     pub bake: Option<BakeRecord>,
 }
 
-/// The RON header between the first line and the NUL byte.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// The RON header of a probe file, between the first line and the NUL byte (ADR-0191): the
+/// grid without its coefficients, the hash of the payload and how it was baked. Its JSON Schema
+/// is the one `ferro schema probes` prints.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct ProbeHeader {
-    min: [f32; 3],
-    max: [f32; 3],
-    counts: [u32; 3],
-    payload_hash: Hash64,
+pub struct ProbeHeader {
+    /// World position of the first probe ([`ProbeGrid::min`]).
+    pub min: [f32; 3],
+    /// World position of the last probe ([`ProbeGrid::max`]).
+    pub max: [f32; 3],
+    /// Probes along x, y and z ([`ProbeGrid::counts`]).
+    pub counts: [u32; 3],
+    /// XXH3-64 of the payload: 27 little-endian `f32` per probe.
+    pub payload_hash: Hash64,
+    /// How the grid was baked; absent in grids made by hand or in tests.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    bake: Option<BakeRecord>,
+    pub bake: Option<BakeRecord>,
 }
 
 /// The conventional probe file of `scene` (ADR-0191): `scenes/range_a.ron` gives
@@ -251,14 +258,17 @@ impl ProbeFile {
         Self::parse(&bytes, file)
     }
 
-    /// Writes the file at `path`, creating its folder.
+    /// Writes the file at `path`, creating its folder. The bytes go to a hidden file next to it
+    /// (`.<name>.tmp`, which content watchers ignore) that is then renamed (ADR-0192): a game
+    /// that reloads the probes while they are baked never reads half a file.
     pub fn write(&self, path: &Path) -> Result<(), Diagnostic> {
         let file = path.display().to_string();
         let bytes = self.to_bytes().map_err(|d| Diagnostic {
             file: Some(file.clone()),
             ..d
         })?;
-        if let Some(folder) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        let folder = path.parent().filter(|p| !p.as_os_str().is_empty());
+        if let Some(folder) = folder {
             std::fs::create_dir_all(folder).map_err(|err| {
                 invalid(
                     &file,
@@ -266,8 +276,22 @@ impl ProbeFile {
                 )
             })?;
         }
-        std::fs::write(path, bytes)
-            .map_err(|err| invalid(&file, &format!("cannot write the probe file: {err}")))
+        let name = path.file_name().map_or_else(
+            || PROBE_FILE_EXTENSION.into(),
+            |name| name.to_string_lossy(),
+        );
+        let temporary = folder.map_or_else(
+            || Path::new(&format!(".{name}.tmp")).to_path_buf(),
+            |folder| folder.join(format!(".{name}.tmp")),
+        );
+        let written = std::fs::write(&temporary, bytes)
+            .and_then(|()| std::fs::rename(&temporary, path))
+            .map_err(|err| invalid(&file, &format!("cannot write the probe file: {err}")));
+        if written.is_err() {
+            // Nothing useful is left in the temporary file; it may not even exist.
+            let _ = std::fs::remove_file(&temporary);
+        }
+        written
     }
 }
 
@@ -446,12 +470,42 @@ mod tests {
     fn files_are_written_and_read_from_disk() {
         let folder = tempfile::tempdir().expect("temp dir");
         let path = folder.path().join("baked").join("maps").join("a.probes");
-        baked().write(&path).expect("write");
+        ProbeFile::new(grid()).write(&path).expect("write");
+        // A second bake replaces the file, through a hidden temporary file that is gone after.
+        baked().write(&path).expect("write again");
         let back = ProbeFile::read(&path, "baked/maps/a.probes").expect("read");
         assert_eq!(back, baked());
+        let left: Vec<String> = std::fs::read_dir(path.parent().expect("folder"))
+            .expect("listing")
+            .map(|entry| {
+                entry
+                    .expect("entry")
+                    .file_name()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(left, ["a.probes"], "no temporary file is left");
         let missing = ProbeFile::read(&folder.path().join("none.probes"), "baked/none.probes");
         let d = missing.expect_err("no file");
         assert_eq!(d.file.as_deref(), Some("baked/none.probes"));
+        // A folder in the way is an error naming the file, and leaves nothing behind.
+        let blocked = folder.path().join("blocked.probes");
+        std::fs::create_dir_all(blocked.join("inside")).expect("a folder");
+        let d = baked().write(&blocked).expect_err("a folder is in the way");
+        assert!(d.message.starts_with("cannot write the probe file"), "{d}");
+        assert!(!folder.path().join(".blocked.probes.tmp").exists());
+    }
+
+    #[test]
+    fn the_header_has_a_json_schema() {
+        let schema = schemars::schema_for!(super::ProbeHeader);
+        let value = schema.as_value();
+        assert_eq!(value["title"], "ProbeHeader");
+        let properties = value["properties"].as_object().expect("properties");
+        let mut names: Vec<&str> = properties.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["bake", "counts", "max", "min", "payload_hash"]);
     }
 
     #[test]

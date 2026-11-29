@@ -1,10 +1,11 @@
-//! The GPU side of the extract (ADR-0110, ADR-0113): the resource uploads it needs, implemented
-//! by the renderer and, in tests, by a recorder without a GPU.
+//! The GPU side of the extract (ADR-0110, ADR-0113, ADR-0192): the resource uploads it needs,
+//! implemented by the renderer, by the CPU backend of the bake input and, in tests, by a
+//! recorder without a GPU.
 
 use ferro_assets::{MeshData, TextureData};
 use ferro_render::{
-    EnvironmentHandle, Lut3d, LutHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderError,
-    Renderer, TextureHandle,
+    EnvironmentHandle, Lut3d, LutHandle, MaterialDesc, MaterialHandle, MeshHandle, ProbeGrid,
+    ProbeGridHandle, RenderError, Renderer, TextureHandle,
 };
 
 /// Uploads and updates of GPU resources, by handle (ADR-0020). [`Renderer`] implements it; the
@@ -40,6 +41,13 @@ pub trait RenderBackend {
     ) -> Result<EnvironmentHandle, RenderError>;
     /// Uploads a color grading LUT (the style's, ADR-0104, ADR-0105).
     fn add_lut(&mut self, label: &str, lut: &Lut3d) -> Result<LutHandle, RenderError>;
+    /// Uploads a baked light probe grid (the environment's `.probes` file, ADR-0102,
+    /// ADR-0192).
+    fn add_probe_grid(
+        &mut self,
+        label: &str,
+        grid: &ProbeGrid,
+    ) -> Result<ProbeGridHandle, RenderError>;
 }
 
 impl RenderBackend for Renderer {
@@ -81,5 +89,13 @@ impl RenderBackend for Renderer {
 
     fn add_lut(&mut self, label: &str, lut: &Lut3d) -> Result<LutHandle, RenderError> {
         Renderer::add_lut(self, label, lut)
+    }
+
+    fn add_probe_grid(
+        &mut self,
+        label: &str,
+        grid: &ProbeGrid,
+    ) -> Result<ProbeGridHandle, RenderError> {
+        Renderer::add_probe_grid(self, label, grid)
     }
 }

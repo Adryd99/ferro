@@ -15,8 +15,9 @@
 //! - Children are entities named `<parent>/<child>` with an [`Attachment`];
 //!   [`propagate_transforms`] keeps every `Transform` in world space (ADR-0095).
 //! - The engine's content: [`MeshRenderer`] with a mesh or a [`Primitive`], [`Material`] files,
-//!   the [`Environment`] (sky image or procedural [`Sky`], sun, probes) and [`Style`] resources
-//!   (ADR-0096, ADR-0113), the [`Camera`], [`PointLight`] and [`SpotLight`] components
+//!   the [`Environment`] (sky image or procedural [`Sky`], sun, probes and the [`ProbeVolume`]
+//!   that `ferro bake` fills, ADR-0192) and [`Style`] resources (ADR-0096, ADR-0113), the
+//!   [`Camera`], [`PointLight`] and [`SpotLight`] components
 //!   (ADR-0110) and the enemy [`Highlight`] (ADR-0101, ADR-0113), registered by [`register`];
 //!   the loader checks their ranges where they are written ([`component_issues`],
 //!   [`Environment::issues`]).
@@ -58,6 +59,7 @@ mod limits;
 mod load;
 mod material;
 mod mesh;
+mod probe_volume;
 mod register;
 mod scene_data;
 mod transform;
@@ -73,6 +75,7 @@ pub use limits::{FieldIssue, component_issues};
 pub use load::{check_prefab, load_material, load_scene};
 pub use material::{Material, MaterialIssue, MaterialModel, StyleParams};
 pub use mesh::{MeshRenderer, Primitive};
+pub use probe_volume::ProbeVolume;
 pub use register::{RESERVED_COMPONENTS, register};
 pub use scene_data::{Dependency, EntityData, SceneData};
 pub use transform::{Scale, TransformDesc, TransformError};
