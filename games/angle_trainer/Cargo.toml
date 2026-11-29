@@ -21,6 +21,8 @@ serde.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+# The design's scenario evaluated on the trainer (ADR-0072) until the runner is in main.
+ferro_testkit.workspace = true
 # The aim of the scripted shots: the same deterministic math on every platform.
 libm.workspace = true
 serde_json.workspace = true

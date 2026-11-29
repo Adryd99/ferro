@@ -119,6 +119,7 @@ dependencies = [
  "ferro_input",
  "ferro_physics",
  "ferro_scene",
+ "ferro_testkit",
  "libm",
  "schemars",
  "serde",
