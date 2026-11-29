@@ -48,15 +48,15 @@ fn every_content_file_is_valid() {
             assert!(problems.is_empty(), "{file}:\n{}", listing(&problems));
             checked.push(format!("recording:{file}"));
         } else {
-            // UI screens and scenarios have their own formats, which `ferro validate` checks
-            // (`crates/ferro_cli/tests/validate.rs`); scenarios are run by the CLI's tests
-            // (ADR-0160), the screens by `tests/play.rs`.
+            // UI screens, sounds and scenarios have their own formats, which `ferro validate`
+            // checks (`crates/ferro_cli/tests/validate.rs`); scenarios are run by the CLI's tests
+            // (ADR-0160), the screens and the sounds by `tests/play.rs` and `tests/sounds.rs`.
             assert!(
-                ["style/", "ui/", "scenarios/"]
+                ["style/", "ui/", "sounds/", "scenarios/"]
                     .iter()
                     .any(|folder| file.path().starts_with(folder)),
                 "{file} is neither a scene, a prefab, a material, input, a style file, a UI \
-                 screen nor a scenario"
+                 screen, a sound nor a scenario"
             );
         }
     }
@@ -146,6 +146,11 @@ fn every_content_file_is_used() {
         ]
         .map(str::to_owned),
     );
+    // The sounds the trainer's systems ask for (ADR-0179), with their files.
+    for sound in angle_trainer::sounds::ALL {
+        used.insert(sound.to_owned());
+        used.insert(sound.replace(".ron", ".wav"));
+    }
     // The example scenarios use the scenes; nothing uses them (ADR-0160).
     let all: BTreeSet<String> = root
         .list(None, None)

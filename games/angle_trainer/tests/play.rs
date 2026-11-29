@@ -1,15 +1,16 @@
-//! The trainer in a window session, without a window (ADR-0176, ADR-0178): its settings as the
-//! base of the player's, the start menu with a drill and a preset, the HUD bound to the trainer's
-//! keys, the results with the JSON history of the session, and the settings saved in the
-//! player's file. A fake clock drives the session; no test opens a window or touches the user's
-//! real settings file.
+//! The trainer in a window session, without a window (ADR-0176, ADR-0178, ADR-0179): its
+//! settings as the base of the player's, the start menu with a drill and a preset, the HUD bound
+//! to the trainer's keys, the results with the JSON history of the session, the sounds of the
+//! events in `events.jsonl`, and the settings saved in the player's file. A fake clock drives the
+//! session; no test opens a window or touches the user's real settings file.
 
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use angle_trainer::play::load_preset;
-use angle_trainer::{Difficulty, GAME, PeekWeights, SessionSummary};
+use angle_trainer::{Difficulty, GAME, PeekWeights, SessionSummary, sounds};
+use ferro_app::EventLine;
 use ferro_app::session::{PlayerSettings, Session, SessionInput, SessionOptions, UserSettings};
 use ferro_core::{AssetPath, Tick};
 use ferro_input::{Key, RawInput, SensitivitySetting};
@@ -284,6 +285,36 @@ fn the_hud_shows_the_round_then_the_results_and_the_history_of_the_session() {
     assert!(session.should_quit());
     let report = session.finish().expect("finish");
     assert_eq!(report.game_files, [history]);
+
+    // The sounds of the round are lines of events.jsonl: requests and what the engine played.
+    let lines: Vec<EventLine> = fs::read_to_string(out.path().join("events.jsonl"))
+        .expect("events")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("an event line"))
+        .collect();
+    let requested: Vec<(u64, String)> = lines
+        .iter()
+        .filter(|line| line.kind == "PlaySound")
+        .map(|line| {
+            (
+                line.tick.0,
+                line.data["sound"].as_str().unwrap_or("").to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        requested,
+        [
+            (64, sounds::ROUND_START.to_owned()),
+            (175, sounds::BOT_SHOT.to_owned()),
+            (175, sounds::ROUND_END.to_owned()),
+        ]
+    );
+    let played = lines
+        .iter()
+        .filter(|line| line.kind == "SoundPlayed")
+        .count();
+    assert_eq!(played, 3, "the null backend plays every request");
 }
 
 #[test]

@@ -20,7 +20,9 @@
 //!   base of the player's, the HUD values, the session's end and its JSON summary in
 //!   `sessions/` of the run's output folder, the start menu's preset), the player's hit and kill
 //!   [`Feedback`] for the HUD, the screens of `content/ui/` (HUD, start, pause, settings,
-//!   results).
+//!   results);
+//! - the sounds of hits, kills, reloads, the bots' shots and the rounds, asked for inside the
+//!   simulation ([`sounds`], ADR-0179).
 //!
 //! `content/` holds the training map (`scenes/trainer_map.ron`, built from the modular pieces
 //! of `prefabs/blockout/`), the drills of one angle each (`scenes/drills/`), the first range
@@ -36,7 +38,7 @@
 //! | Phase | Systems |
 //! |-------|---------|
 //! | `PreUpdate` | [`SESSION`], [`TRIGGER`] |
-//! | `Gameplay` | [`DAMAGE`], [`BOT_PEEK`], [`BOT_SIGHT`], [`BOT_FIRE`], [`STATS`], [`ROUND_END`], [`FEEDBACK`] |
+//! | `Gameplay` | [`DAMAGE`], [`BOT_PEEK`], [`BOT_SIGHT`], [`BOT_FIRE`], [`STATS`], [`ROUND_END`], [`FEEDBACK`], [`SOUNDS`] |
 //! | `Physics` | [`ROUND_START`] |
 
 mod angle;
@@ -54,6 +56,7 @@ mod prefab_file;
 mod problem;
 mod session;
 pub mod settings;
+pub mod sounds;
 mod stats;
 mod summary;
 mod ticks;
@@ -79,6 +82,7 @@ pub use session::{
     round_start, session,
 };
 pub use settings::{FovSetting, Settings};
+pub use sounds::{SOUNDS, sounds};
 pub use stats::{
     FirstShot, HEAD, RoundStats, STATS, SessionStats, StatsSummary, angle_deg, elapsed_ms,
     head_in_sight, in_frustum, stats,
@@ -133,5 +137,6 @@ pub fn setup(builder: &mut AppBuilder) {
         .add_system(Phase::Gameplay, STATS, stats)
         .add_system(Phase::Gameplay, ROUND_END, round_end)
         .add_system(Phase::Gameplay, FEEDBACK, feedback)
+        .add_system(Phase::Gameplay, SOUNDS, sounds)
         .add_system(Phase::Physics, ROUND_START, round_start);
 }

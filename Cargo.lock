@@ -114,6 +114,7 @@ name = "angle_trainer"
 version = "0.1.0"
 dependencies = [
  "ferro_app",
+ "ferro_audio",
  "ferro_core",
  "ferro_ecs",
  "ferro_input",
