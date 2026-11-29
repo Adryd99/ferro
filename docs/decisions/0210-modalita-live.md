@@ -215,8 +215,8 @@ riga: una connessione risponde nell'ordine.
   si muove, `[pause, step]` in un batch, uno `step` che ferma la simulazione, gli screenshot il
   cui client se ne va e i posti che liberano, il limite di chiamate per frame, la connessione
   senza token chiusa dopo la scadenza, il client che chiude solo la scrittura, il client dopo un
-  timeout (anche a metà di una risposta), un server in un'altra cartella; gli screenshot con un adapter (saltati senza, ADR-0023), anche
-  dopo una ricostruzione del mondo. `ferro live` contro una sessione nel processo del test
-  (`crates/ferro_cli/tests/live.rs`).
+  timeout (anche a metà di una risposta), un server in un'altra cartella; gli screenshot con un
+  adapter (saltati senza, ADR-0023), anche dopo una ricostruzione del mondo. `ferro live` contro
+  una sessione nel processo del test (`crates/ferro_cli/tests/live.rs`).
 - Precisa ADR-0112 (la sessione serve il protocollo; override di stile in `render_settings`),
   ADR-0099 (`--set` in `ferro_app`) e ADR-0014 (righe `LiveEdit` in `events.jsonl`).
