@@ -40,21 +40,36 @@ della traccia runtime, è una fase successiva: qui c'è la libreria.
     un'immagine equirettangolare HDR (`EquirectImage::from_texture` accetta le stesse
     `TextureData` di `add_environment`) con la mappatura di ADR-0102, ruotata attorno a +Y come
     `environment_direction` e moltiplicata per l'intensità. Il bake legge una copia della mappa:
-    ogni texel limitato a 0..65 504 come nella cubemap sorgente, poi dimezzata con un box filter
-    2 × 2 (come i mip della cubemap) finché è più alta di 32 texel e di altezza pari (64 × 32,
-    circa 5,6° per texel), letta in bilineare con wrap in u e clamp ai poli come
+    ogni texel limitato a 0..65 504 come nella cubemap sorgente; una mappa più alta di 32 texel
+    diventa poi esattamente 64 × 32 texel (circa 5,6° per texel) qualunque sia la sua dimensione,
+    potenza di due o no, con un box filter separabile sull'area di ogni texel della copia e pesi
+    frazionari ai bordi (come `box_taps` di `ferro_assets`): lungo una riga per la lunghezza
+    coperta (i texel di una riga sottendono lo stesso angolo solido), tra le righe per l'angolo
+    solido coperto (`cos θ0 − cos θ1`), con somme in `f64`. La copia porta così esattamente la
+    luce della mappa, anche con un punto luminoso vicino a un polo; le mappe alte al più 32 texel
+    restano come sono. La copia è letta in bilineare con wrap in u e clamp ai poli come
     `equirect_bilinear`. Un punto piccolo e molto luminoso (il disco del sole) si spalma così su
     qualche strato di ogni probe invece di essere un campione raro e fortissimo: letto a piena
     risoluzione, uno dei 1024 raggi di un probe che colpisce un disco come quello del cielo di
     riferimento lo rende più luminoso del 6,5% e il pavimento mostra i probe come macchie; con la
-    copia i probe di uno stesso spazio aperto differiscono meno del 2%. La banda 2 delle SH perde
-    meno dell'1% per la sfocatura.
+    copia i probe di uno stesso spazio aperto differiscono dell'1,9% (mappe larghe 1024, 1536,
+    2000 e 3000 texel). La banda 2 delle SH perde lo 0,6% per la sfocatura, con ogni dimensione.
   - Corrispondenza con i modelli di materiale (per l'estrazione di `ferro bake`,
     `BakeMaterial::from_material(&MaterialDesc, media dell'albedo, media del metallic)`):
     `StandardPbr` albedo medio lineare (texture × tint, limitato a 0..1) × (1 − metallic) ed
     `emissive`; `Foliage` lo stesso con `double_sided` (il test alfa è ignorato: la foglia è
     opaca); `Emissive` albedo 0 ed emissione albedo × `emissive`; `Unlit` albedo 0 ed emissione
     albedo + `emissive`; `Transparent` escluso (come nel renderer non fa ombra).
+  - Le medie vengono dai dati CPU delle texture: `mean_linear(&TextureData)` legge il livello 0
+    di una texture 2D (RGBA8, BC7 decodificato blocco per blocco con `block_compression` senza i
+    texel di riempimento dei blocchi, float; lo sRGB con le tabelle esatte di
+    `ferro_assets::color`, quindi gli stessi bit su ogni piattaforma) e pesa il colore con l'alfa
+    (il colore delle parti coperte: la foglia di un `Foliage`; per una texture opaca la media
+    semplice); il metallic è il canale blu dell'ORM. `BakeMaterial::from_textures(&MaterialDesc,
+    albedo, orm)` calcola le medie e chiama `from_material`, con il bianco del renderer dove il
+    materiale non ha texture, e rifiuta (campo `albedo` o `orm`) dati che non corrispondono agli
+    slot del materiale o che non sa leggere (BC5). La fase `ferro bake` gli passa le stesse
+    `TextureData` di albedo e ORM che carica per il renderer (ADR-0030).
 - **Cosa contiene un probe**: gli SH L2 della radianza che arriva nel suo centro da ogni
   direzione: la radianza dell'ambiente dove il raggio esce dalla scena, altrimenti quella uscente
   dalla superficie colpita (emissione più luce diffusa riflessa). Sole e luci locali sono luci
@@ -71,7 +86,10 @@ della traccia runtime, è una fase successiva: qui c'è la libreria.
     di indici, sempre foglia a profondità 60 (la pila di attraversamento ha 64 posti). I
     triangoli senza area sono esclusi.
   - Intersezione raggio-triangolo watertight di Woop, Benthin e Wald (2013), con il ricalcolo
-    in f64 delle funzioni di bordo nulle; test dei box con il margine `1 + 2γ₃` di PBRT. Un
+    in f64 delle funzioni di bordo nulle; test dei box con il margine `1 + 2γ₃` di PBRT e con
+    l'inverso della direzione calcolato dopo aver reso positivi gli zeri (`d + 0`): un raggio
+    che giace nel piano di una faccia del box, anche con una componente −0 (per esempio la
+    direzione negata di un sole con una componente nulla), non è tagliato da quella faccia. Un
     raggio secondario parte dal punto colpito spostato lungo la normale geometrica di 256 ulp
     (1/65 536 m vicino all'origine; Wächter e Binder 2019) ed esclude il triangolo di partenza.
 - **Path tracing**: ogni probe traccia `samples_per_probe` = N direzioni stratificate sulla
@@ -150,6 +168,12 @@ della traccia runtime, è una fase successiva: qui c'è la libreria.
 - Copia della mappa a 128 × 64 (la risoluzione angolare del mip da cui il renderer proietta le
   sue SH): nel test del disco i probe differiscono del 2,5% invece dell'1,9%; 32 × 16 toglierebbe
   il 3% alla banda 2.
+- Dimezzare la mappa con un box 2 × 2 finché resta pari (come i mip della cubemap): arriva a
+  64 × 32 solo con altezze di 32 · 2ᵏ (2000 × 1000 si ferma a 250 × 125 e i probe tornano a
+  differire del 4,8%, 1536 × 768 scende a 48 × 24). Pesi uguali per tutte le righe (come
+  `LinearImage::resized` di `ferro_assets`): più semplice, ma un sole vicino a un polo cambia
+  energia nella copia, circa il 17% in meno a 80° di elevazione e fino a 16 volte tanto nella
+  prima riga di una mappa da 512 righe.
 
 ## Conseguenze
 
@@ -160,17 +184,26 @@ della traccia runtime, è una fase successiva: qui c'è la libreria.
   `content/baked/<scena>.probes`.
 - Test CPU: forno bianco senza geometria (Y00 esatto, bande alte entro il 2% di Y00), un solido
   convesso bianco nel forno (ancora la radianza del cielo), pavimento sotto un cielo uniforme
-  (risposta analitica dei due emisferi), rimbalzo del sole su un pavimento bianco, colore che
-  sanguina da un muro rosso, scatola chiusa nera (zero esatto: nessuna perdita dai bordi), una
-  scatola emissiva chiusa che conta i rimbalzi (`E·Σρᵏ`), probe dentro un muro riempiti dai
-  vicini, un disco solare nella mappa che non rende diversi i probe vicini, determinismo con 1,
-  2 e 3 thread e hash fissato (lo stesso su Windows e su Linux). Test GPU: una griglia cotta
-  caricata con `add_probe_grid` e vista con la debug view `probes`, confrontata pixel per pixel
-  con la valutazione CPU della stessa griglia e, per griglie cotte dal solo cielo, con la luce
-  dell'ambiente del renderer.
+  (risposta analitica dei due emisferi), rimbalzo del sole su un pavimento bianco, rimbalzo di
+  una luce puntiforme e di uno spot su un pavimento uguale entro l'1% alla quadratura
+  `0,282095 ∫ (ρ/π) E(p) h / r³ dA` (un tetto nero sopra la luce fa fallire il test se i raggi
+  d'ombra non si fermano alla luce), colore che sanguina da un muro rosso, scatola chiusa nera
+  (zero esatto: nessuna perdita dai bordi), una scatola emissiva chiusa che conta i rimbalzi
+  (`E·Σρᵏ`), probe dentro un muro riempiti dai vicini, un disco solare nella mappa che non rende
+  diversi i probe vicini con mappe larghe da 1024 a 3000 texel, la copia della mappa sempre
+  64 × 32 con la stessa energia (anche con il sole accanto a un polo), raggi nel piano di una
+  faccia con componenti −0, le medie delle texture (RGBA8, BC7 senza il riempimento dei
+  blocchi, float, pesi dell'alfa) e `from_textures`, determinismo con 1, 2 e 3 thread e due
+  hash fissati, uno con una mappa HDR di 200 × 100 texel (gli stessi su Windows e su Linux).
+  Test GPU: una griglia cotta caricata con `add_probe_grid` e vista con la debug view `probes`,
+  confrontata pixel per pixel con la valutazione CPU della stessa griglia e, per griglie cotte
+  dal solo cielo, con la luce dell'ambiente del renderer.
 - Costo misurato (esempio `bake`, scena di riferimento: 1105 probe, 2078 triangoli, 1024
-  campioni, 3 rimbalzi; profilo dev): 0,03-0,05 s di tracciamento su 16 thread e 0,4 s su un
-  thread (6-7 milioni di raggi al secondo per thread) su Windows, 0,04 s e 0,37 s su Linux
-  (WSL); con 8192 campioni e 8 rimbalzi 0,3 s e 3,5 s (Windows). La costruzione della BVH
-  richiede pochi millisecondi. Su Windows e su Linux il bake dà gli stessi 326 probe dentro la
-  geometria e, nel test fissato, gli stessi byte del file.
+  campioni, 3 rimbalzi; profilo dev; macchina condivisa con altre build): su Windows 0,03 s di
+  tracciamento su 16 thread e 0,30-0,32 s su un thread (7,6-8 milioni di raggi al secondo), su
+  Linux (WSL) 0,04-0,06 s e 0,35-0,45 s (5,4-7 milioni di raggi al secondo); con 8192 campioni e
+  8 rimbalzi 0,26 s e 2,7 s (Windows). La costruzione della BVH richiede pochi millisecondi. Su
+  Windows e su Linux il bake dà gli stessi 326 probe dentro la geometria e, nei test fissati,
+  gli stessi byte del file. Il file `.probes` dell'esempio invece cambia tra le piattaforme
+  perché cambia il suo ingresso: il cielo di riferimento viene da `procedural::equirect`, che
+  usa seno e coseno di `std`.
