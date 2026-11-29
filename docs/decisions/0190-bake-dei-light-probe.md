@@ -169,6 +169,8 @@ della traccia runtime, è una fase successiva: qui c'è la libreria.
   con la valutazione CPU della stessa griglia e, per griglie cotte dal solo cielo, con la luce
   dell'ambiente del renderer.
 - Costo misurato (esempio `bake`, scena di riferimento: 1105 probe, 2078 triangoli, 1024
-  campioni, 3 rimbalzi; Windows, profilo dev): 0,05 s di tracciamento su 16 thread, 0,4 s su un
-  thread (6-7 milioni di raggi al secondo per thread); con 8192 campioni e 8 rimbalzi 0,3 s e
-  3,5 s. La costruzione della BVH richiede pochi millisecondi.
+  campioni, 3 rimbalzi; profilo dev): 0,03-0,05 s di tracciamento su 16 thread e 0,4 s su un
+  thread (6-7 milioni di raggi al secondo per thread) su Windows, 0,04 s e 0,37 s su Linux
+  (WSL); con 8192 campioni e 8 rimbalzi 0,3 s e 3,5 s (Windows). La costruzione della BVH
+  richiede pochi millisecondi. Su Windows e su Linux il bake dà gli stessi 326 probe dentro la
+  geometria e, nel test fissato, gli stessi byte del file.
