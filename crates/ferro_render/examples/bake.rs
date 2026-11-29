@@ -8,9 +8,11 @@
 //!     [--software]
 //! ```
 //!
-//! - The grid covers the courtyard with one probe per meter (17 x 5 x 13), its lowest layer
-//!   just under the floor: those probes see the floor's back and take the light of the layer
-//!   above, so the floor gets the light of the probes 0.75 m above it.
+//! - The grid covers the courtyard with about one probe per meter (17 x 5 x 13). Its lowest
+//!   layer is just under the floor and its outer rows are 5 cm inside the walls: those probes
+//!   see back faces, count as inside geometry and take the light of their neighbours (ADR-0190),
+//!   so the floor and the walls get the light of the probes in the open next to them. A probe
+//!   exactly on a surface would sit on the edge of that test.
 //! - The reference scene keeps its meshes on the GPU, so they are rebuilt here from the
 //!   instance names with the same procedural shapes; materials become their diffuse albedo
 //!   (texture average times tint, linear), metals are black (no diffuse), emitters emit, the
@@ -59,12 +61,10 @@ struct Options {
     style: Option<PathBuf>,
 }
 
-/// The courtyard grid: x and z from wall to wall at 1 m, y from just under the floor.
+/// The courtyard grid: about 1 m apart, x and z from 5 cm inside the walls, y from just under
+/// the floor.
 fn courtyard_grid() -> BakeSettings {
-    BakeSettings {
-        samples_per_probe: 512,
-        ..BakeSettings::new([-8.0, -0.25, -8.0], [8.0, 3.75, 4.0], [17, 5, 13])
-    }
+    BakeSettings::new([-8.05, -0.25, -8.05], [8.05, 3.75, 4.0], [17, 5, 13])
 }
 
 fn number<T: std::str::FromStr>(name: &str, value: Option<String>) -> Result<T, String> {
@@ -244,7 +244,11 @@ fn render(
             (camera.name.to_owned(), &plain, look.clone()),
             (format!("{}-baked", camera.name), &baked, look.clone()),
             (format!("{}-probes", camera.name), &plain, view.clone()),
-            (format!("{}-probes-baked", camera.name), &baked, view.clone()),
+            (
+                format!("{}-probes-baked", camera.name),
+                &baked,
+                view.clone(),
+            ),
         ];
         for (name, scene, settings) in shots {
             let capture = renderer.capture(scene, &settings, options.width, options.height)?;

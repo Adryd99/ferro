@@ -86,19 +86,20 @@ mod tests {
     #[test]
     fn invalid_probes_take_the_mean_of_their_valid_neighbours() {
         // A 5 x 1 x 1 row: probes 1, 2 and 3 inside a thick wall.
-        let mut coefficients: Vec<ShCoefficients> = (0..5)
-            .map(|i| sh::uniform([i as f32, 1.0, 0.0]))
-            .collect();
+        let mut coefficients: Vec<ShCoefficients> =
+            (0..5).map(|i| sh::uniform([i as f32, 1.0, 0.0])).collect();
         let valid = [true, false, false, false, true];
         assert!(fill_invalid(&mut coefficients, &valid, [5, 1, 1]));
         let first = sh::uniform([0.0, 1.0, 0.0]);
         let last = sh::uniform([4.0, 1.0, 0.0]);
-        assert_eq!(coefficients[1], first, "one known neighbour in the first pass");
+        assert_eq!(
+            coefficients[1], first,
+            "one known neighbour in the first pass"
+        );
         assert_eq!(coefficients[3], last);
         // The middle one waits for the second pass and takes the mean of the two filled ones.
-        let mean: ShCoefficients = std::array::from_fn(|k| {
-            std::array::from_fn(|c| (first[k][c] + last[k][c]) * 0.5)
-        });
+        let mean: ShCoefficients =
+            std::array::from_fn(|k| std::array::from_fn(|c| (first[k][c] + last[k][c]) * 0.5));
         assert_eq!(coefficients[2], mean);
         assert_eq!(coefficients[0], first, "valid probes are untouched");
     }

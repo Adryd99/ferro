@@ -92,7 +92,10 @@ mod tests {
             let layout = strata(samples);
             assert_eq!(layout.len(), samples as usize);
             let total: f64 = layout.iter().map(|s| f64::from(s.weight)).sum();
-            assert!((total - 4.0 * std::f64::consts::PI).abs() < 1e-4, "{samples}: {total}");
+            assert!(
+                (total - 4.0 * std::f64::consts::PI).abs() < 1e-4,
+                "{samples}: {total}"
+            );
             // Corners of each stratum are unit directions inside its band.
             for stratum in &layout {
                 for (u, v) in [(0.0, 0.0), (0.999, 0.999), (0.5, 0.25)] {
@@ -129,7 +132,9 @@ mod tests {
         let mut rng = Rng::from_seed(2);
         for normal in [Vec3::Y, Vec3::NEG_Z, Vec3::new(0.48, -0.6, 0.64)] {
             let (t, b) = basis(normal);
-            assert!(t.dot(normal).abs() < 1e-6 && b.dot(normal).abs() < 1e-6 && t.dot(b).abs() < 1e-6);
+            assert!(
+                t.dot(normal).abs() < 1e-6 && b.dot(normal).abs() < 1e-6 && t.dot(b).abs() < 1e-6
+            );
             let count = 20_000;
             let mut mean_cos = 0.0;
             for _ in 0..count {

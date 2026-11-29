@@ -95,10 +95,60 @@ fn a_white_furnace_without_geometry_gives_the_sky_back() {
             assert_uniform(probe, expected);
             // The renderer's white furnace: a white surface shows the sky's radiance.
             for normal in [Vec3::Y, Vec3::NEG_X, Vec3::new(0.6, 0.0, -0.8)] {
-                assert_near(diffuse(probe, normal), Vec3::from(expected), 0.02 * 2.0 * scale);
+                assert_near(
+                    diffuse(probe, normal),
+                    Vec3::from(expected),
+                    0.02 * 2.0 * scale,
+                );
             }
         }
     }
+}
+
+#[test]
+fn a_sun_disc_in_the_map_lights_neighbouring_probes_alike() {
+    // A uniform sky with a small bright disc like the reference sky's sun (ADR-0106). The bake
+    // reads the map through its 64 x 32 copy (ADR-0190), where the disc is spread over a few
+    // strata of every probe instead of being a rare and very bright sample: read at full
+    // resolution, one of the 1024 rays of a probe hitting the disc makes it 6.5% brighter than a
+    // probe whose rays all miss it (the probes then differ by 6.5%), and the floor shows the
+    // probes as blotches.
+    let to_sun = Vec3::new(-0.45, 0.75, 0.5).normalize();
+    // Radiance of the sky and of the disc, cosine of the disc's angular radius (1.2 degrees).
+    let (sky, disc, cos_radius) = (0.6f32, 40.0f32, 0.999_78f32);
+    let image = procedural::equirect(1024, |d| {
+        let value = if d.dot(to_sun) > cos_radius {
+            sky + disc
+        } else {
+            sky
+        };
+        [value; 3]
+    });
+    let scene = BakeScene {
+        environment: BakeEnvironment::Map {
+            image: EquirectImage::from_texture(&image).expect("map"),
+            intensity: 1.0,
+            rotation_degrees: 0.0,
+        },
+        ..BakeScene::default()
+    };
+    let settings = BakeSettings {
+        threads: 3,
+        ..BakeSettings::new([-3.0, 1.0, -3.0], [3.0, 1.0, 3.0], [6, 1, 6])
+    };
+    let grid = bake::bake(&scene, &settings).expect("bake");
+    let y00: Vec<f32> = grid.coefficients.iter().map(|probe| probe[0][0]).collect();
+    let disc_light = disc * std::f32::consts::TAU * (1.0 - cos_radius);
+    let exact = 0.282_095 * (sky * 4.0 * std::f32::consts::PI + disc_light);
+    let low = y00.iter().copied().fold(f32::INFINITY, f32::min);
+    let high = y00.iter().copied().fold(0.0, f32::max);
+    let mean = y00.iter().sum::<f32>() / y00.len() as f32;
+    // The probes differ by less than 2.5% of the exact light (the disc alone is 0.73% of it)
+    // and their mean is within 0.5% of it.
+    assert!(
+        (high - low) / exact < 0.025 && (mean / exact - 1.0).abs() < 0.005,
+        "Y00 from {low} to {high}, mean {mean} (exact {exact})"
+    );
 }
 
 #[test]
@@ -155,8 +205,11 @@ fn a_floor_under_a_uniform_sky_reflects_its_albedo_below() {
     };
     floor(&mut scene, 2000.0);
     for bounces in [1, 4] {
-        let grid = bake::bake(&scene, &single_probe(Vec3::new(0.0, 1.0, 0.0), 1024, bounces))
-            .expect("bake");
+        let grid = bake::bake(
+            &scene,
+            &single_probe(Vec3::new(0.0, 1.0, 0.0), 1024, bounces),
+        )
+        .expect("bake");
         let probe = &grid.coefficients[0];
         let up = Vec3::splat(sky);
         let down = albedo * sky;
@@ -168,8 +221,16 @@ fn a_floor_under_a_uniform_sky_reflects_its_albedo_below() {
     }
     // Without bounces the floor is black: it only hides the sky.
     let grid = bake::bake(&scene, &single_probe(Vec3::new(0.0, 1.0, 0.0), 1024, 0)).expect("bake");
-    assert_near(diffuse(&grid.coefficients[0], Vec3::NEG_Y), Vec3::ZERO, 0.015 * sky);
-    assert_near(diffuse(&grid.coefficients[0], Vec3::Y), Vec3::splat(sky), 0.015 * sky);
+    assert_near(
+        diffuse(&grid.coefficients[0], Vec3::NEG_Y),
+        Vec3::ZERO,
+        0.015 * sky,
+    );
+    assert_near(
+        diffuse(&grid.coefficients[0], Vec3::Y),
+        Vec3::splat(sky),
+        0.015 * sky,
+    );
 }
 
 #[test]
@@ -191,8 +252,11 @@ fn sunlight_bounces_off_a_white_floor() {
     let floor_radiance =
         Vec3::from(sun.color) * (albedo * sun.intensity * 0.8 * std::f32::consts::FRAC_1_PI);
     for bounces in [1, 3] {
-        let grid = bake::bake(&scene, &single_probe(Vec3::new(2.0, 1.5, -1.0), 1024, bounces))
-            .expect("bake");
+        let grid = bake::bake(
+            &scene,
+            &single_probe(Vec3::new(2.0, 1.5, -1.0), 1024, bounces),
+        )
+        .expect("bake");
         let probe = &grid.coefficients[0];
         assert_near(diffuse(probe, Vec3::NEG_Y), floor_radiance, 0.015);
         assert_near(diffuse(probe, Vec3::Y), Vec3::ZERO, 0.015);
@@ -211,7 +275,10 @@ fn sunlight_bounces_off_a_white_floor() {
     let grid =
         bake::bake(&shaded, &single_probe(Vec3::new(2.0, 1.5, -1.0), 1024, 1)).expect("bake");
     let below = diffuse(&grid.coefficients[0], Vec3::NEG_Y);
-    assert!(below.x < 0.6 * floor_radiance.x, "{below} vs {floor_radiance}");
+    assert!(
+        below.x < 0.6 * floor_radiance.x,
+        "{below} vs {floor_radiance}"
+    );
 }
 
 /// The red/green ratio of a color.
@@ -267,7 +334,10 @@ fn a_sunlit_red_wall_bleeds_onto_the_probes_beside_it() {
         .iter()
         .map(|probe| redness(diffuse(probe, Vec3::X)))
         .collect();
-    assert!(reds.windows(2).all(|pair| pair[1] > pair[0] * 0.98), "{reds:?}");
+    assert!(
+        reds.windows(2).all(|pair| pair[1] > pair[0] * 0.98),
+        "{reds:?}"
+    );
 }
 
 /// `mesh` turned inside out: the faces of a room seen from inside.
@@ -324,15 +394,23 @@ fn a_closed_box_is_black_inside() {
         ..BakeScene::default()
     };
     room(&mut scene);
-    let output = bake::bake_with_progress(&scene, &inside_the_room(1024, 4), &|_| {}).expect("bake");
-    assert!(output.report.invalid_probes.is_empty(), "the walls face inwards");
+    let output =
+        bake::bake_with_progress(&scene, &inside_the_room(1024, 4), &|_| {}).expect("bake");
+    assert!(
+        output.report.invalid_probes.is_empty(),
+        "the walls face inwards"
+    );
     for (index, probe) in output.grid.coefficients.iter().enumerate() {
         assert!(
             probe.iter().flatten().all(|&c| c == 0.0),
             "probe {index} is not black: {probe:?}"
         );
     }
-    assert!(output.report.rays > 27 * 1024 * 4, "every path bounced: {}", output.report.rays);
+    assert!(
+        output.report.rays > 27 * 1024 * 4,
+        "every path bounced: {}",
+        output.report.rays
+    );
 }
 
 #[test]
@@ -360,8 +438,8 @@ fn bounces_count_the_reflections_inside_a_glowing_box() {
     // With many bounces Russian roulette ends paths early, unbiased: E (1 - ρ^9) / (1 - ρ).
     let grid = bake::bake(&scene, &inside_the_room(1024, 8)).expect("bake");
     let expected = emitted * (1.0 - albedo.powi(9)) / (1.0 - albedo);
-    let mean = grid.coefficients.iter().map(|p| p[0][1]).sum::<f32>()
-        / grid.coefficients.len() as f32;
+    let mean =
+        grid.coefficients.iter().map(|p| p[0][1]).sum::<f32>() / grid.coefficients.len() as f32;
     let exact = sh::uniform([expected; 3])[0][1];
     assert!((mean / exact - 1.0).abs() < 0.01, "{mean} vs {exact}");
 }
@@ -394,7 +472,10 @@ fn probes_inside_walls_take_their_neighbours_light() {
         std::array::from_fn(|c| (grid.coefficients[1][k][c] + grid.coefficients[3][k][c]) * 0.5)
     });
     assert_eq!(grid.coefficients[2], mean, "the mean of its two neighbours");
-    assert!(diffuse(&grid.coefficients[2], Vec3::Y).y > 0.05, "not black");
+    assert!(
+        diffuse(&grid.coefficients[2], Vec3::Y).y > 0.05,
+        "not black"
+    );
 
     // A wall 2.4 m thick holds three probes: the middle one is filled in a second pass.
     let mut thick = scene.clone();

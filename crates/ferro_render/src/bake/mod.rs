@@ -121,8 +121,7 @@ impl BakeOutput {
                 samples_per_probe: settings.samples_per_probe,
                 bounces: settings.bounces,
                 seed: settings.seed,
-                invalid_probes: u32::try_from(self.report.invalid_probes.len())
-                    .unwrap_or(u32::MAX),
+                invalid_probes: u32::try_from(self.report.invalid_probes.len()).unwrap_or(u32::MAX),
             }),
         }
     }
@@ -159,11 +158,15 @@ pub fn bake_with_progress(
     let mut rays = 0;
     for (slot, result) in grid.coefficients.iter_mut().zip(&results) {
         *slot = result.coefficients;
-        valid.push(!fill::is_inside(result.backfaces, settings.samples_per_probe));
+        valid.push(!fill::is_inside(
+            result.backfaces,
+            settings.samples_per_probe,
+        ));
         rays += result.rays;
     }
     let invalid_probes: Vec<usize> = (0..total).filter(|&i| !valid[i]).collect();
-    if !invalid_probes.is_empty() && !fill::fill_invalid(&mut grid.coefficients, &valid, settings.counts)
+    if !invalid_probes.is_empty()
+        && !fill::fill_invalid(&mut grid.coefficients, &valid, settings.counts)
     {
         return Err(BakeError::AllProbesInside { probes: total });
     }
@@ -188,7 +191,11 @@ fn probe_position(settings: &BakeSettings, index: usize) -> Vec3 {
     let [cx, cy, _] = settings.counts.map(|c| c as usize);
     let cell = [index % cx, (index / cx) % cy, index / (cx * cy)];
     let coordinate = |axis: usize| {
-        let (min, max, count) = (settings.min[axis], settings.max[axis], settings.counts[axis]);
+        let (min, max, count) = (
+            settings.min[axis],
+            settings.max[axis],
+            settings.counts[axis],
+        );
         if count > 1 {
             min + (max - min) * (cell[axis] as f32 / (count - 1) as f32)
         } else {

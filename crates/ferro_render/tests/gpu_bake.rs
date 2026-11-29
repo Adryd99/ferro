@@ -66,7 +66,11 @@ fn grid_diffuse(grid: &ProbeGrid, position: Vec3, normal: Vec3) -> Vec3 {
 fn linear_at(capture: &ferro_render::Capture, scene: &RenderScene, point: Vec3) -> Vec3 {
     let (x, y) = pixel_of(scene, point);
     let pixel = capture.image.pixel(x, y);
-    Vec3::new(linear_of(pixel[0]), linear_of(pixel[1]), linear_of(pixel[2]))
+    Vec3::new(
+        linear_of(pixel[0]),
+        linear_of(pixel[1]),
+        linear_of(pixel[2]),
+    )
 }
 
 #[test]
@@ -129,7 +133,11 @@ fn baked_probes_light_the_floor_with_the_red_wall_s_bounce() {
         Vec3::new(0.2, 0.0, 0.0),
         vec![
             instance(floor, white, Transform::IDENTITY),
-            instance(wall, red, Transform::from_translation(Vec3::new(1.6, 1.25, 0.0))),
+            instance(
+                wall,
+                red,
+                Transform::from_translation(Vec3::new(1.6, 1.25, 0.0)),
+            ),
         ],
     );
     view.sun = sun;

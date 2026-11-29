@@ -171,17 +171,14 @@ impl Bvh {
     /// The closest triangle `ray` hits before `t_max`, ignoring the triangle `skip` (the one the
     /// ray leaves; `u32::MAX` for none).
     pub(super) fn closest(&self, ray: &Ray, t_max: f32, skip: u32) -> Option<BvhHit> {
+        let root = self.nodes.first()?;
+        box_entry(ray, root.min, root.max, t_max)?;
         let mut best: Option<BvhHit> = None;
         let mut limit = t_max;
+        // Pending far children with the distance where the ray enters them.
         let mut stack = [(0u32, 0.0f32); STACK];
         let mut top = 0;
-        let mut node = match self.nodes.first() {
-            Some(root) => match box_entry(ray, root.min, root.max, limit) {
-                Some(_) => 0usize,
-                None => return None,
-            },
-            None => return None,
-        };
+        let mut node = 0usize;
         loop {
             let current = self.nodes[node];
             if current.count > 0 {
@@ -204,7 +201,11 @@ impl Bvh {
                 };
                 match (enter(left), enter(right)) {
                     (Some(a), Some(b)) => {
-                        let (near, far, far_t) = if b < a { (right, left, a) } else { (left, right, b) };
+                        let (near, far, far_t) = if b < a {
+                            (right, left, a)
+                        } else {
+                            (left, right, b)
+                        };
                         stack[top] = (far as u32, far_t);
                         top += 1;
                         node = near;
@@ -254,7 +255,8 @@ impl Bvh {
             if current.count > 0 {
                 let first = current.index as usize;
                 for slot in first..first + current.count as usize {
-                    if self.ids[slot] != skip && ray.intersect(&self.vertices[slot], t_max).is_some()
+                    if self.ids[slot] != skip
+                        && ray.intersect(&self.vertices[slot], t_max).is_some()
                     {
                         return true;
                     }
@@ -327,7 +329,8 @@ fn split(
             let better = match best {
                 None => true,
                 Some((best_cost, best_axis, best_plane)) => {
-                    cost < best_cost || (cost == best_cost && (axis, plane) < (best_axis, best_plane))
+                    cost < best_cost
+                        || (cost == best_cost && (axis, plane) < (best_axis, best_plane))
                 }
             };
             if better {
@@ -337,11 +340,15 @@ fn split(
     }
     let middle = match best {
         Some((cost, axis, plane)) if cost < count as f32 || count > MAX_LEAF => {
-            let (min, extent) = (centroids.min[axis], centroids.max[axis] - centroids.min[axis]);
+            let (min, extent) = (
+                centroids.min[axis],
+                centroids.max[axis] - centroids.min[axis],
+            );
             let scale = BINS as f32 / extent;
             scratch.clear();
             let slice = &mut order[task.start..task.end];
-            let left_of = |id: u32| bin_of(primitives[id as usize].centroid[axis], min, scale) < plane;
+            let left_of =
+                |id: u32| bin_of(primitives[id as usize].centroid[axis], min, scale) < plane;
             scratch.extend(slice.iter().copied().filter(|&id| left_of(id)));
             let left_count = scratch.len();
             scratch.extend(slice.iter().copied().filter(|&id| !left_of(id)));
@@ -418,7 +425,11 @@ mod tests {
             let origin = point(&mut rng, 8.0);
             let direction = point(&mut rng, 1.0).normalize_or(Vec3::X);
             let ray = Ray::new(origin, direction);
-            let skip = if i % 3 == 0 { (i % 600) as u32 } else { u32::MAX };
+            let skip = if i % 3 == 0 {
+                (i % 600) as u32
+            } else {
+                u32::MAX
+            };
             let expected = brute_closest(&triangles, &ray, skip);
             let found = bvh.closest(&ray, f32::INFINITY, skip);
             assert_eq!(
@@ -478,7 +489,11 @@ mod tests {
         check_node(&bvh, 0, 0, &mut seen);
         assert!(seen.iter().all(|&n| n == 1));
         let ray = Ray::new(Vec3::new(0.2, 0.2, 1.0), Vec3::NEG_Z);
-        assert_eq!(bvh.closest(&ray, f32::INFINITY, u32::MAX).map(|h| h.triangle), Some(0));
+        assert_eq!(
+            bvh.closest(&ray, f32::INFINITY, u32::MAX)
+                .map(|h| h.triangle),
+            Some(0)
+        );
         let empty = Bvh::build(&[]);
         assert!(empty.closest(&ray, f32::INFINITY, u32::MAX).is_none());
         assert!(!empty.occluded(&ray, f32::INFINITY, u32::MAX));

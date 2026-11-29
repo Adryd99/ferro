@@ -38,13 +38,22 @@ della traccia runtime, è una fase successiva: qui c'è la libreria.
   - `environment`: `BakeEnvironment::Sky(Sky)`, il gradiente di `shaders/procedural_sky.wgsl`
     con la sua intensità, oppure `BakeEnvironment::Map { image, intensity, rotation_degrees }`:
     un'immagine equirettangolare HDR (`EquirectImage::from_texture` accetta le stesse
-    `TextureData` di `add_environment`) con la mappatura di ADR-0102, letta in bilineare con
-    wrap in u e clamp ai poli come `equirect_bilinear`, limitata a 0..65 504 come la cubemap
-    sorgente, ruotata attorno a +Y come `environment_direction` e moltiplicata per l'intensità.
+    `TextureData` di `add_environment`) con la mappatura di ADR-0102, ruotata attorno a +Y come
+    `environment_direction` e moltiplicata per l'intensità. Il bake legge una copia della mappa:
+    ogni texel limitato a 0..65 504 come nella cubemap sorgente, poi dimezzata con un box filter
+    2 × 2 (come i mip della cubemap) finché è più alta di 32 texel e di altezza pari (64 × 32,
+    circa 5,6° per texel), letta in bilineare con wrap in u e clamp ai poli come
+    `equirect_bilinear`. Un punto piccolo e molto luminoso (il disco del sole) si spalma così su
+    qualche strato di ogni probe invece di essere un campione raro e fortissimo: letto a piena
+    risoluzione, uno dei 1024 raggi di un probe che colpisce un disco come quello del cielo di
+    riferimento lo rende più luminoso del 6,5% e il pavimento mostra i probe come macchie; con la
+    copia i probe di uno stesso spazio aperto differiscono meno del 2%. La banda 2 delle SH perde
+    meno dell'1% per la sfocatura.
   - Corrispondenza con i modelli di materiale (per l'estrazione di `ferro bake`): `StandardPbr`
-    albedo medio lineare (texture × tint) ed `emissive`; `Foliage` lo stesso con
-    `double_sided`; `Emissive` albedo 0 ed emissione albedo × `emissive`; `Unlit` albedo 0 ed
-    emissione albedo + `emissive`; `Transparent` escluso (come nel renderer non fa ombra).
+    albedo medio lineare (texture × tint) × (1 − metallic) ed `emissive`; `Foliage` lo stesso
+    con `double_sided` (il test alfa è ignorato: la foglia è opaca); `Emissive` albedo 0 ed
+    emissione albedo × `emissive`; `Unlit` albedo 0 ed emissione albedo + `emissive`;
+    `Transparent` escluso (come nel renderer non fa ombra).
 - **Cosa contiene un probe**: gli SH L2 della radianza che arriva nel suo centro da ogni
   direzione: la radianza dell'ambiente dove il raggio esce dalla scena, altrimenti quella uscente
   dalla superficie colpita (emissione più luce diffusa riflessa). Sole e luci locali sono luci
@@ -75,7 +84,9 @@ della traccia runtime, è una fase successiva: qui c'è la libreria.
   albedo); un miss somma l'ambiente. `bounces` conta le riflessioni: 0 dà solo ambiente ed
   emissioni viste dal probe, 1 la luce che ha rimbalzato una volta. Una faccia posteriore di un
   materiale a faccia singola è nera e chiude il cammino: l'interno dei solidi non riflette e non
-  lascia passare luce. Roulette russa dalla terza riflessione: si continua con probabilità
+  lascia passare luce. Chiudono il cammino anche una superficie nera (albedo 0: niente raggi
+  d'ombra) e una direzione di rimbalzo sotto la superficie geometrica (possibile con le normali
+  di shading). Roulette russa dalla terza riflessione: si continua con probabilità
   `min(1, max componente del throughput)` e si divide per essa, con l'RNG del probe.
 - **Luce diretta**: sole con irradianza `color × intensity × max(n·l, 0)` se il raggio d'ombra
   (illimitato) verso il sole non colpisce niente; luci locali con l'attenuazione di ADR-0100
@@ -100,7 +111,11 @@ della traccia runtime, è una fase successiva: qui c'è la libreria.
   prende la media dei suoi vicini validi lungo i 6 assi; passate successive (si leggono solo i
   probe noti all'inizio della passata, quindi l'ordine di visita non conta) raggiungono i probe
   che hanno solo vicini invalidi. Se nessun probe è valido il bake fallisce
-  (`BakeError::AllProbesInside`). Il report elenca gli indici dei probe riempiti.
+  (`BakeError::AllProbesInside`). Il report elenca gli indici dei probe riempiti. Un probe
+  esattamente su una superficie sta sul confine del test (l'arrotondamento decide quali raggi
+  vedono la faccia anteriore): una griglia mette i probe nel vuoto o chiaramente dentro i solidi,
+  come l'esempio `bake` della scena di riferimento con lo strato più basso 25 cm sotto il
+  pavimento e le file esterne 5 cm dentro i muri, che prendono la luce dei vicini nel cortile.
 - **Impostazioni** `BakeSettings { min, max, counts, samples_per_probe, bounces, seed, threads }`:
   la griglia segue le regole di `ProbeGrid::validate` (al massimo 65 536 probe), campioni da 1 a
   65 536 (predefiniti 1024), rimbalzi da 0 a 16 (predefiniti 3), seed predefinito 0, thread da
@@ -127,6 +142,13 @@ della traccia runtime, è una fase successiva: qui c'è la libreria.
 - Probe con la luce diretta di sole e luci: il renderer la conterebbe due volte.
 - Roulette russa fin dal primo rimbalzo: più rumore nella luce che conta di più; con i 3
   rimbalzi predefiniti tocca solo l'ultimo tratto.
+- Campionamento per importanza dell'ambiente (con MIS) al posto della copia filtrata della
+  mappa: senza sfocatura e adatto anche a un sole molto luminoso, ma una tabella di
+  distribuzione, una seconda strategia per ogni raggio e molto più codice da rendere ripetibile.
+  Vale l'indicazione di ADR-0102: HDRI senza il disco del sole, o con un disco moderato.
+- Copia della mappa a 128 × 64 (la risoluzione angolare del mip da cui il renderer proietta le
+  sue SH): nel test del disco i probe differiscono del 2,5% invece dell'1,9%; 32 × 16 toglierebbe
+  il 3% alla banda 2.
 
 ## Conseguenze
 
@@ -140,5 +162,12 @@ della traccia runtime, è una fase successiva: qui c'è la libreria.
   (risposta analitica dei due emisferi), rimbalzo del sole su un pavimento bianco, colore che
   sanguina da un muro rosso, scatola chiusa nera (zero esatto: nessuna perdita dai bordi), una
   scatola emissiva chiusa che conta i rimbalzi (`E·Σρᵏ`), probe dentro un muro riempiti dai
-  vicini, determinismo con 1, 2 e 3 thread e hash fissato. Test GPU: una griglia cotta caricata
-  con `add_probe_grid` e vista con la debug view `probes`.
+  vicini, un disco solare nella mappa che non rende diversi i probe vicini, determinismo con 1,
+  2 e 3 thread e hash fissato (lo stesso su Windows e su Linux). Test GPU: una griglia cotta
+  caricata con `add_probe_grid` e vista con la debug view `probes`, confrontata pixel per pixel
+  con la valutazione CPU della stessa griglia e, per griglie cotte dal solo cielo, con la luce
+  dell'ambiente del renderer.
+- Costo misurato (esempio `bake`, scena di riferimento: 1105 probe, 2078 triangoli, 1024
+  campioni, 3 rimbalzi; Windows, profilo dev): 0,05 s di tracciamento su 16 thread, 0,4 s su un
+  thread (6-7 milioni di raggi al secondo per thread); con 8192 campioni e 8 rimbalzi 0,3 s e
+  3,5 s. La costruzione della BVH richiede pochi millisecondi.

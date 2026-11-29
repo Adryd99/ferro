@@ -137,7 +137,10 @@ mod tests {
             ..settings
         };
         assert_eq!(input_hash(&scene, &threads), base);
-        let seed = BakeSettings { seed: 1, ..settings };
+        let seed = BakeSettings {
+            seed: 1,
+            ..settings
+        };
         assert_ne!(input_hash(&scene, &seed), base);
         let mut moved = scene.clone();
         moved.triangles[0].positions[1][0] = 1.5;

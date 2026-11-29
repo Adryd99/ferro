@@ -97,7 +97,7 @@ impl Ray {
         let cz = self.sz * c[kz];
         let inverse = 1.0 / determinant;
         let t = (u * az + v * bz + w * cz) * inverse;
-        (t > 0.0 && t < t_max).then(|| TriangleHit {
+        (t > 0.0 && t < t_max).then_some(TriangleHit {
             t,
             barycentrics: [u * inverse, v * inverse, w * inverse],
         })
@@ -220,7 +220,12 @@ mod tests {
         assert_eq!(box_entry(&behind, min, max, f32::INFINITY), None);
         // A flat box (a planar triangle's bounds) is still hit, also by axis-aligned rays.
         let flat = Ray::new(Vec3::new(0.5, 3.0, 0.5), Vec3::NEG_Y);
-        let entry = box_entry(&flat, Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 0.0, 1.0), 10.0);
+        let entry = box_entry(
+            &flat,
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(1.0, 0.0, 1.0),
+            10.0,
+        );
         assert_eq!(entry, Some(3.0));
     }
 

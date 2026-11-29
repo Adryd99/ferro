@@ -212,7 +212,9 @@ impl ProbeFile {
             .as_chunks::<27>()
             .0
             .iter()
-            .map(|probe| std::array::from_fn(|k| [probe[3 * k], probe[3 * k + 1], probe[3 * k + 2]]))
+            .map(|probe| {
+                std::array::from_fn(|k| [probe[3 * k], probe[3 * k + 1], probe[3 * k + 2]])
+            })
             .collect();
         let grid = ProbeGrid {
             coefficients,
@@ -242,9 +244,8 @@ impl ProbeFile {
 
     /// Reads and parses the probe file at `path`; `file` names it in the diagnostic.
     pub fn read(path: &Path, file: &str) -> Result<Self, Diagnostic> {
-        let bytes = std::fs::read(path).map_err(|err| {
-            invalid(file, &format!("cannot read the probe file: {err}"))
-        })?;
+        let bytes = std::fs::read(path)
+            .map_err(|err| invalid(file, &format!("cannot read the probe file: {err}")))?;
         Self::parse(&bytes, file)
     }
 
@@ -257,7 +258,10 @@ impl ProbeFile {
         })?;
         if let Some(folder) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
             std::fs::create_dir_all(folder).map_err(|err| {
-                invalid(&file, &format!("cannot create the folder of the probe file: {err}"))
+                invalid(
+                    &file,
+                    &format!("cannot create the folder of the probe file: {err}"),
+                )
             })?;
         }
         std::fs::write(path, bytes)
@@ -307,14 +311,19 @@ mod tests {
             assert!(bytes.starts_with(b"FERRO-PROBES 1\nProbeHeader(\n"));
             let back = ProbeFile::parse(&bytes, "baked/test.probes").expect("parse");
             assert_eq!(back, file);
-            assert_eq!(back.to_bytes().expect("again"), bytes, "byte-identical rewrite");
+            assert_eq!(
+                back.to_bytes().expect("again"),
+                bytes,
+                "byte-identical rewrite"
+            );
             let payload = 12 * 108;
             let nul = bytes.len() - payload - 1;
             assert_eq!(bytes[nul], 0, "a NUL byte ends the header");
             let header = std::str::from_utf8(&bytes[..nul]).expect("text header");
             assert!(!header.contains('\r'), "LF only");
         }
-        let header = String::from_utf8_lossy(&baked().to_bytes().expect("bytes")[..400]).into_owned();
+        let header =
+            String::from_utf8_lossy(&baked().to_bytes().expect("bytes")[..400]).into_owned();
         assert!(header.contains("payload_hash: \""), "{header}");
         assert!(header.contains("bake: BakeRecord("), "{header}");
         assert!(header.contains("seed: 18446744073709551615"), "{header}");
@@ -339,7 +348,10 @@ mod tests {
         let good = baked().to_bytes().expect("bytes");
         let lfs = b"version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 1234\n";
         let d = diagnostic(lfs);
-        assert!(d.expected.as_deref().unwrap_or("").contains("git lfs pull"), "{d}");
+        assert!(
+            d.expected.as_deref().unwrap_or("").contains("git lfs pull"),
+            "{d}"
+        );
         assert_eq!(d.file.as_deref(), Some("baked/range_a.probes"));
 
         let d = diagnostic(b"P3\n1 1\n255\n");
@@ -352,15 +364,24 @@ mod tests {
         assert!(d.to_string().contains(PROBE_FILE_MAGIC), "{d}");
 
         let no_nul: Vec<u8> = good.iter().copied().take_while(|&b| b != 0).collect();
-        assert_eq!(diagnostic(&no_nul).expected.as_deref(), Some("a RON header ended by a NUL byte"));
+        assert_eq!(
+            diagnostic(&no_nul).expected.as_deref(),
+            Some("a RON header ended by a NUL byte")
+        );
 
         let text = String::from_utf8_lossy(&good).into_owned();
         let typo = text.replacen("counts:", "cuonts:", 1).into_bytes();
         let d = diagnostic(&typo);
         assert_eq!(d.field.as_deref(), Some("ProbeHeader.cuonts"), "{d}");
-        assert_eq!(d.line, Some(5), "the line in the file, after the first line: {d}");
+        assert_eq!(
+            d.line,
+            Some(5),
+            "the line in the file, after the first line: {d}"
+        );
 
-        let zero = text.replacen("counts: (3, 2, 2)", "counts: (3, 0, 2)", 1).into_bytes();
+        let zero = text
+            .replacen("counts: (3, 2, 2)", "counts: (3, 0, 2)", 1)
+            .into_bytes();
         let d = diagnostic(&zero);
         assert_eq!(d.field.as_deref(), Some("counts[1]"), "{d}");
         assert_eq!(d.line, Some(5), "{d}");
@@ -369,7 +390,10 @@ mod tests {
         short.truncate(good.len() - 5);
         let d = diagnostic(&short);
         assert_eq!(d.field.as_deref(), Some("payload"), "{d}");
-        assert!(d.found.as_deref().unwrap_or("").starts_with("1291 bytes"), "{d}");
+        assert!(
+            d.found.as_deref().unwrap_or("").starts_with("1291 bytes"),
+            "{d}"
+        );
 
         let mut damaged = good.clone();
         let last = damaged.len() - 1;
@@ -395,7 +419,11 @@ mod tests {
         patched.extend_from_slice(&bytes[payload_start..]);
         let d = diagnostic(&patched);
         assert_eq!(d.field.as_deref(), Some("coefficients[5][2]"), "{d}");
-        assert!(d.message.contains(&format!("byte {}", payload_start + 5 * 108)), "{d}");
+        assert!(
+            d.message
+                .contains(&format!("byte {}", payload_start + 5 * 108)),
+            "{d}"
+        );
         // The writer refuses such a grid in the first place.
         let mut broken = file.clone();
         broken.grid.coefficients[5][2][1] = f32::INFINITY;

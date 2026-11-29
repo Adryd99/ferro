@@ -1,6 +1,7 @@
 //! The radiance of the environment along a direction (ADR-0102, ADR-0190): the procedural sky
-//! gradient of `shaders/procedural_sky.wgsl`, or an equirectangular map read like the GPU reads
-//! it (`equirect_bilinear` of `shaders/environment_bake.wgsl`), rotated and scaled like
+//! gradient of `shaders/procedural_sky.wgsl`, or an equirectangular map clamped like the
+//! renderer's source cube and box-filtered down to 64 × 32 texels, read bilinearly like
+//! `equirect_bilinear` of `shaders/environment_bake.wgsl`, rotated and scaled like
 //! `environment_direction` and `frame.environment.x`.
 
 use std::f32::consts::{PI, TAU};
@@ -11,28 +12,34 @@ use super::scene::{BakeEnvironment, EquirectImage};
 
 /// Largest radiance of the renderer's `Rgba16Float` source cube (ADR-0102).
 const MAX_HALF: f32 = 65_504.0;
+/// Largest height of the copy of an HDR map that the bake reads (ADR-0190): 64 Ã— 32 texels of
+/// about 5.6 degrees. A small bright spot such as a sun disc spreads over a few of the strata of
+/// a probe instead of being a rare, very bright sample that makes neighbouring probes differ;
+/// the SH L2 of the probes lose less than 1% of band 2 to the blur.
+const MAP_HEIGHT: u32 = 32;
 
 /// An environment ready for lookups.
-#[derive(Debug, Clone, Copy)]
-pub(super) enum Environment<'a> {
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum Environment {
     /// The sky gradient, colors already multiplied by the sky's intensity.
     Sky {
         zenith: Vec3,
         horizon: Vec3,
         ground: Vec3,
     },
-    /// An HDR map with its intensity and the cosine and sine of its rotation.
+    /// The filtered copy of an HDR map with its intensity and the cosine and sine of its
+    /// rotation.
     Map {
-        image: &'a EquirectImage,
+        image: EquirectImage,
         intensity: f32,
         cos: f32,
         sin: f32,
     },
 }
 
-impl<'a> Environment<'a> {
+impl Environment {
     /// The lookup form of `environment`.
-    pub(super) fn new(environment: &'a BakeEnvironment) -> Self {
+    pub(super) fn new(environment: &BakeEnvironment) -> Self {
         match environment {
             BakeEnvironment::Sky(sky) => {
                 let [zenith, horizon, ground] = sky.radiances().map(Vec3::from);
@@ -49,7 +56,7 @@ impl<'a> Environment<'a> {
             } => {
                 let (sin, cos) = libm::sincosf(rotation_degrees.to_radians());
                 Self::Map {
-                    image,
+                    image: filtered(image),
                     intensity: *intensity,
                     cos,
                     sin,
@@ -60,12 +67,12 @@ impl<'a> Environment<'a> {
 
     /// Linear radiance arriving from the unit world `direction`.
     pub(super) fn radiance(&self, direction: Vec3) -> Vec3 {
-        match *self {
+        match self {
             Self::Sky {
                 zenith,
                 horizon,
                 ground,
-            } => sky_gradient(direction, zenith, horizon, ground),
+            } => sky_gradient(direction, *zenith, *horizon, *ground),
             Self::Map {
                 image,
                 intensity,
@@ -75,7 +82,7 @@ impl<'a> Environment<'a> {
                 // The map direction seen along the world direction (rotation about +Y).
                 let d = direction;
                 let rotated = Vec3::new(cos * d.x - sin * d.z, d.y, sin * d.x + cos * d.z);
-                bilinear(image, rotated) * intensity
+                bilinear(image, rotated) * *intensity
             }
         }
     }
@@ -98,6 +105,45 @@ fn sky_gradient(direction: Vec3, zenith: Vec3, horizon: Vec3, ground: Vec3) -> V
     }
 }
 
+/// The copy of `image` the bake reads: every texel clamped to the range of the renderer's
+/// half-float source cube (0 to 65 504), then halved with a 2 Ã— 2 box filter, like the cube's
+/// mips, while taller than [`MAP_HEIGHT`] texels and of even height.
+fn filtered(image: &EquirectImage) -> EquirectImage {
+    let mut current = EquirectImage {
+        width: image.width,
+        height: image.height,
+        texels: image
+            .texels
+            .iter()
+            .map(|texel| texel.map(|c| c.clamp(0.0, MAX_HALF)))
+            .collect(),
+    };
+    while current.height > MAP_HEIGHT && current.height.is_multiple_of(2) {
+        current = halved(&current);
+    }
+    current
+}
+
+/// `image` at half its width and height (both even), each texel the mean of four.
+fn halved(image: &EquirectImage) -> EquirectImage {
+    let (width, height) = (image.width / 2, image.height / 2);
+    let row = image.width as usize;
+    let texel = |x: usize, y: usize| Vec3::from(image.texels[y * row + x]);
+    let texels = (0..height as usize)
+        .flat_map(|y| (0..width as usize).map(move |x| (x, y)))
+        .map(|(x, y)| {
+            let top = texel(2 * x, 2 * y) + texel(2 * x + 1, 2 * y);
+            let bottom = texel(2 * x, 2 * y + 1) + texel(2 * x + 1, 2 * y + 1);
+            ((top + bottom) * 0.25).to_array()
+        })
+        .collect();
+    EquirectImage {
+        width,
+        height,
+        texels,
+    }
+}
+
 /// The texel coordinates (u, v) in [0, 1] of the unit `direction` (ADR-0102 mapping).
 fn equirect_uv(direction: Vec3) -> (f32, f32) {
     let u = 0.5 + libm::atan2f(direction.x, -direction.z) / TAU;
@@ -106,7 +152,7 @@ fn equirect_uv(direction: Vec3) -> (f32, f32) {
 }
 
 /// The image along the unit `direction`, bilinear between texel centers: wraps around in u,
-/// clamps at the poles, never negative nor above the half-float range.
+/// clamps at the poles.
 fn bilinear(image: &EquirectImage, direction: Vec3) -> Vec3 {
     let (u, v) = equirect_uv(direction);
     let (width, height) = (image.width as i32, image.height as i32);
@@ -121,14 +167,14 @@ fn bilinear(image: &EquirectImage, direction: Vec3) -> Vec3 {
     let texel = |x: i32, y: i32| Vec3::from(image.texels[(y * width + x) as usize]);
     let top = texel(x0, y0).lerp(texel(x1, y0), fx);
     let bottom = texel(x0, y1).lerp(texel(x1, y1), fx);
-    top.lerp(bottom, fy).clamp(Vec3::ZERO, Vec3::splat(MAX_HALF))
+    top.lerp(bottom, fy)
 }
 
 #[cfg(test)]
 mod tests {
     use ferro_core::math::Vec3;
 
-    use super::{Environment, equirect_uv};
+    use super::{Environment, equirect_uv, filtered};
     use crate::bake::scene::{BakeEnvironment, EquirectImage};
     use crate::procedural;
     use crate::scene::Sky;
@@ -169,7 +215,8 @@ mod tests {
 
     #[test]
     fn maps_follow_the_equirect_mapping_and_rotate_about_y() {
-        let image = compass(256);
+        // 512 x 256: read through its 64 x 32 copy.
+        let image = compass(512);
         let map = BakeEnvironment::Map {
             image: image.clone(),
             intensity: 1.0,
@@ -219,8 +266,65 @@ mod tests {
         // Straight up reads the top row (clamped), across the seam of u = 0 and 1.
         let top = lookup.radiance(Vec3::Y);
         assert!(top.x <= 65_504.0 && top.y >= 0.0, "{top}");
-        for d in [Vec3::new(0.0, 0.0, 1.0), Vec3::new(-1e-7, 0.0, 1.0), Vec3::NEG_Y] {
+        for d in [
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(-1e-7, 0.0, 1.0),
+            Vec3::NEG_Y,
+        ] {
             assert!(lookup.radiance(d).is_finite(), "{d}");
         }
+    }
+
+    /// Radiance times the solid angle of the texels, summed over the image (per channel 0).
+    fn energy(image: &EquirectImage) -> f64 {
+        let (width, height) = (image.width as usize, image.height as usize);
+        let texel_area =
+            (std::f64::consts::PI / height as f64) * (std::f64::consts::TAU / width as f64);
+        image
+            .texels
+            .iter()
+            .enumerate()
+            .map(|(index, texel)| {
+                let theta = ((index / width) as f64 + 0.5) / height as f64 * std::f64::consts::PI;
+                f64::from(texel[0]) * theta.sin() * texel_area
+            })
+            .sum()
+    }
+
+    #[test]
+    fn large_maps_are_read_through_a_small_filtered_copy() {
+        // A uniform sky with a sun of 3 x 3 texels a thousand times brighter.
+        let mut image =
+            EquirectImage::from_texture(&procedural::equirect(1024, |_| [1.0; 3])).expect("map");
+        for y in 100..103 {
+            for x in 600..603 {
+                image.texels[y * 1024 + x] = [1000.0; 3];
+            }
+        }
+        let small = filtered(&image);
+        assert_eq!((small.width, small.height), (64, 32));
+        // The light is kept, the sun is spread over a texel of 16 x 16.
+        let ratio = energy(&small) / energy(&image);
+        assert!((ratio - 1.0).abs() < 1e-3, "{ratio}");
+        let peak = small.texels.iter().map(|t| t[0]).fold(0.0, f32::max);
+        assert!((35.0..37.0).contains(&peak), "{peak}");
+        assert!(small.texels.iter().all(|t| t[1] >= 1.0 - 1e-6));
+        // Maps up to 32 texels high are read as they are, clamped to the half-float range.
+        let mut tiny =
+            EquirectImage::from_texture(&procedural::equirect(32, |_| [2.0; 3])).expect("map");
+        tiny.texels[5] = [1.0e6, -1.0, 3.0];
+        let kept = filtered(&tiny);
+        assert_eq!((kept.width, kept.height), (32, 16));
+        assert_eq!(kept.texels[5], [65_504.0, 0.0, 3.0]);
+        assert_eq!(kept.texels[6], [2.0; 3]);
+        // Halving stops at an odd height: 132 x 66 becomes 66 x 33.
+        let odd = EquirectImage {
+            width: 132,
+            height: 66,
+            texels: vec![[0.5; 3]; 132 * 66],
+        };
+        let reduced = filtered(&odd);
+        assert_eq!((reduced.width, reduced.height), (66, 33));
+        assert!(reduced.texels.iter().all(|t| *t == [0.5; 3]));
     }
 }

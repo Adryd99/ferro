@@ -114,7 +114,8 @@ impl EquirectImage {
                         f32::from_le_bytes([texel[at], texel[at + 1], texel[at + 2], texel[at + 3]])
                     })
                 } else {
-                    [0, 2, 4].map(|at| half::f16::from_le_bytes([texel[at], texel[at + 1]]).to_f32())
+                    [0, 2, 4]
+                        .map(|at| half::f16::from_le_bytes([texel[at], texel[at + 1]]).to_f32())
                 }
             })
             .collect();
@@ -166,6 +167,7 @@ impl EquirectImage {
 
 /// The light arriving from outside the scene (ADR-0102), seen by every ray that leaves it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub enum BakeEnvironment {
     /// The renderer's procedural sky gradient (ADR-0024) with its intensity: the environment of
     /// a scene without an HDR map.
@@ -347,7 +349,10 @@ impl BakeScene {
                 ("positions", &triangle.positions),
                 ("normals", &triangle.normals),
             ] {
-                if let Some(vertex) = vectors.iter().position(|v| v.iter().any(|c| !c.is_finite())) {
+                if let Some(vertex) = vectors
+                    .iter()
+                    .position(|v| v.iter().any(|c| !c.is_finite()))
+                {
                     return Err(BakeError::scene(
                         format!("triangles[{index}].{name}[{vertex}]"),
                         "finite coordinates",
@@ -511,7 +516,10 @@ mod tests {
         for triangle in &scene.triangles {
             let [a, b, c] = triangle.positions.map(Vec3::from);
             let face = (b - a).cross(c - a).normalize();
-            assert!(face.abs_diff_eq(Vec3::Z, 1e-5), "the plane now faces +Z: {face}");
+            assert!(
+                face.abs_diff_eq(Vec3::Z, 1e-5),
+                "the plane now faces +Z: {face}"
+            );
             for n in triangle.normals {
                 assert!(Vec3::from(n).abs_diff_eq(Vec3::Z, 1e-5));
             }
@@ -541,5 +549,34 @@ mod tests {
             .expect_err("index out of range");
         assert_eq!(err.field(), Some("mesh"));
         assert_eq!(BakeScene::default().bounds(), None);
+    }
+
+    #[test]
+    fn scenes_round_trip_through_ron_and_reject_unknown_fields() {
+        let mut scene = BakeScene {
+            materials: vec![BakeMaterial::diffuse([0.5, 0.25, 1.0])],
+            lights: vec![Light::Point(PointLight::default())],
+            environment: BakeEnvironment::Map {
+                image: EquirectImage::from_texture(&procedural::equirect(16, |d| {
+                    [d.y.max(0.0), 0.5, 0.25]
+                }))
+                .expect("valid map"),
+                intensity: 2.0,
+                rotation_degrees: 30.0,
+            },
+            ..BakeScene::default()
+        };
+        scene
+            .add_mesh(&procedural::cube(1.0), Mat4::IDENTITY, 0)
+            .expect("valid mesh");
+        let text = ferro_core::to_ron(&scene).expect("ron");
+        let back: BakeScene = ferro_core::from_ron(&text, "bake.ron").expect("parse");
+        assert_eq!(back, scene);
+        let typo = text.replacen("rotation_degrees", "rotation", 1);
+        let err = ferro_core::from_ron::<BakeScene>(&typo, "bake.ron").expect_err("typo");
+        assert!(
+            err.message.contains("rotation"),
+            "the unknown field is named: {err}"
+        );
     }
 }

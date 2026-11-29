@@ -86,7 +86,10 @@ mod tests {
         );
         assert_eq!(err.field(), Some("triangles[3].material"));
         let err = BakeError::settings("bounces", "at most 16", 20);
-        assert!(err.to_string().starts_with("bake settings: field `bounces`"));
+        assert!(
+            err.to_string()
+                .starts_with("bake settings: field `bounces`")
+        );
         let err = BakeError::AllProbesInside { probes: 4 };
         assert_eq!(err.field(), None);
         assert!(err.to_string().contains("4 probes"), "{err}");

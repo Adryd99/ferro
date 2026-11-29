@@ -75,7 +75,7 @@ pub(super) struct Tracer<'a> {
     materials: &'a [BakeMaterial],
     sun: Option<SunLight>,
     lights: Vec<LocalLight>,
-    environment: Environment<'a>,
+    environment: Environment,
     strata: Vec<Stratum>,
     bounces: u32,
 }
@@ -168,11 +168,13 @@ impl<'a> Tracer<'a> {
                 // Inside a solid: black, and a sign that the probe may be in there too.
                 return PathSample {
                     radiance,
-                    backface: reflections == 0 && skip == NO_TRIANGLE,
+                    backface: reflections == 0,
                 };
             }
             radiance += throughput * Vec3::from(material.emissive);
-            if reflections == self.bounces {
+            let albedo = Vec3::from(material.albedo);
+            // A black surface reflects nothing: no shadow rays, no bounce.
+            if reflections == self.bounces || albedo == Vec3::ZERO {
                 break;
             }
             let geometric = if front {
@@ -184,7 +186,6 @@ impl<'a> Tracer<'a> {
             let normal = surface.shading_normal(barycentrics, geometric, !front);
             let point = surface.point(barycentrics);
             let start = offset_origin(point, geometric);
-            let albedo = Vec3::from(material.albedo);
             let direct = self.direct_light(start, point, geometric, normal, hit.triangle, rays);
             radiance += throughput * albedo * direct * FRAC_1_PI;
             throughput *= albedo;
