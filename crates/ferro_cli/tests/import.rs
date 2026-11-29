@@ -322,6 +322,41 @@ fn an_imported_prop_collides_in_a_scene() {
         .is_none(),
         "above the crate"
     );
+
+    // The CLI runs the scene in the game's app with the collision files of its content folder:
+    // a ball dropped from 3 m lands on the crate (there is no floor) instead of falling through.
+    write(
+        &content,
+        "scenes/drop.ron",
+        r#"Scene(
+    entities: [
+        (name: "crate", prefab: "prefabs/crate.ron"),
+        (name: "ball", transform: (pos: (0, 3, 0)),
+         components: {
+             "Collider": (shape: Sphere(radius: 0.2)),
+             "RigidBody": (kind: Dynamic),
+         }),
+    ],
+)
+"#,
+    );
+    let ball = success(
+        "inspect",
+        &[
+            "scenes/drop.ron",
+            "--tick",
+            "128",
+            "--entity",
+            "ball",
+            "--content",
+            arg(&content),
+        ],
+    );
+    let height = ball["entity"]["components"]["Transform"]["translation"][1]
+        .as_f64()
+        .unwrap_or_else(|| panic!("the ball's height: {ball}"));
+    // Falling freely it would be 1.9 m below the origin after one second.
+    assert!(height > 0.5, "the ball fell through the crate: {height}");
 }
 
 #[test]

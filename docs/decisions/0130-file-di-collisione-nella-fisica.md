@@ -103,5 +103,7 @@ file). `World::restore` lascia com'è la `CollisionFiles` (risorsa non registrat
   `PhysicsError::CollisionFile`; dipende da `ferro_scene` solo nei test (strato 2).
 - Richieste all'integrazione (`ferro_app`): inserire `CollisionFiles::new(root)` con la cartella
   dei contenuti del gioco (o quella di `--content`) quando si costruisce un'app da scena, e trattare
-  un `*.collision.ron` cambiato come scene e prefab nel `ReloadPlan`.
+  un `*.collision.ron` cambiato come scene e prefab nel `ReloadPlan`. Nel frattempo `ferro_cli` la
+  inserisce nelle app che costruisce da una scena (`ferro sim`, `inspect`, `query`, `replay`),
+  prima del tick 0.
 - ADR-0034 e ADR-0042 ricevono la riga "Precisata da: ADR-0130".

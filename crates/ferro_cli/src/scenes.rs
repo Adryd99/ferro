@@ -10,6 +10,7 @@ use ferro_app::{
 };
 use ferro_core::{AssetPath, ContentError, Diagnostic};
 use ferro_ecs::{Snapshot, SnapshotError};
+use ferro_physics::CollisionFiles;
 
 use crate::games::Project;
 use crate::output::Failure;
@@ -80,10 +81,19 @@ pub fn load_with_engine(
         return Err(missing_scene(&error, root.path()));
     }
     match project.game.scene_app_with(root, &path, seed, options) {
-        Ok(built) => Ok(Loaded {
-            app: built.app,
-            id: path.to_string(),
-        }),
+        Ok(mut built) => {
+            // Collision files are read through the content folder (ADR-0130). The game's app
+            // does not insert it yet, so the CLI does before tick 0 (the resource is derived:
+            // not in snapshots or hashes).
+            built
+                .app
+                .world_mut()
+                .insert_resource(CollisionFiles::new(root.clone()));
+            Ok(Loaded {
+                app: built.app,
+                id: path.to_string(),
+            })
+        }
         Err(SceneAppError::Load(error)) => {
             let count = error.error_count();
             Err(Failure::validation(
