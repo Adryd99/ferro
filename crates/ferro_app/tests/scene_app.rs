@@ -468,10 +468,8 @@ fn collision_files_have_their_bodies_before_tick_0_and_rebuild_the_world_when_ch
     // The file is a dependency of the scene, and a change of it rebuilds the world.
     let collision = AssetPath::parse("processed/props/crate.collision.ron").expect("a path");
     assert!(built.scene.dependencies.contains_key(&collision));
-    let plan = ferro_app::ReloadPlan::new(
-        std::slice::from_ref(&collision),
-        &built.scene.dependencies,
-    );
+    let plan =
+        ferro_app::ReloadPlan::new(std::slice::from_ref(&collision), &built.scene.dependencies);
     assert_eq!(plan.world, [collision]);
 }
 

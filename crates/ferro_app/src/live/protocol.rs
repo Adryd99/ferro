@@ -222,7 +222,10 @@ pub struct ScreenshotParams {
 impl ScreenshotParams {
     /// Whether this is an offscreen capture rather than the frame on screen.
     pub fn is_offscreen(&self) -> bool {
-        self.camera.is_some() || self.view.is_some() || self.width.is_some() || self.height.is_some()
+        self.camera.is_some()
+            || self.view.is_some()
+            || self.width.is_some()
+            || self.height.is_some()
     }
 }
 
@@ -384,9 +387,7 @@ fn structure(mut request: Map<String, Value>) -> Result<(String, Map<String, Val
     let method = match request.remove("method") {
         Some(Value::String(method)) => method,
         _ => {
-            return Err(RpcError::invalid_request(
-                "a request has a `method` string",
-            ));
+            return Err(RpcError::invalid_request("a request has a `method` string"));
         }
     };
     let params = match request.remove("params") {
@@ -688,9 +689,8 @@ mod tests {
         let missing = error(r#"{"jsonrpc": "2.0", "id": 1, "method": "nope"}"#);
         assert_eq!(missing.code, code::UNAUTHORIZED, "the token comes first");
         assert!(missing.message.contains("missing token"));
-        let wrong = error(
-            r#"{"jsonrpc": "2.0", "id": 1, "method": "pause", "params": {"token": "abc"}}"#,
-        );
+        let wrong =
+            error(r#"{"jsonrpc": "2.0", "id": 1, "method": "pause", "params": {"token": "abc"}}"#);
         assert_eq!(
             (wrong.code, wrong.kind()),
             (code::UNAUTHORIZED, Some("usage"))
@@ -719,7 +719,11 @@ mod tests {
         );
         let typo = call("state.inspect", json!({"entiy": "bot_1"})).expect_err("typo");
         assert_eq!(typo.code, code::INVALID_PARAMS);
-        assert!(typo.message.contains("unknown field `entiy`"), "{}", typo.message);
+        assert!(
+            typo.message.contains("unknown field `entiy`"),
+            "{}",
+            typo.message
+        );
         assert!(call("pause", json!({"now": true})).is_err());
         let Ok(Call::Set { assignments }) = call(
             "state.set",
@@ -733,7 +737,13 @@ mod tests {
         assert!(call("state.set", json!({"assignments": ["Health.max"]})).is_err());
         let setting = call("settings.set", json!({"sensitivty": 0.3})).expect_err("typo");
         assert!(setting.message.contains("did you mean `sensitivity`?"));
-        assert!(call("settings.set", json!({"style.bloom.intensity": 0.3, "fov": 90})).is_ok());
+        assert!(
+            call(
+                "settings.set",
+                json!({"style.bloom.intensity": 0.3, "fov": 90})
+            )
+            .is_ok()
+        );
         assert!(call("settings.set", json!({"style.": 1})).is_err());
         assert_eq!(call("step", json!({})), Ok(Call::Step { ticks: 1 }));
         assert!(call("step", json!({"ticks": 0})).is_err());
@@ -765,7 +775,9 @@ mod tests {
         };
         assert_eq!(entries.len(), 3);
         assert_eq!(entries[0].action, Action::Version);
-        assert!(matches!(&entries[1].action, Action::Error(error) if error.code == code::UNAUTHORIZED));
+        assert!(
+            matches!(&entries[1].action, Action::Error(error) if error.code == code::UNAUTHORIZED)
+        );
         assert_eq!(entries[2].id, Id::Request(Value::Null));
     }
 }

@@ -224,7 +224,10 @@ fn version_and_handshake_describe_the_game_and_live_json_lives_as_long_as_the_se
     let info = LiveInfo::read(&live.out).expect("live.json");
     assert!(info.address.starts_with("127.0.0.1:"), "{}", info.address);
     assert_eq!(info.address, format!("127.0.0.1:{}", info.port));
-    assert_eq!((info.game.as_str(), info.scene.as_str()), (GAME.name, SCENE));
+    assert_eq!(
+        (info.game.as_str(), info.scene.as_str()),
+        (GAME.name, SCENE)
+    );
     assert_eq!(info.token.len(), 32);
     // `version` is answered by the network thread: no frame is needed.
     let mut client = live.client();
@@ -235,7 +238,10 @@ fn version_and_handshake_describe_the_game_and_live_json_lives_as_long_as_the_se
     let handshake = live.ok("handshake", json!({}));
     assert_eq!(handshake["game"], GAME.name);
     assert_eq!(handshake["scene"], SCENE);
-    assert_eq!((handshake["tick"].clone(), handshake["next_tick"].clone()), (json!(2), json!(3)));
+    assert_eq!(
+        (handshake["tick"].clone(), handshake["next_tick"].clone()),
+        (json!(2), json!(3))
+    );
     assert_eq!(handshake["paused"], false);
     assert_eq!(handshake["recording"], false);
     let methods: Vec<&str> = handshake["methods"]
@@ -289,7 +295,9 @@ fn bad_json_unknown_methods_and_wrong_parameters_get_their_errors() {
     let mut client = live.client();
     let token = client.token().to_owned();
     let (bad, inspect) = live.serve(move || {
-        let bad = client.exchange("{\"jsonrpc\": \"2.0\", ").expect("an answer");
+        let bad = client
+            .exchange("{\"jsonrpc\": \"2.0\", ")
+            .expect("an answer");
         // The connection still serves after a line that is not JSON.
         let inspect = client.call("state.inspect", Map::new()).expect("the state");
         (bad, inspect)
@@ -305,9 +313,16 @@ fn bad_json_unknown_methods_and_wrong_parameters_get_their_errors() {
         unknown.message
     );
     let wrong = live.error("step", json!({"ticks": "many"}));
-    assert_eq!((wrong.code, wrong.kind()), (code::INVALID_PARAMS, Some("usage")));
+    assert_eq!(
+        (wrong.code, wrong.kind()),
+        (code::INVALID_PARAMS, Some("usage"))
+    );
     let extra = live.error("state.inspect", json!({"entity": "player", "tick": 3}));
-    assert!(extra.message.contains("unknown field `tick`"), "{}", extra.message);
+    assert!(
+        extra.message.contains("unknown field `tick`"),
+        "{}",
+        extra.message
+    );
     // A token outside `params` is a malformed request, with a hint.
     let mut client = live.client();
     let line = format!(r#"{{"jsonrpc": "2.0", "id": 9, "method": "pause", "token": "{token}"}}"#);
@@ -323,12 +338,14 @@ fn inspect_reads_the_state_after_the_last_tick() {
     let state = live.ok("state.inspect", json!({}));
     let session = live.session();
     assert_eq!(session.app().current_tick(), Tick(4));
-    assert_eq!((state["tick"].clone(), state["next_tick"].clone()), (json!(3), json!(4)));
+    assert_eq!(
+        (state["tick"].clone(), state["next_tick"].clone()),
+        (json!(3), json!(4))
+    );
     assert_eq!(state["scene"], SCENE);
     let hash = session.world().state_hash().expect("hash");
     assert_eq!(state["hash"], hash.to_string());
-    let snapshot: Snapshot =
-        serde_json::from_value(state["snapshot"].clone()).expect("a snapshot");
+    let snapshot: Snapshot = serde_json::from_value(state["snapshot"].clone()).expect("a snapshot");
     assert_eq!(snapshot.hash(), hash, "the snapshot of `ferro inspect`");
     assert_eq!(state["entities"], snapshot.entities.len());
     let player = live.ok("state.inspect", json!({"entity": "player"}));
@@ -336,20 +353,39 @@ fn inspect_reads_the_state_after_the_last_tick() {
     assert!(player.get("snapshot").is_none());
     assert!(player["entity"]["components"]["ViewAngles"].is_object());
     let missing = live.error("state.inspect", json!({"entity": "plyer"}));
-    assert_eq!((missing.code, missing.kind()), (code::NOT_FOUND, Some("not_found")));
-    assert!(missing.message.contains("did you mean `player`?"), "{}", missing.message);
+    assert_eq!(
+        (missing.code, missing.kind()),
+        (code::NOT_FOUND, Some("not_found"))
+    );
+    assert!(
+        missing.message.contains("did you mean `player`?"),
+        "{}",
+        missing.message
+    );
 }
 
 #[test]
 fn query_uses_the_evaluator_the_session_was_given() {
     let mut live = Live::start(|options, _| options);
     live.play(2);
-    let found = live.ok("state.query", json!({"expression": "Camera.primary == true"}));
+    let found = live.ok(
+        "state.query",
+        json!({"expression": "Camera.primary == true"}),
+    );
     assert_eq!(found["expression"], "Camera.primary == true");
-    assert_eq!((found["scene"].clone(), found["tick"].clone()), (json!(SCENE), json!(1)));
-    assert!(found["count"].as_u64().is_some_and(|count| count >= 4), "{found}");
+    assert_eq!(
+        (found["scene"].clone(), found["tick"].clone()),
+        (json!(SCENE), json!(1))
+    );
+    assert!(
+        found["count"].as_u64().is_some_and(|count| count >= 4),
+        "{found}"
+    );
     let bad = live.error("state.query", json!({"expression": "bad"}));
-    assert_eq!((bad.code, bad.kind()), (code::INVALID_PARAMS, Some("validation")));
+    assert_eq!(
+        (bad.code, bad.kind()),
+        (code::INVALID_PARAMS, Some("validation"))
+    );
     assert_eq!(bad.diagnostics().len(), 1);
 
     let mut without = Live::start(|mut options, _| {
@@ -375,7 +411,10 @@ fn a_set_is_applied_at_a_tick_boundary_and_logged_as_a_live_edit() {
     assert_eq!(set["applied"][0]["entities"], json!(["cam_overview"]));
     assert_eq!(set["applied"][1]["entities"], json!([]), "a resource");
     let session = live.session();
-    let camera = session.world().find_by_name("cam_overview").expect("camera");
+    let camera = session
+        .world()
+        .find_by_name("cam_overview")
+        .expect("camera");
     assert_eq!(
         session
             .world()
@@ -398,7 +437,11 @@ fn a_set_is_applied_at_a_tick_boundary_and_logged_as_a_live_edit() {
         json!({"assignments": ["Environment.sun.intensity=7", "cam_overview:Camera.fov=1"]}),
     );
     assert_eq!(error.code, code::INVALID_PARAMS);
-    assert!(error.message.contains("`cam_overview:Camera.fov=1`"), "{}", error.message);
+    assert!(
+        error.message.contains("`cam_overview:Camera.fov=1`"),
+        "{}",
+        error.message
+    );
     assert_eq!(live.session().world().state_hash().expect("hash"), before);
     assert_eq!(live.play(2), 2);
     let report = live.finish();
@@ -414,14 +457,25 @@ fn a_set_is_applied_at_a_tick_boundary_and_logged_as_a_live_edit() {
         edits[0]["data"],
         json!({"assignment": "cam_overview:Camera.fov_y_degrees=50", "entities": ["cam_overview"]})
     );
-    assert_eq!(edits[1]["data"]["assignment"], "Environment.sun.intensity=2");
+    assert_eq!(
+        edits[1]["data"]["assignment"],
+        "Environment.sun.intensity=2"
+    );
     // Between the lines of tick 2 and those of tick 3, with the next world sequence number.
     let at = events
         .iter()
         .position(|line| line["kind"] == LIVE_EDIT)
         .expect("an edit");
-    assert!(events[..at].iter().all(|line| line["tick"].as_u64() < Some(3)));
-    assert!(events[at..].iter().all(|line| line["tick"].as_u64() >= Some(3)));
+    assert!(
+        events[..at]
+            .iter()
+            .all(|line| line["tick"].as_u64() < Some(3))
+    );
+    assert!(
+        events[at..]
+            .iter()
+            .all(|line| line["tick"].as_u64() >= Some(3))
+    );
     let last_seq = events[..at]
         .iter()
         .filter_map(|line| line["seq"].as_u64())
@@ -441,8 +495,14 @@ fn a_recorded_session_refuses_live_edits() {
         ..options
     });
     live.play(2);
-    let refused = live.error("state.set", json!({"assignments": ["Environment.sun.intensity=2"]}));
-    assert_eq!((refused.code, refused.kind()), (code::REFUSED, Some("usage")));
+    let refused = live.error(
+        "state.set",
+        json!({"assignments": ["Environment.sun.intensity=2"]}),
+    );
+    assert_eq!(
+        (refused.code, refused.kind()),
+        (code::REFUSED, Some("usage"))
+    );
     assert!(refused.message.contains("--record"), "{}", refused.message);
     assert!(live.ok("handshake", json!({}))["recording"] == true);
 }
@@ -452,7 +512,11 @@ fn settings_change_what_the_session_uses_all_or_none() {
     let mut live = Live::start(|options, _| options);
     let settings = live.ok("settings.get", json!({}));
     assert_eq!(settings["style"]["file"], "style/look.ron");
-    assert!(settings["style"]["overrides"].as_object().is_some_and(Map::is_empty));
+    assert!(
+        settings["style"]["overrides"]
+            .as_object()
+            .is_some_and(Map::is_empty)
+    );
     let changed = live.ok(
         "settings.set",
         json!({
@@ -471,7 +535,10 @@ fn settings_change_what_the_session_uses_all_or_none() {
     let look = *session.world().resource::<LookSettings>();
     assert!((look.sensitivity.valorant_sens() - 0.5).abs() < 1e-9);
     assert_eq!(session.request().fov_y_degrees, Some(100.0));
-    let volume = session.world().resource::<AudioEngine>().bus_volume(Bus::Master);
+    let volume = session
+        .world()
+        .resource::<AudioEngine>()
+        .bus_volume(Bus::Master);
     assert!((volume - 0.3).abs() < 1e-6, "{volume}");
     assert_eq!(session.frame_limiter().cap(), 240);
     assert_eq!(session.take_vsync_change(), Some(false));
@@ -488,11 +555,23 @@ fn settings_change_what_the_session_uses_all_or_none() {
         json!({"vsync": [true]}),
     ] {
         let error = live.error("settings.set", wrong.clone());
-        assert_eq!(error.code, code::INVALID_PARAMS, "{wrong}: {}", error.message);
-        assert_eq!(live.session().request().fov_y_degrees, Some(100.0), "{wrong}");
+        assert_eq!(
+            error.code,
+            code::INVALID_PARAMS,
+            "{wrong}: {}",
+            error.message
+        );
+        assert_eq!(
+            live.session().request().fov_y_degrees,
+            Some(100.0),
+            "{wrong}"
+        );
     }
     // `null` gives back the camera's field of view and the style file's value.
-    let back = live.ok("settings.set", json!({"fov": null, "style.bloom.intensity": null}));
+    let back = live.ok(
+        "settings.set",
+        json!({"fov": null, "style.bloom.intensity": null}),
+    );
     assert_eq!(back["fov_setting"], Value::Null);
     assert_eq!(live.session().request().fov_y_degrees, None);
     assert_eq!(
@@ -509,9 +588,16 @@ fn pause_resume_and_step_move_the_simulation_only_when_asked() {
     let refused = live.error("step", json!({"ticks": 3}));
     assert_eq!(refused.code, code::REFUSED, "{}", refused.message);
     let paused = live.ok("pause", json!({}));
-    assert_eq!((paused["paused"].clone(), paused["next_tick"].clone()), (json!(true), json!(2)));
+    assert_eq!(
+        (paused["paused"].clone(), paused["next_tick"].clone()),
+        (json!(true), json!(2))
+    );
     assert!(live.session().is_paused());
-    assert_eq!(live.session().menus().current(), Some("pause"), "the menu of Esc");
+    assert_eq!(
+        live.session().menus().current(),
+        Some("pause"),
+        "the menu of Esc"
+    );
     assert_eq!(live.play(10), 0, "no tick while paused");
     let stepped = live.ok("step", json!({"ticks": 3}));
     assert_eq!(stepped, json!({"ran": 3, "tick": 4, "next_tick": 5}));
@@ -520,10 +606,17 @@ fn pause_resume_and_step_move_the_simulation_only_when_asked() {
     let resumed = live.ok("resume", json!({}));
     assert_eq!(resumed["paused"], false);
     assert!(!live.session().is_paused());
-    assert_eq!(live.play(2), 2, "playing again, without catching up the pause");
+    assert_eq!(
+        live.play(2),
+        2,
+        "playing again, without catching up the pause"
+    );
     assert_eq!(live.ok("resume", json!({}))["paused"], false);
     let report = live.finish();
-    assert_eq!(report.run.completed_ticks, 7, "2 played, 3 stepped, 2 played");
+    assert_eq!(
+        report.run.completed_ticks, 7,
+        "2 played, 3 stepped, 2 played"
+    );
 }
 
 #[test]
@@ -543,9 +636,7 @@ fn batches_apply_together_and_notifications_get_no_answer() {
     .to_string();
     let resume = json!({"jsonrpc": "2.0", "method": "resume", "params": {"token": token}});
     let (batch, after) = live.serve(move || {
-        let batch = client
-            .exchange(&batch)
-            .expect("the answers of the batch");
+        let batch = client.exchange(&batch).expect("the answers of the batch");
         // A notification alone gets nothing: the next answer is the next request's.
         client.send(&resume.to_string()).expect("sent");
         let after = client.call("handshake", Map::new()).expect("handshake");
@@ -667,7 +758,10 @@ fn offscreen(content: &Path) -> Option<Offscreen> {
     match Offscreen::new(&AdapterRequest::from_env(), ContentRoot::new(content)) {
         Ok(offscreen) => Some(offscreen),
         Err(err) if err.is_no_adapter() => {
-            assert!(!gpu_required(), "FERRO_GPU_REQUIRE is set, but no adapter is usable: {err}");
+            assert!(
+                !gpu_required(),
+                "FERRO_GPU_REQUIRE is set, but no adapter is usable: {err}"
+            );
             let test = thread::current().name().unwrap_or("a GPU test").to_owned();
             // A failed write to stderr has nowhere else to go.
             let _ = writeln!(std::io::stderr(), "skipped {test}: {err}");
@@ -722,14 +816,20 @@ fn screenshots_of_the_frame_and_offscreen_are_written_with_their_sidecars() {
     let frame = frame.expect("the frame on screen");
     assert_eq!(frame["source"], "frame");
     assert_eq!(frame["file"], "live/frame_1.png");
-    assert_eq!((frame["width"].clone(), frame["height"].clone()), (json!(320), json!(180)));
+    assert_eq!(
+        (frame["width"].clone(), frame["height"].clone()),
+        (json!(320), json!(180))
+    );
     assert_eq!(frame["camera"], "player/eye");
     assert_eq!(bare.expect("without the UI")["file"], "live/frame_1-2.png");
     let shot = shot.expect("an offscreen shot");
     assert_eq!(shot["source"], "offscreen");
     assert_eq!(shot["file"], "live/cam_overview_1_albedo.png");
     assert_eq!(shot["sidecar"], "live/cam_overview_1_albedo.json");
-    assert_eq!(again.expect("again")["file"], "live/cam_overview_1_albedo-2.png");
+    assert_eq!(
+        again.expect("again")["file"],
+        "live/cam_overview_1_albedo-2.png"
+    );
     match missing {
         Err(ClientError::Rpc(error)) => assert_eq!(error.code, code::NOT_FOUND),
         other => panic!("expected an unknown camera, found {other:?}"),

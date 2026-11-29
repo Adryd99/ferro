@@ -431,7 +431,10 @@ mod tests {
         let written = std::fs::read_to_string(dir.path().join("hashes.jsonl")).expect("file");
         assert_eq!(written.lines().count(), 2);
         let run_json = std::fs::read_to_string(dir.path().join("run.json")).expect("file");
-        assert!(run_json.contains("the state differs at tick 5"), "{run_json}");
+        assert!(
+            run_json.contains("the state differs at tick 5"),
+            "{run_json}"
+        );
     }
 
     #[test]

@@ -37,9 +37,7 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Debug, Error)]
 pub enum ServerError {
     /// The port cannot be listened on (taken by another program).
-    #[error(
-        "cannot listen on 127.0.0.1:{port}: {source}; leave --port out to use any free port"
-    )]
+    #[error("cannot listen on 127.0.0.1:{port}: {source}; leave --port out to use any free port")]
     Bind {
         /// The port asked for.
         port: u16,

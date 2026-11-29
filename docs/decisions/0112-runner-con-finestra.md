@@ -5,6 +5,7 @@
 - Milestone: M3
 - Precisata da: [ADR-0113](0113-m4-nell-estrazione-e-camera-del-giocatore.md) (`render_settings` con lo stile della scena;
   `set_shown` con l'`alpha` del frame estratto; la camera dell'occhio del giocatore)
+- Precisata da: [ADR-0210](0210-modalita-live.md) (modalità live: la sessione serve il protocollo fra due tick, `capture_live` dopo il frame, override di stile in `render_settings`)
 
 ## Contesto
 

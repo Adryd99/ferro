@@ -27,9 +27,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 use crate::render::UiOverlay;
-use crate::session::{
-    FrameTimings, FrameView, Session, SessionError, SessionInput, SessionReport,
-};
+use crate::session::{FrameTimings, FrameView, Session, SessionError, SessionInput, SessionReport};
 
 /// How the window opens.
 #[derive(Debug, Clone)]

@@ -180,7 +180,10 @@ mod tests {
             ..info()
         };
         other.remove(&folder);
-        assert!(LiveInfo::path(&folder).exists(), "not the other server's file");
+        assert!(
+            LiveInfo::path(&folder).exists(),
+            "not the other server's file"
+        );
         written.remove(&folder);
         assert!(!LiveInfo::path(&folder).exists());
     }

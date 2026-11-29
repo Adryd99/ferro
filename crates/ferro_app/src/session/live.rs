@@ -228,7 +228,10 @@ impl Session {
         });
         let (key, value) = match entity {
             None => ("snapshot", serde_json::to_value(&snapshot)),
-            Some(name) => ("entity", serde_json::to_value(find_entity(&snapshot, name)?)),
+            Some(name) => (
+                "entity",
+                serde_json::to_value(find_entity(&snapshot, name)?),
+            ),
         };
         result[key] = value.map_err(|error| RpcError::internal(error.to_string()))?;
         Ok(result)
@@ -525,10 +528,7 @@ impl Session {
             .unwrap_or_default();
         let style = apply_overrides(&frame.look.style, &overrides)
             .unwrap_or_else(|_| frame.look.style.clone());
-        let settings = style.apply(
-            RenderSettings::with_view(view.debug_view()),
-            frame.look.lut,
-        );
+        let settings = style.apply(RenderSettings::with_view(view.debug_view()), frame.look.lut);
         let started = Instant::now();
         let capture = renderer
             .capture(&frame.scene, &settings, width, height)
@@ -690,22 +690,24 @@ fn apply_overrides(base: &Style, overrides: &BTreeMap<String, Value>) -> Result<
 /// types and ranges).
 fn check_style(style: &Style) -> Result<(), String> {
     let text = ferro_core::to_ron(style).map_err(|diagnostic| diagnostic.message)?;
-    Style::parse(&text, "settings.set").map(drop).map_err(|diagnostic| {
-        let field = diagnostic
-            .field
-            .as_deref()
-            .map(|field| field.strip_prefix("Style.").unwrap_or(field))
-            .map_or_else(String::new, |field| format!(" `{STYLE_PREFIX}{field}`"));
-        let expected = diagnostic
-            .expected
-            .as_deref()
-            .map_or_else(String::new, |expected| format!(": expected {expected}"));
-        let found = diagnostic
-            .found
-            .as_deref()
-            .map_or_else(String::new, |found| format!(", found {found}"));
-        format!("{}{field}{expected}{found}", diagnostic.message)
-    })
+    Style::parse(&text, "settings.set")
+        .map(drop)
+        .map_err(|diagnostic| {
+            let field = diagnostic
+                .field
+                .as_deref()
+                .map(|field| field.strip_prefix("Style.").unwrap_or(field))
+                .map_or_else(String::new, |field| format!(" `{STYLE_PREFIX}{field}`"));
+            let expected = diagnostic
+                .expected
+                .as_deref()
+                .map_or_else(String::new, |expected| format!(": expected {expected}"));
+            let found = diagnostic
+                .found
+                .as_deref()
+                .map_or_else(String::new, |found| format!(", found {found}"));
+            format!("{}{field}{expected}{found}", diagnostic.message)
+        })
 }
 
 /// Sets the field at `path` (`bloom.intensity`, `shadows.color[1]`) of `json` to `value`.
