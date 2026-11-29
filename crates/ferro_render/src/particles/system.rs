@@ -298,7 +298,6 @@ impl ParticleSystem {
             return Ok(ParticleCounts::default());
         }
         let eye = scene.camera.transform.translation;
-        let mut sorted = Vec::new();
         for instance in &scene.particles {
             let age = instance.age(scene.time);
             let Some(effect) = self.effects.get(instance.effect.slot()) else {
@@ -376,7 +375,7 @@ impl ParticleSystem {
                     mesh: emitter.mesh,
                 });
                 if emitter.sorted {
-                    sorted.push(draw);
+                    frame.sorted.push(draw);
                 }
                 frame.needs_depth |= emitter.needs_depth;
             }
@@ -385,7 +384,6 @@ impl ParticleSystem {
         frame
             .draws
             .sort_by(|a, b| b.distance.total_cmp(&a.distance));
-        frame.sorted = sorted;
         Ok(ParticleCounts {
             live: u32::try_from(frame.slots.len()).unwrap_or(u32::MAX),
             draws: u32::try_from(frame.draws.len()).unwrap_or(u32::MAX),

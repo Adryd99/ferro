@@ -151,6 +151,24 @@ mod tests {
     }
 
     #[test]
+    fn the_schema_describes_ranges_curves_and_gradients_as_written() {
+        let range = serde_json::to_value(schemars::schema_for!(ValueRange)).expect("json");
+        assert_eq!(range["type"], "array", "{range}");
+        assert_eq!(
+            (&range["minItems"], &range["maxItems"]),
+            (&2.into(), &2.into())
+        );
+        let curve = serde_json::to_value(schemars::schema_for!(Curve)).expect("json");
+        assert_eq!(curve["type"], "array", "{curve}");
+        assert_eq!(
+            curve["items"]["type"], "array",
+            "keys are (t, value) pairs: {curve}"
+        );
+        let gradient = serde_json::to_value(schemars::schema_for!(Gradient)).expect("json");
+        assert_eq!(gradient["items"]["type"], "array", "{gradient}");
+    }
+
+    #[test]
     fn ranges_are_tuples() {
         let range: ValueRange = ferro_core::from_ron("(0.5, 2)", "a.ron").expect("tuple");
         assert_eq!(range, ValueRange::new(0.5, 2.0));

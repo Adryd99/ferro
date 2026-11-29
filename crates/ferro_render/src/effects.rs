@@ -44,16 +44,16 @@ pub const TRACER_SPEED: f32 = 250.0;
 /// Seconds the smoke has been rising when the shot is fired.
 pub const SMOKE_AGE: f64 = 3.0;
 
-/// The muzzle of the rifle.
-const MUZZLE: Vec3 = Vec3::new(-0.9, 1.3, 0.3);
+/// The muzzle of the rifle, in world space (meters).
+pub const MUZZLE: Vec3 = Vec3::new(-0.9, 1.3, 0.3);
 /// Where the round hits the wall (its face is the plane z = -2, facing +Z).
-const IMPACT: Vec3 = Vec3::new(0.25, 0.85, -2.0);
+pub const IMPACT: Vec3 = Vec3::new(0.25, 0.85, -2.0);
 /// Center of the target dummy, a box whose front face is the plane z = -1.
-const DUMMY: Vec3 = Vec3::new(1.35, 0.9, -1.2);
+pub const DUMMY: Vec3 = Vec3::new(1.35, 0.9, -1.2);
 /// Where the second round hits the dummy's front face.
-const BLOOD: Vec3 = Vec3::new(1.25, 1.35, -1.0);
+pub const BLOOD: Vec3 = Vec3::new(1.25, 1.35, -1.0);
 /// Where the smoke rises from, 20 cm above the ground (the radius of its emission ball).
-const SMOKE: Vec3 = Vec3::new(-2.0, 0.2, -1.5);
+pub const SMOKE: Vec3 = Vec3::new(-2.0, 0.2, -1.5);
 
 /// Seconds the round takes from the muzzle to the wall: when the tracer is removed and the
 /// impact effects start.
