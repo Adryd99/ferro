@@ -36,9 +36,12 @@ dell'entità un corpo come un `Collider`: statico senza `RigidBody`, nel layer `
   (l'inviluppo di parry dei punti), `TriMesh` → collider trimesh. Stesso file, stessi collider
   con gli stessi indici in ogni esecuzione e dopo un ripristino.
 - **Un'entità ha una sola fonte di collider**: `Collider` e `CollisionFile` insieme sono un
-  problema dell'entità (nessun corpo finché uno dei due non sparisce), perché gli indici dei
-  collider non sarebbero più quelli del file. Un `CharacterController` vince su entrambi, come già
-  su `Collider` (ADR-0040).
+  problema dell'entità, perché gli indici dei collider non sarebbero più quelli del file. Come
+  ogni componente che non si può applicare (ADR-0042), l'entità resta senza corpo o con quello
+  che aveva finché uno dei due non sparisce; lo stesso vale per una scala non valida e per un file
+  illeggibile. Un mondo ripristinato in quello stato, ricostruito dai soli componenti, non ha
+  corpo: come per un `Collider` non valido, la differenza dura quanto il problema, che è nel log.
+  Un `CharacterController` vince su entrambi, come già su `Collider` (ADR-0040).
 - **La scala del `Transform` si applica alle forme del file**: il file descrive il modello nello
   spazio dell'oggetto, e la scala che ingrandisce il modello disegnato deve ingrandire anche le sue
   collisioni. I punti si scalano asse per asse nello spazio dell'entità, prima della posa del corpo
@@ -56,7 +59,18 @@ Leggere un contenuto non è una fonte di non determinismo (stessi file, stesse f
 di orologio e ambiente vietati da CLAUDE.md. `ecs::register` inserisce una `CollisionFiles` vuota
 (senza cartella) se manca; un'entità con `CollisionFile` in un mondo senza cartella ha un problema
 che dice di inserire `CollisionFiles::new(content_root)`. `CollisionFiles::insert` aggiunge le
-forme di un file costruito in codice (test, contenuti `builtin:`).
+forme di un file costruito in codice (test, contenuti `builtin:`); se sostituisce le forme di un
+percorso già usato, i corpi le prendono al `physics_sync` successivo, perché la sincronizzazione
+confronta anche le forme (lo stesso `Arc` della cache, quindi senza costo), come un mondo
+ricostruito con le forme nuove.
+
+**Cartella data dopo la costruzione.** Un'app che riceve la cartella dei contenuti quando il
+mondo è già costruito (e il suo `PhysicsWorld` già ricostruito una volta senza cartella) inserisce
+`CollisionFiles::new(root)` e chiama di nuovo `ecs::rebuild`: i corpi esistono prima del tick
+successivo, come dopo un ripristino. Perché la prima ricostruzione non lasci un avviso falso,
+`rebuild` non scrive nel log: i problemi che trova sono subito in `PhysicsWorld::issues()` e li
+scrive il `physics_sync` successivo, se sono ancora aperti (al tick 0 dopo la costruzione, al
+primo tick dopo un ripristino).
 
 **Controlli** (`CollisionShapes::from_ron`, gli stessi di `ferro validate` sui `*.collision.ron`):
 almeno una forma; `ConvexHull` con almeno 4 punti finiti e volume (l'inviluppo si prova una volta,
@@ -94,6 +108,14 @@ file). `World::restore` lascia com'è la `CollisionFiles` (risorsa non registrat
   cambia se il file compare a metà esecuzione.
 - **Invalidazione di un singolo file nella cache**: inutile con la politica di ricarica di
   ADR-0098, che per i contenuti simulati ricostruisce il mondo.
+- **`rebuild` che scrive nel log** (la prima versione): la ricostruzione fatta da `ferro_app`
+  alla costruzione dell'app, ancora senza cartella, scriveva a ogni esecuzione della CLI un
+  avviso falso per ogni entità con `CollisionFile`, con un'istruzione già eseguita. **Tacere solo
+  il problema della cartella mancante**: un caso speciale nel codice dei problemi, e la stessa
+  ricostruzione doppia per avere i corpi al tick 0.
+- **Costruire l'app nella CLI con la risorsa già inserita**: vorrebbe dire copiare
+  `Game::scene_app_with` (con la preparazione dell'input, privata di `ferro_app`); è la richiesta
+  per `ferro_app`.
 
 ## Conseguenze
 
@@ -102,8 +124,12 @@ file). `World::restore` lascia com'è la `CollisionFiles` (risorsa non registrat
 - `ferro_physics` ha `CollisionFile`, `CollisionShapes`, `CollisionFiles` e
   `PhysicsError::CollisionFile`; dipende da `ferro_scene` solo nei test (strato 2).
 - Richieste all'integrazione (`ferro_app`): inserire `CollisionFiles::new(root)` con la cartella
-  dei contenuti del gioco (o quella di `--content`) quando si costruisce un'app da scena, e trattare
-  un `*.collision.ron` cambiato come scene e prefab nel `ReloadPlan`. Nel frattempo `ferro_cli` la
-  inserisce nelle app che costruisce da una scena (`ferro sim`, `inspect`, `query`, `replay`),
-  prima del tick 0.
+  dei contenuti del gioco (o quella di `--content`) in `Game::scene_app_with` **prima** di
+  `AppBuilder::build`, accanto al motore audio, e trattare un `*.collision.ron` cambiato come
+  scene e prefab nel `ReloadPlan`. Nel frattempo `ferro_cli` la inserisce nelle app che costruisce
+  da una scena (`ferro sim`, `inspect`, `query`, `replay`) subito dopo la costruzione e ricostruisce
+  il mondo fisico (paragrafo "Cartella data dopo la costruzione"): il gameplay del tick 0 vede i
+  corpi, un'esecuzione nuova coincide con una ripristinata dal suo primo snapshot e nessun avviso
+  sulla cartella mancante finisce nel log. Con la richiesta accolta la ricostruzione della CLI
+  diventa superflua (e innocua).
 - ADR-0034 e ADR-0042 ricevono la riga "Precisata da: ADR-0130".

@@ -87,9 +87,10 @@ fn crate_text() -> String {
     crate_collision().to_ron().expect("ron")
 }
 
-/// A world with the scene and the physics, collision files read from `root`, spawned and synced
-/// by one tick.
-fn scene_world(root: &Path) -> Sim {
+/// A world with the scene and the physics types and the scene of `root` spawned, before any
+/// physics system ran; `files` are its collision files (without them, the resource that
+/// `ecs::register` inserts, which has no content folder).
+fn spawned(root: &Path, files: Option<CollisionFiles>) -> World {
     let mut world = World::new();
     world
         .register_resource::<SimTime>()
@@ -97,7 +98,9 @@ fn scene_world(root: &Path) -> Sim {
     world.insert_resource(SimTime::default());
     ferro_scene::register(&mut world).expect("scene types");
     ecs::register(&mut world).expect("physics types");
-    world.insert_resource(CollisionFiles::new(ContentRoot::new(root)));
+    if let Some(files) = files {
+        world.insert_resource(files);
+    }
     let scene = ferro_scene::load_scene(
         &ContentRoot::new(root),
         world.registry(),
@@ -105,7 +108,14 @@ fn scene_world(root: &Path) -> Sim {
     )
     .unwrap_or_else(|error| panic!("the scene loads: {error}"));
     scene.spawn(&mut world).expect("spawn");
-    let mut sim = Sim::from_world(world);
+    world
+}
+
+/// A world with the scene and the physics, collision files read from `root`, spawned and synced
+/// by one tick.
+fn scene_world(root: &Path) -> Sim {
+    let files = CollisionFiles::new(ContentRoot::new(root));
+    let mut sim = Sim::from_world(spawned(root, Some(files)));
     sim.tick(|_| {});
     sim
 }
@@ -346,4 +356,49 @@ fn worlds_without_a_content_folder_use_the_files_given_in_code() {
     assert!(sim.world.resource::<PhysicsWorld>().issues().is_empty());
     let (hit, ray) = cast(&sim.world, Vec3::new(0.0, 5.0, 0.0), -Vec3::Y).expect("a hit");
     assert_eq!((hit, ray.collider), (crate_a, 1));
+
+    // Shapes given again for the path replace the colliders of the bodies that use it, as in
+    // a world rebuilt with them.
+    let shelf_at = |height: f32| CollisionAsset {
+        shapes: vec![CollisionShape::TriMesh {
+            vertices: vec![
+                [-1.0, height, -1.0],
+                [1.0, height, -1.0],
+                [1.0, height, 1.0],
+                [-1.0, height, 1.0],
+            ],
+            indices: vec![[0, 2, 1], [0, 3, 2]],
+        }],
+    };
+    let higher = CollisionShapes::from_asset(&shelf_at(3.0), COLLISION).expect("valid");
+    sim.world
+        .resource_mut::<CollisionFiles>()
+        .insert(asset(COLLISION), higher);
+    sim.tick(|_| {});
+    let (hit, ray) = cast(&sim.world, Vec3::new(0.0, 5.0, 0.0), -Vec3::Y).expect("a hit");
+    assert_eq!((hit, ray.collider), (crate_a, 0), "one shape now: {ray:?}");
+    assert!((ray.distance - 2.0).abs() < 1e-4, "{ray:?}");
+}
+
+#[test]
+fn a_world_given_its_content_folder_after_a_rebuild_has_the_bodies_before_its_first_tick() {
+    // An app that builds its world before it knows the content folder (the CLI, ADR-0130): the
+    // first rebuild cannot read the file, the one after `CollisionFiles::new` can, and the
+    // bodies exist before any tick, so the gameplay of tick 0 already hits them.
+    let dir = content(&crate_text());
+    let mut world = spawned(dir.path(), None);
+    ecs::rebuild(&mut world);
+    let issues = world.resource::<PhysicsWorld>().issues();
+    assert_eq!(issues.len(), 2, "both crates: {issues:?}");
+    assert!(
+        issues[0].to_string().contains("no content folder"),
+        "{}",
+        issues[0]
+    );
+    world.insert_resource(CollisionFiles::new(ContentRoot::new(dir.path())));
+    ecs::rebuild(&mut world);
+    assert!(world.resource::<PhysicsWorld>().issues().is_empty());
+    let crate_a = world.find_by_name("crate_a").expect("crate_a");
+    let (hit, ray) = cast(&world, Vec3::new(-5.0, 0.5, 0.0), Vec3::X).expect("a hit");
+    assert_eq!((hit, ray.collider), (crate_a, 0));
 }

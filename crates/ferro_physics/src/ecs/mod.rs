@@ -150,8 +150,9 @@ pub const SYSTEMS: [PhysicsSystem; 5] = [
 /// inserts the resources the systems need when missing: [`PhysicsConfig`] (defaults),
 /// [`PhysicsWorld`] (empty, with the configured gravity if it is finite), [`CollisionFiles`]
 /// (without a content folder: the app inserts `CollisionFiles::new(content_root)`, before or
-/// after) and [`PhysicsDebug`] (off). Calling it again changes nothing; existing resources are
-/// kept. The systems also read `SimTime`, which the app inserts.
+/// after; after a [`rebuild`], it rebuilds again so that the bodies exist before the next tick,
+/// ADR-0130) and [`PhysicsDebug`] (off). Calling it again changes nothing; existing resources
+/// are kept. The systems also read `SimTime`, which the app inserts.
 pub fn register(world: &mut World) -> Result<(), EcsError> {
     world.register::<Transform>()?;
     world.register::<RigidBody>()?;

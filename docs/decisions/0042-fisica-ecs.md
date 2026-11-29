@@ -3,7 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M5
-- Precisata da: [ADR-0130](0130-file-di-collisione-nella-fisica.md) (corpi da un file di collisione: un collider per forma, la scala del `Transform` applicata alle forme del file)
+- Precisata da: [ADR-0130](0130-file-di-collisione-nella-fisica.md) (corpi da un file di collisione: un collider per forma, la scala del `Transform` applicata alle forme del file; i problemi trovati da `rebuild` li scrive nel log il `physics_sync` successivo)
 - Precisata da: [ADR-0140](0140-sottosistemi-nelle-app-dei-giochi.md) (collegamento in `ferro_app`: registrazione prima del caricamento della scena, ponte dell'input, `rebuild` anche dopo le funzioni di avvio)
 
 ## Contesto

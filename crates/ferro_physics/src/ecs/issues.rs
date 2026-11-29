@@ -1,7 +1,9 @@
 //! Components and settings the physics systems could not apply: kept in the [`PhysicsWorld`]
 //! resource for tools and tests, and logged as warnings when they appear or change (ADR-0042).
+//! The issues a [`super::rebuild`] finds are logged by the next `physics_sync` instead
+//! (ADR-0130), so that a world rebuilt again before its first tick logs only what is still wrong.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use ferro_ecs::{Entity, World};
@@ -172,26 +174,42 @@ impl Found {
 #[derive(Debug, Default)]
 pub(crate) struct Issues {
     by_system: BTreeMap<&'static str, BTreeMap<Subject, Found>>,
+    /// The systems whose open issues were recorded without a log line
+    /// ([`Issues::record_unlogged`]): their next [`Issues::replace`] logs every issue still open.
+    unlogged: BTreeSet<&'static str>,
 }
 
 impl Issues {
     /// Replaces the issues of `system` with those it `found` this tick and returns the ones that
-    /// are new or changed (the ones worth a log line).
+    /// are new or changed, or all of them when the previous ones were not logged (the ones worth
+    /// a log line).
     pub(crate) fn replace(
         &mut self,
         system: &'static str,
         found: BTreeMap<Subject, Found>,
     ) -> Vec<(Subject, Found)> {
         let previous = self.by_system.remove(system).unwrap_or_default();
+        let logged = !self.unlogged.remove(system);
         let fresh = found
             .iter()
-            .filter(|(subject, issue)| previous.get(*subject) != Some(*issue))
+            .filter(|(subject, issue)| !logged || previous.get(*subject) != Some(*issue))
             .map(|(subject, issue)| (*subject, issue.clone()))
             .collect();
         if !found.is_empty() {
             self.by_system.insert(system, found);
         }
         fresh
+    }
+
+    /// Replaces the issues of `system` with those it `found`, without a log line: the next
+    /// [`Issues::replace`] of `system` returns every one still open.
+    pub(crate) fn record_unlogged(
+        &mut self,
+        system: &'static str,
+        found: BTreeMap<Subject, Found>,
+    ) {
+        self.replace(system, found);
+        self.unlogged.insert(system);
     }
 
     /// Every open issue: the config first, then in entity order, then by system.
@@ -213,7 +231,8 @@ impl Issues {
 impl PhysicsWorld {
     /// Components and settings the ECS systems could not apply: the `PhysicsConfig` first, then
     /// in entity order (empty when the world is used directly). Each one is also logged as a
-    /// warning when it appears or changes.
+    /// warning when it appears or changes; those found by [`super::rebuild`] are logged by the
+    /// next `physics_sync` if they are still open.
     pub fn issues(&self) -> Vec<PhysicsIssue> {
         self.sync.issues.list()
     }
@@ -441,5 +460,28 @@ mod tests {
         );
         assert!(issues.replace("physics_sync", BTreeMap::new()).is_empty());
         assert_eq!(issues.list().len(), 1, "fixed issues disappear");
+    }
+
+    #[test]
+    fn issues_recorded_without_a_log_line_are_fresh_once_more() {
+        let mut issues = Issues::default();
+        let a = body_id(Entity::from_raw(1, 0));
+        let b = body_id(Entity::from_raw(2, 0));
+        let found = |id: u64| (Some(id), Found::new(invalid(id, "pose.translation"), None));
+        // A rebuild records its issues: they are open, but nobody logged them yet.
+        issues.record_unlogged("physics_sync", BTreeMap::from([found(a), found(b)]));
+        assert_eq!(issues.list().len(), 2);
+        // The next run logs every issue still open, then only the changes as usual.
+        let fresh = issues.replace("physics_sync", BTreeMap::from([found(a)]));
+        assert_eq!(fresh.len(), 1);
+        assert!(
+            issues
+                .replace("physics_sync", BTreeMap::from([found(a)]))
+                .is_empty()
+        );
+        // Issues fixed before the next run are never logged.
+        issues.record_unlogged("physics_sync", BTreeMap::from([found(b)]));
+        assert!(issues.replace("physics_sync", BTreeMap::new()).is_empty());
+        assert!(issues.list().is_empty());
     }
 }

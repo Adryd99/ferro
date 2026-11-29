@@ -261,7 +261,8 @@ impl CollisionFiles {
     }
 
     /// Gives the shapes of `path` without reading it (content built in code: tests, builtin
-    /// scenes); replaces what was read before.
+    /// scenes); replaces what was read before, and the bodies made from `path` get the new
+    /// shapes at the next `physics_sync`.
     pub fn insert(&mut self, path: AssetPath, shapes: CollisionShapes) {
         self.files.insert(path, Ok(Arc::new(shapes)));
     }

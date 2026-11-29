@@ -21,7 +21,7 @@ use ferro_ecs::{Entity, World};
 
 use super::components::BodyVelocity;
 use super::ids::{body_entity, body_id};
-use super::issues::{Found, Issues, log_fresh};
+use super::issues::{Found, Issues, Subject, log_fresh};
 use crate::body::{BodyKind, Collider, RigidBody};
 use crate::character::CharacterController;
 use crate::collision_file::{CollisionFile, CollisionFiles, CollisionShapes};
@@ -70,6 +70,9 @@ pub(crate) enum Colliders {
         file: CollisionFile,
         /// The scale of the `Transform`.
         scale: Vec3,
+        /// The shapes the colliders were built from, as `CollisionFiles` gave them: shapes
+        /// given again for the same path (`CollisionFiles::insert`) rebuild the colliders.
+        shapes: Arc<CollisionShapes>,
     },
 }
 
@@ -162,24 +165,39 @@ impl WantedColliders<'_> {
     fn applied(&self) -> Colliders {
         match self {
             Self::One(collider) => Colliders::One((*collider).clone()),
-            Self::File { file, scale, .. } => Colliders::File {
+            Self::File {
+                file,
+                scale,
+                shapes,
+            } => Colliders::File {
                 file: (*file).clone(),
                 scale: *scale,
+                shapes: Arc::clone(shapes),
             },
         }
     }
 
-    /// Whether `applied` already gives these colliders.
+    /// Whether `applied` already gives these colliders: the same component, scale and shapes
+    /// (the very shapes `CollisionFiles` keeps for the path, so comparing costs nothing).
     fn matches(&self, applied: &Colliders) -> bool {
         match (self, applied) {
             (Self::One(wanted), Colliders::One(applied)) => *wanted == applied,
             (
-                Self::File { file, scale, .. },
+                Self::File {
+                    file,
+                    scale,
+                    shapes,
+                },
                 Colliders::File {
                     file: applied_file,
                     scale: applied_scale,
+                    shapes: applied_shapes,
                 },
-            ) => *file == applied_file && scale == applied_scale,
+            ) => {
+                *file == applied_file
+                    && scale == applied_scale
+                    && Arc::ptr_eq(shapes, applied_shapes)
+            }
             _ => false,
         }
     }
@@ -334,66 +352,84 @@ fn wants_body(world: &World, entity: Entity) -> bool {
 /// [`PhysicsWorld`] resource if missing. What cannot be applied becomes
 /// [`PhysicsWorld::issues`].
 pub fn sync_bodies(world: &mut World) {
+    let found = apply_components(world);
+    let fresh = world
+        .resource_mut::<PhysicsWorld>()
+        .sync
+        .issues
+        .replace(SYNC, found);
+    log_fresh(world, SYNC, fresh);
+}
+
+/// The work of [`sync_bodies`]: brings the [`PhysicsWorld`] resource (created if missing) in
+/// line with the components and returns what could not be applied, by subject, without
+/// recording it.
+fn apply_components(world: &mut World) -> BTreeMap<Subject, Found> {
     if !world.contains_resource::<PhysicsWorld>() {
         world.insert_resource(PhysicsWorld::default());
     }
     let gravity = world
         .get_resource::<PhysicsConfig>()
         .map(|config| config.gravity);
-    let fresh = {
-        let mut physics = world.resource_mut::<PhysicsWorld>();
-        let mut found = BTreeMap::new();
-        if let Some(gravity) = gravity
-            && gravity != physics.gravity()
-            && let Err(error) = physics.set_gravity(gravity)
-        {
-            found.insert(None, Found::new(error, None));
-        }
-        let gone: Vec<u64> = physics
-            .sync
-            .bodies
-            .keys()
-            .copied()
-            .filter(|&id| !wants_body(world, body_entity(id)))
-            .collect();
-        for id in gone {
-            physics.sync.bodies.remove(&id);
-            physics.discard(id);
-        }
-        let mut files = world.get_resource_mut::<CollisionFiles>();
-        let mut entities = world.query::<BodyComponents<'_>>();
-        for (entity, components) in &mut entities {
-            let id = body_id(entity);
-            let wanted = match Wanted::of(id, components, files.as_deref_mut()) {
-                None => continue,
-                Some(Err(issue)) => {
-                    found.insert(Some(id), issue);
-                    continue;
-                }
-                Some(Ok(wanted)) => wanted,
-            };
-            if let Err(error) = physics.apply(id, &wanted) {
-                found.insert(Some(id), wanted.found(error));
+    let mut physics = world.resource_mut::<PhysicsWorld>();
+    let mut found = BTreeMap::new();
+    if let Some(gravity) = gravity
+        && gravity != physics.gravity()
+        && let Err(error) = physics.set_gravity(gravity)
+    {
+        found.insert(None, Found::new(error, None));
+    }
+    let gone: Vec<u64> = physics
+        .sync
+        .bodies
+        .keys()
+        .copied()
+        .filter(|&id| !wants_body(world, body_entity(id)))
+        .collect();
+    for id in gone {
+        physics.sync.bodies.remove(&id);
+        physics.discard(id);
+    }
+    let mut files = world.get_resource_mut::<CollisionFiles>();
+    let mut entities = world.query::<BodyComponents<'_>>();
+    for (entity, components) in &mut entities {
+        let id = body_id(entity);
+        let wanted = match Wanted::of(id, components, files.as_deref_mut()) {
+            None => continue,
+            Some(Err(issue)) => {
+                found.insert(Some(id), issue);
+                continue;
             }
+            Some(Ok(wanted)) => wanted,
+        };
+        if let Err(error) = physics.apply(id, &wanted) {
+            found.insert(Some(id), wanted.found(error));
         }
-        physics.sync.issues.replace(SYNC, found)
-    };
-    log_fresh(world, SYNC, fresh);
+    }
+    found
 }
 
 /// Replaces the [`PhysicsWorld`] resource with one built from the components alone: the
 /// gravity of [`PhysicsConfig`] and every body at the pose of its `Transform`, created in
-/// entity order by [`sync_bodies`] and made visible to queries ([`PhysicsWorld::refresh`]).
+/// entity order as [`sync_bodies`] does and made visible to queries
+/// ([`PhysicsWorld::refresh`]).
 ///
 /// A world restored from a snapshot calls it right after loading, before its next tick: the
 /// rebuilt world then continues exactly like the original for static, kinematic and character
 /// bodies, because the kinematic bodies move to the targets of that tick from where the
 /// snapshot left them (ADR-0042). Without it, the first `physics_sync` builds the world
 /// lazily, after that tick's gameplay has already moved them.
+///
+/// The issues it finds are in [`PhysicsWorld::issues`] right away, and the next `physics_sync`
+/// logs those still open (ADR-0130): an app that completes the world after building it, for
+/// example with the content folder of its collision files (`CollisionFiles::new`), rebuilds
+/// again, and only what is still wrong reaches the log.
 pub fn rebuild(world: &mut World) {
     world.insert_resource(PhysicsWorld::default());
-    sync_bodies(world);
-    world.resource_mut::<PhysicsWorld>().refresh();
+    let found = apply_components(world);
+    let mut physics = world.resource_mut::<PhysicsWorld>();
+    physics.sync.issues.record_unlogged(SYNC, found);
+    physics.refresh();
 }
 
 impl PhysicsWorld {
