@@ -24,7 +24,7 @@ use ferro_input::{
 };
 use ferro_render::{
     EnvironmentHandle, Lut3d, LutHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderError,
-    TextureHandle,
+    RenderSettings, TextureHandle, Tonemapper,
 };
 use ferro_ui::ScreenSize;
 
@@ -811,6 +811,45 @@ fn materials_reload_in_place_and_a_broken_file_keeps_the_last_good_one() {
     assert_eq!(gpu.updates.len(), 1, "updated in place");
     assert!(!session.notices().contains("reload:materials/grey.ron"));
     assert_eq!(gpu.materials.len(), 1, "same handle");
+}
+
+#[test]
+fn the_style_of_the_scene_sets_the_render_settings_and_reloads() {
+    let dir = content();
+    let styled = RANGE.replacen("seed: 5,", "seed: 5,\n    style: \"style/look.ron\",", 1);
+    write(dir.path(), "scenes/styled.ron", &styled);
+    write(dir.path(), "style/look.ron", "Style(exposure_ev: -1.0)");
+    let mut session = start(dir.path(), SessionOptions::new(path("scenes/styled.ron")));
+    let mut gpu = FakeGpu::default();
+    assert_eq!(
+        session.render_settings(),
+        RenderSettings::default(),
+        "no frame extracted yet"
+    );
+    frame(&mut session, &mut gpu, ms(0));
+    assert_eq!(session.render_settings().exposure_ev, -1.0);
+
+    // The style changed: the next frame has its look.
+    let style = path("style/look.ron");
+    write(
+        dir.path(),
+        "style/look.ron",
+        "Style(exposure_ev: 2.0, tonemapper: aces_fitted)",
+    );
+    session.apply_changes(ms(1), std::slice::from_ref(&style), &mut gpu);
+    frame(&mut session, &mut gpu, ms(2));
+    let settings = session.render_settings();
+    assert_eq!(
+        (settings.exposure_ev, settings.tonemapper),
+        (2.0, Tonemapper::AcesFitted)
+    );
+
+    // A broken save keeps the last good look and shows the problem.
+    write(dir.path(), "style/look.ron", "Style(exposure_ev: 99.0)");
+    session.apply_changes(ms(3), std::slice::from_ref(&style), &mut gpu);
+    frame(&mut session, &mut gpu, ms(4));
+    assert_eq!(session.render_settings().exposure_ev, 2.0);
+    assert!(session.notices().contains("reload:style/look.ron"));
 }
 
 #[test]

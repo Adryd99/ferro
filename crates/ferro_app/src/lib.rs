@@ -29,7 +29,8 @@
 //!   the hitboxes where the screen showed them, with a pose history and the `Shot` event
 //!   (ADR-0009, ADR-0120), and the eye of the FPS controller (ADR-0121).
 //! - [`render`] draws the world: the extract to the renderer's scene (camera, meshes,
-//!   materials, environment, interpolation, GPU cache and its invalidation, ADR-0110) and the
+//!   materials, interpolation, GPU cache and its invalidation, ADR-0110; local lights, the
+//!   procedural sky and the sky image, the style's look and the highlights, ADR-0113) and the
 //!   offscreen captures of `ferro render`, `ferro shot` and `ferro sheet` (ADR-0111).
 //! - [`session`] is a game played in a window, without the window (ADR-0112): live input with
 //!   sub-tick event times, the fixed step with pauses, the HUD and the menus, the player's
