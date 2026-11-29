@@ -1,5 +1,6 @@
-//! Scenes with known answers for the light probe bake (ADR-0190): white furnaces, a floor under
-//! a uniform sky and under the sun, a red wall's color bleeding, a closed box that must stay
+//! Scenes with known answers for the light probe bake (ADR-0190): white furnaces, a sun disc in
+//! HDR maps of several sizes, a floor under a uniform sky, under the sun and under a point light
+//! and a spot (against a quadrature), a red wall's color bleeding, a closed box that must stay
 //! black, a glowing box that counts the bounces, probes inside walls, and the determinism of
 //! the result across thread counts and platforms. CPU only.
 
