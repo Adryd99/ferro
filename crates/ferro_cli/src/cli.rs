@@ -8,8 +8,10 @@ use tracing_subscriber::filter::LevelFilter;
 
 use crate::commands::diff::DiffArgs;
 use crate::commands::inspect::InspectArgs;
+use crate::commands::new::NewArgs;
 use crate::commands::query::QueryArgs;
 use crate::commands::replay::ReplayArgs;
+use crate::commands::scenario::ScenarioArgs;
 use crate::commands::schema::SchemaArgs;
 use crate::commands::sim::SimArgs;
 use crate::commands::validate::ValidateArgs;
@@ -57,6 +59,10 @@ pub enum Command {
     Diff(DiffArgs),
     /// Replay an input recording headless in a scene; --check compares every state hash.
     Replay(ReplayArgs),
+    /// Run gameplay scenarios headless and report every expectation.
+    Scenario(ScenarioArgs),
+    /// Create a game crate with its content folders, an empty scene and a CLAUDE.md.
+    New(NewArgs),
 }
 
 impl Command {
@@ -70,6 +76,8 @@ impl Command {
             Self::Query(_) => "query",
             Self::Diff(_) => "diff",
             Self::Replay(_) => "replay",
+            Self::Scenario(_) => "scenario",
+            Self::New(_) => "new",
         }
     }
 }

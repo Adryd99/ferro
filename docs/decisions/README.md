@@ -97,3 +97,6 @@ Cosa cambia per il codice, i test, la CI e il lavoro dell'agente.
 | [0121](0121-controller-fps-da-file-di-scena.md) | Controller FPS da file di scena — gameplay in ogni app di gioco, occhio con il pitch, giocatore e percorso del trainer | Accettata |
 | [0122](0122-ferro-replay.md) | `ferro replay` — replay headless di una registrazione e confronto degli hash tick per tick | Accettata |
 | [0140](0140-sottosistemi-nelle-app-dei-giochi.md) | Fisica, input e audio nelle app dei giochi — ordine dei sistemi, ponte input-fisica, `ferro sim --input` | Accettata |
+| [0160](0160-runner-degli-scenari.md) | Runner degli scenari e comando `ferro scenario` | Accettata |
+| [0161](0161-comando-ferro-new.md) | `ferro new <gioco>` — crate del gioco e registrazione nella CLI | Accettata |
+| [0162](0162-input-degli-scenari.md) | Input degli scenari — registrazioni, script, `look_at` e sessione registrata | Accettata |

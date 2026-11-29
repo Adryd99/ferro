@@ -9,8 +9,13 @@ use ferro_core::{AssetPath, ContentError, ContentRoot, suggest};
 use crate::cli::GlobalArgs;
 use crate::output::Failure;
 
-/// Every game linked into `ferro`.
-pub const GAMES: [Game; 1] = [angle_trainer::GAME];
+/// Every game linked into `ferro`, sorted by name; `ferro new` adds a game between the
+/// markers (ADR-0161).
+pub const GAMES: &[Game] = &[
+    // ferro-new: games begin
+    angle_trainer::GAME,
+    // ferro-new: games end
+];
 
 /// The game a command uses and its content folder.
 #[derive(Debug, Clone)]
@@ -28,8 +33,8 @@ impl Project {
     /// (`--content` replaces it).
     pub fn select(global: &GlobalArgs) -> Result<Self, Failure> {
         let game = match global.game.as_deref() {
-            Some(name) => find(name)?,
-            None => only_game()?,
+            Some(name) => find(GAMES, name)?,
+            None => only_game(GAMES)?,
         };
         let (root, custom) = match &global.content {
             Some(dir) => (ContentRoot::new(dir.clone()), true),
@@ -124,14 +129,14 @@ fn inside(root: &Path, file: &Path) -> Option<ContentArg> {
         .map(ContentArg::Path)
 }
 
-/// The linked game called `name`.
-fn find(name: &str) -> Result<Game, Failure> {
-    GAMES
+/// The game of `games` (the linked ones) called `name`.
+fn find(games: &[Game], name: &str) -> Result<Game, Failure> {
+    games
         .iter()
         .find(|game| game.name == name)
         .copied()
         .ok_or_else(|| {
-            let names: Vec<&str> = GAMES.iter().map(|game| game.name).collect();
+            let names: Vec<&str> = games.iter().map(|game| game.name).collect();
             let hint = suggest(name, names.iter().copied())
                 .map(|close| format!("did you mean `{close}`? "))
                 .unwrap_or_default();
@@ -142,12 +147,15 @@ fn find(name: &str) -> Result<Game, Failure> {
         })
 }
 
-/// The game used without `--game`: the only linked one.
-fn only_game() -> Result<Game, Failure> {
-    match GAMES.as_slice() {
+/// The game used without `--game`: the only one of `games` (the linked ones).
+fn only_game(games: &[Game]) -> Result<Game, Failure> {
+    match games {
         [game] => Ok(*game),
+        [] => Err(Failure::usage(
+            "no game is linked into this `ferro`: create one with `ferro new <name>` and rebuild",
+        )),
         _ => {
-            let names: Vec<&str> = GAMES.iter().map(|game| game.name).collect();
+            let names: Vec<&str> = games.iter().map(|game| game.name).collect();
             Err(Failure::usage(format!(
                 "several games are linked; choose one with --game: {}",
                 names.join(", ")
@@ -156,11 +164,15 @@ fn only_game() -> Result<Game, Failure> {
     }
 }
 
+/// The tests choose the trainer with `--game`, as with several games linked (ADR-0161): they
+/// hold whatever games `ferro new` adds to [`GAMES`].
 #[cfg(test)]
 mod tests {
     use std::path::PathBuf;
 
-    use super::{ContentArg, GAMES, Project};
+    use ferro_app::Game;
+
+    use super::{ContentArg, GAMES, Project, find, only_game};
     use crate::cli::{GlobalArgs, LogLevel};
 
     fn global(game: Option<&str>, content: Option<PathBuf>) -> GlobalArgs {
@@ -172,22 +184,65 @@ mod tests {
         }
     }
 
+    /// A game called `name` with nothing in it.
+    fn game(name: &'static str) -> Game {
+        Game {
+            name,
+            description: "a game of the tests",
+            content_dir: "unused",
+            setup: |_| {},
+        }
+    }
+
+    /// The name of the game found, or the message of the failure.
+    fn named(found: Result<Game, crate::output::Failure>) -> Result<&'static str, String> {
+        found
+            .map(|game| game.name)
+            .map_err(|failure| failure.message)
+    }
+
     #[test]
-    fn the_only_game_is_the_default_and_unknown_games_are_listed() {
-        let project = Project::select(&global(None, None)).expect("default game");
-        assert_eq!(project.game.name, "angle_trainer");
-        assert_eq!(GAMES.len(), 1);
-        let failure = Project::select(&global(Some("angle_trainr"), None)).expect_err("typo");
+    fn the_only_game_is_the_default_and_several_need_a_choice() {
+        assert!(
+            GAMES.iter().any(|game| game.name == "angle_trainer"),
+            "the trainer is linked"
+        );
+        assert_eq!(named(only_game(&[game("solo")])), Ok("solo"));
+        let two = [game("arena"), game("solo")];
+        let failure = only_game(&two).expect_err("which one?");
+        assert_eq!(failure.kind, "usage");
         assert_eq!(
             failure.message,
-            "unknown game `angle_trainr`; did you mean `angle_trainer`? linked games: \
-             angle_trainer"
+            "several games are linked; choose one with --game: arena, solo"
+        );
+        assert_eq!(named(find(&two, "solo")), Ok("solo"));
+        assert!(only_game(&[]).is_err());
+    }
+
+    #[test]
+    fn unknown_games_are_listed_with_the_closest_name() {
+        let project =
+            Project::select(&global(Some("angle_trainer"), None)).expect("the trainer is linked");
+        assert_eq!(project.game.name, "angle_trainer");
+        let failure = Project::select(&global(Some("angle_trainr"), None)).expect_err("typo");
+        assert_eq!(failure.kind, "usage");
+        assert!(
+            failure.message.starts_with(
+                "unknown game `angle_trainr`; did you mean `angle_trainer`? linked games: "
+            ),
+            "{}",
+            failure.message
+        );
+        let two = [game("arena"), game("solo")];
+        assert_eq!(
+            named(find(&two, "sol")),
+            Err("unknown game `sol`; did you mean `solo`? linked games: arena, solo".to_owned())
         );
     }
 
     #[test]
     fn content_paths_are_relative_to_the_content_folder_or_inside_it() {
-        let project = Project::select(&global(None, None)).expect("default game");
+        let project = Project::select(&global(Some("angle_trainer"), None)).expect("the trainer");
         let root = project
             .content()
             .expect("the trainer's content exists")
@@ -240,8 +295,11 @@ mod tests {
 
     #[test]
     fn a_missing_content_folder_is_not_found() {
-        let project =
-            Project::select(&global(None, Some(PathBuf::from("no/such/folder")))).expect("game");
+        let project = Project::select(&global(
+            Some("angle_trainer"),
+            Some(PathBuf::from("no/such/folder")),
+        ))
+        .expect("game");
         let failure = project.content().expect_err("missing");
         assert_eq!(failure.kind, "not_found");
         assert!(

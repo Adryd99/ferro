@@ -848,6 +848,8 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "tempfile",
+ "toml_edit",
  "tracing",
  "tracing-subscriber",
 ]
@@ -963,13 +965,21 @@ dependencies = [
 name = "ferro_testkit"
 version = "0.1.0"
 dependencies = [
+ "ferro_app",
+ "ferro_audio",
  "ferro_core",
+ "ferro_ecs",
+ "ferro_input",
+ "ferro_physics",
+ "ferro_scene",
  "image",
+ "libm",
  "schemars",
  "serde",
  "serde_json",
  "tempfile",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]

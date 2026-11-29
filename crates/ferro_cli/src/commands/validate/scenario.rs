@@ -1,11 +1,14 @@
-//! The checks of a scenario file (ADR-0072, ADR-0099): the format and its rules, with positions
-//! in the file, then what only the game's content can tell: the recording exists, the scene
-//! loads and every entity the expectations name is in it.
+//! The checks of a scenario file (ADR-0072, ADR-0099, ADR-0162): the format and its rules, with
+//! positions in the file, then what only the game's content can tell: the input fits the game's
+//! bindings (the actions of a script, the recording to replay), the scene loads, every entity
+//! the expectations name is in it, and a script has an entity to control and targets to look
+//! at.
 
 use ferro_core::{AssetPath, ContentRoot, Diagnostic, RonSlice, SourceMap, suggest};
 use ferro_ecs::Registry;
 use ferro_scene::SceneData;
-use ferro_testkit::scenario::{Expectation, Scenario, ScenarioInput};
+use ferro_testkit::runner::{check_input, check_scene_input};
+use ferro_testkit::scenario::{Expectation, Scenario};
 
 /// Every problem of the scenario file `path` with text `text`.
 pub fn check(
@@ -14,7 +17,18 @@ pub fn check(
     path: &AssetPath,
     text: &str,
 ) -> Vec<Diagnostic> {
-    let file = path.path();
+    check_text(root, registry, path.path(), text)
+}
+
+/// Every problem of the scenario named `file` in diagnostics (a content path, or a file
+/// outside the content folder, as `ferro scenario` accepts) with text `text`; its scene and
+/// recording are files of `root`.
+pub fn check_text(
+    root: &ContentRoot,
+    registry: &Registry,
+    file: &str,
+    text: &str,
+) -> Vec<Diagnostic> {
     let scenario = match Scenario::parse(text, file) {
         Ok(scenario) => scenario,
         Err(diagnostic) => return vec![diagnostic],
@@ -23,17 +37,20 @@ pub fn check(
     let mut diagnostics: Vec<Diagnostic> = scenario
         .validate(file)
         .into_iter()
+        .chain(check_input(&scenario, root, file))
         .map(|diagnostic| placed(&document, diagnostic))
         .collect();
-    if let ScenarioInput::Recording(recording) = &scenario.input
-        && let Err(error) = root.resolve(recording)
-    {
-        diagnostics.push(reference(&document, "input.Recording", &error));
-    }
     match root.resolve(&scenario.scene) {
         Err(error) => diagnostics.push(reference(&document, "scene", &error)),
         Ok(_) => match ferro_scene::load_scene(root, registry, &scenario.scene) {
-            Ok(scene) => diagnostics.extend(entities(&document, &scenario, &scene)),
+            Ok(scene) => {
+                diagnostics.extend(entities(&document, &scenario, &scene));
+                diagnostics.extend(
+                    check_scene_input(&scenario, &scene, file)
+                        .into_iter()
+                        .map(|diagnostic| placed(&document, diagnostic)),
+                );
+            }
             Err(error) => {
                 let first = error
                     .diagnostics
@@ -57,16 +74,27 @@ pub fn check(
     diagnostics
 }
 
-/// `diagnostic` (from `Scenario::validate`, which knows fields but not positions) at the
-/// value of its field in the file.
+/// `diagnostic` (from `Scenario::validate` or the runner's checks of the input, which know
+/// fields but not positions) at the value of its field in the file; a diagnostic that has a
+/// position, or that is about another file (the recording, the bindings), stays as it is.
 fn placed(document: &RonSlice<'_>, mut diagnostic: Diagnostic) -> Diagnostic {
-    if diagnostic.line.is_some() {
+    let elsewhere = diagnostic
+        .file
+        .as_deref()
+        .is_some_and(|file| file != document.file());
+    if diagnostic.line.is_some() || elsewhere {
         return diagnostic;
     }
     match diagnostic.field.take() {
         Some(field) => at_value(document, diagnostic, &field),
         None => diagnostic.in_file(document.file()),
     }
+}
+
+/// `diagnostic` about the scenario `file` with text `text`, at the value written at `field`
+/// (`expect[2].check`), or at the nearest written field.
+pub fn at_field(file: &str, text: &str, diagnostic: Diagnostic, field: &str) -> Diagnostic {
+    at_value(&RonSlice::document(file, text), diagnostic, field)
 }
 
 /// `diagnostic` at the value written at `field` (where the mistake is), or at the nearest

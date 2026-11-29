@@ -10,12 +10,16 @@
 //! - [`determinism`]: comparison of per-tick state hashes of two runs;
 //! - [`sheet`]: labeled contact sheets drawn with a built-in bitmap font;
 //! - [`image_io`]: PNG reading and writing with the path in every error.
+//!
+//! [`runner`] runs a scenario on a game's app (`ferro_app`) with its input (a recording or a
+//! script) and evaluates it (ADR-0160, ADR-0162).
 
 pub mod compare;
 pub mod determinism;
 pub mod expr;
 pub mod golden;
 pub mod image_io;
+pub mod runner;
 pub mod scenario;
 pub mod sheet;
 
@@ -26,5 +30,6 @@ pub use compare::{ImageComparison, ImageTolerance, compare_images};
 pub use determinism::{DeterminismReport, compare_hashes};
 pub use expr::Expr;
 pub use golden::{GoldenContext, GoldenId, GoldenReport, GoldenSettings, GoldenStatus};
+pub use runner::{RunnerError, RunnerOptions, ScenarioResult, ScenarioRun};
 pub use scenario::{RunRecord, Scenario, ScenarioReport, evaluate};
 pub use sheet::{SheetCell, SheetOptions, contact_sheet};

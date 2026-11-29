@@ -4,6 +4,7 @@
 - Data: 2026-11-28
 - Milestone: M6
 - Precisata da: [ADR-0140](0140-sottosistemi-nelle-app-dei-giochi.md) (sorgente scelta con `EngineOptions`, binding di default dell'engine, replay al tick rate della registrazione, ponte verso `MoveIntent`)
+- Precisata da: [ADR-0162](0162-input-degli-scenari.md) (negli scenari `look_at` è il movimento del mouse del tick, non una scrittura di `ViewAngles`, così la sessione si riproduce)
 
 ## Contesto
 

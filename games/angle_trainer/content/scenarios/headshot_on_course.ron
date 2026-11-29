@@ -1,0 +1,21 @@
+// scenarios/headshot_on_course.ron: the player of scenes/fps_course.ron turns to the head of
+// bot_1, which holds still 10 m ahead and 3 m to the left, and fires: the hitscan shot from the
+// eye along the view hits the head (ADR-0120, ADR-0162). `look_at` turns the view from the
+// player's eye (the child marked `Eye`, where the shots start) within the tick of its step;
+// the press after it in the same step leaves along the turned view.
+Scenario(
+    scene: "scenes/fps_course.ron",
+    seed: 7,
+    input: Script([
+        (tick: 0, look_at: "bot_1/head"),
+        (tick: 16, look_at: "bot_1/head", action: Fire),
+    ]),
+    run_ticks: 32,
+    expect: [
+        // From the eye at (0, 1.62, 0) to the head at (-3, 1.62, -10): atan2(3, 10) is 16.699.
+        At(tick: 0, entity: "player", check: "ViewAngles.yaw > 16.69 && ViewAngles.yaw < 16.71 && ViewAngles.pitch == 0"),
+        Event(kind: "Shot", by: "player", entity: "bot_1", within_ticks: (16, 16)),
+        At(tick: 31, entity: "player", check: "ViewAngles.yaw > 16.69 && ViewAngles.yaw < 16.71"),
+        NoErrors,
+    ],
+)
