@@ -128,11 +128,14 @@ const WALK: &str = r#"Scene(
 )
 "#;
 
-/// Hash of the state after the 600 ticks of the crate scene; Windows and Linux must agree.
-const DROP_HASH_600: &str = "cba5f29992d16e88";
+/// Hash of the state after the 600 ticks of the crate scene; Windows and Linux must agree. It was
+/// `cba5f29992d16e88` before the scene `Environment` lost its ambient light and got its skies
+/// (ADR-0113).
+const DROP_HASH_600: &str = "dd304156c06c3ac9";
 
-/// Hash of the state at the end of the replayed walk; Windows and Linux must agree.
-const WALK_HASH: &str = "db72b01c5e430eec";
+/// Hash of the state at the end of the replayed walk; Windows and Linux must agree. It was
+/// `db72b01c5e430eec` before the `Environment` change of ADR-0113.
+const WALK_HASH: &str = "51f25c22b8a6a5cf";
 
 /// A content folder with `files` (content path, text).
 fn content(files: &[(&str, &str)]) -> tempfile::TempDir {

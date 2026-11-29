@@ -15,9 +15,11 @@
 //! - Children are entities named `<parent>/<child>` with an [`Attachment`];
 //!   [`propagate_transforms`] keeps every `Transform` in world space (ADR-0095).
 //! - The engine's content: [`MeshRenderer`] with a mesh or a [`Primitive`], [`Material`] files,
-//!   the [`Environment`] and [`Style`] resources (ADR-0096), and the [`Camera`],
-//!   [`PointLight`] and [`SpotLight`] components (ADR-0110), registered by [`register`]; the
-//!   loader checks their ranges where they are written ([`component_issues`]).
+//!   the [`Environment`] (sky image or procedural [`Sky`], sun, probes) and [`Style`] resources
+//!   (ADR-0096, ADR-0113), the [`Camera`], [`PointLight`] and [`SpotLight`] components
+//!   (ADR-0110) and the enemy [`Highlight`] (ADR-0101, ADR-0113), registered by [`register`];
+//!   the loader checks their ranges where they are written ([`component_issues`],
+//!   [`Environment::issues`]).
 //! - [`ContentKind`] detects, checks and gives the JSON Schema of each format (`ferro
 //!   validate`, `ferro schema`); [`SceneData::dependencies`] drives hot reload (ADR-0098).
 //!
@@ -49,6 +51,7 @@ mod environment;
 mod error;
 mod format;
 mod hierarchy;
+mod highlight;
 mod kind;
 mod light;
 mod limits;
@@ -60,9 +63,10 @@ mod scene_data;
 mod transform;
 
 pub use camera::Camera;
-pub use environment::{Ambient, Environment, Style, Sun};
+pub use environment::{Environment, Sky, Style, Sun};
 pub use error::LoadError;
 pub use hierarchy::{Attachment, propagate_transforms};
+pub use highlight::{Highlight, MAX_OUTLINE_PX};
 pub use kind::ContentKind;
 pub use light::{MAX_SPOT_ANGLE_DEGREES, PointLight, SpotLight};
 pub use limits::{FieldIssue, component_issues};

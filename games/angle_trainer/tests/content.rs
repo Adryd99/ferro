@@ -113,7 +113,7 @@ fn every_content_file_is_used() {
 }
 
 #[test]
-fn fps_course_has_the_player_a_floor_a_wall_a_ledge_and_a_bot() {
+fn fps_course_has_the_player_a_floor_a_wall_a_ledge_a_bot_and_a_camera() {
     let root = GAME.content_root();
     let scene = GAME
         .load_scene(
@@ -133,7 +133,8 @@ fn fps_course_has_the_player_a_floor_a_wall_a_ledge_and_a_bot() {
             "bot_1/head",
             "bot_1/weapon",
             "player",
-            "player/eye"
+            "player/eye",
+            "cam_overview"
         ]
     );
     let player = scene.entity("player").expect("player");
@@ -151,9 +152,10 @@ fn fps_course_has_the_player_a_floor_a_wall_a_ledge_and_a_bot() {
         "the character controller is the capsule (ADR-0042)"
     );
     assert_eq!(player.world.translation, Vec3::ZERO);
-    // The camera sits where the shots start (ADR-0120, ADR-0121).
+    // The camera sits where the shots start (ADR-0120, ADR-0121): the primary one (ADR-0113).
     let eye = scene.entity("player/eye").expect("eye");
     assert!(eye.components.contains_key("Eye"));
+    assert_eq!(eye.components["Camera"]["primary"], true);
     let height = player.components["Hitscan"]["eye_height"]
         .as_f64()
         .expect("a number") as f32;
@@ -332,16 +334,16 @@ fn the_broken_examples_give_the_expected_diagnostics() {
              prefabs/loop_b.ron -> prefabs/loop_a.ron (field `children[0].prefab`, expected a \
              prefab that does not contain itself, found prefabs/loop_a.ron -> \
              prefabs/loop_b.ron -> prefabs/loop_a.ron)",
-            // The trainer's components and those of the engine's subsystems (ADR-0140) and
-            // gameplay (ADR-0121).
+            // The trainer's components and those of the engine's subsystems (ADR-0140),
+            // gameplay (ADR-0121) and content (ADR-0110, ADR-0113).
             "scenes/broken.ron:5:24: error: unknown component `BotBrian`; did you mean \
              `BotBrain`? (field `entities[0].components.BotBrian`, expected one of \
              `AudioEmitter`, `AudioListener`, `BodyVelocity`, `BotBrain`, `Camera`, \
              `CharacterController`, `Collider`, `CollisionLayers`, `Eye`, `Health`, \
-             `Hitboxes`, `Hitscan`, `InputControlled`, `MeshRenderer`, `MoveIntent`, \
-             `MoveState`, `MovementParams`, `PeekMotion`, `PointLight`, `PoseHistory`, \
-             `RigidBody`, `SpawnPoint`, `SpotLight`, `TickStartView`, `ViewAngles`, found \
-             `BotBrian`)",
+             `Highlight`, `Hitboxes`, `Hitscan`, `InputControlled`, `MeshRenderer`, \
+             `MoveIntent`, `MoveState`, `MovementParams`, `PeekMotion`, `PointLight`, \
+             `PoseHistory`, `RigidBody`, `SpawnPoint`, `SpotLight`, `TickStartView`, \
+             `ViewAngles`, found `BotBrian`)",
             "scenes/broken.ron:6:54: error: `BotBrain` has no field `peak`; available: \
              `peek`, `reaction_ms`; did you mean `peek`? (field \
              `entities[0].overrides.BotBrain.peak`, expected one of `peek`, `reaction_ms`, \

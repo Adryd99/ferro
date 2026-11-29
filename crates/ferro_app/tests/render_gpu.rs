@@ -1,4 +1,5 @@
-//! Offscreen captures of a world on the GPU (ADR-0110, ADR-0111), checked with pixel probes.
+//! Offscreen captures of a world on the GPU (ADR-0110, ADR-0111, ADR-0113), checked with pixel
+//! probes.
 //! Without a usable adapter every test writes `skipped ...` on the process stderr and passes;
 //! with `FERRO_GPU_REQUIRE=1` it fails instead (ADR-0023).
 
@@ -10,7 +11,9 @@ use ferro_core::math::Vec3;
 use ferro_core::{AssetPath, ContentRoot, Transform};
 use ferro_ecs::{Name, World};
 use ferro_render::{AdapterRequest, Camera as RenderCamera};
-use ferro_scene::{Camera, Environment, MeshRenderer, Primitive};
+use ferro_scene::{
+    Camera, Environment, Highlight, MeshRenderer, PointLight, Primitive, Sky, Style, Sun,
+};
 
 /// `FERRO_GPU_REQUIRE`: `1` or `true` turns skips into failures.
 fn gpu_required() -> bool {
@@ -107,6 +110,20 @@ fn range() -> World {
 fn rgb(image: &ferro_render::Image, x: u32, y: u32) -> [i32; 3] {
     let [r, g, b, _] = image.pixel(x, y);
     [i32::from(r), i32::from(g), i32::from(b)]
+}
+
+/// The pixel of a `width` x `height` image where `camera` projects `point`.
+fn pixel_of(camera: &RenderCamera, (width, height): (u32, u32), point: Vec3) -> (u32, u32) {
+    let clip = camera.view_projection(width as f32 / height as f32) * point.extend(1.0);
+    let ndc = clip.truncate() / clip.w;
+    let x = ((ndc.x * 0.5 + 0.5) * width as f32) as u32;
+    let y = ((0.5 - ndc.y * 0.5) * height as f32) as u32;
+    (x, y)
+}
+
+/// The sum of the channels of a pixel.
+fn brightness([r, g, b]: [i32; 3]) -> i32 {
+    r + g + b
 }
 
 #[test]
@@ -207,4 +224,109 @@ fn a_shot_of_a_broken_scene_fails_with_every_problem() {
         offscreen.capture(&world, &named),
         Err(ShotError::Camera(_))
     ));
+}
+
+#[test]
+fn sky_images_styles_highlights_and_point_lights_reach_the_image() {
+    let content = content();
+    let sky = content.path().join("hdri/orange.hdr");
+    fs::create_dir_all(sky.parent().expect("a folder")).expect("folder");
+    image::Rgb32FImage::from_pixel(64, 32, image::Rgb([1.0, 0.4, 0.1]))
+        .save(&sky)
+        .expect("write hdr");
+    fs::create_dir_all(content.path().join("style")).expect("folder");
+    fs::write(
+        content.path().join("style/dark.ron"),
+        "Style(exposure_ev: -2.0)",
+    )
+    .expect("write");
+    let Some(mut offscreen) = offscreen(content.path()) else {
+        return;
+    };
+    let size = (160, 90);
+    let spec = ShotSpec {
+        width: size.0,
+        height: size.1,
+        ..ShotSpec::default()
+    };
+    let mut world = range();
+    let base = offscreen.capture(&world, &spec).expect("shot");
+    let camera = base.capture.info.camera;
+    let floor = pixel_of(&camera, size, Vec3::new(-2.0, 0.0, 2.0));
+    let center = pixel_of(&camera, size, Vec3::new(0.0, 0.5, 0.0));
+    let at = |shot: &ferro_app::render::Shot, (x, y): (u32, u32)| rgb(&shot.capture.image, x, y);
+
+    // The sky image is the background (and the light).
+    world.insert_resource(Environment {
+        sky_hdri: Some(asset("hdri/orange.hdr")),
+        ..Environment::default()
+    });
+    let orange = offscreen.capture(&world, &spec).expect("shot");
+    let [r, g, b] = at(&orange, (80, 2));
+    assert!(r > g + 30 && g > b, "an orange sky: {:?}", [r, g, b]);
+    assert!(orange.warnings.is_empty(), "{:?}", orange.warnings);
+
+    // The style's exposure darkens everything.
+    world.insert_resource(Environment::default());
+    world.insert_resource(Style {
+        file: asset("style/dark.ron"),
+    });
+    let dark = offscreen.capture(&world, &spec).expect("shot");
+    assert_eq!(dark.capture.info.settings.exposure_ev, -2.0);
+    assert!(
+        brightness(at(&dark, floor)) + 60 < brightness(at(&base, floor)),
+        "darker floor: {:?} vs {:?}",
+        at(&dark, floor),
+        at(&base, floor)
+    );
+    world.remove_resource::<Style>();
+
+    // A green highlight with full tint on the box.
+    let cube = world.find_by_name("box").expect("the box");
+    world
+        .insert(
+            cube,
+            Highlight {
+                color: [0.0, 1.0, 0.0],
+                tint: 1.0,
+                outline_px: 0.0,
+            },
+        )
+        .expect("highlight");
+    let green = offscreen.capture(&world, &spec).expect("shot");
+    let [r, g, b] = at(&green, center);
+    assert!(g > r + 60 && g > b + 60, "a green box: {:?}", [r, g, b]);
+    world.remove::<Highlight>(cube);
+
+    // In the dark, a point light lights the floor around it only.
+    world.insert_resource(Environment {
+        sun: Sun {
+            intensity: 0.0,
+            ..Sun::default()
+        },
+        sky: Sky {
+            intensity: 0.02,
+            ..Sky::default()
+        },
+        ..Environment::default()
+    });
+    world
+        .spawn((
+            Name::new("lamp"),
+            PointLight {
+                intensity: 20.0,
+                range: 3.0,
+                ..PointLight::default()
+            },
+            Transform::from_translation(Vec3::new(2.0, 0.5, 2.0)),
+        ))
+        .expect("spawn");
+    let lit = offscreen.capture(&world, &spec).expect("shot");
+    assert_eq!(lit.capture.info.metrics.visible_lights, 1);
+    let near = at(&lit, pixel_of(&camera, size, Vec3::new(2.0, 0.0, 2.0)));
+    let far = at(&lit, floor);
+    assert!(
+        brightness(near) > brightness(far) + 120,
+        "lit under the lamp {near:?}, dark beyond its range {far:?}"
+    );
 }

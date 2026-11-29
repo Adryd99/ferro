@@ -8,8 +8,8 @@ use ferro_render::DebugView;
 use thiserror::Error;
 
 /// The view of an image: `lit` (the shaded, tonemapped frame; `final` is accepted too) or a
-/// debug view of the renderer (`albedo`, `normals`, `roughness`, `metallic`, `lighting`, and the
-/// views M4 adds).
+/// debug view of the renderer (`albedo`, `normals`, `roughness`, `metallic`, `lighting`,
+/// `shadow_cascades`, `light_clusters`, `overdraw`, `wireframe`, `ao`, `probes`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct View(DebugView);
 
@@ -103,13 +103,10 @@ mod tests {
         }
         assert_eq!(View::all()[0], View::LIT);
         let err = "normal".parse::<View>().expect_err("typo");
-        // M4 appends its views to the list.
-        assert!(
-            err.to_string().starts_with(
-                "unknown view `normal`; expected one of: lit, albedo, normals, roughness, \
-                 metallic, lighting"
-            ),
-            "{err}"
+        assert_eq!(
+            err.to_string(),
+            "unknown view `normal`; expected one of: lit, albedo, normals, roughness, metallic, \
+             lighting, shadow_cascades, light_clusters, overdraw, wireframe, ao, probes"
         );
     }
 }

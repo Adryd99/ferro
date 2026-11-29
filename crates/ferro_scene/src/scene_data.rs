@@ -23,7 +23,7 @@ pub struct SceneData {
     pub seed: Option<u64>,
     /// The style file, if the scene names one.
     pub style: Option<AssetPath>,
-    /// Sky, sun and ambient light (the default when the scene has none).
+    /// Sky, sun and light probes (the default when the scene has none).
     pub environment: Environment,
     /// The entities in spawn order: each one before its children, so a `parent` index is always
     /// smaller than the entity's own.

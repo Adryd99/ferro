@@ -1,14 +1,21 @@
-//! GPU resources of the extract (ADR-0110): meshes, textures and materials uploaded once per
-//! asset and kept by key, failures included (a broken file is not read again every frame),
-//! updated in place when their files change and pruned when a new world stops using them.
+//! GPU resources of the extract (ADR-0110, ADR-0113): meshes, textures and materials, and the
+//! look of the scene (style files, their LUTs, sky images), uploaded once per asset and kept by
+//! key, failures included (a broken file is not read again every frame), updated in place when
+//! their files change and pruned when a new world stops using them.
+
+mod look;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use ferro_assets::{AssetDb, AssetError, ColorSpace};
 use ferro_core::{AssetPath, ContentRoot, Diagnostic};
-use ferro_render::{MaterialHandle, MeshHandle, RenderError, TextureHandle, procedural};
+use ferro_render::{
+    EnvironmentHandle, LutHandle, MaterialHandle, MeshHandle, RenderError, TextureHandle,
+    procedural,
+};
 use ferro_scene::{Material, Primitive};
 
+use self::look::StyleSlot;
 use crate::render::backend::RenderBackend;
 use crate::render::convert::{MaterialTextures, material_desc};
 
@@ -49,6 +56,14 @@ impl Failure {
             diagnostics: Vec::new(),
         }
     }
+
+    /// A failure of a content file: `message` and the file's diagnostic.
+    fn content(message: String, diagnostic: Diagnostic) -> Self {
+        Self {
+            message,
+            diagnostics: vec![diagnostic],
+        }
+    }
 }
 
 /// A file that could not be reloaded: the last good version stays in use.
@@ -69,8 +84,7 @@ pub struct ReloadReport {
     pub reloaded: Vec<AssetPath>,
     /// Files that could not be reloaded, sorted: the last good version stays.
     pub failed: Vec<ReloadFailure>,
-    /// Changed files the renderer does not use or cannot reload yet (style files and sky
-    /// images before M4), sorted.
+    /// Changed files the renderer does not use (sounds, files of other scenes), sorted.
     pub skipped: Vec<AssetPath>,
 }
 
@@ -111,6 +125,31 @@ pub(crate) struct GpuCache {
     meshes: BTreeMap<MeshKey, Result<Vec<MeshHandle>, Failure>>,
     textures: BTreeMap<(AssetPath, ColorSpace), Result<TextureHandle, Failure>>,
     materials: BTreeMap<AssetPath, MaterialSlot>,
+    /// Sky images baked as environments (ADR-0102).
+    skies: BTreeMap<AssetPath, Result<EnvironmentHandle, Failure>>,
+    /// Style files (ADR-0105).
+    styles: BTreeMap<AssetPath, StyleSlot>,
+    /// Color grading LUTs of the styles.
+    luts: BTreeMap<AssetPath, Result<LutHandle, Failure>>,
+}
+
+/// What a reload did so far: the files rebuilt and those that failed (the first failure of each
+/// file is kept).
+#[derive(Debug, Default)]
+struct Outcome {
+    reloaded: BTreeSet<AssetPath>,
+    failed: BTreeMap<AssetPath, ReloadFailure>,
+}
+
+impl Outcome {
+    /// Records that `file` could not be reloaded.
+    fn fail(&mut self, file: &AssetPath, failure: Failure) {
+        self.failed.entry(file.clone()).or_insert(ReloadFailure {
+            file: file.clone(),
+            message: failure.message,
+            diagnostics: failure.diagnostics,
+        });
+    }
 }
 
 impl GpuCache {
@@ -218,14 +257,7 @@ impl GpuCache {
                 })?;
             *slot = Some(handle);
         }
-        let desc = material_desc(&material, textures).map_err(|message| Failure {
-            message: format!("material `{path}`: {message}"),
-            diagnostics: vec![
-                Diagnostic::error(message)
-                    .in_file(path.path())
-                    .field("model"),
-            ],
-        })?;
+        let desc = material_desc(&material, textures);
         let label = path.to_string();
         let handle = match existing {
             Some(handle) => load.gpu.update_material(handle, &desc).map(|()| handle),
@@ -235,9 +267,10 @@ impl GpuCache {
         Ok(MaterialEntry { handle, material })
     }
 
-    /// Rebuilds what the changed files feed (ADR-0098): textures and meshes are uploaded again
-    /// (new handles), materials are updated in place (same handles), and a file that no longer
-    /// loads keeps its last good version. Materials that failed before are retried.
+    /// Rebuilds what the changed files feed (ADR-0098, ADR-0113): textures, meshes, sky images
+    /// and LUTs are uploaded again (new handles), materials are updated in place (same
+    /// handles), styles are read again, and a file that no longer loads keeps its last good
+    /// version. Materials and styles that failed before are retried.
     pub(crate) fn reload(&mut self, changed: &[AssetPath], load: &mut Loading<'_>) -> ReloadReport {
         let files: BTreeSet<AssetPath> = changed.iter().map(AssetPath::without_label).collect();
         // Each cached asset the changes drop, with the changed file that dropped it (a model
@@ -248,15 +281,7 @@ impl GpuCache {
                 stale.entry(dropped).or_insert_with(|| file.clone());
             }
         }
-        let mut reloaded = BTreeSet::new();
-        let mut failed: BTreeMap<AssetPath, ReloadFailure> = BTreeMap::new();
-        let mut fail = |file: &AssetPath, failure: Failure| {
-            failed.entry(file.clone()).or_insert(ReloadFailure {
-                file: file.clone(),
-                message: failure.message,
-                diagnostics: failure.diagnostics,
-            });
-        };
+        let mut outcome = Outcome::default();
 
         let mut retextured = BTreeSet::new();
         for ((file, space), entry) in &mut self.textures {
@@ -267,13 +292,13 @@ impl GpuCache {
                 Ok(handle) => {
                     *entry = Ok(handle);
                     retextured.insert(file.clone());
-                    reloaded.insert(file.clone());
+                    outcome.reloaded.insert(file.clone());
                 }
                 Err(failure) => {
                     if entry.is_err() {
                         *entry = Err(failure.clone());
                     }
-                    fail(file, failure);
+                    outcome.fail(file, failure);
                 }
             }
         }
@@ -301,12 +326,12 @@ impl GpuCache {
                 Ok(entry) => {
                     slot.good = Some(entry);
                     slot.failure = None;
-                    reloaded.insert(path);
+                    outcome.reloaded.insert(path);
                 }
                 Err(failure) => {
                     slot.failure = Some(failure.clone());
                     if changed_file || uses_new_texture {
-                        fail(&path, failure);
+                        outcome.fail(&path, failure);
                     }
                 }
             }
@@ -327,43 +352,46 @@ impl GpuCache {
             match upload_mesh(key, load) {
                 Ok(handles) => {
                     *entry = Ok(handles);
-                    reloaded.insert(cause);
-                    reloaded.insert(file);
+                    outcome.reloaded.insert(cause);
+                    outcome.reloaded.insert(file);
                 }
                 Err(failure) => {
                     if entry.is_err() {
                         *entry = Err(failure.clone());
                     }
-                    fail(&cause, failure.clone());
-                    fail(&file, failure);
+                    outcome.fail(&cause, failure.clone());
+                    outcome.fail(&file, failure);
                 }
             }
         }
 
+        self.reload_looks(&files, load, &mut outcome);
         let skipped = files
             .iter()
-            .filter(|file| !reloaded.contains(*file) && !failed.contains_key(*file))
+            .filter(|file| !outcome.reloaded.contains(*file) && !outcome.failed.contains_key(*file))
             .cloned()
             .collect();
         ReloadReport {
-            reloaded: reloaded.into_iter().collect(),
-            failed: failed.into_values().collect(),
+            reloaded: outcome.reloaded.into_iter().collect(),
+            failed: outcome.failed.into_values().collect(),
             skipped,
         }
     }
 
-    /// Keeps only the meshes and materials in `meshes` and `materials` (those a new world
-    /// uses), the textures of the materials kept, and the asset database entries they come
-    /// from. The GPU memory of what is dropped stays allocated (the v1 renderer frees nothing,
-    /// ADR-0020).
-    pub(crate) fn retain(
-        &mut self,
-        meshes: &BTreeSet<MeshKey>,
-        materials: &BTreeSet<AssetPath>,
-        assets: &mut AssetDb,
-    ) {
+    /// Keeps only what a new world uses (`used`): its meshes and materials, the textures of the
+    /// materials kept, its sky image, its style and that style's LUT, and the asset database
+    /// entries they come from. The GPU memory of what is dropped stays allocated (the v1
+    /// renderer frees nothing, ADR-0020).
+    pub(crate) fn retain(&mut self, used: &Used, assets: &mut AssetDb) {
+        let Used {
+            meshes,
+            materials,
+            sky,
+            style,
+        } = used;
         self.meshes.retain(|key, _| meshes.contains(key));
         self.materials.retain(|path, _| materials.contains(path));
+        self.retain_looks(sky.as_ref(), style.as_ref());
         let textures: BTreeSet<AssetPath> = self
             .materials
             .values()
@@ -395,6 +423,19 @@ impl GpuCache {
     pub(crate) fn counts(&self) -> (usize, usize, usize) {
         (self.meshes.len(), self.textures.len(), self.materials.len())
     }
+}
+
+/// What a world draws with, for [`GpuCache::retain`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Used {
+    /// The meshes of its `MeshRenderer`s.
+    pub(crate) meshes: BTreeSet<MeshKey>,
+    /// Their material files.
+    pub(crate) materials: BTreeSet<AssetPath>,
+    /// The sky image of its `Environment`.
+    pub(crate) sky: Option<AssetPath>,
+    /// Its style file.
+    pub(crate) style: Option<AssetPath>,
 }
 
 /// Uploads the meshes of `key`: the unit primitive, or every primitive of the glTF mesh.

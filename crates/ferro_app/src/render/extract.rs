@@ -1,22 +1,29 @@
-//! The extract (ADR-0110): turns the world into the renderer's [`RenderScene`] every frame,
-//! with the camera, the instances of every `MeshRenderer`, the environment's lights, the local
-//! lights and the poses interpolated between two ticks. It reads the world and never writes it.
+//! The extract (ADR-0110, ADR-0113): turns the world into the renderer's [`RenderScene`] every
+//! frame, with the camera, the instances of every `MeshRenderer` (with their highlights), the
+//! local lights, the environment's sun and skies and the scene's look, at the poses
+//! interpolated between two ticks. It reads the world and never writes it.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use ferro_assets::AssetDb;
-use ferro_core::math::{Mat4, Quat};
+use ferro_core::math::Quat;
 use ferro_core::{AssetPath, ContentRoot, Transform};
 use ferro_ecs::{Entity, World};
-use ferro_render::{MaterialHandle, MeshHandle, RenderError, RenderInstance, RenderScene};
-use ferro_scene::{Camera, Environment, MeshRenderer, PointLight, SpotLight, Style};
+use ferro_render::{RenderError, RenderInstance, RenderScene};
+use ferro_scene::{Attachment, Camera, Environment, Highlight, MeshRenderer, Style};
 
 use crate::render::backend::RenderBackend;
-use crate::render::cache::{GpuCache, Loading, MeshKey, ReloadReport};
+use crate::render::cache::{GpuCache, Loading, MeshKey, ReloadReport, Used};
 use crate::render::camera::{CameraChoice, display_name, select_camera};
-use crate::render::convert::{self, LightDesc};
+use crate::render::convert;
+use crate::render::environment::skies;
 use crate::render::error::{ExtractError, ExtractIssue};
+use crate::render::lights::lights;
+use crate::render::look::Look;
 use crate::render::poses::Poses;
+
+/// Ancestors followed at most when looking for the highlight of an entity.
+const MAX_ATTACHMENT_DEPTH: usize = 64;
 
 /// What a frame is: the camera it is seen from, the interpolation factor and what the window
 /// changes in the camera without touching the world.
@@ -48,15 +55,16 @@ impl Default for FrameRequest {
 /// One extracted frame.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RenderFrame {
-    /// What the renderer draws.
+    /// What the renderer draws: camera, sun, skies, local lights, instances.
     pub scene: RenderScene,
+    /// The look to draw it with (the scene's style, [`Look::settings`]).
+    pub look: Look,
     /// The camera entity.
     pub camera: Entity,
     /// Its name (or handle, if unnamed).
     pub camera_name: String,
-    /// The point and spot lights in entity order (drawn from M4 on).
-    pub lights: Vec<LightDesc>,
-    /// Problems of single entities and resources: entities with errors are not drawn.
+    /// Problems of single entities and resources: entities with errors are not drawn as
+    /// written.
     pub issues: Vec<ExtractIssue>,
 }
 
@@ -102,8 +110,8 @@ impl RenderExtract {
     }
 
     /// The frame of `world` seen by `request.camera`, uploading what it needs to `gpu` the
-    /// first time. Fails only without a usable camera; entities with problems are left out and
-    /// listed in [`RenderFrame::issues`].
+    /// first time. Fails only without a usable camera; entities and resources with problems
+    /// are left out (or drawn with their defaults) and listed in [`RenderFrame::issues`].
     pub fn extract(
         &mut self,
         world: &World,
@@ -113,40 +121,57 @@ impl RenderExtract {
         let camera = select_camera(world, &request.camera)?;
         let camera_name = display_name(world, camera);
         let view = self.camera(world, camera, &camera_name, request)?;
+        let mut load = Loading {
+            content: &self.content,
+            assets: &mut self.assets,
+            gpu,
+        };
         let mut issues = Vec::new();
-        let instances = self.instances(world, gpu, request.alpha, &mut issues);
-        let lights = self.lights(world, request.alpha, &mut issues);
-        let sun = environment(world, &mut issues);
-        if let Some(style) = world.get_resource::<Style>() {
-            issues.push(ExtractIssue::resource_warning(
-                "Style.file",
-                format!(
-                    "the style `{}` is not applied: style files arrive with the M4 renderer \
-                     (ADR-0105)",
-                    style.file
-                ),
-            ));
-        }
-        if !lights.is_empty() {
-            issues.push(ExtractIssue::resource_warning(
-                "PointLight|SpotLight",
-                format!(
-                    "{} local light(s) are extracted but not drawn: local lights arrive with the \
-                     M4 renderer (ADR-0100)",
-                    lights.len()
-                ),
-            ));
-        }
+        let mut later = Vec::new();
+        let highlights = highlights(world, &mut later);
+        let instances = instances(
+            world,
+            &mut self.cache,
+            &mut load,
+            (&self.poses, request.alpha),
+            &highlights,
+            &mut issues,
+        );
+        issues.append(&mut later);
+        let lights = lights(world, &self.poses, request.alpha, &mut issues);
+        let skies = skies(world, &mut self.cache, &mut load, &mut issues);
+        let look = match world
+            .get_resource::<Style>()
+            .map(|style| style.file.clone())
+        {
+            None => Look::default(),
+            Some(file) => {
+                let (look, failure) = self.cache.look(&file, &mut load);
+                if let Some(failure) = failure {
+                    issues.push(
+                        ExtractIssue::resource_error(
+                            "Style.file",
+                            format!("{}; the default look is used", failure.message),
+                        )
+                        .with_diagnostics(failure.diagnostics),
+                    );
+                }
+                look
+            }
+        };
         Ok(RenderFrame {
             scene: RenderScene {
                 camera: view,
-                sun,
+                sun: skies.sun,
+                sky: skies.sky,
+                environment: skies.environment,
+                probes: None,
+                lights,
                 instances,
-                ..RenderScene::default()
             },
+            look,
             camera,
             camera_name,
-            lights,
             issues,
         })
     }
@@ -207,116 +232,9 @@ impl RenderExtract {
         }
     }
 
-    /// The instances of every entity with a `MeshRenderer` and a `Transform`, in entity order
-    /// (one per mesh part).
-    fn instances(
-        &mut self,
-        world: &World,
-        gpu: &mut dyn RenderBackend,
-        alpha: f32,
-        issues: &mut Vec<ExtractIssue>,
-    ) -> Vec<RenderInstance> {
-        let drawn: Vec<(Entity, MeshRenderer, Transform)> = {
-            let mut query = world.query::<(&MeshRenderer, &Transform)>();
-            query
-                .iter()
-                .map(|(entity, (renderer, transform))| (entity, renderer.clone(), *transform))
-                .collect()
-        };
-        let mut load = Loading {
-            content: &self.content,
-            assets: &mut self.assets,
-            gpu,
-        };
-        let mut instances = Vec::with_capacity(drawn.len());
-        for (entity, renderer, transform) in drawn {
-            let name = display_name(world, entity);
-            let key = match (&renderer.mesh, renderer.primitive) {
-                (Some(_), Some(_)) | (None, None) => {
-                    let problem = renderer.source_problem().unwrap_or_default();
-                    issues.push(ExtractIssue::entity_error(
-                        &name,
-                        "MeshRenderer.mesh",
-                        problem.to_owned(),
-                    ));
-                    continue;
-                }
-                (Some(mesh), None) => MeshKey::Asset(mesh.clone()),
-                (None, Some(primitive)) => MeshKey::Primitive(primitive),
-            };
-            let meshes = match self.cache.mesh(&key, &mut load) {
-                Ok(meshes) => meshes,
-                Err(failure) => {
-                    issues.push(
-                        ExtractIssue::entity_error(&name, "MeshRenderer.mesh", failure.message)
-                            .with_diagnostics(failure.diagnostics),
-                    );
-                    continue;
-                }
-            };
-            let material = match self.cache.material(&renderer.material, &mut load) {
-                Ok(material) => material,
-                Err(failure) => {
-                    issues.push(
-                        ExtractIssue::entity_error(&name, "MeshRenderer.material", failure.message)
-                            .with_diagnostics(failure.diagnostics),
-                    );
-                    continue;
-                }
-            };
-            let matrix = self.poses.pose(entity, &transform, alpha).matrix();
-            instances.extend(
-                meshes
-                    .into_iter()
-                    .map(|mesh| instance(mesh, material, matrix)),
-            );
-        }
-        instances
-    }
-
-    /// The point and spot lights in entity order, at their interpolated poses; the issues of
-    /// lights out of range are appended to `issues` in entity order too.
-    fn lights(&self, world: &World, alpha: f32, issues: &mut Vec<ExtractIssue>) -> Vec<LightDesc> {
-        let mut found: Vec<(Entity, LightDesc)> = Vec::new();
-        let mut problems: Vec<(Entity, ExtractIssue)> = Vec::new();
-        {
-            let mut points = world.query::<(&PointLight, &Transform)>();
-            for (entity, (light, transform)) in points.iter() {
-                match light.issues().into_iter().next() {
-                    Some(issue) => {
-                        problems.push((entity, light_issue(world, entity, "PointLight", &issue)));
-                    }
-                    None => {
-                        let pose = self.poses.pose(entity, transform, alpha);
-                        found.push((entity, LightDesc::point(light, &pose)));
-                    }
-                }
-            }
-        }
-        {
-            let mut spots = world.query::<(&SpotLight, &Transform)>();
-            for (entity, (light, transform)) in spots.iter() {
-                match light.issues().into_iter().next() {
-                    Some(issue) => {
-                        problems.push((entity, light_issue(world, entity, "SpotLight", &issue)));
-                    }
-                    None => {
-                        let pose = self.poses.pose(entity, transform, alpha);
-                        found.push((entity, LightDesc::spot(light, &pose)));
-                    }
-                }
-            }
-        }
-        // Points before spots for the same entity: both sorts are stable.
-        problems.sort_by_key(|(entity, _)| *entity);
-        issues.extend(problems.into_iter().map(|(_, issue)| issue));
-        found.sort_by_key(|(entity, _)| *entity);
-        found.into_iter().map(|(_, light)| light).collect()
-    }
-
     /// Rebuilds the renderer's resources of the changed files (`ReloadPlan::renderer`,
-    /// ADR-0098): materials in place, textures and meshes uploaded again; a file that no longer
-    /// loads keeps its last good version.
+    /// ADR-0098): materials in place, textures, meshes, sky images and LUTs uploaded again,
+    /// styles read again; a file that no longer loads keeps its last good version.
     pub fn reload(&mut self, changed: &[AssetPath], gpu: &mut dyn RenderBackend) -> ReloadReport {
         let mut load = Loading {
             content: &self.content,
@@ -330,22 +248,23 @@ impl RenderExtract {
     /// forgets the previous poses and drops the resources `world` no longer uses.
     pub fn world_rebuilt(&mut self, world: &World) {
         self.poses.clear();
-        let mut meshes = BTreeSet::new();
-        let mut materials = BTreeSet::new();
+        let mut used = Used {
+            sky: world
+                .get_resource::<Environment>()
+                .and_then(|environment| environment.sky_hdri.clone()),
+            style: world
+                .get_resource::<Style>()
+                .map(|style| style.file.clone()),
+            ..Used::default()
+        };
         let mut query = world.query::<&MeshRenderer>();
         for (_, renderer) in query.iter() {
-            match (&renderer.mesh, renderer.primitive) {
-                (Some(mesh), None) => {
-                    meshes.insert(MeshKey::Asset(mesh.clone()));
-                }
-                (None, Some(primitive)) => {
-                    meshes.insert(MeshKey::Primitive(primitive));
-                }
-                _ => {}
+            if let Some(key) = mesh_key(renderer) {
+                used.meshes.insert(key);
             }
-            materials.insert(renderer.material.clone());
+            used.materials.insert(renderer.material.clone());
         }
-        self.cache.retain(&meshes, &materials, &mut self.assets);
+        self.cache.retain(&used, &mut self.assets);
     }
 
     /// Number of cached meshes, textures and materials (failures included).
@@ -354,52 +273,119 @@ impl RenderExtract {
     }
 }
 
-/// One drawn mesh part: the one place where instances are built (M4 adds the highlight).
-fn instance(mesh: MeshHandle, material: MaterialHandle, transform: Mat4) -> RenderInstance {
-    RenderInstance::new(mesh, material, transform)
+/// Where the mesh of a `MeshRenderer` comes from, if it names exactly one source.
+fn mesh_key(renderer: &MeshRenderer) -> Option<MeshKey> {
+    match (&renderer.mesh, renderer.primitive) {
+        (Some(mesh), None) => Some(MeshKey::Asset(mesh.clone())),
+        (None, Some(primitive)) => Some(MeshKey::Primitive(primitive)),
+        _ => None,
+    }
 }
 
-/// The issue of a light field out of range.
-fn light_issue(
+/// The instances of every entity with a `MeshRenderer` and a `Transform`, in entity order (one
+/// per mesh part), at their poses blended by `alpha` and with their highlights.
+fn instances(
     world: &World,
-    entity: Entity,
-    component: &str,
-    issue: &ferro_scene::FieldIssue,
-) -> ExtractIssue {
-    ExtractIssue::entity_error(
-        &display_name(world, entity),
-        &format!("{component}.{}", issue.field),
-        format!(
-            "light field out of range: expected {}, found {}",
-            issue.expected, issue.found
-        ),
-    )
+    cache: &mut GpuCache,
+    load: &mut Loading<'_>,
+    (poses, alpha): (&Poses, f32),
+    highlights: &BTreeMap<Entity, Option<ferro_render::Highlight>>,
+    issues: &mut Vec<ExtractIssue>,
+) -> Vec<RenderInstance> {
+    let drawn: Vec<(Entity, MeshRenderer, Transform)> = {
+        let mut query = world.query::<(&MeshRenderer, &Transform)>();
+        query
+            .iter()
+            .map(|(entity, (renderer, transform))| (entity, renderer.clone(), *transform))
+            .collect()
+    };
+    let mut instances = Vec::with_capacity(drawn.len());
+    for (entity, renderer, transform) in drawn {
+        let name = display_name(world, entity);
+        let Some(key) = mesh_key(&renderer) else {
+            let problem = renderer.source_problem().unwrap_or_default();
+            issues.push(ExtractIssue::entity_error(
+                &name,
+                "MeshRenderer.mesh",
+                problem.to_owned(),
+            ));
+            continue;
+        };
+        let meshes = match cache.mesh(&key, load) {
+            Ok(meshes) => meshes,
+            Err(failure) => {
+                issues.push(
+                    ExtractIssue::entity_error(&name, "MeshRenderer.mesh", failure.message)
+                        .with_diagnostics(failure.diagnostics),
+                );
+                continue;
+            }
+        };
+        let material = match cache.material(&renderer.material, load) {
+            Ok(material) => material,
+            Err(failure) => {
+                issues.push(
+                    ExtractIssue::entity_error(&name, "MeshRenderer.material", failure.message)
+                        .with_diagnostics(failure.diagnostics),
+                );
+                continue;
+            }
+        };
+        let matrix = poses.pose(entity, &transform, alpha).matrix();
+        let highlight = highlight_of(world, highlights, entity);
+        instances.extend(meshes.into_iter().map(|mesh| RenderInstance {
+            highlight,
+            ..RenderInstance::new(mesh, material, matrix)
+        }));
+    }
+    instances
 }
 
-/// The sun of the world's `Environment` (the default one without it), with warnings for what
-/// the renderer does not draw yet.
-fn environment(world: &World, issues: &mut Vec<ExtractIssue>) -> ferro_render::Sun {
-    let environment = world
-        .get_resource::<Environment>()
-        .map(|environment| environment.clone())
-        .unwrap_or_default();
-    if let Some(sky) = &environment.sky_hdri {
-        issues.push(ExtractIssue::resource_warning(
-            "Environment.sky_hdri",
-            format!(
-                "the sky image `{sky}` is not drawn: image-based lighting arrives with the M4 \
-                 renderer (ADR-0102); the procedural sky is drawn instead"
-            ),
-        ));
+/// The highlight of every entity with a `Highlight` component (`None` for one with a field out
+/// of range, which gets an error in entity order).
+fn highlights(
+    world: &World,
+    issues: &mut Vec<ExtractIssue>,
+) -> BTreeMap<Entity, Option<ferro_render::Highlight>> {
+    let mut found = BTreeMap::new();
+    let mut query = world.query::<&Highlight>();
+    for (entity, highlight) in query.iter() {
+        let problem = highlight.issues().into_iter().next();
+        if let Some(issue) = &problem {
+            issues.push(ExtractIssue::entity_error(
+                &display_name(world, entity),
+                &format!("Highlight.{}", issue.field),
+                format!(
+                    "highlight field out of range: expected {}, found {}; drawn without the \
+                     highlight",
+                    issue.expected, issue.found
+                ),
+            ));
+        }
+        found.insert(
+            entity,
+            problem.is_none().then(|| convert::highlight(highlight)),
+        );
     }
-    if let Some(probes) = &environment.probes {
-        issues.push(ExtractIssue::resource_warning(
-            "Environment.probes",
-            format!(
-                "the light probes `{probes}` are not used: probes arrive with the M4 renderer \
-                 (ADR-0102)"
-            ),
-        ));
+    found
+}
+
+/// The highlight `entity` is drawn with: that of the nearest of itself and its ancestors
+/// (through `Attachment`) that has a `Highlight` component.
+fn highlight_of(
+    world: &World,
+    highlights: &BTreeMap<Entity, Option<ferro_render::Highlight>>,
+    entity: Entity,
+) -> Option<ferro_render::Highlight> {
+    if highlights.is_empty() {
+        return None;
     }
-    convert::sun(&environment)
+    let mut current = entity;
+    for _ in 0..MAX_ATTACHMENT_DEPTH {
+        if let Some(highlight) = highlights.get(&current) {
+            return *highlight;
+        }
+        current = world.get::<Attachment>(current)?.parent;
+    }
+    None
 }

@@ -1,22 +1,23 @@
-//! The extract without a GPU (ADR-0110): a recording backend stands in for the renderer, so
-//! camera choice, instances, materials, textures, glTF meshes, interpolation, environment,
-//! lights, errors, caching and hot reload are checked exactly.
+//! The extract without a GPU (ADR-0110, ADR-0113): a recording backend stands in for the
+//! renderer, so camera choice, instances, materials, textures, glTF meshes, interpolation,
+//! environment, sky images, lights, highlights, styles, errors, caching and hot reload are
+//! checked exactly.
 
 use std::fs;
 use std::path::Path;
 
-use ferro_app::render::{
-    CameraChoice, ExtractError, FrameRequest, LightDesc, RenderBackend, RenderExtract,
-};
+use ferro_app::render::{CameraChoice, ExtractError, FrameRequest, RenderBackend, RenderExtract};
 use ferro_assets::{Mesh, MeshData, Model, Node, Primitive as GltfPrimitive, TextureData};
 use ferro_core::math::{Quat, Vec3};
 use ferro_core::{AssetPath, ContentRoot, Severity, Transform};
 use ferro_ecs::{Entity, Name, World};
 use ferro_render::{
-    MaterialDesc, MaterialHandle, MeshHandle, RenderError, TextureHandle, procedural,
+    EnvironmentHandle, Light, Lut3d, LutHandle, MAX_LIGHTS, MaterialDesc, MaterialHandle,
+    MeshHandle, RenderError, TextureHandle, Tonemapper, procedural,
 };
 use ferro_scene::{
-    Camera, Environment, MeshRenderer, PointLight, Primitive, SpotLight, Style, Sun,
+    Attachment, Camera, Environment, Highlight, MeshRenderer, PointLight, Primitive, Sky,
+    SpotLight, Style, Sun,
 };
 
 /// A handle with index `index` (handles serialize as plain integers, ADR-0020).
@@ -24,13 +25,18 @@ fn handle<T: serde::de::DeserializeOwned>(index: usize) -> T {
     serde_json::from_value(serde_json::json!(index)).expect("handles are integers")
 }
 
-/// Records every upload; uploads of textures whose label is in `broken` fail.
+/// Records every upload; sky images that are not twice as wide as tall fail, as in the
+/// renderer (ADR-0102).
 #[derive(Debug, Default)]
 struct Recorder {
     meshes: Vec<(String, usize)>,
     textures: Vec<(String, ferro_assets::TextureFormat)>,
     materials: Vec<(String, MaterialDesc)>,
     updates: Vec<(MaterialHandle, MaterialDesc)>,
+    /// Sky images: label, width and the red value of the first texel.
+    skies: Vec<(String, u32, f32)>,
+    /// LUTs: label and size.
+    luts: Vec<(String, u32)>,
 }
 
 impl RenderBackend for Recorder {
@@ -65,6 +71,42 @@ impl RenderBackend for Recorder {
         self.updates.push((handle, desc.clone()));
         Ok(())
     }
+
+    fn add_environment(
+        &mut self,
+        label: &str,
+        image: &TextureData,
+    ) -> Result<EnvironmentHandle, RenderError> {
+        if image.width != 2 * image.height {
+            return Err(RenderError::InvalidEnvironment {
+                label: label.to_owned(),
+                expected: "an equirectangular image twice as wide as tall".to_owned(),
+                found: format!("{}x{}", image.width, image.height),
+            });
+        }
+        let red = image.mips[0]
+            .first_chunk::<2>()
+            .map(|half| half_to_f32(u16::from_le_bytes(*half)))
+            .unwrap_or_default();
+        self.skies.push((label.to_owned(), image.width, red));
+        Ok(handle(self.skies.len() - 1))
+    }
+
+    fn add_lut(&mut self, label: &str, lut: &Lut3d) -> Result<LutHandle, RenderError> {
+        self.luts.push((label.to_owned(), lut.size()));
+        Ok(handle(self.luts.len() - 1))
+    }
+}
+
+/// An IEEE half float as `f32` (finite, normal values: the test images).
+fn half_to_f32(bits: u16) -> f32 {
+    let sign = if bits & 0x8000 == 0 { 1.0 } else { -1.0 };
+    let exponent = i32::from((bits >> 10) & 0x1f);
+    let mantissa = f32::from(bits & 0x3ff);
+    if exponent == 0 {
+        return sign * mantissa * 2f32.powi(-24);
+    }
+    sign * (1.0 + mantissa / 1024.0) * 2f32.powi(exponent - 15)
 }
 
 fn asset(text: &str) -> AssetPath {
@@ -84,6 +126,19 @@ fn png(root: &Path, file: &str, rgba: [u8; 4]) {
         .save(&path)
         .expect("write png");
 }
+
+/// An HDR image (`.hdr`) of `width` x `height` texels of one color.
+fn hdr(root: &Path, file: &str, (width, height): (u32, u32), rgb: [f32; 3]) {
+    let path = root.join(file);
+    fs::create_dir_all(path.parent().expect("a folder")).expect("create folders");
+    image::Rgb32FImage::from_pixel(width, height, image::Rgb(rgb))
+        .save(&path)
+        .expect("write hdr");
+}
+
+/// The identity color grading LUT of size 2 in `.cube` form.
+const IDENTITY_CUBE: &str =
+    "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n";
 
 /// A GLB with one mesh of `parts` primitives (cubes).
 fn glb(parts: usize) -> Vec<u8> {
@@ -396,7 +451,7 @@ fn broken_assets_name_the_entity_and_the_field_and_the_rest_is_drawn() {
     write(
         fixture.root(),
         "materials/leaf.ron",
-        "Material(model: Foliage)",
+        r#"Material(model: Foliage, albedo: "textures/leaf.png")"#,
     );
     write(fixture.root(), "models/broken.glb", "not a glb");
     let mut world = world();
@@ -476,9 +531,12 @@ fn broken_assets_name_the_entity_and_the_field_and_the_rest_is_drawn() {
         (Some("materials/typo.ron"), Some(2), Some("albedo_tnt"))
     );
     assert!(
-        frame.issues[2].message.contains("`Foliage`"),
-        "{}",
         frame.issues[2]
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.message.contains("textures/leaf.png")),
+        "{:?}",
+        frame.issues[2].diagnostics
     );
     assert!(
         frame.issues[3].message.contains("models/broken.glb"),
@@ -625,20 +683,35 @@ fn frames_blend_the_last_two_ticks() {
 }
 
 #[test]
-fn environment_lights_and_unsupported_features_are_reported() {
+fn environment_sky_image_lights_style_and_probes_reach_the_renderer() {
     let fixture = Fixture::new();
+    hdr(fixture.root(), "hdri/noon.hdr", (16, 8), [2.0, 1.0, 0.5]);
+    write(fixture.root(), "luts/warm.cube", IDENTITY_CUBE);
+    write(
+        fixture.root(),
+        "style/look.ron",
+        "Style(\n    exposure_ev: -0.5,\n    tonemapper: aces_fitted,\n    lut: \"luts/warm.cube\",\n)\n",
+    );
+    let sky = Sky {
+        zenith: [0.1, 0.2, 0.4],
+        intensity: 2.0,
+        ..Sky::default()
+    };
     let mut world = world();
     world.insert_resource(Environment {
-        sky_hdri: Some(asset("hdri/noon.ktx2")),
+        sky_hdri: Some(asset("hdri/noon.hdr")),
+        hdri_intensity: 0.75,
+        hdri_rotation_degrees: 90.0,
+        sky,
         sun: Sun {
             direction: [0.0, -1.0, 0.0],
             color: [1.0, 0.5, 0.25],
             intensity: 3.0,
         },
-        ..Environment::default()
+        probes: Some(asset("baked/range.probes")),
     });
     world.insert_resource(Style {
-        file: asset("style/default.ron"),
+        file: asset("style/look.ron"),
     });
     spawn_camera(&mut world, "cam", Vec3::Z);
     let down = Transform {
@@ -683,33 +756,54 @@ fn environment_lights_and_unsupported_features_are_reported() {
     let mut gpu = Recorder::default();
     let mut extract = fixture.extract();
     let frame = frame(&mut extract, &world, &mut gpu);
+
     assert_eq!(frame.scene.sun.direction, Vec3::NEG_Y);
     assert_eq!(frame.scene.sun.color, [1.0, 0.5, 0.25]);
     assert_eq!(frame.scene.sun.intensity, 3.0);
+    assert_eq!(frame.scene.sky.zenith, [0.1, 0.2, 0.4]);
+    assert_eq!(frame.scene.sky.intensity, 2.0);
+    // The sky image, baked once, linear (the red of its first texel is the written 2.0).
+    assert_eq!(gpu.skies, [("hdri/noon.hdr".to_owned(), 16, 2.0)]);
+    let environment = frame.scene.environment.expect("the sky image");
+    assert_eq!(environment.map, handle(0));
     assert_eq!(
-        frame.lights.len(),
+        (environment.intensity, environment.rotation_degrees),
+        (0.75, 90.0)
+    );
+    assert_eq!(frame.scene.probes, None, "no reader of probe files yet");
+
+    assert_eq!(
+        frame.scene.lights.len(),
         2,
         "spot and lamp; `wide` and `dark` are out of range"
     );
-    let LightDesc::Spot {
-        position,
-        direction,
-        ..
-    } = frame.lights[0]
-    else {
+    let Light::Spot(spot) = frame.scene.lights[0] else {
         panic!("the spot comes first in entity order");
     };
-    assert_eq!(position, [0.0, 4.0, 0.0]);
-    assert!(Vec3::from_array(direction).abs_diff_eq(Vec3::NEG_Y, 1e-6));
+    assert_eq!(spot.position, Vec3::new(0.0, 4.0, 0.0));
+    assert!(spot.direction.abs_diff_eq(Vec3::NEG_Y, 1e-6));
     assert_eq!(
-        frame.lights[1],
-        LightDesc::Point {
-            position: [1.0, 2.0, 3.0],
+        frame.scene.lights[1],
+        Light::Point(ferro_render::PointLight {
+            position: Vec3::new(1.0, 2.0, 3.0),
             color: [1.0; 3],
             intensity: 10.0,
             range: 4.0
-        }
+        })
     );
+    assert!(frame.scene.validate().is_ok(), "the renderer accepts it");
+
+    // The look of the style file, with its LUT uploaded once.
+    assert_eq!(frame.look.file, Some(asset("style/look.ron")));
+    assert_eq!(frame.look.style.exposure_ev, -0.5);
+    assert_eq!(gpu.luts, [("luts/warm.cube".to_owned(), 2)]);
+    let settings = frame.look.settings(ferro_render::RenderSettings::default());
+    assert_eq!(settings.tonemapper, Tonemapper::AcesFitted);
+    assert_eq!(
+        (settings.exposure_ev, settings.lut),
+        (-0.5, Some(handle(0)))
+    );
+
     let issues: Vec<(&str, Severity)> = frame
         .issues
         .iter()
@@ -720,11 +814,197 @@ fn environment_lights_and_unsupported_features_are_reported() {
         [
             ("wide:SpotLight.outer_angle_degrees", Severity::Error),
             ("dark:PointLight.intensity", Severity::Error),
-            ("Environment.sky_hdri", Severity::Warning),
-            ("Style.file", Severity::Warning),
-            ("PointLight|SpotLight", Severity::Warning),
+            ("Environment.probes", Severity::Warning),
         ]
     );
+    let again = self::frame(&mut extract, &world, &mut gpu);
+    assert_eq!(again.scene, frame.scene);
+    assert_eq!((gpu.skies.len(), gpu.luts.len()), (1, 1), "cached");
+}
+
+#[test]
+fn broken_environments_sky_images_and_styles_fall_back_with_errors() {
+    let fixture = Fixture::new();
+    hdr(fixture.root(), "hdri/square.hdr", (8, 8), [1.0; 3]);
+    write(
+        fixture.root(),
+        "style/bright.ron",
+        "Style(\n    bloom: (intensity: 7.0),\n)\n",
+    );
+    write(
+        fixture.root(),
+        "style/no_lut.ron",
+        "Style(exposure_ev: 1.0, lut: \"luts/missing.cube\")",
+    );
+    let mut world = world();
+    world.insert_resource(Environment {
+        sky_hdri: Some(asset("hdri/square.hdr")),
+        sun: Sun {
+            intensity: -1.0,
+            ..Sun::default()
+        },
+        ..Environment::default()
+    });
+    world.insert_resource(Style {
+        file: asset("style/bright.ron"),
+    });
+    spawn_camera(&mut world, "cam", Vec3::Z);
+    let mut gpu = Recorder::default();
+    let mut extract = fixture.extract();
+    let frame = frame(&mut extract, &world, &mut gpu);
+    let targets: Vec<&str> = frame.issues.iter().map(|i| i.target.as_str()).collect();
+    assert_eq!(
+        targets,
+        [
+            "Environment.sun.intensity",
+            "Environment.sky_hdri",
+            "Style.file"
+        ]
+    );
+    assert!(frame.issues.iter().all(|issue| issue.is_error()));
+    assert_eq!(
+        frame.scene.sun,
+        ferro_render::Sun::default(),
+        "the default sun"
+    );
+    assert_eq!(frame.scene.environment, None, "the procedural sky");
+    assert!(
+        frame.issues[1].message.contains("twice as wide as tall"),
+        "{}",
+        frame.issues[1]
+    );
+    // The style's own diagnostic: file, line and field of the bad value.
+    let style = &frame.issues[2].diagnostics[0];
+    assert_eq!(
+        (style.file.as_deref(), style.line, style.field.as_deref()),
+        (Some("style/bright.ron"), Some(2), Some("bloom.intensity"))
+    );
+    assert_eq!(
+        frame.look.style,
+        ferro_render::Style::default(),
+        "the default look"
+    );
+    assert!(frame.scene.validate().is_ok());
+
+    // A LUT that cannot be read leaves the rest of the style.
+    world.insert_resource(Style {
+        file: asset("style/no_lut.ron"),
+    });
+    let frame = self::frame(&mut extract, &world, &mut gpu);
+    let issue = frame.errors().last().expect("the LUT");
+    assert_eq!(issue.target, "Style.file");
+    assert!(issue.message.contains("luts/missing.cube"), "{issue}");
+    assert_eq!((frame.look.style.exposure_ev, frame.look.lut), (1.0, None));
+}
+
+#[test]
+fn highlights_apply_to_the_entity_and_its_children() {
+    let fixture = Fixture::new();
+    let mut world = world();
+    let bot = world
+        .spawn((Name::new("bot"), Transform::IDENTITY, Highlight::default()))
+        .expect("bot");
+    let child = |world: &mut World, name: &str, highlight: Option<Highlight>| {
+        let entity = drawn(
+            world,
+            name,
+            primitive(Primitive::Cube, "materials/red.ron"),
+            Transform::IDENTITY,
+        );
+        world
+            .insert(
+                entity,
+                Attachment {
+                    parent: bot,
+                    local: Transform::IDENTITY,
+                },
+            )
+            .expect("attach");
+        if let Some(highlight) = highlight {
+            world.insert(entity, highlight).expect("highlight");
+        }
+        entity
+    };
+    child(&mut world, "bot/body", None);
+    let tinted = Highlight {
+        tint: 0.5,
+        outline_px: 0.0,
+        ..Highlight::default()
+    };
+    child(&mut world, "bot/head", Some(tinted));
+    child(
+        &mut world,
+        "bot/weapon",
+        Some(Highlight {
+            outline_px: 40.0,
+            ..Highlight::default()
+        }),
+    );
+    drawn(
+        &mut world,
+        "wall",
+        primitive(Primitive::Cube, "materials/gray.ron"),
+        Transform::IDENTITY,
+    );
+    spawn_camera(&mut world, "cam", Vec3::Z);
+    let mut gpu = Recorder::default();
+    let mut extract = fixture.extract();
+    let frame = frame(&mut extract, &world, &mut gpu);
+    let highlights: Vec<Option<ferro_render::Highlight>> = frame
+        .scene
+        .instances
+        .iter()
+        .map(|instance| instance.highlight)
+        .collect();
+    assert_eq!(
+        highlights,
+        [
+            Some(ferro_render::Highlight::default()),
+            Some(ferro_render::Highlight {
+                tint: 0.5,
+                outline_px: 0.0,
+                ..ferro_render::Highlight::default()
+            }),
+            None,
+            None,
+        ],
+        "body: the bot's; head: its own; weapon: its own is out of range; wall: none"
+    );
+    let targets: Vec<&str> = frame.issues.iter().map(|i| i.target.as_str()).collect();
+    assert_eq!(targets, ["bot/weapon:Highlight.outline_px"]);
+    assert!(frame.scene.validate().is_ok());
+}
+
+#[test]
+fn lights_beyond_the_budget_are_left_out_with_an_error() {
+    let fixture = Fixture::new();
+    let mut world = world();
+    spawn_camera(&mut world, "cam", Vec3::Z);
+    for index in 0..=MAX_LIGHTS {
+        world
+            .spawn((
+                Name::new(format!("lamp_{index}")),
+                PointLight::default(),
+                Transform::from_translation(Vec3::new(index as f32, 0.0, 0.0)),
+            ))
+            .expect("spawn");
+    }
+    let mut gpu = Recorder::default();
+    let mut extract = fixture.extract();
+    let frame = frame(&mut extract, &world, &mut gpu);
+    assert_eq!(frame.scene.lights.len(), MAX_LIGHTS);
+    let Light::Point(last) = frame.scene.lights[MAX_LIGHTS - 1] else {
+        panic!("point lights");
+    };
+    assert_eq!(last.position.x, (MAX_LIGHTS - 1) as f32, "the first ones");
+    let targets: Vec<&str> = frame.issues.iter().map(|i| i.target.as_str()).collect();
+    assert_eq!(targets, ["lamp_1024:PointLight"]);
+    assert!(
+        frame.issues[0].message.contains("1025"),
+        "{}",
+        frame.issues[0]
+    );
+    assert!(frame.scene.validate().is_ok());
 }
 
 #[test]
@@ -875,7 +1155,7 @@ fn reload_updates_materials_in_place_and_keeps_the_last_good_version() {
         "box, sign and two crate parts"
     );
 
-    // Files the renderer does not use, or cannot reload yet, are skipped.
+    // Files the renderer does not use are skipped.
     let report = extract.reload(&[asset("style/default.ron"), asset("notes.txt")], &mut gpu);
     assert_eq!(
         report.skipped,
@@ -921,6 +1201,103 @@ fn a_rebuilt_world_drops_what_it_no_longer_uses() {
     let frame = frame(&mut extract, &world, &mut gpu);
     assert_eq!(frame.scene.instances.len(), 1);
     assert_eq!(gpu.meshes.len(), 2, "the sphere is still cached");
+}
+
+#[test]
+fn styles_luts_and_sky_images_reload_and_keep_the_last_good_version() {
+    let fixture = Fixture::new();
+    hdr(fixture.root(), "hdri/noon.hdr", (16, 8), [1.0; 3]);
+    write(fixture.root(), "luts/warm.cube", IDENTITY_CUBE);
+    write(
+        fixture.root(),
+        "style/look.ron",
+        "Style(exposure_ev: -1.0, lut: \"luts/warm.cube\")",
+    );
+    let mut world = world();
+    world.insert_resource(Environment {
+        sky_hdri: Some(asset("hdri/noon.hdr")),
+        ..Environment::default()
+    });
+    world.insert_resource(Style {
+        file: asset("style/look.ron"),
+    });
+    spawn_camera(&mut world, "cam", Vec3::Z);
+    let mut gpu = Recorder::default();
+    let mut extract = fixture.extract();
+    let first = frame(&mut extract, &world, &mut gpu);
+    assert!(first.issues.is_empty(), "{:?}", first.issues);
+
+    // A style changed: read again, the next frame has its look.
+    write(fixture.root(), "style/look.ron", "Style(exposure_ev: 0.5)");
+    let report = extract.reload(&[asset("style/look.ron")], &mut gpu);
+    assert_eq!(report.reloaded, [asset("style/look.ron")]);
+    let changed = frame(&mut extract, &world, &mut gpu);
+    assert_eq!(
+        (changed.look.style.exposure_ev, changed.look.lut),
+        (0.5, None)
+    );
+
+    // A broken save keeps the last good style, with the diagnostics of the file.
+    write(fixture.root(), "style/look.ron", "Style(exposure_ev: 40.0)");
+    let report = extract.reload(&[asset("style/look.ron")], &mut gpu);
+    assert!(report.reloaded.is_empty());
+    assert_eq!(report.failed.len(), 1);
+    assert_eq!(
+        report.failed[0].diagnostics[0].field.as_deref(),
+        Some("exposure_ev")
+    );
+    let kept = frame(&mut extract, &world, &mut gpu);
+    assert!(kept.issues.is_empty(), "{:?}", kept.issues);
+    assert_eq!(kept.look.style.exposure_ev, 0.5, "the last good style");
+
+    // The LUT and the sky image changed: uploaded again, new handles.
+    write(
+        fixture.root(),
+        "style/look.ron",
+        "Style(lut: \"luts/warm.cube\")",
+    );
+    extract.reload(&[asset("style/look.ron")], &mut gpu);
+    frame(&mut extract, &world, &mut gpu);
+    hdr(fixture.root(), "hdri/noon.hdr", (16, 8), [4.0; 3]);
+    let report = extract.reload(&[asset("hdri/noon.hdr"), asset("luts/warm.cube")], &mut gpu);
+    assert_eq!(
+        report.reloaded,
+        [asset("hdri/noon.hdr"), asset("luts/warm.cube")]
+    );
+    assert_eq!(gpu.skies.len(), 2);
+    assert_eq!(gpu.skies[1].2, 4.0, "the new image");
+    let reloaded = frame(&mut extract, &world, &mut gpu);
+    assert_eq!(
+        reloaded
+            .scene
+            .environment
+            .map(|environment| environment.map),
+        Some(handle(1))
+    );
+    assert_eq!(reloaded.look.lut, Some(handle(gpu.luts.len() - 1)));
+
+    // A sky image that no longer loads keeps the last good one.
+    write(fixture.root(), "hdri/noon.hdr", "not an image");
+    let report = extract.reload(&[asset("hdri/noon.hdr")], &mut gpu);
+    assert_eq!(report.failed[0].file, asset("hdri/noon.hdr"));
+    let still = frame(&mut extract, &world, &mut gpu);
+    assert_eq!(
+        still.scene.environment.map(|environment| environment.map),
+        Some(handle(1))
+    );
+
+    // A rebuilt world without them drops them: using them again uploads them again.
+    let skies = gpu.skies.len();
+    world.remove_resource::<Style>();
+    world.insert_resource(Environment::default());
+    extract.world_rebuilt(&world);
+    hdr(fixture.root(), "hdri/noon.hdr", (16, 8), [1.0; 3]);
+    world.insert_resource(Environment {
+        sky_hdri: Some(asset("hdri/noon.hdr")),
+        ..Environment::default()
+    });
+    frame(&mut extract, &world, &mut gpu);
+    assert_eq!(gpu.skies.len(), skies + 1);
 }
 
 /// A `.gltf` with one triangle whose positions are in the external buffer `tri.bin`.

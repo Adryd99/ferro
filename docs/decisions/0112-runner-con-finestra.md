@@ -3,6 +3,8 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M3
+- Precisata da: [ADR-0113](0113-m4-nell-estrazione-e-camera-del-giocatore.md) (`render_settings` con lo stile della scena;
+  `set_shown` con l'`alpha` del frame estratto; la camera dell'occhio del giocatore)
 
 ## Contesto
 

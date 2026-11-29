@@ -189,12 +189,14 @@ fn a_shot_of_the_range_shows_sky_floor_and_bot() {
         sidecar["frame"]["metrics"]["instances"], 4,
         "floor, and the body, head and weapon of the bot"
     );
-    let warnings = sidecar["warnings"].as_array().expect("warnings");
-    assert!(
-        warnings
-            .iter()
-            .any(|w| w.as_str().is_some_and(|w| w.starts_with("Style.file"))),
-        "the style file is not applied before M4: {warnings:?}"
+    assert_eq!(
+        sidecar.get("warnings"),
+        None,
+        "the style, the sky and the lights are all drawn (ADR-0113)"
+    );
+    assert_eq!(
+        sidecar["frame"]["settings"]["tonemapper"], "agx",
+        "the style"
     );
 
     let image = load(&dir.join("shots/cam_player_start_loaded.png"));
@@ -571,6 +573,114 @@ fn a_scene_from_another_content_folder_renders_its_own_materials() {
         g > r + 80 && g > b + 80,
         "the unlit green bot: {:?}",
         [r, g, b]
+    );
+}
+
+#[test]
+fn the_course_is_seen_through_the_players_eye() {
+    let dir = temp_dir("ferro_render", "course");
+    let Some(data) = render_ok(&[
+        "shot",
+        "scenes/fps_course.ron",
+        "--width",
+        "320",
+        "--height",
+        "180",
+        "--out",
+        arg(&dir),
+    ]) else {
+        return;
+    };
+    let shot = &data["shots"][0];
+    assert_eq!(
+        shot["camera"], "player/eye",
+        "the primary camera (ADR-0113)"
+    );
+    assert_eq!(shot["png"], "shots/player-eye_loaded.png");
+    let sidecar = read_json(&dir.join("shots/player-eye_loaded.json"));
+    let camera: Camera =
+        serde_json::from_value(sidecar["frame"]["camera"].clone()).expect("a camera");
+    assert!(
+        camera
+            .transform
+            .translation
+            .abs_diff_eq(Vec3::new(0.0, 1.62, 0.0), 1e-5),
+        "at eye height above the start: {}",
+        camera.transform.translation
+    );
+    assert!(camera.transform.forward().abs_diff_eq(Vec3::NEG_Z, 1e-5));
+    let image = load(&dir.join("shots/player-eye_loaded.png"));
+    assert!(
+        is_sky(rgb(&image, 160, 3)),
+        "sky at the top: {:?}",
+        rgb(&image, 160, 3)
+    );
+    let (x, y) = project(&sidecar, Vec3::new(0.0, 1.5, -14.0));
+    assert!(
+        is_gray(rgb(&image, x, y)),
+        "the wall ahead at ({x}, {y}): {:?}",
+        rgb(&image, x, y)
+    );
+    let (x, y) = project(&sidecar, Vec3::new(-3.0, 1.0, -10.0));
+    assert!(
+        is_red(rgb(&image, x, y)),
+        "the bot on the left at ({x}, {y}): {:?}",
+        rgb(&image, x, y)
+    );
+}
+
+#[test]
+fn the_style_of_the_scene_sets_the_look_and_a_broken_one_is_a_content_error() {
+    let content = temp_dir("ferro_render", "style");
+    copy_dir(&trainer_content(), &content);
+    fs::write(
+        content.join("style/default.ron"),
+        "Style(exposure_ev: -2.0, tonemapper: aces_fitted)",
+    )
+    .expect("write");
+    let dir = temp_dir("ferro_render", "style_out");
+    let shot = |dir: &Path| {
+        [
+            "shot".to_owned(),
+            "scenes/range_a.ron".to_owned(),
+            "--content".to_owned(),
+            arg(&content).to_owned(),
+            "--width".to_owned(),
+            "64".to_owned(),
+            "--height".to_owned(),
+            "36".to_owned(),
+            "--out".to_owned(),
+            arg(dir).to_owned(),
+        ]
+    };
+    let line = shot(&dir);
+    let line: Vec<&str> = line.iter().map(String::as_str).collect();
+    let Some(data) = render_ok(&line) else {
+        return;
+    };
+    let sidecar = read_json(&dir.join(data["shots"][0]["json"].as_str().expect("json")));
+    let settings = &sidecar["frame"]["settings"];
+    assert_eq!(
+        (&settings["exposure_ev"], &settings["tonemapper"]),
+        (&Value::from(-2.0), &Value::from("aces_fitted"))
+    );
+
+    fs::write(
+        content.join("style/default.ron"),
+        "Style(\n    bloom: (intensity: 9.0),\n)\n",
+    )
+    .expect("write");
+    let Some(error) = render_err(1, &line) else {
+        return;
+    };
+    assert_eq!(error["kind"], "validation");
+    let lines = common::diagnostic_lines(&error["diagnostics"]);
+    assert!(lines[0].contains("Style.file"), "{lines:?}");
+    assert!(
+        lines.iter().any(
+            |line| line.starts_with("style/default.ron:2:") && line.contains("bloom.intensity")
+        ),
+        "the style's own diagnostic: {lines:?}"
     );
 }
 

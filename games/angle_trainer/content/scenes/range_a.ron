@@ -1,6 +1,6 @@
 // scenes/range_a.ron: the first range of the trainer, the scene of design §5. Until the
 // models exist (M7) everything is drawn with primitives, and the scene names no sky image
-// or light probes (M4, M10).
+// (the procedural sky lights it, ADR-0102) and no light probes (M10).
 Scene(
     seed: 42,
     style: "style/default.ron",

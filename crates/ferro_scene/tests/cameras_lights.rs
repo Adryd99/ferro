@@ -1,10 +1,11 @@
-//! Cameras and lights in scene files (ADR-0110): they load with their defaults, and values
-//! outside their limits are reported at the field, in the file where they are written.
+//! Cameras, lights, highlights and the environment in scene files (ADR-0110, ADR-0113): they
+//! load with their defaults, and values outside their limits are reported at the field, in the
+//! file where they are written.
 
 mod common;
 
 use common::{Content, asset, at, listing, world};
-use ferro_scene::{Camera, PointLight, SpotLight, load_scene};
+use ferro_scene::{Camera, Environment, Highlight, PointLight, Sky, SpotLight, load_scene};
 
 #[test]
 fn cameras_and_lights_load_with_their_defaults() {
@@ -103,4 +104,90 @@ fn out_of_range_values_are_reported_where_they_are_written() {
         outer.field.as_deref(),
         Some("entities[2].components.SpotLight.outer_angle_degrees")
     );
+}
+
+#[test]
+fn the_environment_and_highlights_load_and_their_ranges_are_checked() {
+    let content = Content::new();
+    content.file(
+        "scenes/sky.ron",
+        r#"Scene(
+    environment: Environment(
+        hdri_intensity: 0.5,
+        hdri_rotation_degrees: 45,
+        sky: Sky(zenith: (0.1, 0.2, 0.5), intensity: 1.5),
+    ),
+    entities: [
+        (name: "bot", components: { "Highlight": (tint: 0.25) }),
+    ],
+)
+"#,
+    );
+    let mut world = world();
+    let scene = load_scene(&content.root(), world.registry(), &asset("scenes/sky.ron"))
+        .unwrap_or_else(|error| panic!("{}", listing(&error.diagnostics)));
+    assert_eq!(
+        scene.environment,
+        Environment {
+            hdri_intensity: 0.5,
+            hdri_rotation_degrees: 45.0,
+            sky: Sky {
+                zenith: [0.1, 0.2, 0.5],
+                intensity: 1.5,
+                ..Sky::default()
+            },
+            ..Environment::default()
+        }
+    );
+    scene.spawn(&mut world).expect("spawn");
+    let bot = world.find_by_name("bot").expect("bot");
+    assert_eq!(
+        *world.get::<Highlight>(bot).expect("a highlight"),
+        Highlight {
+            tint: 0.25,
+            ..Highlight::default()
+        }
+    );
+
+    content.file(
+        "scenes/bad_sky.ron",
+        r#"Scene(
+    environment: Environment(
+        hdri_intensity: -1,
+        sky: Sky(intensity: -2),
+        sun: Sun(direction: (0, 0, 0)),
+    ),
+    entities: [
+        (name: "bot", components: { "Highlight": (outline_px: 20) }),
+    ],
+)
+"#,
+    );
+    let error = load_scene(
+        &content.root(),
+        world.registry(),
+        &asset("scenes/bad_sky.ron"),
+    )
+    .expect_err("out of range");
+    let diagnostics = &error.diagnostics;
+    assert_eq!(diagnostics.len(), 4, "{}", listing(diagnostics));
+    let intensity = at(diagnostics, "scenes/bad_sky.ron", 3, 25);
+    assert_eq!(
+        intensity.message,
+        "`Environment` field `hdri_intensity` is out of range"
+    );
+    assert_eq!(
+        intensity.field.as_deref(),
+        Some("environment.hdri_intensity")
+    );
+    let sky = at(diagnostics, "scenes/bad_sky.ron", 4, 29);
+    assert_eq!(sky.field.as_deref(), Some("environment.sky.intensity"));
+    let sun = at(diagnostics, "scenes/bad_sky.ron", 5, 29);
+    assert_eq!(sun.field.as_deref(), Some("environment.sun.direction"));
+    let outline = at(diagnostics, "scenes/bad_sky.ron", 8, 63);
+    assert_eq!(
+        outline.field.as_deref(),
+        Some("entities[0].components.Highlight.outline_px")
+    );
+    assert_eq!(outline.expected.as_deref(), Some("pixels between 0 and 16"));
 }

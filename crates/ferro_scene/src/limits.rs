@@ -1,6 +1,6 @@
-//! Range checks of the engine's content components (cameras and lights, ADR-0110): every value
-//! outside its limits is reported with the field, what a valid value looks like and what was
-//! found, so the loader can point at it in the file.
+//! Range checks of the engine's content components (cameras, lights and highlights, ADR-0110,
+//! ADR-0113): every value outside its limits is reported with the field, what a valid value
+//! looks like and what was found, so the loader can point at it in the file.
 
 use std::fmt;
 
@@ -8,6 +8,7 @@ use ferro_ecs::Component;
 use serde_json::Value;
 
 use crate::camera::Camera;
+use crate::highlight::Highlight;
 use crate::light::{PointLight, SpotLight};
 
 /// A field of a content value outside its valid range.
@@ -67,8 +68,8 @@ fn is_non_negative(value: f32) -> bool {
 }
 
 /// The range issues of `value`, the registry's JSON form of the component `component`, for the
-/// components that have limits (`Camera`, `PointLight`, `SpotLight`); `None` for the others or
-/// a value that is not of the component's type (the registry reports that).
+/// components that have limits (`Camera`, `PointLight`, `SpotLight`, `Highlight`); `None` for
+/// the others or a value that is not of the component's type (the registry reports that).
 pub fn component_issues(component: &str, value: &Value) -> Option<Vec<FieldIssue>> {
     fn parse<T: serde::de::DeserializeOwned>(value: &Value) -> Option<T> {
         serde_json::from_value(value.clone()).ok()
@@ -77,6 +78,7 @@ pub fn component_issues(component: &str, value: &Value) -> Option<Vec<FieldIssue
         Camera::NAME => parse::<Camera>(value).map(|camera| camera.issues()),
         PointLight::NAME => parse::<PointLight>(value).map(|light| light.issues()),
         SpotLight::NAME => parse::<SpotLight>(value).map(|light| light.issues()),
+        Highlight::NAME => parse::<Highlight>(value).map(|highlight| highlight.issues()),
         _ => None,
     }
 }

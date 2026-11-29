@@ -55,9 +55,11 @@ fn list(names: &[String]) -> String {
 }
 
 /// A problem of one entity or resource found while extracting a frame. An error means the
-/// entity is not drawn (or the light not lit); a warning reports something the renderer does
-/// not do yet. A frame lists those of the drawn entities in entity order, then those of the
-/// lights in entity order, then those of the resources.
+/// entity is not drawn as written (not drawn at all, not lit, not highlighted) or a resource
+/// falls back to its default; a warning reports something the renderer does not do yet. A
+/// frame lists those of the drawn entities in entity order, then those of the highlights and of
+/// the lights in entity order, then those of the resources (environment, sky image, probes,
+/// style).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ExtractIssue {
     /// What is wrong, in the syntax of `--set`: `bot_1/head:MeshRenderer.material` for a
@@ -77,6 +79,16 @@ impl ExtractIssue {
     pub fn entity_error(entity: &str, field: &str, message: impl Into<String>) -> Self {
         Self {
             target: format!("{entity}:{field}"),
+            severity: Severity::Error,
+            message: message.into(),
+            diagnostics: Vec::new(),
+        }
+    }
+
+    /// An error about `field` (`Resource.field`) of a resource: its default is used instead.
+    pub fn resource_error(field: &str, message: impl Into<String>) -> Self {
+        Self {
+            target: field.to_owned(),
             severity: Severity::Error,
             message: message.into(),
             diagnostics: Vec::new(),
@@ -176,11 +188,12 @@ mod tests {
             Some("bot_1/head:MeshRenderer.material")
         );
         assert_eq!(diagnostics[1].file.as_deref(), Some("materials/x.ron"));
-        let warning = ExtractIssue::resource_warning("Environment.sky_hdri", "not drawn");
+        let warning = ExtractIssue::resource_warning("Environment.probes", "not loaded");
         assert_eq!(warning.severity, Severity::Warning);
+        assert!(ExtractIssue::resource_error("Style.file", "broken").is_error());
         assert_eq!(warning.to_diagnostics()[0].severity, Severity::Warning);
         let json = serde_json::to_value(&warning).expect("json");
-        assert_eq!(json["target"], "Environment.sky_hdri");
+        assert_eq!(json["target"], "Environment.probes");
         assert!(json.get("diagnostics").is_none(), "empty lists are omitted");
     }
 }

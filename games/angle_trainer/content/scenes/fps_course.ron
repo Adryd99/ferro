@@ -30,5 +30,9 @@ Scene(
          transform: (pos: (-3, 0, -10), yaw_deg: 180),
          overrides: { "BotBrain": (peek: Hold) }),
         (name: "player", prefab: "prefabs/player.ron"),
+        // The player's eye is the primary camera (prefabs/player.ron); this one sees the course
+        // for screenshots, from above the right side of the start towards the wall (ADR-0110).
+        (name: "cam_overview", components: { "Camera": () },
+         transform: (pos: (9, 8, 10), yaw_deg: 29, pitch_deg: -24)),
     ],
 )

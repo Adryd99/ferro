@@ -56,7 +56,7 @@ pub struct Shot {
     pub camera: String,
     /// What the frame showed.
     pub view: View,
-    /// Warnings of the extract (things the renderer does not draw yet).
+    /// Warnings of the extract (things this build does not draw yet, such as light probes).
     pub warnings: Vec<ExtractIssue>,
     /// Real time of the extract, in milliseconds.
     pub extract_ms: f64,
@@ -153,9 +153,10 @@ impl Offscreen {
         Ok(capture)
     }
 
-    /// Renders the current state of `world` (no interpolation) as `spec` asks. Any error of the
-    /// extract fails the shot (a picture with missing entities would mislead); warnings come
-    /// with the image.
+    /// Renders the current state of `world` (no interpolation) as `spec` asks, with the scene's
+    /// look (its style file, ADR-0113) on the settings of the view. Any error of the extract
+    /// fails the shot (a picture with missing entities or a wrong look would mislead); warnings
+    /// come with the image.
     pub fn capture(&mut self, world: &World, spec: &ShotSpec) -> Result<Shot, ShotError> {
         let started = Instant::now();
         let request = FrameRequest {
@@ -170,7 +171,9 @@ impl Offscreen {
         }
         let extract_ms = millis(started);
         let started = Instant::now();
-        let settings = RenderSettings::with_view(spec.view.debug_view());
+        let settings = frame
+            .look
+            .settings(RenderSettings::with_view(spec.view.debug_view()));
         let capture = self
             .renderer
             .capture(&frame.scene, &settings, spec.width, spec.height)?;

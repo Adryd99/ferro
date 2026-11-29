@@ -39,7 +39,8 @@ pub struct SheetArgs {
     pub cameras: Vec<String>,
 
     /// Views, comma separated, one column each: `lit` and the debug views (`albedo`,
-    /// `normals`, `roughness`, `metallic`, `lighting`).
+    /// `normals`, `roughness`, `metallic`, `lighting`, `shadow_cascades`, `light_clusters`,
+    /// `overdraw`, `wireframe`, `ao`, `probes`).
     #[arg(
         long,
         value_name = "V1,V2,...",

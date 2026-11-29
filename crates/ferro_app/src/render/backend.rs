@@ -1,9 +1,10 @@
-//! The GPU side of the extract (ADR-0110): the resource uploads it needs, implemented by the
-//! renderer and, in tests, by a recorder without a GPU.
+//! The GPU side of the extract (ADR-0110, ADR-0113): the resource uploads it needs, implemented
+//! by the renderer and, in tests, by a recorder without a GPU.
 
 use ferro_assets::{MeshData, TextureData};
 use ferro_render::{
-    MaterialDesc, MaterialHandle, MeshHandle, RenderError, Renderer, TextureHandle,
+    EnvironmentHandle, Lut3d, LutHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderError,
+    Renderer, TextureHandle,
 };
 
 /// Uploads and updates of GPU resources, by handle (ADR-0020). [`Renderer`] implements it; the
@@ -30,6 +31,15 @@ pub trait RenderBackend {
         handle: MaterialHandle,
         desc: &MaterialDesc,
     ) -> Result<(), RenderError>;
+    /// Bakes an HDR environment from an equirectangular image (the scene's sky image,
+    /// ADR-0102).
+    fn add_environment(
+        &mut self,
+        label: &str,
+        image: &TextureData,
+    ) -> Result<EnvironmentHandle, RenderError>;
+    /// Uploads a color grading LUT (the style's, ADR-0104, ADR-0105).
+    fn add_lut(&mut self, label: &str, lut: &Lut3d) -> Result<LutHandle, RenderError>;
 }
 
 impl RenderBackend for Renderer {
@@ -59,5 +69,17 @@ impl RenderBackend for Renderer {
         desc: &MaterialDesc,
     ) -> Result<(), RenderError> {
         Renderer::update_material(self, handle, desc)
+    }
+
+    fn add_environment(
+        &mut self,
+        label: &str,
+        image: &TextureData,
+    ) -> Result<EnvironmentHandle, RenderError> {
+        Renderer::add_environment(self, label, image)
+    }
+
+    fn add_lut(&mut self, label: &str, lut: &Lut3d) -> Result<LutHandle, RenderError> {
+        Renderer::add_lut(self, label, lut)
     }
 }

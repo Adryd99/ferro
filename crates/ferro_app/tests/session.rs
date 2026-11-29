@@ -7,6 +7,7 @@ use std::num::NonZeroU64;
 use std::path::Path;
 use std::time::Duration;
 
+use ferro_app::gameplay::Shot;
 use ferro_app::render::{CameraChoice, ExtractError, RenderBackend};
 use ferro_app::session::{
     FrameTimings, PlayerSettings, Session, SessionError, SessionInput, SessionOptions,
@@ -21,7 +22,10 @@ use ferro_core::{AssetPath, ContentRoot, Tick};
 use ferro_input::{
     InputFrame, InputRecording, Key, LookSettings, MouseButton, RawInput, Sensitivity,
 };
-use ferro_render::{MaterialDesc, MaterialHandle, MeshHandle, RenderError, TextureHandle};
+use ferro_render::{
+    EnvironmentHandle, Lut3d, LutHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderError,
+    TextureHandle,
+};
 use ferro_ui::ScreenSize;
 
 /// A game with no components or systems of its own.
@@ -61,6 +65,31 @@ const PLAYER: &str = r#"Prefab(
 "#;
 
 const GREY: &str = "Material(model: StandardPbr, albedo_tint: (0.5, 0.5, 0.5))\n";
+
+/// A player that shoots from its eye (the gameplay of ADR-0120, ADR-0121), on a floor.
+const SHOOTER: &str = r#"Prefab(
+    components: {
+        "CharacterController": (),
+        "InputControlled": (),
+        "ViewAngles": (yaw: 0, pitch: 0),
+        "Hitscan": (range_m: 100.0, eye_height: 1.6),
+    },
+    children: [
+        (name: "eye", transform: (pos: (0, 1.6, 0)),
+         components: { "Eye": (), "Camera": (primary: true) }),
+    ],
+)
+"#;
+
+const SHOOTING: &str = r#"Scene(
+    seed: 5,
+    entities: [
+        (name: "floor", transform: (pos: (0, -0.5, 0), scale: (40, 1, 40)),
+         components: { "Collider": (shape: Box(half_extents: (20, 0.5, 20))) }),
+        (name: "player", prefab: "prefabs/shooter.ron"),
+    ],
+)
+"#;
 
 const HUD: &str = r#"Screen(nodes: [
     Text(id: "tick", text: Bind(key: "SimTime.tick", format: "tick {}")),
@@ -141,6 +170,8 @@ struct FakeGpu {
     textures: usize,
     materials: Vec<MaterialDesc>,
     updates: Vec<(MaterialHandle, MaterialDesc)>,
+    environments: usize,
+    luts: usize,
 }
 
 /// A handle with index `index` (handles serialize as plain integers, ADR-0020).
@@ -179,6 +210,20 @@ impl RenderBackend for FakeGpu {
     ) -> Result<(), RenderError> {
         self.updates.push((handle, desc.clone()));
         Ok(())
+    }
+
+    fn add_environment(
+        &mut self,
+        _label: &str,
+        _image: &TextureData,
+    ) -> Result<EnvironmentHandle, RenderError> {
+        self.environments += 1;
+        Ok(handle(self.environments - 1))
+    }
+
+    fn add_lut(&mut self, _label: &str, _lut: &Lut3d) -> Result<LutHandle, RenderError> {
+        self.luts += 1;
+        Ok(handle(self.luts - 1))
     }
 }
 
@@ -599,6 +644,71 @@ fn the_camera_on_the_player_follows_the_mouse_between_ticks() {
     );
     overview.advance(ms(0)).expect("advance");
     assert_eq!(overview.request().rotation, None, "not the player's camera");
+}
+
+#[test]
+fn a_shot_starts_where_the_camera_of_the_frame_on_screen_was() {
+    let dir = content();
+    write(dir.path(), "prefabs/shooter.ron", SHOOTER);
+    write(dir.path(), "scenes/shooting.ron", SHOOTING);
+    let mut session = start(dir.path(), SessionOptions::new(path("scenes/shooting.ron")));
+    let mut gpu = FakeGpu::default();
+    // Run forward while turning: the eye moves a few centimeters per tick.
+    let t0 = ms(1_000);
+    frame(&mut session, &mut gpu, t0);
+    session.input(t0 + ms(1), key(Key::KeyW));
+    session.input(t0 + ms(1), raw(RawInput::motion(400.0, -120.0)));
+    // Frames at 144 Hz: their alpha changes from frame to frame.
+    let frame_time = Duration::from_nanos(6_944_444);
+    let mut now = t0;
+    let mut shown = None;
+    for _ in 0..40 {
+        now += frame_time;
+        session.advance(now).expect("advance");
+        let extracted = session.extract(&mut gpu).expect("a frame");
+        shown = Some((extracted.scene.camera.transform, session.request().alpha));
+        session
+            .presented(FrameTimings::default(), None)
+            .expect("metrics");
+    }
+    let (camera, alpha) = shown.expect("frames");
+    assert!(alpha > 0.0 && alpha < 1.0, "between two ticks: {alpha}");
+    assert!(
+        camera.translation.z < -0.3,
+        "the player ran forward: {}",
+        camera.translation
+    );
+    // A click right after that frame: the shot of its tick starts at the eye on screen.
+    session.input(
+        now + Duration::from_micros(100),
+        raw(RawInput::mouse_down(MouseButton::Left)),
+    );
+    let mut shot = None;
+    for _ in 0..3 {
+        now += frame_time;
+        session.advance(now).expect("advance");
+        if let Some(fired) = session.world().events::<Shot>().first() {
+            shot = Some(fired.clone());
+            break;
+        }
+        session.extract(&mut gpu).expect("a frame");
+        session
+            .presented(FrameTimings::default(), None)
+            .expect("metrics");
+    }
+    let shot = shot.expect("the click fired");
+    assert!(
+        shot.origin.abs_diff_eq(camera.translation, 1e-5),
+        "shot from {} but the camera was at {}",
+        shot.origin,
+        camera.translation
+    );
+    assert!(
+        shot.direction.abs_diff_eq(camera.forward(), 1e-5),
+        "shot along {} but the camera looked along {}",
+        shot.direction,
+        camera.forward()
+    );
 }
 
 #[test]

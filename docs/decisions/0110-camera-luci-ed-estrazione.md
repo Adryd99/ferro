@@ -3,6 +3,8 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M3
+- Precisata da: [ADR-0113](0113-m4-nell-estrazione-e-camera-del-giocatore.md) (luci, cielo, HDRI, probe, stile, modelli di
+  materiale ed evidenziazione del renderer di M4 nell'estrazione)
 
 ## Contesto
 

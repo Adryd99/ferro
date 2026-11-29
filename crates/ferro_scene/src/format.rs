@@ -24,10 +24,10 @@ pub(crate) struct SceneFile {
     /// Seed of the world RNG (`--seed` wins over it).
     #[serde(default)]
     pub(crate) seed: Option<u64>,
-    /// The global look file (format of the renderer, M4).
+    /// The global look file (the renderer's style format, ADR-0105).
     #[serde(default)]
     pub(crate) style: Option<AssetPath>,
-    /// Sky, sun, ambient light and light probes.
+    /// Sky, sun and light probes.
     #[serde(default)]
     #[schemars(with = "Option<Environment>")]
     #[allow(

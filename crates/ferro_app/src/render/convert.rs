@@ -1,21 +1,20 @@
-//! Content types to the renderer's plain data, field by field (ADR-0096, ADR-0110): materials,
-//! the environment's lights, cameras and local lights.
+//! Content types to the renderer's plain data, field by field (ADR-0096, ADR-0110, ADR-0113):
+//! materials, the environment's sun and skies, cameras, local lights and highlights.
 
 use ferro_core::Transform;
 use ferro_core::math::Vec3;
-use ferro_render::{MaterialDesc, MaterialModel, StyleParams, TextureHandle};
-use ferro_scene::{Environment, Material, PointLight, SpotLight};
-use serde::Serialize;
+use ferro_render::{EnvironmentHandle, MaterialDesc, MaterialModel, StyleParams, TextureHandle};
+use ferro_scene::{Environment, Highlight, Material, PointLight, SpotLight};
 
-/// The renderer's model for a content material model, or why it has none yet.
-pub(crate) fn material_model(model: ferro_scene::MaterialModel) -> Result<MaterialModel, String> {
+/// The renderer's model for a content material model: the five models of design §5 have the
+/// same names on both sides (ADR-0101).
+pub(crate) fn material_model(model: ferro_scene::MaterialModel) -> MaterialModel {
     match model {
-        ferro_scene::MaterialModel::StandardPbr => Ok(MaterialModel::StandardPbr),
-        ferro_scene::MaterialModel::Unlit => Ok(MaterialModel::Unlit),
-        other => Err(format!(
-            "material model `{other:?}` is not supported by this renderer yet (M4); use \
-             `StandardPbr` or `Unlit`"
-        )),
+        ferro_scene::MaterialModel::StandardPbr => MaterialModel::StandardPbr,
+        ferro_scene::MaterialModel::Unlit => MaterialModel::Unlit,
+        ferro_scene::MaterialModel::Foliage => MaterialModel::Foliage,
+        ferro_scene::MaterialModel::Transparent => MaterialModel::Transparent,
+        ferro_scene::MaterialModel::Emissive => MaterialModel::Emissive,
     }
 }
 
@@ -32,12 +31,9 @@ pub(crate) struct MaterialTextures {
 
 /// The renderer's material for a content material file with its textures uploaded: every field
 /// copied as it is (the two types share names and defaults, ADR-0096).
-pub(crate) fn material_desc(
-    material: &Material,
-    textures: MaterialTextures,
-) -> Result<MaterialDesc, String> {
-    Ok(MaterialDesc {
-        model: material_model(material.model)?,
+pub(crate) fn material_desc(material: &Material, textures: MaterialTextures) -> MaterialDesc {
+    MaterialDesc {
+        model: material_model(material.model),
         albedo: textures.albedo,
         albedo_tint: material.albedo_tint,
         normal: textures.normal,
@@ -55,7 +51,7 @@ pub(crate) fn material_desc(
             specular_clamp: material.style.specular_clamp,
             saturation: material.style.saturation,
         },
-    })
+    }
 }
 
 /// The renderer's sun of an environment.
@@ -64,6 +60,26 @@ pub(crate) fn sun(environment: &Environment) -> ferro_render::Sun {
         direction: Vec3::from_array(environment.sun.direction),
         color: environment.sun.color,
         intensity: environment.sun.intensity,
+    }
+}
+
+/// The renderer's procedural sky of an environment.
+pub(crate) fn sky(environment: &Environment) -> ferro_render::Sky {
+    let sky = &environment.sky;
+    ferro_render::Sky {
+        zenith: sky.zenith,
+        horizon: sky.horizon,
+        ground: sky.ground,
+        intensity: sky.intensity,
+    }
+}
+
+/// The renderer's HDR environment of an environment whose sky image is uploaded as `map`.
+pub(crate) fn hdri(environment: &Environment, map: EnvironmentHandle) -> ferro_render::Environment {
+    ferro_render::Environment {
+        map,
+        intensity: environment.hdri_intensity,
+        rotation_degrees: environment.hdri_rotation_degrees,
     }
 }
 
@@ -77,62 +93,35 @@ pub(crate) fn camera(camera: &ferro_scene::Camera, transform: Transform) -> ferr
     }
 }
 
-/// A local light of a frame, in the form of the renderer's lights of ADR-0100 (M4 draws them;
-/// until then the extract only reports them).
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-pub enum LightDesc {
-    /// An omnidirectional light.
-    Point {
-        /// Position in world space, in meters.
-        position: [f32; 3],
-        /// Linear RGB color.
-        color: [f32; 3],
-        /// Irradiance at 1 m, in the units of the sun.
-        intensity: f32,
-        /// Distance where the light fades to zero, in meters.
-        range: f32,
-    },
-    /// A cone light.
-    Spot {
-        /// Position of the apex in world space, in meters.
-        position: [f32; 3],
-        /// Unit direction of the cone's axis.
-        direction: [f32; 3],
-        /// Linear RGB color.
-        color: [f32; 3],
-        /// Irradiance at 1 m on the axis, in the units of the sun.
-        intensity: f32,
-        /// Distance where the light fades to zero, in meters.
-        range: f32,
-        /// Half-angle of the fully lit cone, in degrees.
-        inner_angle_degrees: f32,
-        /// Half-angle where the light reaches zero, in degrees.
-        outer_angle_degrees: f32,
-    },
+/// The renderer's point light at `transform`'s position.
+pub(crate) fn point_light(light: &PointLight, transform: &Transform) -> ferro_render::Light {
+    ferro_render::Light::Point(ferro_render::PointLight {
+        position: transform.translation,
+        color: light.color,
+        intensity: light.intensity,
+        range: light.range,
+    })
 }
 
-impl LightDesc {
-    /// The point light at `transform`'s position.
-    pub(crate) fn point(light: &PointLight, transform: &Transform) -> Self {
-        Self::Point {
-            position: transform.translation.to_array(),
-            color: light.color,
-            intensity: light.intensity,
-            range: light.range,
-        }
-    }
+/// The renderer's spot light at `transform`'s position, pointing along its forward (-Z).
+pub(crate) fn spot_light(light: &SpotLight, transform: &Transform) -> ferro_render::Light {
+    ferro_render::Light::Spot(ferro_render::SpotLight {
+        position: transform.translation,
+        direction: transform.forward().normalize_or(Vec3::NEG_Z),
+        color: light.color,
+        intensity: light.intensity,
+        range: light.range,
+        inner_angle_degrees: light.inner_angle_degrees,
+        outer_angle_degrees: light.outer_angle_degrees,
+    })
+}
 
-    /// The spot light at `transform`'s position, pointing along its forward (-Z).
-    pub(crate) fn spot(light: &SpotLight, transform: &Transform) -> Self {
-        Self::Spot {
-            position: transform.translation.to_array(),
-            direction: transform.forward().normalize_or(Vec3::NEG_Z).to_array(),
-            color: light.color,
-            intensity: light.intensity,
-            range: light.range,
-            inner_angle_degrees: light.inner_angle_degrees,
-            outer_angle_degrees: light.outer_angle_degrees,
-        }
+/// The renderer's highlight of a `Highlight` component.
+pub(crate) fn highlight(highlight: &Highlight) -> ferro_render::Highlight {
+    ferro_render::Highlight {
+        color: highlight.color,
+        tint: highlight.tint,
+        outline_px: highlight.outline_px,
     }
 }
 
@@ -140,15 +129,21 @@ impl LightDesc {
 mod tests {
     use ferro_core::Transform;
     use ferro_core::math::{Quat, Vec3};
-    use ferro_render::{MaterialDesc, MaterialModel};
-    use ferro_scene::{Environment, Material, PointLight, SpotLight, StyleParams};
+    use ferro_render::{EnvironmentHandle, Light, MaterialDesc, MaterialModel};
+    use ferro_scene::{Environment, Highlight, Material, PointLight, SpotLight, StyleParams};
 
-    use super::{LightDesc, MaterialTextures, camera, material_desc, sun};
+    use super::{
+        MaterialTextures, camera, hdri, highlight, material_desc, point_light, sky, spot_light, sun,
+    };
+
+    /// The environment handle of index `index` (handles serialize as plain integers).
+    fn map(index: u32) -> EnvironmentHandle {
+        serde_json::from_value(serde_json::json!(index)).expect("a handle")
+    }
 
     #[test]
     fn default_content_maps_to_the_renderer_defaults() {
-        let desc =
-            material_desc(&Material::default(), MaterialTextures::default()).expect("supported");
+        let desc = material_desc(&Material::default(), MaterialTextures::default());
         assert_eq!(
             desc,
             MaterialDesc::default(),
@@ -156,12 +151,38 @@ mod tests {
         );
         let environment = Environment::default();
         assert_eq!(sun(&environment), ferro_render::Sun::default());
+        assert_eq!(sky(&environment), ferro_render::Sky::default());
+        assert_eq!(
+            hdri(&environment, map(3)),
+            ferro_render::Environment::new(map(3))
+        );
         let camera = camera(&ferro_scene::Camera::default(), Transform::IDENTITY);
         assert_eq!(camera, ferro_render::Camera::default());
+        assert_eq!(
+            highlight(&Highlight::default()),
+            ferro_render::Highlight::default()
+        );
+        assert_eq!(
+            point_light(&PointLight::default(), &Transform::IDENTITY),
+            Light::Point(ferro_render::PointLight::default())
+        );
+        let down = Transform::from_rotation(Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2));
+        let Light::Spot(spot) = spot_light(&SpotLight::default(), &down) else {
+            panic!("a spot");
+        };
+        assert!(spot.direction.abs_diff_eq(Vec3::NEG_Y, 1e-6));
+        assert_eq!(
+            ferro_render::SpotLight {
+                direction: Vec3::NEG_Y,
+                ..spot
+            },
+            ferro_render::SpotLight::default(),
+            "the renderer's default spot points down"
+        );
     }
 
     #[test]
-    fn every_material_field_is_copied() {
+    fn every_material_field_and_model_is_copied() {
         let material = Material {
             model: ferro_scene::MaterialModel::Unlit,
             albedo_tint: [0.5, 0.25, 0.125],
@@ -169,6 +190,8 @@ mod tests {
             roughness_scale: 0.7,
             metallic_scale: 0.8,
             emissive: [1.0, 2.0, 3.0],
+            alpha_cutoff: 0.3,
+            opacity: 0.4,
             style: StyleParams {
                 rim: 0.15,
                 wrap: 0.2,
@@ -178,7 +201,7 @@ mod tests {
             uv_scale: [2.0, 3.0],
             ..Material::default()
         };
-        let desc = material_desc(&material, MaterialTextures::default()).expect("supported");
+        let desc = material_desc(&material, MaterialTextures::default());
         assert_eq!(desc.model, MaterialModel::Unlit);
         assert_eq!(desc.albedo_tint, [0.5, 0.25, 0.125]);
         assert_eq!(
@@ -190,6 +213,7 @@ mod tests {
             (0.6, 0.7, 0.8)
         );
         assert_eq!(desc.emissive, [1.0, 2.0, 3.0]);
+        assert_eq!((desc.alpha_cutoff, desc.opacity), (0.3, 0.4));
         assert_eq!(desc.uv_scale, [2.0, 3.0]);
         assert_eq!(
             (
@@ -200,12 +224,46 @@ mod tests {
             ),
             (0.15, 0.2, 0.6, 0.9)
         );
-        let foliage = Material {
-            model: ferro_scene::MaterialModel::Foliage,
-            ..Material::default()
+        let models = [
+            ferro_scene::MaterialModel::StandardPbr,
+            ferro_scene::MaterialModel::Unlit,
+            ferro_scene::MaterialModel::Foliage,
+            ferro_scene::MaterialModel::Transparent,
+            ferro_scene::MaterialModel::Emissive,
+        ]
+        .map(|model| {
+            material_desc(
+                &Material {
+                    model,
+                    ..Material::default()
+                },
+                MaterialTextures::default(),
+            )
+            .model
+        });
+        assert_eq!(models, MaterialModel::ALL, "the five models of design §5");
+    }
+
+    #[test]
+    fn the_environment_skies_are_copied() {
+        let environment = Environment {
+            hdri_intensity: 0.5,
+            hdri_rotation_degrees: 90.0,
+            sky: ferro_scene::Sky {
+                zenith: [0.1, 0.2, 0.3],
+                horizon: [0.4, 0.5, 0.6],
+                ground: [0.7, 0.8, 0.9],
+                intensity: 2.0,
+            },
+            ..Environment::default()
         };
-        let err = material_desc(&foliage, MaterialTextures::default()).expect_err("M4");
-        assert!(err.contains("`Foliage`") && err.contains("M4"), "{err}");
+        let sky = sky(&environment);
+        assert_eq!(
+            (sky.zenith, sky.horizon, sky.ground, sky.intensity),
+            ([0.1, 0.2, 0.3], [0.4, 0.5, 0.6], [0.7, 0.8, 0.9], 2.0)
+        );
+        let hdri = hdri(&environment, map(0));
+        assert_eq!((hdri.intensity, hdri.rotation_degrees), (0.5, 90.0));
     }
 
     #[test]
@@ -216,18 +274,18 @@ mod tests {
             rotation: Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2),
             scale: Vec3::splat(5.0),
         };
-        let LightDesc::Spot {
-            position,
-            direction,
-            ..
-        } = LightDesc::spot(&SpotLight::default(), &transform)
-        else {
+        let Light::Spot(spot) = spot_light(&SpotLight::default(), &transform) else {
             panic!("a spot");
         };
-        assert_eq!(position, [1.0, 3.0, -2.0]);
-        assert!(Vec3::from_array(direction).abs_diff_eq(Vec3::NEG_Y, 1e-6));
-        let point = LightDesc::point(&PointLight::default(), &transform);
-        let json = serde_json::to_value(point).expect("json");
-        assert_eq!(json["Point"]["range"], 10.0);
+        assert_eq!(spot.position, Vec3::new(1.0, 3.0, -2.0));
+        assert!(spot.direction.abs_diff_eq(Vec3::NEG_Y, 1e-6));
+        let point = PointLight {
+            range: 4.0,
+            ..PointLight::default()
+        };
+        let Light::Point(lamp) = point_light(&point, &transform) else {
+            panic!("a point light");
+        };
+        assert_eq!((lamp.position, lamp.range), (transform.translation, 4.0));
     }
 }

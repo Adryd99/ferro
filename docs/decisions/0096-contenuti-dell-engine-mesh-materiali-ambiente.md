@@ -5,6 +5,8 @@
 - Milestone: M2
 - Precisata da: [ADR-0110](0110-camera-luci-ed-estrazione.md) (componenti `Camera`, `PointLight` e
   `SpotLight`; conversione dei materiali e dell'ambiente nell'estrazione)
+- Precisata da: [ADR-0113](0113-m4-nell-estrazione-e-camera-del-giocatore.md) (`Environment` senza `ambient`, con `sky`,
+  `hdri_intensity` e `hdri_rotation_degrees`; componente `Highlight`)
 
 ## Contesto
 

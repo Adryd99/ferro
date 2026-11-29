@@ -1,9 +1,11 @@
 //! The trainer's UI screens in a window session (ADR-0112), without a window: every key of its
-//! HUD has a value and its pause and settings menus drive the session.
+//! HUD has a value, its pause and settings menus drive the session, and the course is played
+//! through the player's eye (ADR-0113).
 
 use std::time::Duration;
 
 use angle_trainer::GAME;
+use ferro_app::render::select_camera;
 use ferro_app::session::{Session, SessionInput, SessionOptions};
 use ferro_core::AssetPath;
 use ferro_input::{Key, RawInput};
@@ -109,6 +111,33 @@ fn the_trainer_hud_and_menus_work_in_a_session() {
     assert_eq!(report.run.completed_ticks, 2);
 }
 
+#[test]
+fn the_course_is_played_through_the_players_eye() {
+    let scene = AssetPath::parse("scenes/fps_course.ron").expect("path");
+    let mut session = Session::start(GAME, GAME.content_root(), SessionOptions::new(scene))
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert!(
+        session.notices().is_empty(),
+        "{:?}",
+        session.notices().keys()
+    );
+    session.advance(Duration::ZERO).expect("advance");
+    session.advance(Duration::from_millis(20)).expect("advance");
+    let request = session.request();
+    let camera = select_camera(session.world(), &request.camera).expect("a camera");
+    assert_eq!(
+        session.world().name_of(camera),
+        Some("player/eye"),
+        "the primary camera of the player prefab (ADR-0113)"
+    );
+    assert!(
+        request.rotation.is_some(),
+        "the view follows the mouse between ticks"
+    );
+    let hud = session.overlay(ScreenSize::new(1280, 720));
+    assert!(hud.missing_values.is_empty(), "{:?}", hud.missing_values);
+}
+
 /// `FERRO_GPU_REQUIRE`: `1` or `true` turns skips into failures.
 fn gpu_required() -> bool {
     match std::env::var("FERRO_GPU_REQUIRE") {
@@ -199,4 +228,23 @@ fn the_trainer_frame_shows_its_hud_and_menus() {
         !(r < 80 && g > 180 && b > 180),
         "the settings panel covers the crosshair"
     );
+
+    // The course through the player's eye, with the HUD: the crosshair over the wall.
+    let scene = AssetPath::parse("scenes/fps_course.ron").expect("path");
+    let mut course = Session::start(GAME, GAME.content_root(), SessionOptions::new(scene))
+        .unwrap_or_else(|error| panic!("{error}"));
+    for frame in 0..=8u64 {
+        course
+            .advance(Duration::from_nanos(frame * 8 * 7_812_500))
+            .expect("advance");
+    }
+    let view = shoot(&mut course, &mut offscreen, "course");
+    let [r, g, b, _] = view.pixel(479, 269);
+    assert!(
+        r < 80 && g > 180 && b > 180,
+        "the crosshair: {:?}",
+        [r, g, b]
+    );
+    let [r, g, b, _] = view.pixel(479, 5);
+    assert!(b > r + 20, "the sky above the wall: {:?}", [r, g, b]);
 }

@@ -41,7 +41,7 @@ tracing.workspace = true
 winit = { workspace = true, optional = true }
 
 [dev-dependencies]
-# Writes the PNG textures of the extract tests.
+# Writes the PNG textures and HDR sky images of the extract tests.
 image.workspace = true
 tempfile.workspace = true
 

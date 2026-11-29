@@ -62,7 +62,7 @@ use crate::headless::{RunIssue, RunOptions, RunReport};
 use crate::output::{FrameLine, OutputError, nanos};
 use crate::recorder::RunRecorder;
 use crate::render::{
-    CameraChoice, ExtractError, FrameRequest, RenderBackend, RenderExtract, RenderFrame,
+    CameraChoice, ExtractError, FrameRequest, Look, RenderBackend, RenderExtract, RenderFrame,
     select_camera,
 };
 use crate::watch::{ContentWatcher, ReloadPlan, WatchError};
@@ -300,6 +300,11 @@ pub struct Session {
     /// `None` only while the world is being rebuilt.
     recorder: Option<RunRecorder>,
     extract: RenderExtract,
+    /// The look of the last extracted frame (the scene's style, ADR-0113).
+    look: Look,
+    /// The interpolation factor of the last extracted frame, for `set_shown` after it is
+    /// presented (ADR-0050, ADR-0120).
+    drawn_alpha: Option<f32>,
     timeline: Timeline,
     settings: PlayerSettings,
     vsync_changed: bool,
@@ -384,6 +389,8 @@ impl Session {
         };
         Ok(Self {
             extract: RenderExtract::new(root.clone()),
+            look: Look::default(),
+            drawn_alpha: None,
             game,
             root,
             scene: options.scene,
@@ -497,10 +504,10 @@ impl Session {
         self.frames
     }
 
-    /// The render settings of the frames: the defaults until style files arrive with the M4
-    /// renderer (ADR-0105), when the scene's style applies here.
+    /// The render settings of the frames: the defaults with the look of the last extracted
+    /// frame, the scene's style file (ADR-0105, ADR-0113), which hot reload keeps current.
     pub fn render_settings(&self) -> RenderSettings {
-        RenderSettings::default()
+        self.look.settings(RenderSettings::default())
     }
 
     /// Handles one input of the player at the clock time `now`.
@@ -777,15 +784,19 @@ impl Session {
         }
     }
 
-    /// The scene of the next frame ([`Session::request`]), uploading what it needs to `gpu`.
-    /// Problems of single entities are logged once and shown on screen while they last; without
-    /// a camera nothing can be drawn (the error is shown too).
+    /// The scene of the next frame ([`Session::request`]), uploading what it needs to `gpu`;
+    /// its look becomes the one of [`Session::render_settings`] and its `alpha` the one
+    /// [`Session::presented`] declares as shown. Problems of single entities are logged once and
+    /// shown on screen while they last; without a camera nothing can be drawn (the error is
+    /// shown too).
     pub fn extract(&mut self, gpu: &mut dyn RenderBackend) -> Result<RenderFrame, ExtractError> {
         let request = self.request();
+        self.drawn_alpha = Some(request.alpha);
         match self.extract.extract(self.app.world(), gpu, &request) {
             Ok(frame) => {
                 self.notices.clear("camera");
                 self.report_issues(&frame);
+                self.look = frame.look.clone();
                 Ok(frame)
             }
             Err(error) => {
@@ -915,8 +926,9 @@ impl Session {
     }
 
     /// Call after a frame was presented at the end of the frame that started at the clock time
-    /// of [`Session::advance`]: the live input learns what was on screen (`set_shown`,
-    /// ADR-0050) and `metrics.jsonl` gets the frame's line.
+    /// of [`Session::advance`]: the live input learns what was on screen (`set_shown` with the
+    /// tick and the `alpha` of the frame extracted, ADR-0050, so that shots test what was
+    /// drawn, ADR-0120) and `metrics.jsonl` gets the frame's line.
     ///
     /// # Errors
     ///
@@ -927,7 +939,10 @@ impl Session {
         metrics: Option<&FrameMetrics>,
     ) -> Result<(), SessionError> {
         let tick = self.app.current_tick();
-        let alpha = self.timeline.alpha();
+        let alpha = self
+            .drawn_alpha
+            .take()
+            .unwrap_or_else(|| self.timeline.alpha());
         if let Some(mut source) = self.app.world_mut().get_resource_mut::<ActiveSource>()
             && let Some(live) = source.live_mut()
         {
@@ -962,6 +977,7 @@ impl Session {
 
     /// Call when the window could not present the frame (occluded, minimized).
     pub fn skipped(&mut self) {
+        self.drawn_alpha = None;
         self.skipped += 1;
     }
 

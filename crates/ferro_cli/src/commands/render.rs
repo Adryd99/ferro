@@ -35,7 +35,8 @@ pub struct RenderArgs {
     pub camera: Option<String>,
 
     /// What the images show: `lit` (the final image) or a debug view (`albedo`, `normals`,
-    /// `roughness`, `metallic`, `lighting`).
+    /// `roughness`, `metallic`, `lighting`, `shadow_cascades`, `light_clusters`, `overdraw`,
+    /// `wireframe`, `ao`, `probes`).
     #[arg(long, value_name = "VIEW", default_value = "lit")]
     pub view: View,
 
