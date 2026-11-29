@@ -5,7 +5,7 @@ use ferro_core::{SimTime, Tick};
 use ferro_ecs::{Entity, World};
 use ferro_ui::Values;
 
-use crate::components::Health;
+use crate::components::{BotBrain, Health};
 use crate::session::{RoundOutcome, SessionLength, SessionPhase, SessionPlan, SessionState};
 use crate::stats::SessionStats;
 use crate::weapon::{Weapon, WeaponState, weapon_of};
@@ -70,10 +70,11 @@ pub fn values(world: &World) -> Values {
     values
 }
 
-/// Seconds from the tick about to run to `end`, at least 0.
+/// Seconds from the tick about to run to `end`, at least 0 (0 in a world without a clock).
 fn seconds_until(world: &World, end: Tick) -> f64 {
-    let time = world.resource::<SimTime>();
-    end.0.saturating_sub(time.tick.0) as f64 / f64::from(time.rate.hz())
+    world.get_resource::<SimTime>().map_or(0.0, |time| {
+        end.0.saturating_sub(time.tick.0) as f64 / f64::from(time.rate.hz())
+    })
 }
 
 /// The keys `session.*`, `round.*` and `stats.*`.
@@ -129,11 +130,7 @@ fn session_values(world: &World, session: Entity, state: &SessionState, values: 
     }
     let peek = state
         .bot
-        .and_then(|bot| {
-            world
-                .get::<crate::components::BotBrain>(bot)
-                .map(|brain| brain.peek)
-        })
+        .and_then(|bot| world.get::<BotBrain>(bot).map(|brain| brain.peek))
         .filter(|_| state.round > 0);
     if let Some(peek) = peek {
         values.set("round.peek", format!("{peek:?}").to_lowercase());

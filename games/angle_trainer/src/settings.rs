@@ -301,6 +301,24 @@ mod tests {
     }
 
     #[test]
+    fn a_cs2_sensitivity_is_the_same_turn_as_its_valorant_value() {
+        let settings = Settings::parse(
+            "Prefab(components: { \"Settings\": (sensitivity: Cs2(1.2727272727272727), \
+             invert_y: true, fov: Cs2) })",
+            FILE,
+        )
+        .unwrap_or_else(|problems| panic!("{problems:?}"));
+        let look = settings.look_settings().expect("a sensitivity");
+        // CS2 1.2727 × 0.022° is Valorant 0.4 × 0.07°: the same view for the same counts.
+        assert!((look.sensitivity.valorant_sens() - 0.4).abs() < 1e-12);
+        assert!(look.rotates_like(&ferro_input::LookSettings {
+            invert_y: true,
+            ..ferro_input::LookSettings::default()
+        }));
+        assert!((settings.vertical_fov_deg() - 73.74).abs() < 0.01);
+    }
+
+    #[test]
     fn problems_name_their_line_and_field() {
         let text = "Prefab(\n    components: {\n        \"Settings\": (\n            \
                     sensitivity: Valorant(0.0),\n            fov: Horizontal(170.0),\n            \

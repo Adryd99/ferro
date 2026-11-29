@@ -19,6 +19,7 @@ use crate::angle::{Angle, Side};
 use crate::bot::BotRound;
 use crate::components::{BotBrain, Health, Peek, PeekMotion, PeekPhase, SpawnPoint};
 use crate::difficulty::Difficulty;
+use crate::stats::{RoundStats, SessionStats, StatsSummary};
 use crate::weapon::{Weapon, WeaponState};
 
 /// A plan of `length` over the three angles, 2 ticks of delay and 10 of timeout at 128 Hz.
@@ -453,6 +454,53 @@ fn a_second_session_of_the_scene_does_not_run() {
         refused.problems,
         ["another session of the scene is running"]
     );
+}
+
+#[test]
+fn rounds_keep_their_statistics_and_the_session_its_summary() {
+    let mut s = Session::new(plan(SessionLength::Rounds(2), AngleOrder::Fixed));
+    s.until(SessionPhase::Live, 10);
+    let first = RoundStats {
+        visible_at: Some(Tick(3)),
+        reaction_ms: Some(100.0),
+        shots: 2,
+        hits: 1,
+        ..RoundStats::default()
+    };
+    s.world
+        .get_mut::<SessionStats>(s.session)
+        .expect("the session's statistics")
+        .current = first.clone();
+    s.kill(s.bot);
+    s.world.clear_events();
+    round_end(&mut s.world);
+    let ended = s.world.events::<RoundEnded>().to_vec();
+    assert_eq!(ended[0].stats, first, "the round's statistics in its event");
+    assert_eq!(ended[0].peek, s.state().results[0].peek);
+    assert_eq!(s.state().results[0].stats, first, "and in its result");
+    let stats = |s: &Session| {
+        s.world
+            .get::<SessionStats>(s.session)
+            .expect("stats")
+            .clone()
+    };
+    assert_eq!(stats(&s).summary, StatsSummary::of([&first]));
+    s.world.resource_mut::<SimTime>().advance();
+    // The next round starts from nothing measured; the summary stays.
+    s.until(SessionPhase::Live, 10);
+    assert_eq!(stats(&s).current, RoundStats::default());
+    assert_eq!(stats(&s).summary.reaction_ms, Some(100.0));
+    s.kill(s.player);
+    s.world.clear_events();
+    round_end(&mut s.world);
+    let summary = s.world.events::<SessionEnded>().to_vec();
+    assert_eq!(summary.len(), 1);
+    assert_eq!(
+        summary[0].stats,
+        StatsSummary::of([&first, &RoundStats::default()])
+    );
+    assert_eq!(summary[0].stats.rounds, 2);
+    assert_eq!(s.state().ended, Some(Tick(s.now())));
 }
 
 #[test]

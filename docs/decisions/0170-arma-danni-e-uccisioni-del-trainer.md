@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-29
 - Milestone: M9
+- Precisata da: [ADR-0173](0173-statistiche-del-trainer.md) (`trainer_stats` prima di `trainer_round_end` in `Gameplay`)
 
 ## Contesto
 
@@ -49,9 +50,10 @@ Il fucile del trainer è il Vandal di Valorant al tick rate di 128 Hz: 40 al cor
 secondo), 25 colpi, ricarica di 320 tick (2,5 s), riserva infinita.
 
 **Stato dell'arma** (`WeaponState`, registrato, sulla stessa entità): `ammo`, `reserve`
-(`None` se infinita), `next_fire` (primo tick in cui può partire uno sparo), `reload_until` (tick
-in cui finisce una ricarica in corso) e `shots` (spari partiti). Il sistema lo aggiunge con il
-caricatore pieno al primo tick in cui vede l'arma; scene e prefab non lo scrivono.
+(`None` se infinita), `next_fire` (primo tick in cui può partire uno sparo) e `reload_until`
+(tick in cui finisce una ricarica in corso). Il sistema lo aggiunge con il caricatore pieno al
+primo tick in cui vede l'arma; scene e prefab non lo scrivono. Gli spari partiti si contano nelle
+statistiche della sessione (ADR-0173).
 
 **Grilletto nel trainer, senza aggancio dell'engine.** `trainer_trigger` (fase `PreUpdate`, prima
 dello sparo dell'engine, che è il primo sistema di `Gameplay`) guarda, per ogni tiratore
@@ -90,7 +92,7 @@ sua `Health` nel prefab (100, come in Valorant senza armatura) e muore come i bo
 | Fase | Sistemi del trainer, in ordine |
 |------|--------------------------------|
 | `PreUpdate` | `trainer_session` (ADR-0172), `trainer_trigger` |
-| `Gameplay` | `trainer_damage`, `bot_peek`, `bot_sight`, `bot_fire` (ADR-0171), `trainer_round_end` (ADR-0172) |
+| `Gameplay` | `trainer_damage`, `bot_peek`, `bot_sight`, `bot_fire` (ADR-0171), `trainer_stats` (ADR-0173), `trainer_round_end` (ADR-0172) |
 
 Gli spari del giocatore di un tick si risolvono prima di quelli dei bot: un bot ucciso nel tick
 non spara più in quel tick.
