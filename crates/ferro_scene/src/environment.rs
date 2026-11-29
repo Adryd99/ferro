@@ -1,4 +1,4 @@
-//! Light and look of a scene (design §5, ADR-0096): the [`Environment`] and [`Style`]
+//! Light and look of a scene (design §5, ADR-0096, ADR-0113): the [`Environment`] and [`Style`]
 //! resources, registered so that they are part of snapshots and of the state hash.
 
 use ferro_core::AssetPath;
@@ -6,24 +6,113 @@ use ferro_ecs::Resource;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// Sky, sun, ambient light and light probes of a scene: `environment: Environment(...)` in a
-/// scene file. A scene without one gets the default.
-#[derive(Resource, Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+use crate::limits::{Checks, FieldIssue};
+
+/// Sky, sun and light probes of a scene: `environment: Environment(...)` in a scene file. A
+/// scene without one gets the default: the renderer's procedural sky and sun.
+///
+/// The indirect light comes from the sky (the image of `sky_hdri`, else the procedural `sky`)
+/// and the probes (ADR-0102); its overall strength is the style's `indirect_intensity`
+/// (ADR-0105). There is no uniform ambient light (ADR-0113).
+#[derive(Resource, Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Environment {
-    /// HDR sky image for the background and image-based lighting (M4); without one the
-    /// renderer draws its procedural sky.
+    /// HDR sky image, equirectangular and twice as wide as tall (`.hdr`, `.exr` or a float
+    /// `.ktx2`): the background and the image-based light (ADR-0102). Without one the
+    /// procedural `sky` is both.
     #[serde(default)]
     pub sky_hdri: Option<AssetPath>,
+    /// Multiplier of the sky image's radiance, background and light alike (>= 0).
+    #[serde(default = "one")]
+    pub hdri_intensity: f32,
+    /// Rotation of the sky image around +Y in degrees, counterclockwise seen from above.
+    #[serde(default)]
+    pub hdri_rotation_degrees: f32,
+    /// The procedural sky: the background and the indirect light without `sky_hdri`.
+    #[serde(default)]
+    pub sky: Sky,
     /// The directional sun light.
     #[serde(default)]
     pub sun: Sun,
-    /// Uniform ambient light, until image-based lighting (M4) replaces it.
-    #[serde(default)]
-    pub ambient: Ambient,
-    /// Baked light probes (M10).
+    /// Baked light probes (`baked/<scene>.probes`, M10).
     #[serde(default)]
     pub probes: Option<AssetPath>,
+}
+
+fn one() -> f32 {
+    1.0
+}
+
+impl Default for Environment {
+    /// No sky image, the default procedural sky and sun, no probes.
+    fn default() -> Self {
+        Self {
+            sky_hdri: None,
+            hdri_intensity: 1.0,
+            hdri_rotation_degrees: 0.0,
+            sky: Sky::default(),
+            sun: Sun::default(),
+            probes: None,
+        }
+    }
+}
+
+impl Environment {
+    /// Every field outside its valid range, in field order (`sky.intensity`): the limits of the
+    /// renderer's scene validation (ADR-0102).
+    pub fn issues(&self) -> Vec<FieldIssue> {
+        let mut checks = Checks::default();
+        checks.non_negative("hdri_intensity", self.hdri_intensity);
+        checks.require(
+            "hdri_rotation_degrees",
+            self.hdri_rotation_degrees.is_finite(),
+            "finite degrees",
+            self.hdri_rotation_degrees,
+        );
+        checks.color("sky.zenith", self.sky.zenith);
+        checks.color("sky.horizon", self.sky.horizon);
+        checks.color("sky.ground", self.sky.ground);
+        checks.non_negative("sky.intensity", self.sky.intensity);
+        let direction = self.sun.direction;
+        let length_squared = direction.iter().map(|c| c * c).sum::<f32>();
+        checks.require(
+            "sun.direction",
+            direction.iter().all(|c| c.is_finite()) && length_squared > 1e-12,
+            "a finite, non-zero direction",
+            format!("{direction:?}"),
+        );
+        checks.color("sun.color", self.sun.color);
+        checks.non_negative("sun.intensity", self.sun.intensity);
+        checks.finish()
+    }
+}
+
+/// The procedural sky of an [`Environment`] (ADR-0024, ADR-0102): a gradient from the horizon
+/// to the zenith above the horizon and the ground color below it, in linear RGB radiance.
+/// `Sky(zenith: (0.18, 0.34, 0.72), horizon: (0.55, 0.68, 0.9), ground: (0.28, 0.26, 0.23),
+/// intensity: 1.0)` is the default, the renderer's clear day.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default, deny_unknown_fields)]
+pub struct Sky {
+    /// Radiance straight up.
+    pub zenith: [f32; 3],
+    /// Radiance at the horizon.
+    pub horizon: [f32; 3],
+    /// Radiance below the horizon.
+    pub ground: [f32; 3],
+    /// Multiplier of the three colors.
+    pub intensity: f32,
+}
+
+impl Default for Sky {
+    fn default() -> Self {
+        Self {
+            zenith: [0.18, 0.34, 0.72],
+            horizon: [0.55, 0.68, 0.90],
+            ground: [0.28, 0.26, 0.23],
+            intensity: 1.0,
+        }
+    }
 }
 
 /// The sun of an [`Environment`]: `Sun(direction: (-0.4, -1.0, -0.3), color: (1.0, 0.96, 0.9),
@@ -49,27 +138,8 @@ impl Default for Sun {
     }
 }
 
-/// Uniform ambient light of an [`Environment`]; the default is the renderer's soft sky tint.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(default, deny_unknown_fields)]
-pub struct Ambient {
-    /// Linear RGB color.
-    pub color: [f32; 3],
-    /// Multiplier of `color`.
-    pub intensity: f32,
-}
-
-impl Default for Ambient {
-    fn default() -> Self {
-        Self {
-            color: [0.6, 0.7, 0.85],
-            intensity: 0.5,
-        }
-    }
-}
-
-/// The global look file a scene names (`style: "style/default.ron"`). Its format belongs to
-/// the renderer (M4); until then only its existence is checked.
+/// The global look file a scene names (`style: "style/default.ron"`), in the renderer's style
+/// format (`ferro_render::Style`, ADR-0105). Only the path is state: the look is presentation.
 #[derive(Resource, Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Style {
@@ -81,7 +151,7 @@ pub struct Style {
 mod tests {
     use ferro_core::RonSlice;
 
-    use super::{Ambient, Environment, Sun};
+    use super::{Environment, Sky, Sun};
 
     #[test]
     fn the_design_environment_parses_as_written() {
@@ -92,7 +162,14 @@ mod tests {
     )"#;
         let environment: Environment = RonSlice::document("s.ron", text).parse().expect("valid");
         assert_eq!(environment.sun, Sun::default());
-        assert_eq!(environment.ambient, Ambient::default());
+        assert_eq!(environment.sky, Sky::default());
+        assert_eq!(
+            (
+                environment.hdri_intensity,
+                environment.hdri_rotation_degrees
+            ),
+            (1.0, 0.0)
+        );
         assert_eq!(
             environment.sky_hdri.map(|p| p.to_string()).as_deref(),
             Some("hdri/clear_noon.ktx2")
@@ -104,16 +181,30 @@ mod tests {
             .expect("ok");
         assert_eq!(partial.direction, Sun::default().direction);
         assert_eq!(partial.intensity, 2.0);
+        let sky: Environment = RonSlice::document(
+            "s.ron",
+            "(sky: Sky(intensity: 0.5), hdri_intensity: 2, hdri_rotation_degrees: 90)",
+        )
+        .parse()
+        .expect("valid");
+        assert_eq!(sky.sky.intensity, 0.5);
+        assert_eq!(sky.sky.zenith, Sky::default().zenith);
+        assert_eq!((sky.hdri_intensity, sky.hdri_rotation_degrees), (2.0, 90.0));
     }
 
     #[test]
     fn defaults_mirror_the_renderer() {
-        // Same values as `ferro_render::{Sun, Ambient}::default()` (ADR-0096).
+        // Same values as `ferro_render::{Sun, Sky}::default()` (ADR-0096, ADR-0113; compared
+        // with the renderer's in `ferro_app`, which sees both crates).
         assert_eq!(Sun::default().direction, [-0.4, -1.0, -0.3]);
         assert_eq!(Sun::default().color, [1.0, 0.96, 0.9]);
         assert_eq!(Sun::default().intensity, 6.0);
-        assert_eq!(Ambient::default().color, [0.6, 0.7, 0.85]);
-        assert_eq!(Ambient::default().intensity, 0.5);
+        let sky = Sky::default();
+        assert_eq!(sky.zenith, [0.18, 0.34, 0.72]);
+        assert_eq!(sky.horizon, [0.55, 0.68, 0.90]);
+        assert_eq!(sky.ground, [0.28, 0.26, 0.23]);
+        assert_eq!(sky.intensity, 1.0);
+        assert!(Environment::default().issues().is_empty());
     }
 
     #[test]
@@ -122,5 +213,41 @@ mod tests {
             .parse::<Environment>()
             .expect_err("typo");
         assert_eq!(err.field.as_deref(), Some("sun.intensty"));
+        // The uniform ambient light of M3 is gone (ADR-0113).
+        let err = RonSlice::document("s.ron", "(ambient: (intensity: 0.5))")
+            .parse::<Environment>()
+            .expect_err("removed");
+        assert_eq!(err.field.as_deref(), Some("ambient"));
+    }
+
+    #[test]
+    fn out_of_range_fields_are_listed() {
+        let environment = Environment {
+            hdri_intensity: -1.0,
+            hdri_rotation_degrees: f32::INFINITY,
+            sky: Sky {
+                ground: [0.1, f32::NAN, 0.1],
+                intensity: -0.5,
+                ..Sky::default()
+            },
+            sun: Sun {
+                direction: [0.0; 3],
+                intensity: f32::NAN,
+                ..Sun::default()
+            },
+            ..Environment::default()
+        };
+        let fields: Vec<&str> = environment.issues().iter().map(|i| i.field).collect();
+        assert_eq!(
+            fields,
+            [
+                "hdri_intensity",
+                "hdri_rotation_degrees",
+                "sky.ground",
+                "sky.intensity",
+                "sun.direction",
+                "sun.intensity"
+            ]
+        );
     }
 }

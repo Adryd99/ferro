@@ -4,13 +4,16 @@
 //! JSON document on stdout with `--json`; logs always go to stderr (JSON Lines with `--json`).
 //! Exit codes: 0 ok, 1 user or validation error, 2 test failed, 3 internal error (ADR-0002).
 //! Each command lives in its own module under `commands/` (ADR-0014); the content commands of
-//! M2 (`validate`, `schema`, `inspect`, `query`, `diff`, scene files in `sim`) follow ADR-0099.
+//! M2 (`validate`, `schema`, `inspect`, `query`, `diff`, scene files in `sim`) follow ADR-0099;
+//! the offscreen render commands of M3 (`render`, `shot`, `sheet`) follow ADR-0111, the window
+//! commands (`run`, `record`) ADR-0112.
 
 mod cli;
 mod commands;
 mod formats;
 mod games;
 mod logging;
+mod offscreen;
 mod output;
 mod scenes;
 mod set;

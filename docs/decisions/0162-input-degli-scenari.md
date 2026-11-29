@@ -149,8 +149,9 @@ per `Event` come gli eventi del mondo.
   duello dei test della CLI (`tests/data/scripted`) è stato tolto: i test di input sbagliati
   usano `scenes/fps_course.ron`, il bersaglio in movimento e la camminata restano nei test del
   runner. Hash finali fissati nel test dopo l'onda del gameplay (che aggiunge `PoseHistory` alle
-  entità con `Hitboxes` o `Hitscan`): `bot_peeks_wide` `01737e36873cba07`,
-  `headshot_on_course` `a324b1013affe0b5`, `range_spawns` `9444c2cd5223921c`. Su Windows e su
+  entità con `Hitboxes` o `Hitscan`) e quella del runtime (l'`Environment` di ADR-0113, nello
+  stato): `bot_peeks_wide` `96216a766005cdc8`, `headshot_on_course` `0d1b9749ea85a7d6`,
+  `range_spawns` `6fed315333455d27`. Su Windows e su
   Linux (WSL, 2026-11-29) `report.json`, `events.jsonl`, `hashes.jsonl`, gli snapshot e
   `session.input.ron` dei tre esempi sono identici byte per byte.
 - Test del runner in `crates/ferro_testkit/tests/runner_input.rs`: entità, figli, hitbox e

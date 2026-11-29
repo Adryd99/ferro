@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M5, M6
+- Precisata da: [ADR-0113](0113-m4-nell-estrazione-e-camera-del-giocatore.md) (l'occhio del giocatore porta la camera primaria)
 
 ## Contesto
 

@@ -248,3 +248,23 @@ fn an_unusable_output_directory_is_an_error() {
         "{error}"
     );
 }
+
+#[test]
+fn files_written_by_the_caller_are_listed_in_run_json() {
+    let dir = out_dir("extra_files");
+    let mut app = arena::SCENE.build(None).expect("build");
+    let mut run = ferro_app::HeadlessRun::new(&mut app, &options(2, None, &dir)).expect("start");
+    while run.step().expect("step").is_some() {}
+    run.add_file("shots/cam_1.png");
+    run.add_file("shots/cam_1.json");
+    let report = run.finish().expect("finish");
+    assert_eq!(
+        report.files[report.files.len() - 2..],
+        ["shots/cam_1.png", "shots/cam_1.json"],
+        "after the run files"
+    );
+    let written: RunReport =
+        serde_json::from_str(&fs::read_to_string(dir.join(RUN_JSON)).expect("run.json"))
+            .expect("parse");
+    assert_eq!(written.files, report.files);
+}

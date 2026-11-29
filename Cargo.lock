@@ -776,12 +776,16 @@ dependencies = [
 name = "ferro_app"
 version = "0.1.0"
 dependencies = [
+ "ferro_assets",
  "ferro_audio",
  "ferro_core",
  "ferro_ecs",
  "ferro_input",
  "ferro_physics",
+ "ferro_render",
  "ferro_scene",
+ "ferro_ui",
+ "image",
  "indexmap",
  "notify",
  "notify-debouncer-full",
@@ -791,6 +795,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
+ "winit",
 ]
 
 [[package]]

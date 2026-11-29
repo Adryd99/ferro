@@ -89,7 +89,7 @@ fn the_trainer_content_is_valid() {
     // Scenes, prefabs and materials, and the example scenarios (ADR-0160).
     assert_eq!(
         (data["validated"].as_u64(), data["not_validated"].as_u64()),
-        (Some(16), Some(1))
+        (Some(19), Some(1))
     );
     assert!(
         formats(&data).contains(&("scenarios/bot_peeks_wide.ron".to_owned(), "scenario".into()))
@@ -101,6 +101,7 @@ fn the_trainer_content_is_valid() {
         "{lines:?}"
     );
     assert!(formats(&data).contains(&("scenes/range_a.ron".to_owned(), "scene".into())));
+    assert!(formats(&data).contains(&("ui/hud.ron".to_owned(), "screen".into())));
 
     let out = ferro(&["validate"]);
     assert_eq!(code(&out), Some(0), "{}", stderr(&out));
@@ -112,8 +113,8 @@ fn the_trainer_content_is_valid() {
     assert!(
         text.lines()
             .last()
-            .is_some_and(|l| l.starts_with("checked 17 files in ")
-                && l.ends_with(": 16 validated, 1 not validated; no errors, 1 warning")),
+            .is_some_and(|l| l.starts_with("checked 20 files in ")
+                && l.ends_with(": 19 validated, 1 not validated; no errors, 1 warning")),
         "{text}"
     );
 }
@@ -143,7 +144,10 @@ fn every_format_is_validated() {
         assert_eq!(format_of(file), format, "{file}");
     }
     assert_eq!(format_of("style/default.ron"), Value::Null);
-    assert_eq!(data["validated"], 20);
+    assert_eq!(
+        data["validated"], 22,
+        "the example scenarios and the trainer's three UI screens included"
+    );
 }
 
 #[test]
@@ -165,14 +169,15 @@ fn the_broken_examples_of_the_trainer_give_every_problem_at_its_position() {
              prefab that does not contain itself, found prefabs/loop_a.ron -> \
              prefabs/loop_b.ron -> prefabs/loop_a.ron)",
             // The trainer's components and those of the engine's subsystems (ADR-0140, with the
-            // collision files of ADR-0130) and gameplay (ADR-0121).
+            // collision files of ADR-0130), gameplay (ADR-0121) and content (ADR-0110, ADR-0113).
             "scenes/broken.ron:5:24: error: unknown component `BotBrian`; did you mean \
              `BotBrain`? (field `entities[0].components.BotBrian`, expected one of \
-             `AudioEmitter`, `AudioListener`, `BodyVelocity`, `BotBrain`, \
+             `AudioEmitter`, `AudioListener`, `BodyVelocity`, `BotBrain`, `Camera`, \
              `CharacterController`, `Collider`, `CollisionFile`, `CollisionLayers`, `Eye`, \
-             `Health`, `Hitboxes`, `Hitscan`, `InputControlled`, `MeshRenderer`, `MoveIntent`, \
-             `MoveState`, `MovementParams`, `PeekMotion`, `PoseHistory`, `RigidBody`, \
-             `SpawnPoint`, `TickStartView`, `ViewAngles`, found `BotBrian`)",
+             `Health`, `Highlight`, `Hitboxes`, `Hitscan`, `InputControlled`, `MeshRenderer`, \
+             `MoveIntent`, `MoveState`, `MovementParams`, `PeekMotion`, `PointLight`, \
+             `PoseHistory`, `RigidBody`, `SpawnPoint`, `SpotLight`, `TickStartView`, \
+             `ViewAngles`, found `BotBrian`)",
             "scenes/broken.ron:6:54: error: `BotBrain` has no field `peak`; available: \
              `peek`, `reaction_ms`; did you mean `peek`? (field \
              `entities[0].overrides.BotBrain.peak`, expected one of `peek`, `reaction_ms`, \
@@ -484,7 +489,10 @@ fn folder_arguments_may_end_with_a_separator_or_be_the_content_folder() {
     let all = data_of(&["validate", "--content", arg(&dir)]);
     let itself = data_of(&["validate", "--content", arg(&dir), arg(&dir)]);
     assert_eq!(formats(&itself), formats(&all));
-    assert_eq!(itself["validated"], 16);
+    assert_eq!(
+        itself["validated"], 19,
+        "with the example scenarios and the three UI screens"
+    );
     let out = Command::new(env!("CARGO_BIN_EXE_ferro"))
         .args(common::with_game(&[
             "validate",

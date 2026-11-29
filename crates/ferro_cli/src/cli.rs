@@ -12,9 +12,14 @@ use crate::commands::import::ImportArgs;
 use crate::commands::inspect::InspectArgs;
 use crate::commands::new::NewArgs;
 use crate::commands::query::QueryArgs;
+use crate::commands::record::RecordArgs;
+use crate::commands::render::RenderArgs;
 use crate::commands::replay::ReplayArgs;
+use crate::commands::run::RunArgs;
 use crate::commands::scenario::ScenarioArgs;
 use crate::commands::schema::SchemaArgs;
+use crate::commands::sheet::SheetArgs;
+use crate::commands::shot::ShotArgs;
 use crate::commands::sim::SimArgs;
 use crate::commands::validate::ValidateArgs;
 
@@ -69,6 +74,16 @@ pub enum Command {
     Import(ImportArgs),
     /// Inspect the imported assets (`ferro assets licenses`).
     Assets(AssetsArgs),
+    /// Run a scene headless with offscreen rendering: a PNG at each tick of --shot.
+    Render(RenderArgs),
+    /// One screenshot of a scene, from a camera, optionally with a debug view.
+    Shot(ShotArgs),
+    /// A contact sheet of several cameras and views of a scene in one PNG.
+    Sheet(SheetArgs),
+    /// Play a scene in a window, with the HUD, the pause menu (Esc) and hot reload.
+    Run(RunArgs),
+    /// Play a scene in a window and record the input (recordings/<scene>-NNN.input.ron).
+    Record(RecordArgs),
 }
 
 impl Command {
@@ -86,6 +101,11 @@ impl Command {
             Self::New(_) => "new",
             Self::Import(_) => "import",
             Self::Assets(args) => args.command.name(),
+            Self::Render(_) => "render",
+            Self::Shot(_) => "shot",
+            Self::Sheet(_) => "sheet",
+            Self::Run(_) => "run",
+            Self::Record(_) => "record",
         }
     }
 }
@@ -276,6 +296,90 @@ mod tests {
             Some("diff")
         );
         assert!(parse(&["diff", "a.json"]).is_err(), "two snapshots");
+    }
+
+    #[test]
+    fn the_window_commands_parse_with_their_defaults() {
+        let cli = Cli::try_parse_from([
+            "ferro",
+            "run",
+            "scenes/range_a.ron",
+            "--record",
+            "session.input.ron",
+            "--frame-cap",
+            "240",
+            "--sensitivity",
+            "0.35",
+            "--no-vsync",
+        ])
+        .expect("valid command line");
+        let Some(Command::Run(args)) = cli.command else {
+            panic!("expected run");
+        };
+        assert_eq!(args.play.scene, "scenes/range_a.ron");
+        assert_eq!(args.out, PathBuf::from("out"));
+        assert_eq!(args.record, Some(PathBuf::from("session.input.ron")));
+        assert_eq!((args.play.frame_cap, args.play.no_vsync), (240, true));
+        assert_eq!(args.play.sensitivity, Some(0.35));
+        assert_eq!(args.play.size.to_string(), "1280x720");
+        assert_eq!(args.play.volume, 100.0);
+        assert!(!args.play.no_reload && !args.play.fullscreen);
+
+        let cli = Cli::try_parse_from(["ferro", "record", "s.ron", "--out", "a.input.ron"])
+            .expect("valid command line");
+        let Some(Command::Record(args)) = cli.command else {
+            panic!("expected record");
+        };
+        assert_eq!(args.out, Some(PathBuf::from("a.input.ron")));
+        assert_eq!(args.run_out, PathBuf::from("out"));
+        assert!(Cli::try_parse_from(["ferro", "run", "s.ron", "--frames", "0"]).is_err());
+        assert!(Cli::try_parse_from(["ferro", "record", "s.ron", "--record", "x"]).is_err());
+    }
+
+    #[test]
+    fn the_render_commands_parse_with_their_defaults() {
+        let cli = Cli::try_parse_from([
+            "ferro",
+            "render",
+            "scenes/range_a.ron",
+            "--shot",
+            "0,64,127",
+            "--view",
+            "albedo",
+        ])
+        .expect("valid command line");
+        let Some(Command::Render(args)) = cli.command else {
+            panic!("expected render");
+        };
+        assert_eq!(args.shot, [0, 64, 127]);
+        assert_eq!(args.view.name(), "albedo");
+        assert_eq!((args.width, args.height), (960, 540), "the golden size");
+        assert_eq!(args.camera, None);
+
+        let cli = Cli::try_parse_from(["ferro", "shot", "s.ron", "--camera", "cam", "--tick", "3"])
+            .expect("valid command line");
+        let Some(Command::Shot(args)) = cli.command else {
+            panic!("expected shot");
+        };
+        assert_eq!(
+            (args.camera.as_deref(), args.tick, args.view.name()),
+            (Some("cam"), Some(3), "lit")
+        );
+
+        let cli = Cli::try_parse_from(["ferro", "sheet", "s.ron", "--views", "lit,normals"])
+            .expect("valid command line");
+        let Some(Command::Sheet(args)) = cli.command else {
+            panic!("expected sheet");
+        };
+        assert!(args.cameras.is_empty(), "every camera by default");
+        let views: Vec<&str> = args.views.iter().map(|view| view.name()).collect();
+        assert_eq!(views, ["lit", "normals"]);
+        assert_eq!((args.width, args.height), (480, 270));
+        assert!(
+            Cli::try_parse_from(["ferro", "shot", "s.ron", "--width", "0"]).is_err(),
+            "sizes start at 1"
+        );
+        assert!(Cli::try_parse_from(["ferro", "sheet", "s.ron", "--views", "lit,shiny"]).is_err());
     }
 
     #[test]

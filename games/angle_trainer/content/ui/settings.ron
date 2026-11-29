@@ -1,0 +1,36 @@
+// ui/settings.ron: the trainer's settings (ADR-0080, ADR-0112). The values are the runner's
+// `settings.*` keys: the sensitivity is Valorant's (0.07 degrees per count times the value), the
+// field of view in vertical degrees, the volume from 0 to 100, the fps cap (0 = none) and
+// vertical sync. Arrows or WASD change the value, Esc goes back to the pause menu.
+Screen(
+    nodes: [
+        Rect(id: "dim", color: "#000000B3"),
+        Rect(id: "panel", anchor: Center, offset: (0, 20), size: (880, 560), color: "#0E1218"),
+        Text(id: "title", anchor: Center, offset: (0, -212), text: Literal("IMPOSTAZIONI"), font_size: 52,
+             bold: true),
+    ],
+    menu: (
+        anchor: Center,
+        offset: (0, 60),
+        item_size: (800, 60),
+        spacing: 8,
+        font_size: 26,
+        items: [
+            Slider(id: "sensitivity", label: "Sensibilità (Valorant)", key: "settings.sensitivity",
+                   min: 0.05, max: 5, step: 0.01, format: "{:.2}"),
+            Slider(id: "fov", label: "Campo visivo", key: "settings.fov", min: 60, max: 130, step: 1,
+                   format: "{:.0}°"),
+            Slider(id: "volume", label: "Volume", key: "settings.volume", min: 0, max: 100, step: 5,
+                   format: "{:.0}%"),
+            Choice(id: "frame_cap", label: "Limite fps", key: "settings.frame_cap", options: [
+                (label: "Nessuno", value: Number(0)), (label: "60", value: Number(60)),
+                (label: "144", value: Number(144)), (label: "165", value: Number(165)),
+                (label: "240", value: Number(240)), (label: "360", value: Number(360)),
+            ]),
+            Choice(id: "vsync", label: "Sincronia verticale", key: "settings.vsync", options: [
+                (label: "Sì", value: Bool(true)), (label: "No", value: Bool(false)),
+            ]),
+            Button(id: "back", label: "INDIETRO", action: Back),
+        ],
+    ),
+)

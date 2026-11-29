@@ -1,0 +1,13 @@
+// The runner's notice panel (ADR-0112): problems the player must see while they last, such as a
+// content file that no longer loads after a hot reload. Drawn over the HUD and under the menus;
+// `notice.text` holds the lines and `notice.visible` is true while there is a problem.
+Screen(
+    nodes: [
+        Rect(id: "notice_panel", anchor: TopLeft, offset: (24, 160), size: (1320, 340), color: "#140A0AD9",
+             visible: "notice.visible"),
+        Rect(id: "notice_bar", anchor: TopLeft, offset: (24, 160), size: (6, 340), color: "#FF4655",
+             visible: "notice.visible"),
+        Text(id: "notice_text", anchor: TopLeft, offset: (46, 174), text: Bind(key: "notice.text", format: "{}"),
+             font_size: 20, color: "#FFE08A", shadow: "#000000B3", visible: "notice.visible"),
+    ],
+)

@@ -1,4 +1,37 @@
-// style/default.ron: the global look of the trainer (tonemapper, exposure, color grading).
-// Its format belongs to the renderer and arrives in M4; until then scenes only reference this
-// file and the loader checks that it exists.
-()
+// style/default.ron: the global look of the trainer (design §2, ADR-0105), a copy of the engine's
+// default look (crates/ferro_render/content/style/default.ron) to tune here. Every field may be
+// left out to keep its default; scenes name this file with `style: "style/default.ron"`.
+Style(
+    // Exposure correction in stops, -16 to 16.
+    exposure_ev: 0.0,
+    // Display curve: agx (neutral, provisional default), aces_fitted, none.
+    tonemapper: agx,
+    // Multiplier of the indirect light (sky or HDR environment, light probes), 0 to 16.
+    indirect_intensity: 1.0,
+    // Sun shadows: tint of the light left in full shadow, how much of the sun they remove
+    // (0 to 1) and the width of their soft edge (PCF radius in texels, 0 to 4).
+    shadows: (
+        color: (0.0, 0.0, 0.0),
+        intensity: 1.0,
+        softness: 1.0,
+    ),
+    // Screen-space ambient occlusion on the indirect light: reach in meters (0.05 to 5) and
+    // exponent (0 off, 1 plain, up to 4).
+    ssao: (
+        radius: 0.5,
+        intensity: 1.0,
+    ),
+    // Bloom of the bright parts: amount (0 off, up to 4), exposed radiance where it starts
+    // (0 to 64) and the softness of that threshold (0 to 1).
+    bloom: (
+        intensity: 0.2,
+        threshold: 1.0,
+        knee: 0.5,
+    ),
+    // Color grading: a .cube 3D LUT relative to content/ (None: identity) and its strength.
+    lut: None,
+    lut_strength: 1.0,
+    // Darkening of the corners (0 to 1) and contrast-adaptive sharpening (0 off, up to 1).
+    vignette: 0.2,
+    sharpening: 0.0,
+)

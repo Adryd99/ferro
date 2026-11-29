@@ -16,7 +16,7 @@ use serde_json::Value;
 
 /// The state hash of the range after 1000 ticks, on every platform (the same constant as the
 /// trainer's own test, `games/angle_trainer/tests/round_trip.rs`).
-const RANGE_A_HASH_1000: &str = "18e8268d4afcdc23";
+const RANGE_A_HASH_1000: &str = "beb807d9cf83e1ca";
 
 fn lines(file: &Path) -> Vec<String> {
     fs::read_to_string(file)
@@ -43,7 +43,7 @@ fn a_scene_file_runs_with_its_own_seed_unless_one_is_given() {
     assert_eq!(data["seed"], 42, "the scene's seed");
     assert_eq!(data["first_tick"], 0);
     assert_eq!(data["ticks"], 1000);
-    assert_eq!(data["entities"], 6);
+    assert_eq!(data["entities"], 8);
     assert_eq!(data["final_hash"], RANGE_A_HASH_1000);
     let run: Value =
         serde_json::from_str(&fs::read_to_string(dir.join("run.json")).expect("run.json"))
@@ -260,7 +260,8 @@ fn set_changes_fields_after_loading_and_after_restoring() {
         (
             "bot_9:Health.max=1",
             "--set `bot_9:Health.max=1`: no entity is called `bot_9`; did you mean `bot_1`? \
-             entities: floor, bot_1, bot_1/body, bot_1/head, bot_1/weapon, player_spawn",
+             entities: floor, bot_1, bot_1/body, bot_1/head, bot_1/weapon, player_spawn, \
+             cam_player_start, cam_overview",
         ),
     ] {
         let error = failure(1, &["inspect", "scenes/range_a.ron", "--set", set]);

@@ -28,6 +28,15 @@
 //! - [`gameplay`] is the engine gameplay the games share: sub-tick hitscan shots tested against
 //!   the hitboxes where the screen showed them, with a pose history and the `Shot` event
 //!   (ADR-0009, ADR-0120), and the eye of the FPS controller (ADR-0121).
+//! - [`render`] draws the world: the extract to the renderer's scene (camera, meshes,
+//!   materials, interpolation, GPU cache and its invalidation, ADR-0110; local lights, the
+//!   procedural sky and the sky image, the style's look and the highlights, ADR-0113) and the
+//!   offscreen captures of `ferro render`, `ferro shot` and `ferro sheet` (ADR-0111).
+//! - [`session`] is a game played in a window, without the window (ADR-0112): live input with
+//!   sub-tick event times, the fixed step with pauses, the HUD and the menus, the player's
+//!   settings, recording, the run files ([`RunRecorder`]) and hot reload, all driven by the
+//!   caller's clock; `window` (feature `window`) opens the winit window of `ferro run`
+//!   around it.
 //!
 //! ```
 //! use ferro_app::{App, Phase, RunOptions, run_headless};
@@ -57,9 +66,14 @@ pub mod gameplay;
 mod headless;
 pub mod output;
 mod phase;
+mod recorder;
+pub mod render;
 mod scene;
 mod schedule;
+pub mod session;
 mod watch;
+#[cfg(feature = "window")]
+pub mod window;
 
 pub use app::{App, RestoreError, TickProfile, TickReport};
 pub use builder::{AppBuilder, BuildError, SetupError};
@@ -69,8 +83,9 @@ pub use game::{Game, PROPAGATE_TRANSFORMS, SceneApp, SceneAppError, SceneId, add
 pub use headless::{
     HeadlessRun, IssueKind, RunIssue, RunOptions, RunReport, SystemSummary, run_headless,
 };
-pub use output::{EventLine, MetricsLine, OutputError, TickHash};
+pub use output::{EventLine, FrameLine, MetricsEntry, MetricsLine, OutputError, TickHash};
 pub use phase::{Phase, UnknownPhase};
+pub use recorder::RunRecorder;
 pub use scene::{BUILTIN_PREFIX, BuiltinScene, find_builtin};
 pub use schedule::{APPLY_COMMANDS, SystemInfo};
 pub use watch::{ContentWatcher, ReloadPlan, WatchError};

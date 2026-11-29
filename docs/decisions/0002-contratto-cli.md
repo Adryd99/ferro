@@ -4,6 +4,7 @@
 - Data: 2026-11-28
 - Milestone: M0
 - Precisata da: [ADR-0099](0099-comandi-della-cli-per-i-contenuti.md) (`error.diagnostics`, tipo `test_failed`), [ADR-0131](0131-comandi-della-cli-per-gli-asset.md) (tipo `tool`: uno strumento esterno, Blender, manca o fallisce)
+- Precisata da: [ADR-0111](0111-comandi-di-render-offscreen.md) (tipo `gpu_unavailable`, codice 3)
 
 ## Contesto
 

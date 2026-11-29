@@ -7,9 +7,14 @@ pub mod import;
 pub mod inspect;
 pub mod new;
 pub mod query;
+pub mod record;
+pub mod render;
 pub mod replay;
+pub mod run;
 pub mod scenario;
 pub mod schema;
+pub mod sheet;
+pub mod shot;
 pub mod sim;
 pub mod validate;
 
@@ -30,5 +35,10 @@ pub fn run(command: &Command, global: &GlobalArgs) -> Result<Exit, Failure> {
         Command::New(args) => new::run(args, global),
         Command::Import(args) => import::run(args, global),
         Command::Assets(args) => assets::run(args, global),
+        Command::Render(args) => render::run(args, global),
+        Command::Shot(args) => shot::run(args, global),
+        Command::Sheet(args) => sheet::run(args, global),
+        Command::Run(args) => run::run(args, global),
+        Command::Record(args) => record::run(args, global),
     }
 }

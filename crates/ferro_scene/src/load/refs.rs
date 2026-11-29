@@ -8,6 +8,7 @@ use serde_json::Value;
 use super::Loader;
 use super::entity::Scope;
 use super::written::Written;
+use crate::limits::{FieldIssue, component_issues};
 use crate::material::Material;
 use crate::mesh::MeshRenderer;
 use crate::scene_data::Dependency;
@@ -40,7 +41,7 @@ impl Loader<'_> {
 
     /// Checks what a component value read from `slice` refers to (asset paths found through
     /// its schema, ADR-0093) and the engine's own rules for it (one mesh source and a valid
-    /// material for `MeshRenderer`).
+    /// material for `MeshRenderer`, the ranges of cameras and lights).
     pub(super) fn check_value(
         &mut self,
         component: &str,
@@ -69,6 +70,35 @@ impl Loader<'_> {
         }
         if component == MeshRenderer::NAME {
             self.mesh_source(value, &written);
+        }
+        self.ranges(component, value, &written, scope);
+    }
+
+    /// Reports the fields of a camera or light outside their limits (ADR-0110) at the field, or
+    /// at the written field a limit compares it with (`near` for `far > near`) when only that
+    /// one is written. An override reports only the limits its fields can break: the others
+    /// are checked where the values come from.
+    fn ranges(&mut self, component: &str, value: &Value, written: &Written<'_>, scope: Scope) {
+        for issue in component_issues(component, value).unwrap_or_default() {
+            let Some(at) = issue_field(&issue, written, scope) else {
+                continue;
+            };
+            let diagnostic = if at == issue.field {
+                Diagnostic::error(format!(
+                    "`{component}` field `{}` is out of range",
+                    issue.field
+                ))
+                .expected(issue.expected)
+                .found(issue.found)
+            } else {
+                Diagnostic::error(format!(
+                    "`{component}` field `{at}` puts `{}` out of range",
+                    issue.field
+                ))
+                .expected(format!("`{}`: {}", issue.field, issue.expected))
+                .found(format!("`{}` {}", issue.field, issue.found))
+            };
+            self.push(written.at_value(diagnostic, at));
         }
     }
 
@@ -131,4 +161,17 @@ impl Loader<'_> {
         }
         Some(material)
     }
+}
+
+/// The field of `written` where `issue` is reported: its own field if written, else the
+/// related field of its limit if written, else its own field for a whole value (at the value)
+/// and nothing for an override, which cannot have broken it.
+fn issue_field(issue: &FieldIssue, written: &Written<'_>, scope: Scope) -> Option<&'static str> {
+    if written.has(issue.field) {
+        return Some(issue.field);
+    }
+    if let Some(related) = issue.related.filter(|related| written.has(related)) {
+        return Some(related);
+    }
+    (scope == Scope::All).then_some(issue.field)
 }

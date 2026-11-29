@@ -22,7 +22,7 @@ fn names(data: &Value) -> Vec<String> {
 fn inspect_prints_the_whole_state_or_one_entity() {
     let data = success("inspect", &["scenes/range_a.ron"]);
     assert_eq!(data["scene"], "scenes/range_a.ron");
-    assert_eq!(data["entities"], 6);
+    assert_eq!(data["entities"], 8);
     let snapshot = &data["snapshot"];
     let names: Vec<&str> = snapshot["entities"]
         .as_array()
@@ -38,7 +38,9 @@ fn inspect_prints_the_whole_state_or_one_entity() {
             "bot_1/body",
             "bot_1/head",
             "bot_1/weapon",
-            "player_spawn"
+            "player_spawn",
+            "cam_player_start",
+            "cam_overview"
         ]
     );
     assert_eq!(snapshot["resources"]["SimTime"]["tick"], 0);
@@ -105,7 +107,7 @@ fn inspect_out_writes_the_whole_snapshot_even_for_one_entity() {
     assert_eq!(data["entity"]["name"], "bot_1");
     let written: Value =
         serde_json::from_str(&fs::read_to_string(&file).expect("written")).expect("JSON");
-    assert_eq!(written["entities"].as_array().map(Vec::len), Some(6));
+    assert_eq!(written["entities"].as_array().map(Vec::len), Some(8));
     assert_eq!(written["resources"]["SimTime"]["tick"], 11);
 
     let out = ferro(&[
@@ -119,7 +121,7 @@ fn inspect_out_writes_the_whole_snapshot_even_for_one_entity() {
     assert_eq!(code(&out), Some(0));
     let text = stdout(&out);
     assert!(
-        text.starts_with("scenes/range_a.ron at tick 10: 6 entities, state hash "),
+        text.starts_with("scenes/range_a.ron at tick 10: 8 entities, state hash "),
         "{text}"
     );
     assert!(text.trim_end().ends_with("bot.json"), "{text}");
@@ -133,7 +135,7 @@ fn query_lists_the_entities_that_match_at_a_tick() {
     );
     assert_eq!(names(&data), ["bot_1/body", "bot_1/weapon"]);
     assert_eq!(data["count"], 2);
-    assert_eq!(data["entities"], 6);
+    assert_eq!(data["entities"], 8);
     assert_eq!(data["paths"], json!(["MeshRenderer.primitive"]));
     assert_eq!(
         data["matches"][0]["values"],
@@ -171,7 +173,7 @@ fn query_lists_the_entities_that_match_at_a_tick() {
     assert_eq!(
         stdout(&out),
         "bot_1 (1v0): Health.max = 150\n\
-         1 of 6 entities matches `Health.max >= 150` in scenes/range_a.ron right after loading\n"
+         1 of 8 entities matches `Health.max >= 150` in scenes/range_a.ron right after loading\n"
     );
 }
 

@@ -93,6 +93,10 @@ Cosa cambia per il codice, i test, la CI e il lavoro dell'agente.
 | [0104](0104-post-processing.md) | Post-processing — bloom dual filter, LUT 3D, vignetta e sharpening | Accettata |
 | [0105](0105-file-di-stile.md) | File di stile — formato `Style(...)` e conversione in `RenderSettings` | Accettata |
 | [0106](0106-scena-di-riferimento-e-golden.md) | Scena di riferimento dello stile, golden del renderer e validazione del look | Accettata |
+| [0110](0110-camera-luci-ed-estrazione.md) | Camera e luci nei contenuti, estrazione del mondo per il renderer | Accettata |
+| [0111](0111-comandi-di-render-offscreen.md) | Comandi di render offscreen — `ferro render`, `ferro shot`, `ferro sheet` | Accettata |
+| [0112](0112-runner-con-finestra.md) | Runner con finestra — sessione di gioco, `ferro run` e `ferro record` | Accettata |
+| [0113](0113-m4-nell-estrazione-e-camera-del-giocatore.md) | Il renderer di M4 nell'estrazione — ambiente dei contenuti, luci, stile, evidenziazione e camera del giocatore | Accettata |
 | [0120](0120-sparo-hitscan-sub-tick.md) | Sparo hitscan sub-tick — storia delle pose, valutazione del colpo, evento `Shot` | Accettata |
 | [0121](0121-controller-fps-da-file-di-scena.md) | Controller FPS da file di scena — gameplay in ogni app di gioco, occhio con il pitch, giocatore e percorso del trainer | Accettata |
 | [0122](0122-ferro-replay.md) | `ferro replay` — replay headless di una registrazione e confronto degli hash tick per tick | Accettata |

@@ -136,6 +136,48 @@ impl MetricsLine {
     }
 }
 
+/// One frame line of `metrics.jsonl` in a run with a window (ADR-0112): written after the tick
+/// lines of the frame, for every presented frame. Times are real nanoseconds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FrameLine {
+    /// Index of the presented frame, from 0.
+    pub frame: u64,
+    /// The next tick to simulate when the frame was drawn (`SimTime.tick`): the frame showed
+    /// the states after ticks `tick - 2` and `tick - 1` blended by `alpha`.
+    pub tick: Tick,
+    /// Ticks run in this frame.
+    pub ticks: u32,
+    /// Whole ticks of time dropped by the catch-up limit in this frame.
+    pub dropped: u64,
+    /// Interpolation factor the frame was drawn with.
+    pub alpha: f32,
+    /// Real time since the previous frame started.
+    pub frame_ns: u64,
+    /// Time of the ticks of this frame.
+    pub update_ns: u64,
+    /// Time of the extract.
+    pub extract_ns: u64,
+    /// Time of rendering, the UI overlay and presenting.
+    pub render_ns: u64,
+    /// Draw calls of the renderer's passes.
+    pub draw_calls: u32,
+    /// Mesh instances drawn.
+    pub instances: u32,
+    /// Triangles submitted.
+    pub triangles: u64,
+}
+
+/// A line of `metrics.jsonl`: a tick, or a frame of a run with a window (which has `frame`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum MetricsEntry {
+    /// A presented frame.
+    Frame(FrameLine),
+    /// A tick.
+    Tick(MetricsLine),
+}
+
 /// A duration in whole nanoseconds (saturating).
 pub(crate) fn nanos(duration: std::time::Duration) -> u64 {
     u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
@@ -258,6 +300,11 @@ impl RunFiles {
         self.metrics.write(line)
     }
 
+    /// Appends a frame line to `metrics.jsonl`.
+    pub(crate) fn frame(&mut self, line: &FrameLine) -> Result<(), OutputError> {
+        self.metrics.write(line)
+    }
+
     /// Flushes the JSON Lines files and writes `snapshot.json` (if `snapshot` is given: the
     /// final state as indented JSON) and `run.json`.
     pub(crate) fn finish(
@@ -292,7 +339,7 @@ mod tests {
     use serde::Deserialize;
     use serde_json::{Value, json};
 
-    use super::{EventLine, MetricsLine, TickHash};
+    use super::{EventLine, FrameLine, MetricsEntry, MetricsLine, TickHash};
     use crate::app::TickProfile;
     use crate::phase::Phase;
     use crate::schedule::SystemInfo;
@@ -402,5 +449,35 @@ mod tests {
             serde_json::to_string(&line).expect("json"),
             r#"{"tick":4,"tick_ns":2000,"entities":10,"events":3,"systems":{"zeta":1500,"apply_commands":200}}"#
         );
+    }
+
+    #[test]
+    fn frame_lines_and_tick_lines_share_metrics_jsonl() {
+        let frame = FrameLine {
+            frame: 3,
+            tick: Tick(10),
+            ticks: 2,
+            dropped: 0,
+            alpha: 0.25,
+            frame_ns: 4_000_000,
+            update_ns: 30_000,
+            extract_ns: 20_000,
+            render_ns: 900_000,
+            draw_calls: 6,
+            instances: 4,
+            triangles: 2236,
+        };
+        let text = serde_json::to_string(&frame).expect("json");
+        assert!(
+            text.starts_with(r#"{"frame":3,"tick":10,"ticks":2,"#),
+            "{text}"
+        );
+        let tick = r#"{"tick":4,"tick_ns":2000,"entities":10,"events":3,"systems":{}}"#;
+        let entries: Vec<MetricsEntry> = [text.as_str(), tick]
+            .iter()
+            .map(|line| serde_json::from_str(line).expect("a metrics line"))
+            .collect();
+        assert_eq!(entries[0], MetricsEntry::Frame(frame));
+        assert!(matches!(&entries[1], MetricsEntry::Tick(line) if line.tick == Tick(4)));
     }
 }

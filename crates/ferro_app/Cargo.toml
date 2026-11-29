@@ -8,8 +8,9 @@ publish.workspace = true
 
 [features]
 default = ["window", "audio-device"]
-# Windowed runner (winit, M3). Headless builds use `--no-default-features` (ADR-0001).
-window = []
+# Windowed runner (winit, `ferro run`, ADR-0112). Headless builds use `--no-default-features`
+# (ADR-0001).
+window = ["dep:winit", "ferro_input/window"]
 # Real audio output for `AudioOutput::Device` (ADR-0062, ADR-0140); without it the device
 # falls back to the null backend.
 audio-device = ["ferro_audio/audio-device"]
@@ -22,6 +23,11 @@ ferro_ecs.workspace = true
 ferro_input.workspace = true
 ferro_physics.workspace = true
 ferro_scene.workspace = true
+# Rendering of the world (ADR-0110): models and textures from the content folder, the renderer.
+ferro_assets.workspace = true
+ferro_render.workspace = true
+# HUD, notices and menus of the window session (ADR-0112).
+ferro_ui.workspace = true
 indexmap.workspace = true
 # Content watcher for hot reload (ADR-0098); the debouncer groups the events of one save.
 notify.workspace = true
@@ -31,8 +37,12 @@ serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+# The window of `ferro run` (feature `window`, ADR-0112).
+winit = { workspace = true, optional = true }
 
 [dev-dependencies]
+# Writes the PNG textures and HDR sky images of the extract tests.
+image.workspace = true
 tempfile.workspace = true
 
 [lints]

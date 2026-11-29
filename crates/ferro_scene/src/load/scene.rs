@@ -70,10 +70,11 @@ impl Loader<'_> {
         })
     }
 
-    /// Reads the scene's `environment`, written in `slice`, and checks the files it names.
-    /// They are found through the schema of the registered `Environment` resource (ADR-0093),
-    /// so a field added later is checked too. `None` when it is written `None` or does not
-    /// parse (reported, and the rest of the scene is still checked).
+    /// Reads the scene's `environment`, written in `slice`, and checks the files it names and
+    /// the ranges of its values (at the field, ADR-0113). The files are found through the schema
+    /// of the registered `Environment` resource (ADR-0093), so a field added later is checked
+    /// too. `None` when it is written `None` or does not parse (reported, and the rest of the
+    /// scene is still checked).
     fn environment(&mut self, slice: RonSlice<'_>) -> Option<Environment> {
         let environment = match slice.parse::<Option<Environment>>() {
             Ok(environment) => environment?,
@@ -99,6 +100,15 @@ impl Loader<'_> {
                 }
             }
             Err(diagnostic) => self.push(written.at_value(diagnostic, "")),
+        }
+        for issue in environment.issues() {
+            let diagnostic = Diagnostic::error(format!(
+                "`Environment` field `{}` is out of range",
+                issue.field
+            ))
+            .expected(issue.expected)
+            .found(issue.found);
+            self.push(written.at_value(diagnostic, issue.field));
         }
         Some(environment)
     }

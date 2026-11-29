@@ -1,0 +1,40 @@
+// ui/hud.ron: the trainer's HUD in `ferro run` (ADR-0080, ADR-0112). Sizes in reference pixels
+// of 1920x1080. The keys read the runner (`frame.fps`, `run.recording`) and the world
+// (`Resource.field`, `entity.Component.field`, with `-` instead of `/` in hierarchical names).
+// Statistics, time and ammunition come with the gameplay (M9). The texts on screen are Italian.
+Screen(
+    nodes: [
+        // Top left: the simulation tick and the frames per second.
+        Rect(id: "run_panel", anchor: TopLeft, offset: (24, 24), size: (300, 112), color: "#0B0F14B8"),
+        Text(id: "tick_label", anchor: TopLeft, offset: (44, 36), text: Literal("TICK"), font_size: 18,
+             color: "#9AA4AF"),
+        Text(id: "tick", anchor: TopLeft, offset: (44, 58), text: Bind(key: "SimTime.tick", format: "{}"),
+             font_size: 40, bold: true, shadow: "#00000099"),
+        Text(id: "fps_label", anchor: TopLeft, offset: (190, 36), text: Literal("FPS"), font_size: 18,
+             color: "#9AA4AF"),
+        Text(id: "fps", anchor: TopLeft, offset: (190, 58), text: Bind(key: "frame.fps", format: "{:.0}"),
+             font_size: 40, bold: true, shadow: "#00000099"),
+
+        // Top right: the bot and its peek.
+        Text(id: "bot", anchor: TopRight, offset: (-32, 32), text: Literal("BOT 1"), font_size: 30, bold: true,
+             shadow: "#00000099"),
+        Text(id: "bot_reaction", anchor: TopRight, offset: (-32, 72),
+             text: Bind(key: "bot_1.BotBrain.reaction_ms", format: "reazione {} ms"), font_size: 20,
+             color: "#C8CDD2", shadow: "#00000099"),
+        Text(id: "bot_peek", anchor: TopRight, offset: (-32, 100),
+             text: Bind(key: "bot_1.PeekMotion.offset", format: "fuori di {:.2} m"), font_size: 20,
+             color: "#C8CDD2", shadow: "#00000099"),
+
+        // A recording in progress (`ferro record`, `ferro run --record`).
+        Text(id: "recording", anchor: Top, offset: (0, 28), text: Literal("REGISTRAZIONE"), font_size: 24,
+             bold: true, color: "#FF4655", shadow: "#000000B3", visible: "run.recording"),
+
+        // Bottom left: how to open the menu.
+        Text(id: "hint", anchor: BottomLeft, offset: (32, -28), text: Literal("ESC  pausa e impostazioni"),
+             font_size: 18, color: "#9AA4AF", shadow: "#00000099"),
+
+        // The crosshair, over everything.
+        Crosshair(id: "crosshair", style: (color: "#00FFFF", thickness: 2, length: 7, gap: 4, dot: true,
+                  outline: (thickness: 1, opacity: 0.65))),
+    ],
+)

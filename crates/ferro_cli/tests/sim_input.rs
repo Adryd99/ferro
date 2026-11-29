@@ -31,8 +31,9 @@ const WALK: &str = r#"Scene(
 
 /// The state hash at the end of the walk with the trainer's systems, on every platform. The
 /// library test of `ferro_app` (`tests/engine.rs`) runs the same walk without them and has
-/// another hash: the trainer's `bot_peek` creates its random stream, part of `WorldRng`.
-const WALK_HASH: &str = "1d8312c3456e6d36";
+/// another hash: the trainer's `bot_peek` creates its random stream, part of `WorldRng`. It was
+/// `1d8312c3456e6d36` before the `Environment` change of ADR-0113.
+const WALK_HASH: &str = "ebb6edd4e40c68a5";
 
 /// The recording of the walk: forward from tick 0, 28 degrees to the left at tick 64, stop at
 /// tick 128; 192 ticks.

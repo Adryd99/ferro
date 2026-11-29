@@ -48,11 +48,14 @@ fn every_content_file_is_valid() {
             assert!(problems.is_empty(), "{file}:\n{}", listing(&problems));
             checked.push(format!("recording:{file}"));
         } else {
-            // Scenarios are checked by `ferro validate` and run by the CLI's tests (ADR-0160).
+            // UI screens and scenarios have their own formats, which `ferro validate` checks
+            // (`crates/ferro_cli/tests/validate.rs`); scenarios are run by the CLI's tests (ADR-0160).
             assert!(
-                file.path().starts_with("style/") || file.path().starts_with("scenarios/"),
-                "{file} is neither a scene, a prefab, a material, input, a style file nor a \
-                 scenario"
+                ["style/", "ui/", "scenarios/"]
+                    .iter()
+                    .any(|folder| file.path().starts_with(folder)),
+                "{file} is neither a scene, a prefab, a material, input, a style file, a UI \
+                 screen nor a scenario"
             );
         }
     }
@@ -86,13 +89,16 @@ fn every_content_file_is_used() {
             .unwrap_or_else(|error| panic!("{}", listing(&error.diagnostics)));
         used.extend(data.dependencies.keys().map(ToString::to_string));
     }
-    // The bindings of every app of the game (ADR-0140) and the session of M6 with the hashes
-    // of its replay on Windows (ADR-0122).
+    // The bindings of every app of the game (ADR-0140), the session of M6 with the hashes of
+    // its replay on Windows (ADR-0122) and the screens of the window runner (ADR-0112).
     used.extend(
         [
             "input/bindings.ron",
             "recordings/course_session.hashes.jsonl",
             "recordings/course_session.input.ron",
+            "ui/hud.ron",
+            "ui/pause.ron",
+            "ui/settings.ron",
         ]
         .map(str::to_owned),
     );
@@ -109,7 +115,7 @@ fn every_content_file_is_used() {
 }
 
 #[test]
-fn fps_course_has_the_player_a_floor_a_wall_a_ledge_and_a_bot() {
+fn fps_course_has_the_player_a_floor_a_wall_a_ledge_a_bot_and_a_camera() {
     let root = GAME.content_root();
     let scene = GAME
         .load_scene(
@@ -129,7 +135,8 @@ fn fps_course_has_the_player_a_floor_a_wall_a_ledge_and_a_bot() {
             "bot_1/head",
             "bot_1/weapon",
             "player",
-            "player/eye"
+            "player/eye",
+            "cam_overview"
         ]
     );
     let player = scene.entity("player").expect("player");
@@ -147,9 +154,10 @@ fn fps_course_has_the_player_a_floor_a_wall_a_ledge_and_a_bot() {
         "the character controller is the capsule (ADR-0042)"
     );
     assert_eq!(player.world.translation, Vec3::ZERO);
-    // The camera sits where the shots start (ADR-0120, ADR-0121).
+    // The camera sits where the shots start (ADR-0120, ADR-0121): the primary one (ADR-0113).
     let eye = scene.entity("player/eye").expect("eye");
     assert!(eye.components.contains_key("Eye"));
+    assert_eq!(eye.components["Camera"]["primary"], true);
     let height = player.components["Hitscan"]["eye_height"]
         .as_f64()
         .expect("a number") as f32;
@@ -284,10 +292,20 @@ fn range_a_is_the_design_scene_built_from_primitives() {
             "bot_1/body",
             "bot_1/head",
             "bot_1/weapon",
-            "player_spawn"
+            "player_spawn",
+            "cam_player_start",
+            "cam_overview"
         ]
     );
     assert_eq!(scene.seed, Some(42));
+    let start = scene
+        .entity("cam_player_start")
+        .expect("the player's camera");
+    assert_eq!(
+        start.components["Camera"]["primary"],
+        serde_json::json!(true),
+        "the default camera of shots and of the window (ADR-0110)"
+    );
     let bot = scene.entity("bot_1").expect("bot");
     assert_eq!(
         bot.components["BotBrain"],
@@ -318,15 +336,16 @@ fn the_broken_examples_give_the_expected_diagnostics() {
              prefabs/loop_b.ron -> prefabs/loop_a.ron (field `children[0].prefab`, expected a \
              prefab that does not contain itself, found prefabs/loop_a.ron -> \
              prefabs/loop_b.ron -> prefabs/loop_a.ron)",
-            // The trainer's components and those of the engine's subsystems (ADR-0140) and
-            // gameplay (ADR-0121).
+            // The trainer's components and those of the engine's subsystems (ADR-0140),
+            // gameplay (ADR-0121) and content (ADR-0110, ADR-0113).
             "scenes/broken.ron:5:24: error: unknown component `BotBrian`; did you mean \
              `BotBrain`? (field `entities[0].components.BotBrian`, expected one of \
-             `AudioEmitter`, `AudioListener`, `BodyVelocity`, `BotBrain`, \
+             `AudioEmitter`, `AudioListener`, `BodyVelocity`, `BotBrain`, `Camera`, \
              `CharacterController`, `Collider`, `CollisionFile`, `CollisionLayers`, `Eye`, \
-             `Health`, `Hitboxes`, `Hitscan`, `InputControlled`, `MeshRenderer`, `MoveIntent`, \
-             `MoveState`, `MovementParams`, `PeekMotion`, `PoseHistory`, `RigidBody`, \
-             `SpawnPoint`, `TickStartView`, `ViewAngles`, found `BotBrian`)",
+             `Health`, `Highlight`, `Hitboxes`, `Hitscan`, `InputControlled`, `MeshRenderer`, \
+             `MoveIntent`, `MoveState`, `MovementParams`, `PeekMotion`, `PointLight`, \
+             `PoseHistory`, `RigidBody`, `SpawnPoint`, `SpotLight`, `TickStartView`, \
+             `ViewAngles`, found `BotBrian`)",
             "scenes/broken.ron:6:54: error: `BotBrain` has no field `peak`; available: \
              `peek`, `reaction_ms`; did you mean `peek`? (field \
              `entities[0].overrides.BotBrain.peak`, expected one of `peek`, `reaction_ms`, \

@@ -123,13 +123,13 @@ fn give_collision_files(world: &mut World, root: &ContentRoot) {
 }
 
 /// `1 error`, `3 errors`.
-fn errors(count: usize) -> String {
+pub(crate) fn errors(count: usize) -> String {
     let plural = if count == 1 { "" } else { "s" };
     format!("{count} error{plural}")
 }
 
 /// The failure for subsystems that cannot be set up from the content of the scene `path`'s game.
-fn engine_failure(path: &AssetPath, error: EngineError) -> Failure {
+pub(crate) fn engine_failure(path: &AssetPath, error: EngineError) -> Failure {
     let what = match &error {
         EngineError::Sounds(_) => "its sounds cannot be loaded".to_owned(),
         EngineError::Bindings(_) => "its input bindings cannot be loaded".to_owned(),
@@ -211,7 +211,7 @@ fn unreadable_recording(file: &str, diagnostic: &Diagnostic) -> Failure {
 }
 
 /// The failure for a scene file that cannot be read.
-fn missing_scene(error: &ContentError, root: &Path) -> Failure {
+pub(crate) fn missing_scene(error: &ContentError, root: &Path) -> Failure {
     let message = format!(
         "{error} (`{}`); builtin scenes: {}",
         root.display(),
@@ -223,6 +223,43 @@ fn missing_scene(error: &ContentError, root: &Path) -> Failure {
         }
         _ => Failure::validation(message, vec![error.to_diagnostic()]),
     }
+}
+
+/// The engine options of a run that replays `input` (`--input`, ADR-0140), if given: the
+/// recording is read like `ferro sim --input` does. A `builtin:` scene has no input (`usage`).
+pub fn input_options(
+    project: &Project,
+    scene: &str,
+    input: Option<&str>,
+) -> Result<EngineOptions, Failure> {
+    let Some(file) = input else {
+        return Ok(EngineOptions::default());
+    };
+    if scene.starts_with(BUILTIN_PREFIX) {
+        return Err(Failure::usage(format!(
+            "--input replays a recording in a scene file of the game; `{scene}` is a scene \
+             written in code, which has no input"
+        )));
+    }
+    let replay = read_recording(project, file)?;
+    Ok(EngineOptions {
+        input: ferro_app::EngineInput::Replay(replay),
+        ..EngineOptions::default()
+    })
+}
+
+/// [`load_with`] replaying the recording `input`, if given ([`input_options`]).
+pub fn load_with_input(
+    project: &Project,
+    scene: &str,
+    seed: Option<u64>,
+    assignments: &[Assignment],
+    input: Option<&str>,
+) -> Result<Loaded, Failure> {
+    let options = input_options(project, scene, input)?;
+    let mut loaded = load_with_engine(project, scene, seed, options)?;
+    set::apply(loaded.app.world_mut(), assignments)?;
+    Ok(loaded)
 }
 
 /// Builds the app of `scene`, then applies the `--set` assignments.
