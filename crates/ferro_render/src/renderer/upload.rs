@@ -17,11 +17,11 @@ use crate::mesh;
 use crate::probes::{GpuProbeGrid, ProbeGrid};
 use crate::texture::{self, GpuTexture};
 
-/// Textures bound to material slots left empty.
+/// Textures bound to material slots left empty (and to the decal atlas of scenes without one).
 #[derive(Debug)]
 pub(super) struct DefaultTextures {
-    albedo: GpuTexture,
-    normal: GpuTexture,
+    pub(super) albedo: GpuTexture,
+    pub(super) normal: GpuTexture,
     orm: GpuTexture,
 }
 

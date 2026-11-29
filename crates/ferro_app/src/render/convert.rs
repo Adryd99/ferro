@@ -45,6 +45,9 @@ pub(crate) fn material_desc(material: &Material, textures: MaterialTextures) -> 
         emissive: material.emissive,
         alpha_cutoff: material.alpha_cutoff,
         opacity: material.opacity,
+        // The content Material has no `receive_decals` yet (ADR-0153): every content material
+        // receives decals until ferro_scene mirrors the field.
+        receive_decals: true,
         style: StyleParams {
             rim: material.style.rim,
             wrap: material.style.wrap,

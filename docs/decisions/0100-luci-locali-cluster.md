@@ -3,6 +3,8 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M4
+- Precisata da: [ADR-0153](0153-decals-proiettati-nei-cluster.md) (decals assegnati ai cluster dalla
+  stessa invocazione, con un loro record di 64 parole e i più recenti tenuti)
 
 ## Contesto
 

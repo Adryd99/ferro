@@ -7,6 +7,8 @@
   `SpotLight`; conversione dei materiali e dell'ambiente nell'estrazione)
 - Precisata da: [ADR-0113](0113-m4-nell-estrazione-e-camera-del-giocatore.md) (`Environment` senza `ambient`, con `sky`,
   `hdri_intensity` e `hdri_rotation_degrees`; componente `Highlight`)
+- Precisata da: [ADR-0153](0153-decals-proiettati-nei-cluster.md) (`MaterialDesc::receive_decals`, da
+  rispecchiare nel `Material` dei contenuti)
 
 ## Contesto
 

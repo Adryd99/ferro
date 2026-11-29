@@ -583,6 +583,7 @@ pub fn build(renderer: &mut Renderer) -> Result<ReferenceScene, RenderError> {
             probes: None,
             lights: lights(),
             instances: layout.instances,
+            ..RenderScene::default()
         },
         cameras,
         names: layout.names,

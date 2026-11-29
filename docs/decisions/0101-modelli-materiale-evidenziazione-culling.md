@@ -5,6 +5,10 @@
 - Milestone: M4
 - Precisata da: [ADR-0102](0102-illuminazione-indiretta.md) e [ADR-0103](0103-ssao-gtao.md)
   (debug view `probes` e `ao`)
+- Precisata da: [ADR-0151](0151-particelle-nel-frame.md) (trasparenti ordinate insieme agli
+  emettitori di particelle)
+- Precisata da: [ADR-0153](0153-decals-proiettati-nei-cluster.md) (`receive_decals` dei materiali:
+  personaggi e nemici evidenziati senza decals)
 
 ## Contesto
 

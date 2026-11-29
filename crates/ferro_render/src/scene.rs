@@ -1,14 +1,16 @@
-//! Per-frame input of the renderer: camera, lights, sky, environment, probes and instances as
-//! plain data (ADR-0020, ADR-0102).
+//! Per-frame input of the renderer: camera, lights, sky, environment, probes, instances,
+//! particles and decals as plain data (ADR-0020, ADR-0102, ADR-0150, ADR-0153).
 
 use ferro_core::Transform;
 use ferro_core::math::{Mat3, Mat4, Quat, Vec3, Vec4};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::decals::{DecalAtlas, DecalDesc, DecalRing, MAX_DECALS};
 use crate::error::RenderError;
 use crate::handle::{EnvironmentHandle, MaterialHandle, MeshHandle, ProbeGridHandle};
 use crate::lights::{Light, MAX_LIGHTS};
+use crate::particles::ParticleInstance;
 
 /// Perspective camera: looks along -Z of its transform with +Y up; the scale is ignored.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -365,6 +367,23 @@ pub struct RenderScene {
     pub lights: Vec<Light>,
     /// Meshes to draw.
     pub instances: Vec<RenderInstance>,
+    /// Time of the frame in seconds, from an origin of the caller's choice (usually
+    /// `(tick + alpha) / tick_rate`): the particles are a function of it (ADR-0150).
+    pub time: f64,
+    /// Particle effects running in the frame (ADR-0150).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub particles: Vec<ParticleInstance>,
+    /// The atlas the decals sample (ADR-0153); none draws them in plain white, colored by
+    /// their `color`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decal_atlas: Option<DecalAtlas>,
+    /// Static decals of the scene (dirt, cracks, signage), at most [`MAX_DECALS`], drawn in
+    /// this order before the bullet holes (ADR-0153).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub decals: Vec<DecalDesc>,
+    /// The ring of bullet holes, drawn from the oldest (ADR-0153).
+    #[serde(skip_serializing_if = "crate::decals::is_default_ring")]
+    pub bullet_holes: DecalRing,
 }
 
 /// What [`check_non_negative`] and [`check_color`] accept.
@@ -402,8 +421,8 @@ fn check_color(field: &str, color: [f32; 3]) -> Result<(), RenderError> {
 }
 
 impl RenderScene {
-    /// Checks camera, lights, sky, local lights and instances (handles are checked by the
-    /// renderer); errors name the offending field.
+    /// Checks camera, lights, sky, local lights, instances, particles and decals (handles are
+    /// checked by the renderer); errors name the offending field.
     pub fn validate(&self) -> Result<(), RenderError> {
         self.camera.validate()?;
         if !(self.sun.direction.is_finite() && self.sun.direction.length() > 1e-6) {
@@ -444,7 +463,23 @@ impl RenderScene {
                 highlight.validate(index)?;
             }
         }
-        Ok(())
+        if !self.time.is_finite() {
+            return Err(invalid("time", "a finite time in seconds", self.time));
+        }
+        for (index, particles) in self.particles.iter().enumerate() {
+            particles.validate(index)?;
+        }
+        if self.decals.len() > MAX_DECALS {
+            return Err(invalid(
+                "decals",
+                format!("at most {MAX_DECALS} static decals (ADR-0153)"),
+                format!("{} decals", self.decals.len()),
+            ));
+        }
+        for (index, decal) in self.decals.iter().enumerate() {
+            decal.validate(&|| format!("decals[{index}]"))?;
+        }
+        self.bullet_holes.validate()
     }
 }
 
@@ -686,6 +721,47 @@ mod tests {
         let schema = serde_json::to_string(&schemars::schema_for!(RenderScene)).expect("schema");
         assert!(schema.contains("outline_px") && schema.contains("outer_angle_degrees"));
         assert!(schema.contains("rotation_degrees"));
+    }
+
+    #[test]
+    fn decals_are_validated_with_their_place_in_the_scene() {
+        use crate::decals::{DecalDesc, DecalRing, MAX_DECALS};
+        let mut scene = RenderScene {
+            decals: vec![DecalDesc::default(); MAX_DECALS],
+            ..RenderScene::default()
+        };
+        assert!(scene.validate().is_ok(), "the budget itself is allowed");
+        scene.decals.push(DecalDesc::default());
+        let err = scene.validate().expect_err("over budget");
+        assert_eq!(
+            err.to_string(),
+            "render scene: field `decals`: expected at most 1024 static decals (ADR-0153), found \
+             1025 decals"
+        );
+        scene.decals = vec![
+            DecalDesc::default(),
+            DecalDesc {
+                rect: [0.0, 0.0, 0.0, 1.0],
+                ..DecalDesc::default()
+            },
+        ];
+        assert_eq!(invalid_field(&scene), "decals[1].rect");
+        scene.decals.clear();
+        let mut holes = DecalRing::new(4);
+        holes.push(DecalDesc {
+            color: [1.0, f32::NAN, 0.0],
+            ..DecalDesc::default()
+        });
+        scene.bullet_holes = holes;
+        assert_eq!(invalid_field(&scene), "bullet_holes.decals[0].color[1]");
+        // A scene without decals keeps them out of its JSON, and gets the defaults back.
+        let json = serde_json::to_string(&RenderScene::default()).expect("json");
+        assert!(
+            !json.contains("decal") && !json.contains("bullet_holes"),
+            "{json}"
+        );
+        let back: RenderScene = serde_json::from_str(&json).expect("parse");
+        assert_eq!(back.bullet_holes.capacity(), 256);
     }
 
     #[test]

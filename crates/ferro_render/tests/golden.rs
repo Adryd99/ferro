@@ -1,6 +1,8 @@
-//! Golden images of the renderer (design §9, ADR-0008, ADR-0070, ADR-0106): the style reference
-//! scene from its four cameras, four diagnostic views of its overview, and the demo scene, at
-//! 960x540 with the default settings. References live in `content/golden/<scene>/`.
+//! Golden images of the renderer (design §9, ADR-0008, ADR-0070, ADR-0106, ADR-0152): the style
+//! reference scene from its four cameras, four diagnostic views of its overview, the demo scene
+//! and four frozen frames of the effects reference scene (particles and decals, from its two
+//! cameras), at 960x540 with the default settings.
+//! References live in `content/golden/<scene>/`.
 //!
 //! The tests are `#[ignore]`d and compare only in the canonical environment (Linux + lavapipe
 //! with the pinned Mesa and the variables of CLAUDE.md); elsewhere every golden is reported as
@@ -12,6 +14,7 @@ mod support;
 
 use std::path::Path;
 
+use ferro_render::effects::{self, EffectsScene};
 use ferro_render::reference::{self, ReferenceScene};
 use ferro_render::{
     AdapterInfo, AdapterRequest, DebugView, Gpu, RenderScene, RenderSettings, Renderer, demo,
@@ -67,6 +70,17 @@ fn check_goldens(
     names: &[String],
     mut draw: impl FnMut(&mut Renderer, &str) -> RgbaImage,
 ) {
+    let frames: Vec<(String, u64)> = names.iter().map(|name| (name.clone(), 0)).collect();
+    check_golden_frames(scene, &frames, |renderer, name, _| draw(renderer, name));
+}
+
+/// Checks the goldens `(name, tick)` of `scene` like [`check_goldens`], drawing each frame with
+/// `draw(renderer, name, tick)`.
+fn check_golden_frames(
+    scene: &str,
+    frames: &[(String, u64)],
+    mut draw: impl FnMut(&mut Renderer, &str, u64) -> RgbaImage,
+) {
     let settings = GoldenSettings::from_env().expect("FERRO_GOLDEN_* variables");
     let content = Path::new(env!("CARGO_MANIFEST_DIR")).join("content");
     let (golden, mut renderer) = match open_renderer() {
@@ -84,13 +98,13 @@ fn check_goldens(
             (GoldenContext::with_gate(&content, settings, gate), None)
         }
     };
-    let reports: Vec<GoldenReport> = names
+    let reports: Vec<GoldenReport> = frames
         .iter()
-        .map(|name| {
-            let id = GoldenId::new(scene, name, 0).expect("golden name");
+        .map(|(name, tick)| {
+            let id = GoldenId::new(scene, name, *tick).expect("golden name");
             match renderer.as_mut() {
                 Some(renderer) if golden.should_render() => {
-                    let image = draw(renderer, name);
+                    let image = draw(renderer, name, *tick);
                     golden.check(&id, &image, &ImageTolerance::default())
                 }
                 _ => golden.skipped(&id),
@@ -176,6 +190,23 @@ fn golden_style_reference_debug_views_960x540() {
 fn golden_demo_scene_960x540() {
     check_goldens("demo", &["main".to_owned()], |renderer, _| {
         let scene = demo::build(renderer).expect("demo scene");
+        render(renderer, &scene, &RenderSettings::default())
+    });
+}
+
+#[test]
+#[ignore = "golden: `cargo test -p ferro_render -- --ignored golden` (canonical lavapipe, ADR-0008)"]
+fn golden_effects_960x540() {
+    let frames: Vec<(String, u64)> = effects::FRAMES
+        .iter()
+        .map(|&(camera, tick)| (camera.to_owned(), tick))
+        .collect();
+    let mut built: Option<EffectsScene> = None;
+    check_golden_frames(effects::SCENE, &frames, |renderer, camera, tick| {
+        let scene = built
+            .get_or_insert_with(|| effects::build(renderer).expect("effects scene"))
+            .frame(camera, effects::tick_time(tick))
+            .expect("a camera of the scene");
         render(renderer, &scene, &RenderSettings::default())
     });
 }

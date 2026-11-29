@@ -105,6 +105,10 @@ Cosa cambia per il codice, i test, la CI e il lavoro dell'agente.
 | [0132](0132-strumenti-dei-contenuti-condivisi.md) | Strumenti dei contenuti di `ferro_core` in asset, audio, UI e input | Accettata |
 | [0133](0133-anteprima-dell-import.md) | Anteprima dell'import — contact sheet di `ferro_render` nella CLI | Accettata |
 | [0140](0140-sottosistemi-nelle-app-dei-giochi.md) | Fisica, input e audio nelle app dei giochi — ordine dei sistemi, ponte input-fisica, `ferro sim --input` | Accettata |
+| [0150](0150-particelle-formato-e-simulazione.md) | Effetti di particelle — formato `ParticleEffect`, pool ad anello e simulazione senza stato | Accettata |
+| [0151](0151-particelle-nel-frame.md) | Particelle nel frame — passata `particles`, disegno nel `transparent`, soft particles, luce e metriche | Accettata |
+| [0152](0152-effetti-di-riferimento-e-golden.md) | Effetti di riferimento, scena degli effetti e golden delle particelle e dei decals | Accettata |
+| [0153](0153-decals-proiettati-nei-cluster.md) | Decals proiettati nei cluster — formato, anello dei fori, atlas e applicazione nella opaque | Accettata |
 | [0160](0160-runner-degli-scenari.md) | Runner degli scenari e comando `ferro scenario` | Accettata |
 | [0161](0161-comando-ferro-new.md) | `ferro new <gioco>` — crate del gioco e registrazione nella CLI | Accettata |
 | [0162](0162-input-degli-scenari.md) | Input degli scenari — registrazioni, script, `look_at` e sessione registrata | Accettata |

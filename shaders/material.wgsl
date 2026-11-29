@@ -23,7 +23,8 @@ struct Material {
     surface: vec4<f32>,
     // Style parameters (design §6, ADR-0025): x rim, y wrap, z specular clamp, w saturation.
     style: vec4<f32>,
-    // x: material model (MATERIAL_MODEL_*); y: 1 if a normal map is bound; zw: unused.
+    // x: material model (MATERIAL_MODEL_*); y: 1 if a normal map is bound; z: 1 if the opaque
+    // pass applies decals to it (ADR-0153); w: unused.
     flags: vec4<u32>,
 }
 

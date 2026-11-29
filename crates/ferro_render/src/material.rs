@@ -133,6 +133,10 @@ pub struct MaterialDesc {
     pub opacity: f32,
     /// Stylization parameters.
     pub style: StyleParams,
+    /// Whether projected decals show on the material (ADR-0153). Only the lit opaque models
+    /// (`StandardPbr`, `Foliage`) receive them; characters, the highlighted enemies among them,
+    /// turn it off.
+    pub receive_decals: bool,
 }
 
 impl Default for MaterialDesc {
@@ -151,6 +155,7 @@ impl Default for MaterialDesc {
             alpha_cutoff: 0.5,
             opacity: 1.0,
             style: StyleParams::default(),
+            receive_decals: true,
         }
     }
 }
@@ -163,6 +168,16 @@ impl MaterialDesc {
             albedo_tint,
             ..Self::default()
         }
+    }
+
+    /// Whether the opaque pass applies decals to the material: `receive_decals` on a lit opaque
+    /// model (ADR-0153).
+    pub fn receives_decals(&self) -> bool {
+        self.receive_decals
+            && matches!(
+                self.model,
+                MaterialModel::StandardPbr | MaterialModel::Foliage
+            )
     }
 
     /// Checks every numeric field (texture formats are checked when the material is created).
@@ -331,7 +346,7 @@ impl MaterialUniform {
             flags: [
                 desc.model.shader_value(),
                 u32::from(desc.normal.is_some()),
-                0,
+                u32::from(desc.receives_decals()),
                 0,
             ],
         }
@@ -532,6 +547,35 @@ mod tests {
         assert_eq!(glass.albedo_tint[3], 0.25, "opacity");
         assert_eq!(glass.surface[2], 0.1, "alpha cutoff");
         assert_eq!(glass.flags[0], 3);
+    }
+
+    #[test]
+    fn only_lit_opaque_materials_receive_decals() {
+        let receives = |model, receive_decals| {
+            let desc = MaterialDesc {
+                receive_decals,
+                ..MaterialDesc::solid(model, [0.5; 3])
+            };
+            (desc.receives_decals(), MaterialUniform::new(&desc).flags[2])
+        };
+        assert_eq!(receives(MaterialModel::StandardPbr, true), (true, 1));
+        assert_eq!(receives(MaterialModel::Foliage, true), (true, 1));
+        assert_eq!(
+            receives(MaterialModel::StandardPbr, false),
+            (false, 0),
+            "a character"
+        );
+        for model in [
+            MaterialModel::Unlit,
+            MaterialModel::Transparent,
+            MaterialModel::Emissive,
+        ] {
+            assert_eq!(receives(model, true), (false, 0), "{model:?}");
+        }
+        assert!(MaterialDesc::default().receive_decals, "on by default");
+        let parsed: MaterialDesc =
+            serde_json::from_str(r#"{"receive_decals":false}"#).expect("parse");
+        assert!(!parsed.receive_decals);
     }
 
     #[test]

@@ -110,7 +110,13 @@ fn objects_cover_the_background() {
     );
     let opaque = metrics.pass("opaque").expect("pass");
     assert_eq!((opaque.draw_calls, opaque.triangles), (1, 12));
-    for name in ["shadow", "depth_prepass", "light_culling", "transparent"] {
+    for name in [
+        "shadow",
+        "depth_prepass",
+        "light_culling",
+        "particles",
+        "transparent",
+    ] {
         let pass = metrics.pass(name).expect("pass");
         assert_eq!((pass.draw_calls, pass.triangles), (0, 0), "{name}");
     }
@@ -1218,6 +1224,7 @@ fn demo_metrics_and_sidecar() {
             "ssao",
             "opaque",
             "sky",
+            "particles",
             "transparent",
             "bloom",
             "tonemap"
@@ -1273,7 +1280,7 @@ fn demo_metrics_and_sidecar() {
     assert_eq!(json["camera"]["fov_y_degrees"], 55.0);
     assert_eq!(json["width"], WIDTH);
     assert_eq!(json["settings"]["tonemapper"], "agx");
-    assert_eq!(json["metrics"]["passes"][8]["name"], "tonemap");
+    assert_eq!(json["metrics"]["passes"][9]["name"], "tonemap");
     assert_eq!(json["settings"]["bloom"]["threshold"], 1.0);
     assert_eq!(json["settings"]["shadows"]["cascades"], 4);
     let png = image::open(dir.path().join("demo.png")).expect("png");

@@ -7,6 +7,8 @@
   del readback: `capture_with`)
 - Precisata da: [ADR-0101](0101-modelli-materiale-evidenziazione-culling.md) (modelli e campi
   nuovi di `MaterialDesc`, evidenziazione per istanza)
+- Precisata da: [ADR-0153](0153-decals-proiettati-nei-cluster.md) (decals e anello dei fori nella
+  `RenderScene`, `MaterialDesc::receive_decals`)
 
 ## Contesto
 

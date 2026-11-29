@@ -1,6 +1,6 @@
 //! Depth prepass (ADR-0028): depth and world-space vertex normals of the opaque models at one
-//! sample, for SSAO and decals. It draws only for a frame whose SSAO computes occlusion, its
-//! only reader in M4 (the decals of M8 will be the second).
+//! sample, for SSAO, particles and decals. It draws only for a frame that reads it: when the
+//! SSAO computes occlusion or a particle emitter fades softly or collides (ADR-0151).
 
 use super::{FrameContext, FrameResource, PREPASS, PassInfo, pass_counters};
 use crate::capture::PassMetrics;
@@ -23,9 +23,10 @@ pub(crate) fn pipeline(batch: &Batch) -> PipelineKey {
 }
 
 /// Whether the prepass of a frame draws: only when something reads it, the SSAO computing
-/// occlusion (`ssao`, ADR-0103).
-pub(crate) fn draws(ssao: bool) -> bool {
-    ssao
+/// occlusion (`ssao`, ADR-0103) or particles with a soft fade or collisions (`particles`,
+/// ADR-0151).
+pub(crate) fn draws(ssao: bool, particles: bool) -> bool {
+    ssao || particles
 }
 
 /// Clears depth (far plane) and normals (zero, `w = 0` where nothing is drawn), then draws the
@@ -56,7 +57,7 @@ pub(crate) fn encode(ctx: &FrameContext<'_>, encoder: &mut wgpu::CommandEncoder)
         occlusion_query_set: None,
         multiview_mask: None,
     });
-    if !draws(ctx.ssao) {
+    if !ctx.prepass {
         return pass_counters(PREPASS, 0, 0);
     }
     pass.set_bind_group(0, ctx.frame_group, &[]);

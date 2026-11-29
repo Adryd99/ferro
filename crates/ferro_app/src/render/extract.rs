@@ -168,6 +168,9 @@ impl RenderExtract {
                 probes: None,
                 lights,
                 instances,
+                // Scene time, particles and decals come with the effects in the extract
+                // (ADR-0150, ADR-0153); until then the frame has none.
+                ..RenderScene::default()
             },
             look,
             camera,

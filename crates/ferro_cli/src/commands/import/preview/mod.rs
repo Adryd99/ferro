@@ -197,6 +197,8 @@ impl GpuScene {
             probes: None,
             lights: Vec::new(),
             instances,
+            // No particles or decals in a preview (ADR-0150, ADR-0153).
+            ..RenderScene::default()
         };
         // The default style without the post chain (bloom, grading, vignette, sharpening): the
         // asset, not the look of a game.

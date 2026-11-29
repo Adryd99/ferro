@@ -1,8 +1,10 @@
 //! The renderer: owns GPU resources and turns a [`RenderScene`] into a frame through the pass
-//! list of ADR-0028 (shadow, depth prepass, light culling, SSAO, opaque, sky, transparent,
-//! bloom, tonemap), captured offscreen (ADR-0020) or presented to a window (ADR-0026),
-//! optionally with the caller's overlay (the HUD) on top (ADR-0027).
+//! list of ADR-0028 (shadow, depth prepass, light culling, SSAO, opaque, sky, particles,
+//! transparent, bloom, tonemap), captured offscreen (ADR-0020) or presented to a window
+//! (ADR-0026), optionally with the caller's overlay (the HUD) on top (ADR-0027).
 
+mod decals;
+mod particles;
 mod upload;
 
 use ferro_core::math::Vec3;
@@ -10,6 +12,7 @@ use ferro_core::math::Vec3;
 use crate::capture::{Capture, CaptureInfo, FrameCounters, FrameMetrics, Image};
 use crate::cascades::{self, Cascade, CascadeView};
 use crate::culling::{Frustum, Sphere};
+use crate::decals::FrameDecals;
 use crate::draw::{self, FramePlan, PlanScratch, PlannedInstance};
 use crate::error::RenderError;
 use crate::frame::{FrameInputs, FrameUniform};
@@ -22,7 +25,8 @@ use crate::lut::{GpuLut, Lut3d};
 use crate::material::GpuMaterial;
 use crate::mesh::GpuMesh;
 use crate::overlay::FrameOutput;
-use crate::passes::{self, FRAME_PASSES, FrameContext, tonemap};
+use crate::particles::{self as effects, ParticleCounts, ParticleSystem, TransparentItem};
+use crate::passes::{self, FRAME_PASSES, FrameContext, prepass, tonemap};
 use crate::pipeline::{CAPTURE_FORMAT, Layouts, Pipelines};
 use crate::probes::GpuProbeGrid;
 use crate::readback::map_read;
@@ -39,8 +43,16 @@ use upload::DefaultTextures;
 struct PreparedFrame {
     plan: FramePlan,
     visible_lights: u32,
+    /// Decals sent to the GPU (ADR-0153).
+    visible_decals: u32,
     /// The SSAO pass computes occlusion.
     ssao: bool,
+    /// The depth prepass draws (for the SSAO or the particles).
+    prepass: bool,
+    /// The frame's live particles and emitter draws (ADR-0151).
+    particles: ParticleCounts,
+    /// Draws of the transparent pass, farthest first (lent from the scratch lists).
+    transparent: Vec<TransparentItem>,
     /// Levels of the bloom chain, 0 without bloom.
     bloom_levels: u32,
     /// Environment and probes of group 3.
@@ -63,6 +75,10 @@ struct FrameScratch {
     plan: FramePlan,
     draw: PlanScratch,
     lights: FrameLights,
+    decals: FrameDecals,
+    /// Distances of the particle draws, and the transparent order lent to the frame.
+    emitter_distances: Vec<f32>,
+    transparent: Vec<TransparentItem>,
 }
 
 /// Owns the GPU resources of a game and renders [`RenderScene`]s with them.
@@ -97,6 +113,8 @@ pub struct Renderer {
     luts: Vec<GpuLut>,
     /// Bound when the settings have no LUT (never sampled: the LUT strength is then 0).
     identity_lut: GpuLut,
+    /// Particle effects and the frame's particles (ADR-0150, ADR-0151).
+    particles: ParticleSystem,
     /// Reused between frames; taken out while a frame is being recorded.
     instance_buffer: Option<wgpu::Buffer>,
     /// Reused between captures of the same size; taken out while a capture is in flight.
@@ -151,7 +169,12 @@ impl Renderer {
                     resource: frame_uniform.as_entire_binding(),
                 }],
             });
-            let resources = FrameResources::new(&device, &queue, &layouts);
+            let resources = FrameResources::new(
+                &device,
+                &queue,
+                &layouts,
+                decals::atlas_views(None, &[], &defaults),
+            );
             let timer = GpuTimer::new(&device, &queue, FRAME_PASSES.len() as u32);
             let mut baker = Baker::new(&device)?;
             let brdf_lut = baker.bake_brdf_lut(&device, &queue)?;
@@ -164,7 +187,8 @@ impl Renderer {
                 "identity lut",
                 &Lut3d::identity(2),
             );
-            let texture_bytes = sky_maps.bytes;
+            let particles = ParticleSystem::new(&device, &queue, &adapter)?;
+            let texture_bytes = sky_maps.bytes + particles.sprite_bytes();
             Ok(Self {
                 no_probes: GpuProbeGrid::none(&device, &queue),
                 gpu,
@@ -188,6 +212,7 @@ impl Renderer {
                 probe_grids: Vec::new(),
                 luts: Vec::new(),
                 identity_lut,
+                particles,
                 instance_buffer: None,
                 capture_target: None,
                 window_targets: None,
@@ -260,6 +285,7 @@ impl Renderer {
             })?,
         };
         self.bind_indirect(&mut target.scene, frame.indirect)?;
+        self.bind_particles(&target.scene)?;
         let tonemap_index = self
             .pipelines
             .tonemap_index(&device, &self.layouts, CAPTURE_FORMAT)?;
@@ -302,6 +328,7 @@ impl Renderer {
         self.capture_target = Some(target);
         self.instance_buffer = Some(instances);
         self.scratch.plan = frame.plan;
+        self.scratch.transparent = frame.transparent;
 
         let image = Image::from_rgba8(width, height, pixels)
             .ok_or_else(|| RenderError::Readback("the image has an unexpected size".to_owned()))?;
@@ -311,6 +338,7 @@ impl Renderer {
                 width,
                 height,
                 tick: None,
+                time: scene.time,
                 camera: scene.camera,
                 settings: settings.clone(),
                 adapter: self.gpu.info().clone(),
@@ -362,6 +390,7 @@ impl Renderer {
             })?,
         };
         self.bind_indirect(&mut targets, frame.indirect)?;
+        self.bind_particles(&targets)?;
 
         let ctx = self.context(&frame, settings, &targets, &instances, None);
         let passes = catch_errors(&device, "presenting a frame", || {
@@ -395,6 +424,7 @@ impl Renderer {
         self.window_targets = Some(targets);
         self.instance_buffer = Some(instances);
         self.scratch.plan = frame.plan;
+        self.scratch.transparent = frame.transparent;
         Ok(Some(FrameMetrics::from_passes(counters, passes)))
     }
 
@@ -462,6 +492,9 @@ impl Renderer {
             plan: &frame.plan,
             view: settings.debug_view,
             ssao: frame.ssao,
+            prepass: frame.prepass,
+            particles: &self.particles,
+            transparent: &frame.transparent,
             bloom_levels: frame.bloom_levels,
             meshes: &self.meshes,
             materials: &self.materials,
@@ -483,6 +516,9 @@ impl Renderer {
             instances: frame.plan.drawn(),
             culled_instances: frame.plan.culled,
             visible_lights: frame.visible_lights,
+            visible_decals: frame.visible_decals,
+            live_particles: frame.particles.live,
+            particle_draw_calls: frame.particles.draws,
             texture_bytes: self.texture_bytes,
             target_bytes: target_bytes + self.resources.shadow_map.bytes(),
         }
@@ -546,25 +582,48 @@ impl Renderer {
             camera.transform.translation,
             &scratch.cascades,
         );
+        let view_matrix = camera.view_matrix();
         scratch
             .lights
-            .refill(&scene.lights, &camera.view_matrix(), |bounds| {
+            .refill(&scene.lights, &view_matrix, |bounds| {
                 frustum.intersects(bounds)
             });
         let visible_lights = scratch.lights.count();
+        let atlas_normals = scene
+            .decal_atlas
+            .is_some_and(|atlas| atlas.normal.is_some());
+        scratch
+            .decals
+            .refill(scene, &view_matrix, atlas_normals, |bounds| {
+                frustum.intersects(bounds)
+            });
+        let visible_decals = scratch.decals.count();
         let cascade_count = scratch.cascades.len();
 
         let view = settings.debug_view;
+        let particles = self.particles.plan(scene, &frustum, view)?;
+        self.particles
+            .distances_into(&mut self.scratch.emitter_distances);
+        let mut transparent = std::mem::take(&mut self.scratch.transparent);
+        effects::merge_into(
+            &mut transparent,
+            &plan.transparent,
+            &plan.transparent_distances,
+            &self.scratch.emitter_distances,
+        );
         let ssao = settings.ssao.is_enabled() && view.uses_ssao();
+        let prepass = prepass::draws(ssao, particles.needs_depth);
         let bloom_levels = if view == DebugView::Final && settings.bloom.is_enabled() {
             target::bloom_levels((width, height))
         } else {
             0
         };
         let device = self.gpu.device().clone();
-        for key in passes::required_pipelines(&plan, view, ssao) {
+        for key in passes::required_pipelines(&plan, view, prepass) {
             self.pipelines.ensure(&device, &self.layouts, key)?;
         }
+        self.particles
+            .upload(&device, self.gpu.queue(), &self.layouts, &self.textures)?;
         for key in passes::required_effects(ssao, bloom_levels) {
             self.pipelines.ensure_effect(&device, &self.layouts, key)?;
         }
@@ -572,16 +631,22 @@ impl Renderer {
             Ok(layers) if layers > 0 => (settings.shadows.resolution, layers),
             _ => (1, 1),
         };
-        catch_errors(&device, "creating the shadow map", || {
-            self.resources
-                .ensure_shadow_map(&device, &self.layouts, resolution, layers);
-        })?;
+        let atlas = decals::atlas_views(scene.decal_atlas, &self.textures, &self.defaults);
+        catch_errors(
+            &device,
+            "creating the shadow map and the lighting group",
+            || {
+                self.resources
+                    .ensure(&device, &self.layouts, (resolution, layers), atlas);
+            },
+        )?;
         if scene.environment.is_none() && self.sky_baked != Some(scene.sky) {
             self.bake_sky(&scene.sky)?;
         }
 
         let queue = self.gpu.queue();
         self.resources.lights.write(queue, &self.scratch.lights);
+        self.resources.decals.write(queue, &self.scratch.decals);
         let inputs = FrameInputs {
             width,
             height,
@@ -590,6 +655,7 @@ impl Renderer {
             probes: scene.probes.is_some(),
             ssao,
             bloom_levels,
+            decal_count: visible_decals,
         };
         queue.write_buffer(
             &self.frame_uniform,
@@ -601,7 +667,11 @@ impl Renderer {
             PreparedFrame {
                 plan,
                 visible_lights,
+                visible_decals,
                 ssao,
+                prepass,
+                particles,
+                transparent,
                 bloom_levels,
                 indirect: IndirectKey {
                     environment: scene.environment.map(|environment| environment.map),
@@ -714,6 +784,19 @@ impl Renderer {
                 return Err(unknown("probes".to_owned(), "probe grid", handle, loaded));
             }
         }
+        let effects = self.particles.effect_count();
+        for (index, instance) in scene.particles.iter().enumerate() {
+            let handle = instance.effect.index();
+            if handle as usize >= effects {
+                return Err(unknown(
+                    format!("particles[{index}].effect"),
+                    "particle effect",
+                    handle,
+                    effects,
+                ));
+            }
+        }
+        self.check_decal_atlas(scene.decal_atlas)?;
         if let Some(lut) = settings.lut
             && lut.slot() >= self.luts.len()
         {

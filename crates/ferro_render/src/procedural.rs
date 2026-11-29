@@ -253,6 +253,23 @@ pub fn checker_texture(size: u32, cells: u32, a: [u8; 3], b: [u8; 3]) -> Texture
     rgba8_with_mips(size, size, level0, true)
 }
 
+/// A `size` x `size` white disc whose alpha falls from 1 at the center to 0 at the edge as
+/// `(1 - r²)²`, with a full mip chain (sRGB): the default sprite of particles (ADR-0151).
+pub fn soft_disc(size: u32) -> TextureData {
+    let size = size.max(1);
+    let mut level0 = Vec::with_capacity(size as usize * size as usize * 4);
+    for y in 0..size {
+        for x in 0..size {
+            let u = (x as f32 + 0.5) / size as f32 * 2.0 - 1.0;
+            let v = (y as f32 + 0.5) / size as f32 * 2.0 - 1.0;
+            let falloff = (1.0 - (u * u + v * v)).max(0.0);
+            let alpha = (falloff * falloff * 255.0).round() as u8;
+            level0.extend([255, 255, 255, alpha]);
+        }
+    }
+    rgba8_with_mips(size, size, level0, true)
+}
+
 /// A tangent-space normal map of `size` x `size` (green up) with `tiles` x `tiles` raised tiles
 /// whose edges bevel over `bevel` (fraction of a tile), with a full mip chain.
 pub fn tile_normal_map(size: u32, tiles: u32, bevel: f32) -> TextureData {

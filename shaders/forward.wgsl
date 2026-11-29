@@ -1,7 +1,8 @@
 // Mesh passes of the camera (ADR-0024, ADR-0028): one vertex stage and a fragment entry per
 // material model and pass. They write linear HDR radiance, or the raw value of a debug view,
 // into the multisampled target; the tonemap pass turns it into the output image. Shading:
-// ADR-0025, ADR-0029, ADR-0100, ADR-0102, ADR-0103; models and highlight: ADR-0101.
+// ADR-0025, ADR-0029, ADR-0100, ADR-0102, ADR-0103; models and highlight: ADR-0101; decals:
+// ADR-0153.
 //
 // Entry points: `vs_main` with `fs_standard`, `fs_unlit`, `fs_foliage`, `fs_emissive` (opaque
 // pass), `fs_transparent` (transparent pass), `fs_overdraw` (overdraw view), `fs_prepass` and
@@ -10,6 +11,7 @@
 #include "mesh.wgsl"
 #include "material.wgsl"
 #include "lighting.wgsl"
+#include "decals.wgsl"
 
 struct VertexOutput {
     @builtin(position) clip_position: vec4<f32>,
@@ -153,14 +155,72 @@ fn highlighted(color: vec3<f32>, highlight: vec4<f32>) -> vec3<f32> {
     return mix(color, highlight.rgb, highlight.a);
 }
 
-// Output of a lit surface (StandardPbr, Foliage, Transparent) for the current view.
-fn lit_output(in: VertexOutput, sampled: Surface, screen_ao: bool) -> vec3<f32> {
-    let view = frame.options.x;
+// Screen-space derivatives of the fragment's world position. Every lit fragment entry takes
+// them first, while its control flow is still uniform (before any discard): the decal lookups
+// sample with explicit gradients inside their loop (ADR-0153).
+struct Footprint {
+    dx: vec3<f32>,
+    dy: vec3<f32>,
+}
+
+fn position_footprint(in: VertexOutput) -> Footprint {
+    return Footprint(dpdx(in.world_position), dpdy(in.world_position));
+}
+
+// The decals of the fragment's cluster applied to `sampled`, from the oldest to the newest
+// (ADR-0153): the albedo moves towards the decal's color by its coverage, and so does the
+// roughness of the decals that set one; the atlas relief of the decals with a normal strength
+// tilts the shading normal, on top of the material's normal map. Materials that receive no
+// decals, and frames without any, keep `sampled`.
+fn apply_decals(in: VertexOutput, sampled: Surface, footprint: Footprint) -> Surface {
     var surface = sampled;
-    // Slot of the projected decals (M8, ADR-0028): they will modify `surface` (albedo, normal,
-    // roughness) here, with the decals of the fragment's cluster (`cluster_index` needs only
-    // `in.clip_position` and the view depth of `in.world_position`). Everything below reads
-    // `surface` after this point: the shading input, the final color and the debug views.
+    if material.flags.z == 0u || frame.decals.x == 0u {
+        return surface;
+    }
+    let view_depth = -(frame.view * vec4<f32>(in.world_position, 1.0)).z;
+    let base = cluster_index(in.clip_position.xy, view_depth) * DECAL_CLUSTER_STRIDE;
+    let count = min(cluster_decals[base], MAX_DECALS_PER_CLUSTER);
+    // The record lists the newest first: walk it backwards.
+    for (var k = count; k > 0u; k--) {
+        let decal = decals[cluster_decals[base + k]];
+        let local = decal_local(decal, in.world_position);
+        if any(abs(local) > vec3<f32>(0.5)) {
+            continue;
+        }
+        let fade = decal_fade(decal, surface.geometric_normal, local.y);
+        if fade <= 0.0 {
+            continue;
+        }
+        let uv = decal_uv(decal, local);
+        let ddx = decal_uv_delta(decal, footprint.dx);
+        let ddy = decal_uv_delta(decal, footprint.dy);
+        let texel = textureSampleGrad(decal_atlas_albedo, decal_sampler, uv, ddx, ddy);
+        let coverage = texel.a * decal.color.a * fade;
+        surface.albedo = mix(surface.albedo, texel.rgb * decal.color.rgb, coverage);
+        if decal.params.x >= 0.0 {
+            surface.roughness = mix(surface.roughness, decal.params.x, coverage);
+        }
+        if decal.params.y > 0.0 {
+            let encoded = textureSampleGrad(decal_atlas_normal, decal_sampler, uv, ddx, ddy).xy;
+            let relief = decal_shading_normal(decal, surface.normal, encoded);
+            surface.normal = normalize(mix(surface.normal, relief, coverage));
+        }
+    }
+    return surface;
+}
+
+// Output of a lit surface (StandardPbr, Foliage, Transparent) for the current view.
+fn lit_output(
+    in: VertexOutput,
+    sampled: Surface,
+    screen_ao: bool,
+    footprint: Footprint,
+) -> vec3<f32> {
+    let view = frame.options.x;
+    // Slot of the projected decals (ADR-0028, ADR-0153): the decals of the fragment's cluster
+    // modify the surface (albedo, normal, roughness). Everything below reads `surface` after
+    // this point: the shading input, the final color and the debug views.
+    let surface = apply_decals(in, sampled, footprint);
     var input = shading_input(in, surface, screen_ao);
     if view == DEBUG_VIEW_FINAL {
         return highlighted(shade_standard(input) + surface.emissive, in.highlight);
@@ -189,8 +249,9 @@ fn unlit_output(in: VertexOutput, surface: Surface, color: vec3<f32>) -> vec3<f3
 // Stylized PBR: the sun with shadows, local lights and indirect light, plus emission.
 @fragment
 fn fs_standard(in: VertexOutput) -> @location(0) vec4<f32> {
+    let footprint = position_footprint(in);
     let surface = sample_surface(in, true);
-    return vec4<f32>(lit_output(in, surface, true), 1.0);
+    return vec4<f32>(lit_output(in, surface, true, footprint), 1.0);
 }
 
 // Unlit shading: albedo plus emission, no lights.
@@ -203,18 +264,21 @@ fn fs_unlit(in: VertexOutput) -> @location(0) vec4<f32> {
 // Foliage: StandardPbr with an alpha test, both faces drawn.
 @fragment
 fn fs_foliage(in: VertexOutput, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let footprint = position_footprint(in);
     let surface = sample_surface(in, front);
     if surface.alpha < material.surface.z {
         discard;
     }
-    return vec4<f32>(lit_output(in, surface, true), 1.0);
+    return vec4<f32>(lit_output(in, surface, true, footprint), 1.0);
 }
 
-// Transparent: StandardPbr blended over the scene with premultiplied alpha, without SSAO.
+// Transparent: StandardPbr blended over the scene with premultiplied alpha, without SSAO (and
+// without decals: its material flag is off).
 @fragment
 fn fs_transparent(in: VertexOutput) -> @location(0) vec4<f32> {
+    let footprint = position_footprint(in);
     let surface = sample_surface(in, true);
-    return vec4<f32>(lit_output(in, surface, false) * surface.alpha, surface.alpha);
+    return vec4<f32>(lit_output(in, surface, false, footprint) * surface.alpha, surface.alpha);
 }
 
 // Emissive: the albedo times the emission multiplier (HDR), not lit.

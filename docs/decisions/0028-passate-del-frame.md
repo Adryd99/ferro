@@ -5,6 +5,10 @@
 - Milestone: M4
 - Precisata da: [ADR-0103](0103-ssao-gtao.md) (passata `ssao`),
   [ADR-0104](0104-post-processing.md) (passata `bloom` e resto del post in `tonemap`)
+- Precisata da: [ADR-0151](0151-particelle-nel-frame.md) (passata `particles` prima di
+  `transparent`, prepass anche per soft particles e collisioni)
+- Precisata da: [ADR-0153](0153-decals-proiettati-nei-cluster.md) (decals nello slot della opaque
+  senza leggere il prepass, risorsa `DecalClusters` scritta da `light_culling`)
 
 ## Contesto
 
