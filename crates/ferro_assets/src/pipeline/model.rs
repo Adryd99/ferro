@@ -332,6 +332,12 @@ pub fn import_model(
         &texture_reports,
         &mut warnings,
     );
+    let mut removed = committed.removed;
+    if preview.is_none()
+        && let Some(stale) = remove_stale_preview(root, &request.output)
+    {
+        removed.push(stale);
+    }
     Ok(ImportReport {
         source: request.source.clone(),
         manifest: committed.manifest,
@@ -343,7 +349,7 @@ pub fn import_model(
         textures: texture_reports,
         collision: Some(collision_report),
         outputs: committed.outputs,
-        removed: committed.removed,
+        removed,
         checks,
         warnings,
         preview,
@@ -483,6 +489,15 @@ fn render_preview(
             None
         }
     }
+}
+
+/// Deletes the contact sheet an earlier import of `output` left in `processed/previews/` when
+/// this one writes none (`--no-preview`, or a renderer that failed): it shows the LODs and maps
+/// of that import, not of the files just written. Returns it if it was there and is now gone.
+fn remove_stale_preview(root: &ContentRoot, output: &AssetPath) -> Option<AssetPath> {
+    let path = preview_path(output)?;
+    let file = root.resolve(&path).ok()?;
+    std::fs::remove_file(file).ok().map(|()| path)
 }
 
 /// The import's budget checks and warnings: LOD0 and every texture against the profile, the

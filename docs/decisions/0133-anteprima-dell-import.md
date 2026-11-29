@@ -84,7 +84,10 @@ un errore del renderer, una texture illeggibile) diventa l'avviso "the contact s
 rendered: <motivo>" del report, e l'import riesce (codice 0). `--no-preview` (solo modelli; per
 materiali e HDRI è un errore `usage`, come `--no-blender`) la salta senza avvisi: il report ha
 `preview: null`. La pipeline non avvisa più quando il chiamante non passa un renderer: è una
-scelta del chiamante, non un problema dell'asset.
+scelta del chiamante, non un problema dell'asset. Un import che non scrive il foglio (per
+`--no-preview` o per un errore) cancella quello di un import precedente dello stesso output, che
+mostrerebbe LOD e mappe di quell'import e non dei file appena scritti, e lo elenca fra i file
+rimossi del report (`removed`).
 
 **Determinismo.** Il foglio dipende da GPU e driver, come le catture: non è un golden. I test
 controllano la struttura (dimensioni, celle disegnate, PNG valido) e, con un adapter, che l'import
@@ -112,6 +115,9 @@ lo scriva; senza adapter controllano l'avviso.
   una debug view propria.
 - **Anteprima obbligatoria (errore senza GPU)**: gli output dell'import sono validi anche senza; su
   una CI senza GPU l'import non deve fallire.
+- **Lasciare il foglio di un import precedente** quando non se ne scrive uno nuovo (la prima
+  versione): con `preview: null` nel report, il PNG rimasto mostrava LOD e mappe di prima, per
+  esempio dopo una reimportazione con un'altra altezza.
 
 ## Conseguenze
 

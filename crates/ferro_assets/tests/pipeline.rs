@@ -421,6 +421,41 @@ fn a_preview_that_fails_is_a_warning() {
 }
 
 #[test]
+fn an_import_without_a_new_preview_removes_the_old_one() {
+    let (dir, root) = content(12, 24, 32);
+    let config = ImportConfig::default();
+    let tools = MeshTools::Builtin;
+    let work = dir.path().join("work");
+    let sheet = asset("processed/previews/props/ball.png");
+    let drawn = FakeRenderer::new(None);
+    let mut options = ImportOptions::new(&config, &tools, &work);
+    options.preview = Some(&drawn);
+    let first = import_model(&root, &request(ImportProfile::Prop), &options).expect("import");
+    assert_eq!(first.preview.as_ref(), Some(&sheet));
+
+    // A renderer that fails leaves no sheet of the earlier import behind: it would show the
+    // LODs and maps of that one. It is listed with the removed files.
+    let failing = FakeRenderer::new(Some("device lost"));
+    options.preview = Some(&failing);
+    let mut taller = request(ImportProfile::Prop);
+    taller.settings.height = Some(2.0);
+    let second = import_model(&root, &taller, &options).expect("import");
+    assert_eq!(second.preview, None);
+    assert_eq!(second.removed, std::slice::from_ref(&sheet));
+    assert!(!root.exists(&sheet));
+
+    // Without a renderer (`--no-preview`) the same, and nothing is removed twice.
+    options.preview = Some(&drawn);
+    let redrawn = import_model(&root, &request(ImportProfile::Prop), &options).expect("import");
+    assert!(redrawn.preview.is_some() && root.exists(&sheet));
+    let skipped = run(&root, &taller, &config, &work).expect("import");
+    assert_eq!(skipped.removed, std::slice::from_ref(&sheet));
+    assert!(!root.exists(&sheet));
+    let again = run(&root, &taller, &config, &work).expect("import");
+    assert!(again.removed.is_empty(), "{:?}", again.removed);
+}
+
+#[test]
 fn bad_requests_explain_themselves() {
     let (dir, root) = content(8, 12, 8);
     let config = ImportConfig::default();
