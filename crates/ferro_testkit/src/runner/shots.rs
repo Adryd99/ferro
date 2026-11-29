@@ -12,7 +12,9 @@ use image::RgbaImage;
 
 use super::RunnerError;
 use crate::compare::ImageTolerance;
-use crate::golden::{GOLDEN_DIR, GoldenContext, GoldenId, GoldenReport, scenario_scene};
+use crate::golden::{
+    GOLDEN_DIR, GoldenContext, GoldenId, GoldenReport, GoldenStatus, scenario_scene,
+};
 use crate::scenario::{Scenario, ShotGolden};
 
 /// Why the screenshots of a run without a capture are skipped: [`super::run`],
@@ -166,47 +168,71 @@ impl<'s, 'a> Shooter<'s, 'a> {
         std::fs::write(&json_path, text)
             .map_err(|error| write_error(&json_path, error.to_string()))?;
         tracing::debug!(tick = tick.0, camera = %shot.camera, file = %png, "screenshot taken");
-        let image = &shot.capture.image;
-        let rgba = RgbaImage::from_raw(image.width(), image.height(), image.pixels().to_vec());
-        let golden = match (self.capture.golden, rgba) {
-            (Some(context), Some(rgba)) => self
-                .compare(context, &shot.camera, tick, &rgba)
-                .map_err(|error| {
-                    ShotFailure::Shot(format!(
-                        "the screenshot cannot be compared with its golden: {error}"
-                    ))
-                })?,
-            _ => None,
+        let golden = match self.capture.golden {
+            Some(context) => {
+                let image = &shot.capture.image;
+                let rgba =
+                    RgbaImage::from_raw(image.width(), image.height(), image.pixels().to_vec())
+                        .ok_or_else(|| {
+                            ShotFailure::Shot(
+                                "the capture is not an RGBA8 image of its size".to_owned(),
+                            )
+                        })?;
+                self.compare(context, &shot.camera, tick, &rgba)
+            }
+            None => None,
         };
         Ok(Taken { png, json, golden })
     }
 
     /// The golden of the screenshot from `camera` at `tick`, as the mode asks: `None` when its
     /// name cannot name a golden file, or when the reference does not exist and the mode is
-    /// [`GoldenMode::IfReference`].
+    /// [`GoldenMode::IfReference`]. A check that cannot be carried out (a reference that is a
+    /// Git LFS pointer, an output that cannot be written) is a failed golden with the reason.
     fn compare(
         &self,
         context: &GoldenContext,
         camera: &str,
         tick: Tick,
         image: &RgbaImage,
-    ) -> Result<Option<(ShotGolden, GoldenReport)>, crate::golden::GoldenError> {
-        let Ok(id) = GoldenId::for_shot(&self.folder, camera, None, tick.0) else {
-            return Ok(None);
-        };
+    ) -> Option<(ShotGolden, GoldenReport)> {
+        let id = GoldenId::for_shot(&self.folder, camera, None, tick.0).ok()?;
         let exists = id.reference_path(context.content_root()).is_file();
         if self.capture.mode == GoldenMode::IfReference && !exists {
-            return Ok(None);
+            return None;
         }
-        let report = context.check(&id, image, &ImageTolerance::default())?;
+        let report = context
+            .check(&id, image, &ImageTolerance::default())
+            .unwrap_or_else(|error| GoldenReport {
+                id: id.clone(),
+                status: GoldenStatus::Failed,
+                message: format!("the golden cannot be checked: {}", describe(&error)),
+                gate: context.gate().clone(),
+                reference: id.reference_path(context.content_root()),
+                actual: None,
+                diff: None,
+                compare: None,
+                comparison: None,
+            });
         let golden = shot_golden(&report, &id, context);
-        Ok(Some((golden, report)))
+        Some((golden, report))
     }
+}
+
+/// `error` with the chain of its sources.
+fn describe(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        text.push_str(&format!(": {cause}"));
+        source = cause.source();
+    }
+    text
 }
 
 /// Why a screenshot was not taken.
 pub(crate) enum ShotFailure {
-    /// The capture or its comparison failed: the screenshot is `failed` (ADR-0200).
+    /// The capture failed: the screenshot is `failed` (ADR-0200).
     Shot(String),
     /// A file could not be written: the run cannot go on.
     Write(RunnerError),

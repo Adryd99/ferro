@@ -54,7 +54,8 @@ pub fn run(args: &GoldenArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
     let Some(plan) = plan.filter(|_| errors == 0) else {
         return Err(Failure::validation(
             format!(
-                "the goldens cannot run: {} in `golden/`; nothing was rendered",
+                "the goldens cannot run: {} in the manifest, its scenes and scenarios or the \
+                 references; nothing was rendered",
                 count(errors.max(1), "error")
             ),
             diagnostics,

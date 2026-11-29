@@ -385,6 +385,25 @@ fn screenshots_are_compared_with_their_golden_references() {
         rewritten, changed,
         "the render replaced the changed reference"
     );
+
+    // A reference that cannot be read (a Git LFS pointer) is a failed golden of a taken
+    // screenshot, with what to do.
+    fs::write(
+        &reference,
+        "version https://git-lfs.github.com/spec/v1\noid sha256:00\nsize 1\n",
+    )
+    .expect("a pointer");
+    let pointer = capture(&mut offscreen, GoldenMode::IfReference);
+    let shot = &pointer.result.report.shots[0];
+    assert_eq!(shot.status, ShotStatus::Taken);
+    let golden = shot.golden.as_ref().expect("checked");
+    assert_eq!(golden.status, GoldenStatus::Failed);
+    assert!(
+        golden.message.contains("git lfs pull"),
+        "{}",
+        golden.message
+    );
+    assert_eq!(pointer.result.outcome, ScenarioOutcome::Failed);
 }
 
 #[test]
