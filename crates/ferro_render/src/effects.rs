@@ -365,20 +365,25 @@ pub fn build(renderer: &mut Renderer) -> Result<EffectsScene, RenderError> {
     // The second shooter stands near the camera: blood leaves the dummy towards them.
     let towards_shooter = Vec3::new(-0.6, 0.0, 1.0);
     let placed = [
-        ("muzzle_flash", gun, 0.0),
-        ("tracer", gun, 0.0),
-        ("impact_sparks", oriented(IMPACT, Vec3::Y, wall_normal), hit),
-        ("dust", oriented(IMPACT, Vec3::Y, wall_normal), hit),
-        ("blood", oriented(BLOOD, Vec3::Y, towards_shooter), 0.0),
-        ("smoke", Mat4::from_translation(SMOKE), -SMOKE_AGE),
+        ParticleInstance::along(handle("muzzle_flash"), MUZZLE, aim, 0.0),
+        ParticleInstance::along(handle("tracer"), MUZZLE, aim, 0.0),
+        ParticleInstance::on_surface(handle("impact_sparks"), IMPACT, wall_normal, hit),
+        ParticleInstance::on_surface(handle("dust"), IMPACT, wall_normal, hit),
+        ParticleInstance::on_surface(handle("blood"), BLOOD, towards_shooter, 0.0),
+        ParticleInstance::new(handle("smoke"), Mat4::from_translation(SMOKE), -SMOKE_AGE),
     ];
     let particles = (1..)
-        .zip(&placed)
-        .map(|(seed, &(name, transform, start))| {
-            ParticleInstance::new(handle(name), transform, start).with_seed(seed)
-        })
+        .zip(placed)
+        .map(|(seed, instance)| instance.with_seed(seed))
         .collect();
-    let names = placed.iter().map(|&(name, ..)| name).collect();
+    let names = vec![
+        "muzzle_flash",
+        "tracer",
+        "impact_sparks",
+        "dust",
+        "blood",
+        "smoke",
+    ];
     let (decals, bullet_holes) = decals();
     Ok(EffectsScene {
         scene: RenderScene {

@@ -3,6 +3,8 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M2
+- Precisata da: [ADR-0153](0153-decals-proiettati-nei-cluster.md) (`MaterialDesc::receive_decals`, da
+  rispecchiare nel `Material` dei contenuti)
 
 ## Contesto
 

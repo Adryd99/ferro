@@ -4,7 +4,7 @@
 //!
 //! ```text
 //! cargo run --release -p ferro_render --example effects -- [OUTPUT_DIR] [--software]
-//!     [--size WxH] [--style FILE] [--prefix NAME] [--sheet]
+//!     [--size WxH] [--style FILE] [--prefix NAME] [--sheet] [--no-decals]
 //! ```
 //!
 //! - `--style FILE` applies a style file (ADR-0105) to every image (the default look
@@ -13,6 +13,7 @@
 //! - `--sheet` writes `effects-sheet.png`: the shot at 15 ticks from the trigger to two seconds
 //!   later (tick 0 is the shot, 128 ticks per second), the overdraw view of the impact, and the
 //!   bullet holes from close by in the final, albedo and normals views.
+//! - `--no-decals` draws the scene without its decals (to compare images and pass timings).
 //!
 //! The adapter follows `WGPU_BACKEND` / `WGPU_ADAPTER_NAME` (ADR-0023); `--software` forces the
 //! fallback adapter. The default output folder is `target/effects`. Logs go to stderr, filtered
@@ -31,7 +32,7 @@ use ferro_testkit::{RgbaImage, SheetCell, SheetOptions, contact_sheet};
 use look::{init_logging, parse_size};
 
 const USAGE: &str = "usage: effects [OUTPUT_DIR] [--software] [--size WxH] [--style FILE] \
-                     [--prefix NAME] [--sheet]";
+                     [--prefix NAME] [--sheet] [--no-decals]";
 
 /// Ticks of the contact sheet: the trigger, the first frames of the flash and of the impact,
 /// then the sparks, dust and blood falling and the smoke going on.
@@ -45,6 +46,7 @@ struct Options {
     style: Option<PathBuf>,
     prefix: String,
     sheet: bool,
+    no_decals: bool,
 }
 
 fn options() -> Result<Option<Options>, Box<dyn Error>> {
@@ -56,6 +58,7 @@ fn options() -> Result<Option<Options>, Box<dyn Error>> {
         style: None,
         prefix: String::new(),
         sheet: false,
+        no_decals: false,
     };
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -69,6 +72,7 @@ fn options() -> Result<Option<Options>, Box<dyn Error>> {
             "--style" => options.style = Some(PathBuf::from(args.next().unwrap_or_default())),
             "--prefix" => options.prefix = args.next().unwrap_or_default(),
             "--sheet" => options.sheet = true,
+            "--no-decals" => options.no_decals = true,
             "--help" | "-h" => {
                 println!("{USAGE}");
                 return Ok(None);
@@ -98,9 +102,13 @@ fn render_at(
     (camera, tick): (&str, u64),
     settings: &RenderSettings,
 ) -> Result<Capture, Box<dyn Error>> {
-    let frame = scene
+    let mut frame = scene
         .frame(camera, effects::tick_time(tick))
         .ok_or_else(|| format!("the effects scene has no camera `{camera}`"))?;
+    if options.no_decals {
+        frame.decals.clear();
+        frame.bullet_holes.clear();
+    }
     Ok(renderer.capture(&frame, settings, options.width, options.height)?)
 }
 

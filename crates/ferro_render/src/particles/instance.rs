@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use ferro_core::AssetPath;
-use ferro_core::math::Mat4;
+use ferro_core::math::{Mat4, Quat, Vec3};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -46,6 +46,30 @@ impl ParticleInstance {
             stop_time: None,
             seed: 0,
         }
+    }
+
+    /// `effect` on a surface, started at `start_time`: at `point` with its +Y along the
+    /// surface's `normal`, the axis of the impact effects (sparks, dust, blood; ADR-0150) and of
+    /// decals. A zero normal counts as +Y.
+    pub fn on_surface(
+        effect: ParticleEffectHandle,
+        point: Vec3,
+        normal: Vec3,
+        start_time: f64,
+    ) -> Self {
+        Self::new(effect, pointing(point, Vec3::Y, normal), start_time)
+    }
+
+    /// `effect` leaving `origin` along `direction`, started at `start_time`: its -Z along the
+    /// direction, the axis of muzzle flashes and tracers (ADR-0150). A zero direction counts as
+    /// -Z.
+    pub fn along(
+        effect: ParticleEffectHandle,
+        origin: Vec3,
+        direction: Vec3,
+        start_time: f64,
+    ) -> Self {
+        Self::new(effect, pointing(origin, Vec3::NEG_Z, direction), start_time)
     }
 
     /// The same instance with seed `seed`.
@@ -98,6 +122,13 @@ impl ParticleInstance {
         }
         Ok(())
     }
+}
+
+/// The matrix at `position` that turns the emitter axis `axis` to `towards` by the shortest
+/// rotation (`towards` zero: no rotation).
+pub(crate) fn pointing(position: Vec3, axis: Vec3, towards: Vec3) -> Mat4 {
+    let rotation = Quat::from_rotation_arc(axis, towards.normalize_or(axis));
+    Mat4::from_rotation_translation(rotation, position)
 }
 
 fn invalid(field: String, expected: impl Into<String>, found: String) -> RenderError {
@@ -156,6 +187,32 @@ mod tests {
         instance.restart(0.0);
         instance.transform = Mat4::from_scale(Vec3::splat(f32::INFINITY));
         assert_eq!(field(&instance), "particles[3].transform");
+    }
+
+    #[test]
+    fn placements_follow_the_axes_of_the_effects() {
+        let effect = ParticleEffectHandle::new(1);
+        let impact = ParticleInstance::on_surface(effect, Vec3::new(1.0, 2.0, 3.0), Vec3::Z, 4.0);
+        assert_eq!(impact.start_time, 4.0);
+        let up = impact.transform.transform_vector3(Vec3::Y);
+        assert!(up.abs_diff_eq(Vec3::Z, 1e-6), "+Y along the normal: {up}");
+        assert!(
+            impact
+                .transform
+                .transform_point3(Vec3::ZERO)
+                .abs_diff_eq(Vec3::new(1.0, 2.0, 3.0), 1e-6)
+        );
+        let ceiling = ParticleInstance::on_surface(effect, Vec3::ZERO, Vec3::NEG_Y, 0.0);
+        let down = ceiling.transform.transform_vector3(Vec3::Y);
+        assert!(down.abs_diff_eq(Vec3::NEG_Y, 1e-6), "{down}");
+        let shot = ParticleInstance::along(effect, Vec3::ONE, Vec3::new(3.0, 0.0, 0.0), 0.5);
+        let forward = shot.transform.transform_vector3(Vec3::NEG_Z);
+        assert!(
+            forward.abs_diff_eq(Vec3::X, 1e-6),
+            "-Z along the shot: {forward}"
+        );
+        let still = ParticleInstance::along(effect, Vec3::ZERO, Vec3::ZERO, 0.0);
+        assert!(still.transform.abs_diff_eq(Mat4::IDENTITY, 1e-6));
     }
 
     #[test]

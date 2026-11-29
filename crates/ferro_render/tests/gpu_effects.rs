@@ -165,6 +165,14 @@ fn the_holes_and_floor_decals_show_where_they_are_and_the_dummy_takes_none() {
     let soot = SCORCH + Vec3::new(0.1, 0.0, 0.15);
     let (scorched, clean) = (darkest(&with, &wide, soot), darkest(&bare, &wide, soot));
     assert!(scorched + 5.0 < clean, "scorch {scorched}, floor {clean}");
+    // Without the post chain: the bloom spreads the other decals' changes over the image.
+    let local = RenderSettings::default().without_post();
+    let mut capture_local = |frame: &RenderScene| {
+        renderer
+            .capture(frame, &local, WIDTH, HEIGHT)
+            .expect("capture")
+    };
+    let (with, bare) = (capture_local(&wide), capture_local(&without_decals(&wide)));
     let (x, y) = pixel_of(&wide, BLOOD);
     for py in y - 3..=y + 3 {
         for px in x - 3..=x + 3 {

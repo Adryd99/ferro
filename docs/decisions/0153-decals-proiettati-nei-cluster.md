@@ -160,8 +160,16 @@ con zero decals la opaque non legge nemmeno i record.
   record e i cluster dei decals, l'atlas e il suo campionatore, il gruppo della `light_culling` i box
   e i cluster dei decals.
 - Le golden esistenti non cambiano: senza decals la opaque salta lo slot e la `light_culling`
-  scrive solo i contatori a zero.
+  scrive solo i contatori a zero (verificato su lavapipe: le nove golden dello stile e della demo
+  sono identiche bit per bit, ΔE massimo 0).
 - Test: sonde sui pixel di un decal su un piano e non su un materiale che non lo riceve, sfumature
   per età e angolo, ordine di sovrascrittura dell'anello e di disegno, liste dei cluster lette dalla
-  GPU contro un riferimento CPU del culling, cluster pieno che tiene i più recenti, determinismo,
-  metriche; golden della scena degli effetti con i decals (ADR-0152).
+  GPU contro un riferimento CPU del culling (tutti i 3456 cluster di una scena con 18 decals
+  coincidono; la striscia di 9 m sta in 26 cluster, la sua sfera di ingombro ne toccherebbe 1175),
+  cluster pieno che tiene i più recenti, determinismo, metriche; golden della scena degli effetti
+  con i decals (ADR-0152).
+- Misure sulla scena degli effetti di ADR-0152 a 960×540 con 11–15 decals visibili: sulla RX 9070
+  XT la `light_culling` passa da 0,001–0,003 ms a 0,005–0,011 ms e la opaque resta nel rumore del
+  frame (0,07–0,17 ms con e senza decals); su lavapipe la `light_culling` passa da 0,62–0,71 ms a
+  0,69–0,90 ms e la opaque da 8–12 ms a 11–14 ms (dopo il primo frame, che compila le pipeline).
+  L'esempio `effects` misura i due casi (`--no-decals`).

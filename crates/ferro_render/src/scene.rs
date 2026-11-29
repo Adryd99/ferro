@@ -724,6 +724,47 @@ mod tests {
     }
 
     #[test]
+    fn decals_are_validated_with_their_place_in_the_scene() {
+        use crate::decals::{DecalDesc, DecalRing, MAX_DECALS};
+        let mut scene = RenderScene {
+            decals: vec![DecalDesc::default(); MAX_DECALS],
+            ..RenderScene::default()
+        };
+        assert!(scene.validate().is_ok(), "the budget itself is allowed");
+        scene.decals.push(DecalDesc::default());
+        let err = scene.validate().expect_err("over budget");
+        assert_eq!(
+            err.to_string(),
+            "render scene: field `decals`: expected at most 1024 static decals (ADR-0153), found \
+             1025 decals"
+        );
+        scene.decals = vec![
+            DecalDesc::default(),
+            DecalDesc {
+                rect: [0.0, 0.0, 0.0, 1.0],
+                ..DecalDesc::default()
+            },
+        ];
+        assert_eq!(invalid_field(&scene), "decals[1].rect");
+        scene.decals.clear();
+        let mut holes = DecalRing::new(4);
+        holes.push(DecalDesc {
+            color: [1.0, f32::NAN, 0.0],
+            ..DecalDesc::default()
+        });
+        scene.bullet_holes = holes;
+        assert_eq!(invalid_field(&scene), "bullet_holes.decals[0].color[1]");
+        // A scene without decals keeps them out of its JSON, and gets the defaults back.
+        let json = serde_json::to_string(&RenderScene::default()).expect("json");
+        assert!(
+            !json.contains("decal") && !json.contains("bullet_holes"),
+            "{json}"
+        );
+        let back: RenderScene = serde_json::from_str(&json).expect("parse");
+        assert_eq!(back.bullet_holes.capacity(), 256);
+    }
+
+    #[test]
     fn lights_and_highlights_are_validated() {
         let mut scene = RenderScene {
             lights: vec![Light::Point(PointLight::default()); MAX_LIGHTS],
