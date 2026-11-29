@@ -55,6 +55,8 @@ Cosa cambia per il codice, i test, la CI e il lavoro dell'agente.
 | [0025](0025-shading-stilizzato.md) | Shading stilizzato: GGX e parametri di stile | Accettata |
 | [0026](0026-superfici-finestra.md) | Presentazione su una superficie creata dal chiamante | Accettata |
 | [0027](0027-overlay-del-frame.md) | Overlay del chiamante sul frame finito (passata HUD) | Accettata |
+| [0028](0028-passate-del-frame.md) | Elenco delle passate del frame, depth prepass e MSAA | Accettata |
+| [0029](0029-ombre-del-sole.md) | Ombre del sole — cascaded shadow maps stabili, PCF, bias e stile | Accettata |
 | [0030](0030-caricamento-asset.md) | Caricamento degli asset a runtime: radice dei contenuti, AssetDb, glTF, texture, KTX2 | Accettata |
 | [0031](0031-manifest-asset.md) | Manifest `.meta.ron`, hash dei contenuti e licenze | Accettata |
 | [0032](0032-pipeline-di-import.md) | Pipeline di import dei modelli: profili, passi, Blender, output | Accettata |
@@ -84,4 +86,14 @@ Cosa cambia per il codice, i test, la CI e il lavoro dell'agente.
 | [0097](0097-giochi-e-app-da-file-di-scena.md) | Giochi e app costruite da file di scena | Accettata |
 | [0098](0098-ricarica-a-caldo-dei-contenuti.md) | Ricarica a caldo dei contenuti | Accettata |
 | [0099](0099-comandi-della-cli-per-i-contenuti.md) | Comandi della CLI per scene e contenuti (M2) | Accettata |
+| [0100](0100-luci-locali-cluster.md) | Luci locali Forward+ a cluster | Accettata |
+| [0101](0101-modelli-materiale-evidenziazione-culling.md) | Modelli Foliage, Transparent ed Emissive, evidenziazione dei nemici, frustum culling e debug view | Accettata |
+| [0102](0102-illuminazione-indiretta.md) | Illuminazione indiretta — ambiente HDRI, cielo procedurale e light probe | Accettata |
+| [0103](0103-ssao-gtao.md) | SSAO — GTAO semplificato a mezza risoluzione con blur bilaterale | Accettata |
+| [0104](0104-post-processing.md) | Post-processing — bloom dual filter, LUT 3D, vignetta e sharpening | Accettata |
+| [0105](0105-file-di-stile.md) | File di stile — formato `Style(...)` e conversione in `RenderSettings` | Accettata |
+| [0106](0106-scena-di-riferimento-e-golden.md) | Scena di riferimento dello stile, golden del renderer e validazione del look | Accettata |
+| [0120](0120-sparo-hitscan-sub-tick.md) | Sparo hitscan sub-tick — storia delle pose, valutazione del colpo, evento `Shot` | Accettata |
+| [0121](0121-controller-fps-da-file-di-scena.md) | Controller FPS da file di scena — gameplay in ogni app di gioco, occhio con il pitch, giocatore e percorso del trainer | Accettata |
+| [0122](0122-ferro-replay.md) | `ferro replay` — replay headless di una registrazione e confronto degli hash tick per tick | Accettata |
 | [0140](0140-sottosistemi-nelle-app-dei-giochi.md) | Fisica, input e audio nelle app dei giochi — ordine dei sistemi, ponte input-fisica, `ferro sim --input` | Accettata |

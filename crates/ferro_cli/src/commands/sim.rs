@@ -39,7 +39,8 @@ pub struct SimArgs {
     pub seed: Option<u64>,
 
     /// Continue from this snapshot (`ferro inspect --out`, or snapshot.json of a run) of the
-    /// same scene: the state at tick N continues with tick N + 1.
+    /// same scene: the state at tick N continues with tick N + 1. With --input, a snapshot of
+    /// the same replay: its look settings must turn the view like the recording's.
     #[arg(long, value_name = "SNAPSHOT")]
     pub from: Option<PathBuf>,
 
@@ -102,6 +103,8 @@ pub fn run(args: &SimArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
     };
     let mut loaded = scenes::load_with_engine(&project, &args.scene, args.seed, engine)?;
     if let Some(file) = &args.from {
+        // `App::restore` refuses a snapshot without look settings, or whose look settings do
+        // not fit the replay (ADR-0140): a `validation` failure naming the snapshot's field.
         scenes::restore(&mut loaded.app, file)?;
     }
     set::apply(loaded.app.world_mut(), &args.set)?;

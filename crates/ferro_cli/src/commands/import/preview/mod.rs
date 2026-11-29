@@ -115,11 +115,7 @@ impl GpuScene {
                     .get(&primitive.material)
                     .copied()
                     .ok_or_else(|| format!("no material for primitive {index} of mesh {level}"))?;
-                instances.push(RenderInstance {
-                    mesh: handle,
-                    material,
-                    transform: Mat4::IDENTITY,
-                });
+                instances.push(RenderInstance::new(handle, material, Mat4::IDENTITY));
             }
             lods.push(instances);
         }

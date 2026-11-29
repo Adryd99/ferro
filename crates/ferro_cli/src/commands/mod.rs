@@ -6,6 +6,7 @@ pub mod diff;
 pub mod import;
 pub mod inspect;
 pub mod query;
+pub mod replay;
 pub mod schema;
 pub mod sim;
 pub mod validate;
@@ -22,6 +23,7 @@ pub fn run(command: &Command, global: &GlobalArgs) -> Result<Exit, Failure> {
         Command::Inspect(args) => inspect::run(args, global),
         Command::Query(args) => query::run(args, global),
         Command::Diff(args) => diff::run(args, global),
+        Command::Replay(args) => replay::run(args, global),
         Command::Import(args) => import::run(args, global),
         Command::Assets(args) => assets::run(args, global),
     }

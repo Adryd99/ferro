@@ -25,6 +25,9 @@
 //!   and systems in a documented order, the input-to-physics bridge, the input source and the
 //!   audio backend of [`EngineOptions`] ([`Game::scene_app_with`]), and [`event_lines`], the
 //!   event log of a tick with its sound lines.
+//! - [`gameplay`] is the engine gameplay the games share: sub-tick hitscan shots tested against
+//!   the hitboxes where the screen showed them, with a pose history and the `Shot` event
+//!   (ADR-0009, ADR-0120), and the eye of the FPS controller (ADR-0121).
 //!
 //! ```
 //! use ferro_app::{App, Phase, RunOptions, run_headless};
@@ -50,6 +53,7 @@ pub mod demo;
 pub mod engine;
 mod fixed_step;
 mod game;
+pub mod gameplay;
 mod headless;
 pub mod output;
 mod phase;

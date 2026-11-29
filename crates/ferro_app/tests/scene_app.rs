@@ -120,11 +120,14 @@ fn scene_apps_spawn_the_scene_with_its_seed_unless_one_is_given() {
     assert_eq!(
         systems,
         [
+            "gameplay_record_poses",
             "input_read",
             "input_record",
             "input_look",
             "input_bridge",
             "audio_begin_tick",
+            "gameplay_eye_pitch",
+            "gameplay_fire_hitscan",
             "spin",
             "wander",
             "physics_sync",
@@ -140,7 +143,7 @@ fn scene_apps_spawn_the_scene_with_its_seed_unless_one_is_given() {
             "physics_debug_draw"
         ],
         "propagation is the first PostUpdate system, the engine's subsystems around the game's \
-         systems (ADR-0140)"
+         systems (ADR-0140), the gameplay first in its phases (ADR-0121)"
     );
     assert_eq!(built.scene.path, scene());
     assert!(world.registry().resource_names().contains(&"Environment"));
@@ -302,11 +305,10 @@ fn restore_hooks_rebuild_backend_state_so_every_tick_hash_matches() {
         .scene_app(&root, &scene, None)
         .expect("valid")
         .app;
-    // The engine's physics hook comes first: the subsystems are added before the game's setup
-    // (ADR-0140).
+    // The engine's physics rebuild runs first: the game's own hooks may read the physics world.
     assert_eq!(
         original.restore_hooks(),
-        ["physics_rebuild", "charge_total"]
+        [ferro_app::engine::PHYSICS_REBUILD, "charge_total"]
     );
     hashes(&mut original, 20);
     let snapshot = original.world().snapshot().expect("snapshot");
@@ -386,8 +388,11 @@ fn the_registry_lists_engine_and_game_types() {
         "AudioEmitter",
         "CharacterController",
         "Collider",
+        "Eye",
+        "Hitscan",
         "InputControlled",
         "MeshRenderer",
+        "PoseHistory",
         "Spin",
         "Transform",
         "ViewAngles",
@@ -409,10 +414,27 @@ fn the_registry_lists_engine_and_game_types() {
     );
     assert_eq!(
         registry.event_names(),
-        ["Despawned", "PlaySound", "Spawned", "StopSound"]
+        ["Despawned", "PlaySound", "Shot", "Spawned", "StopSound"]
     );
     assert_eq!(
         SceneId::parse("scenes/tower.ron").map(|id| id.to_string()),
         Ok("scenes/tower.ron".to_owned())
     );
+}
+
+#[test]
+fn builtin_scenes_keep_their_own_systems_without_the_gameplay() {
+    // The demo arena has its own private `Shot` event: the engine's gameplay (ADR-0121) is only
+    // in the apps of a `Game`.
+    let app = ferro_app::demo::arena::SCENE
+        .build(None)
+        .expect("the arena builds");
+    let systems: Vec<String> = app.systems().into_iter().map(|s| s.name).collect();
+    assert!(
+        systems.iter().all(|name| !name.starts_with("gameplay_")),
+        "{systems:?}"
+    );
+    let registry = app.world().registry();
+    assert!(!registry.contains("PoseHistory") && !registry.contains("Hitscan"));
+    assert!(registry.event_names().contains(&"Shot"), "the arena's own");
 }

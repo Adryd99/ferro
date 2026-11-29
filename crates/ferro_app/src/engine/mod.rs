@@ -5,8 +5,9 @@
 //! # What a game's app gets
 //!
 //! [`crate::Game::builder`] is `App::builder()`, the scene content
-//! ([`crate::add_scene_content`]), [`add_subsystems`], the game's own setup, then
-//! [`add_audio_systems`]. [`crate::Game::scene_app_with`] builds an app from a scene file with
+//! ([`crate::add_scene_content`]), the engine's gameplay ([`crate::gameplay::add_gameplay`],
+//! ADR-0121), [`add_subsystems`], the game's own setup, then [`add_audio_systems`].
+//! [`crate::Game::scene_app_with`] builds an app from a scene file with
 //! [`EngineOptions`]: the input source of every tick ([`EngineInput`]) and where sounds go
 //! ([`AudioOutput`]); [`crate::Game::scene_app`] uses the defaults (no input, null audio).
 //!
@@ -20,16 +21,23 @@
 //!   (ADR-0097) so that every `App::restore` rebuilds it too. `App::tick` empties `DebugLines`
 //!   at the start of every tick. [`event_lines`] are the lines of the event log of a tick, sound lines
 //!   included.
+//! - `App::restore` refuses, before anything changes, a snapshot without the `LookSettings` the
+//!   input systems read every tick (one of an older build, of another game or of a `builtin:`
+//!   scene) and, while the app replays a recording, one whose look settings turn the view
+//!   differently from the recording's, which decide the replay (ADR-0051).
+//! - An input-controlled character that loses its view gets the idle intent from
+//!   [`input_bridge`]; whoever takes a character from the input drives it from then on.
 //!
 //! # Order of the systems
 //!
 //! Inside a phase systems run in the order they were added (ADR-0013). The engine's systems are
-//! added before the game's setup, the audio systems after it:
+//! added before the game's setup, the gameplay systems first of all (ADR-0121), the audio
+//! systems after the setup:
 //!
 //! | Phase | Order |
 //! |-------|-------|
-//! | `Input` | `input_read`, `input_record`, `input_look`, [`INPUT_BRIDGE`], the game's, `audio_begin_tick` |
-//! | `PreUpdate`, `Gameplay` | the game's: they see the tick's frame, view and `MoveIntent` and may change it before the physics |
+//! | `Input` | `gameplay_record_poses`, `input_read`, `input_record`, `input_look`, [`INPUT_BRIDGE`], the game's, `audio_begin_tick` |
+//! | `PreUpdate`, `Gameplay` | `gameplay_eye_pitch` and `gameplay_fire_hitscan` first, then the game's: they see the tick's frame, view and `MoveIntent` and may change it before the physics |
 //! | `Physics` | `physics_sync`, `physics_characters`, `physics_step`, `physics_write_back`, the game's |
 //! | `PostUpdate` | `propagate_transforms`, the game's, `audio_listener`, `audio_requests`, `audio_emitters`, `audio_log` |
 //! | `Extract` | `physics_debug_draw`, the game's |
@@ -54,7 +62,15 @@
 //!     .collect();
 //! assert_eq!(
 //!     input,
-//!     ["input_read", "input_record", "input_look", "input_bridge", "aim_assist", "audio_begin_tick"]
+//!     [
+//!         "gameplay_record_poses",
+//!         "input_read",
+//!         "input_record",
+//!         "input_look",
+//!         "input_bridge",
+//!         "aim_assist",
+//!         "audio_begin_tick"
+//!     ]
 //! );
 //! # Ok::<(), ferro_app::BuildError>(())
 //! ```
@@ -71,10 +87,10 @@ use thiserror::Error;
 
 pub use self::audio::{AudioOutput, event_lines, load_audio};
 pub use self::bridge::{INPUT_BRIDGE, input_bridge};
-pub(crate) use self::input::InputSetup;
 pub use self::input::{
     BINDINGS_FILE, DEFAULT_BINDINGS, EngineInput, Replay, default_bindings, game_bindings,
 };
+pub(crate) use self::input::{InputSetup, check_snapshot};
 use crate::builder::AppBuilder;
 use crate::phase::Phase;
 
