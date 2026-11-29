@@ -48,9 +48,11 @@ fn every_content_file_is_valid() {
             assert!(problems.is_empty(), "{file}:\n{}", listing(&problems));
             checked.push(format!("recording:{file}"));
         } else {
+            // Scenarios are checked by `ferro validate` and run by the CLI's tests (ADR-0160).
             assert!(
-                file.path().starts_with("style/"),
-                "{file} is neither a scene, a prefab, a material, input nor a style file"
+                file.path().starts_with("style/") || file.path().starts_with("scenarios/"),
+                "{file} is neither a scene, a prefab, a material, input, a style file nor a \
+                 scenario"
             );
         }
     }
@@ -122,12 +124,14 @@ fn every_content_file_is_used() {
         ]
         .map(str::to_owned),
     );
+    // The example scenarios use the scenes; nothing uses them (ADR-0160).
     let all: BTreeSet<String> = root
         .list(None, None)
         .expect("listing")
         .files
         .iter()
         .map(ToString::to_string)
+        .filter(|file| !file.starts_with("scenarios/"))
         .collect();
     assert_eq!(used, all);
 }

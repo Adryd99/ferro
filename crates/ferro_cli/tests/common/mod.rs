@@ -9,12 +9,26 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
-/// Runs `ferro` with `args`.
+/// The game the tests use: the angle trainer, whose content they read.
+pub const GAME: &str = "angle_trainer";
+
+/// Runs `ferro` with `args`, plus `--game angle_trainer` when `args` choose no game: with a
+/// second game linked (`ferro new`), content commands need `--game` (ADR-0099, ADR-0161), and
+/// the flag is global, so every command accepts it.
 pub fn ferro(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ferro"))
-        .args(args)
+        .args(with_game(args))
         .output()
         .expect("the ferro binary should start")
+}
+
+/// `args` with `--game angle_trainer` at the end unless they have `--game` already.
+pub fn with_game<'a>(args: &[&'a str]) -> Vec<&'a str> {
+    let mut line = args.to_vec();
+    if !line.contains(&"--game") {
+        line.extend(["--game", GAME]);
+    }
+    line
 }
 
 /// stdout as text.

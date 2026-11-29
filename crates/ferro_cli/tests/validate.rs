@@ -43,7 +43,7 @@ const SCENARIO: &str = r#"// A bot of the range stands its ground.
 Scenario(
     scene: "scenes/range_a.ron",
     seed: 7,
-    input: Script([(tick: 0, look_at: "bot_1/head")]),
+    input: Script([]),
     run_ticks: 60,
     expect: [
         At(tick: 12, entity: "bot_1", check: "Health.max == 150"),
@@ -86,9 +86,13 @@ fn the_trainer_content_is_valid() {
     let data = success("validate", &[]);
     assert_eq!(data["errors"], 0);
     assert_eq!(data["warnings"], 1, "{data}");
+    // Scenes, prefabs and materials, and the example scenarios (ADR-0160).
     assert_eq!(
         (data["validated"].as_u64(), data["not_validated"].as_u64()),
-        (Some(13), Some(1))
+        (Some(16), Some(1))
+    );
+    assert!(
+        formats(&data).contains(&("scenarios/bot_peeks_wide.ron".to_owned(), "scenario".into()))
     );
     let lines = diagnostic_lines(&data["diagnostics"]);
     assert_eq!(lines.len(), 1);
@@ -108,8 +112,8 @@ fn the_trainer_content_is_valid() {
     assert!(
         text.lines()
             .last()
-            .is_some_and(|l| l.starts_with("checked 14 files in ")
-                && l.ends_with(": 13 validated, 1 not validated; no errors, 1 warning")),
+            .is_some_and(|l| l.starts_with("checked 17 files in ")
+                && l.ends_with(": 16 validated, 1 not validated; no errors, 1 warning")),
         "{text}"
     );
 }
@@ -139,7 +143,7 @@ fn every_format_is_validated() {
         assert_eq!(format_of(file), format, "{file}");
     }
     assert_eq!(format_of("style/default.ron"), Value::Null);
-    assert_eq!(data["validated"], 17);
+    assert_eq!(data["validated"], 20);
 }
 
 #[test]
@@ -233,7 +237,8 @@ fn problems_of_every_format_point_into_their_files() {
         "scenarios/bot_stands.ron",
         SCENARIO
             .replace("entity: \"bot_1\"", "entity: \"bot_2\"")
-            .replace("At(tick: 12", "At(tick: 99"),
+            .replace("At(tick: 12", "At(tick: 99")
+            .replace("Script([])", "Script([(tick: 0, look_at: \"bot_1/head\")])"),
     );
     let error = failure(1, &["validate", "--content", arg(&dir)]);
     let lines = diagnostic_lines(&error["diagnostics"]);
@@ -265,21 +270,30 @@ fn problems_of_every_format_point_into_their_files() {
     assert!(screen.starts_with("ui/hud.ron:6:"), "{screen}");
     assert!(screen.contains("TopLeftt"), "{screen}");
     let scenario = find("scenarios/bot_stands.ron:");
-    assert_eq!(scenario.len(), 2, "{lines:#?}");
+    assert_eq!(scenario.len(), 3, "{lines:#?}");
+    // A script needs an entity to control (ADR-0162); the range has no player.
     assert!(
-        scenario[0].starts_with("scenarios/bot_stands.ron:8:18: error: tick is outside the run"),
+        scenario[0].starts_with(
+            "scenarios/bot_stands.ron:5:12: error: the scene `scenes/range_a.ron` has no \
+             controlled entity"
+        ),
         "{}",
         scenario[0]
     );
     assert!(
-        scenario[1].starts_with(
+        scenario[1].starts_with("scenarios/bot_stands.ron:8:18: error: tick is outside the run"),
+        "{}",
+        scenario[1]
+    );
+    assert!(
+        scenario[2].starts_with(
             "scenarios/bot_stands.ron:8:30: error: no entity `bot_2` in the scene \
              `scenes/range_a.ron`; did you mean `bot_1`?"
         ),
         "{}",
-        scenario[1]
+        scenario[2]
     );
-    assert_eq!(lines.len(), 7, "{lines:#?}");
+    assert_eq!(lines.len(), 8, "{lines:#?}");
 }
 
 #[test]
@@ -470,9 +484,15 @@ fn folder_arguments_may_end_with_a_separator_or_be_the_content_folder() {
     let all = data_of(&["validate", "--content", arg(&dir)]);
     let itself = data_of(&["validate", "--content", arg(&dir), arg(&dir)]);
     assert_eq!(formats(&itself), formats(&all));
-    assert_eq!(itself["validated"], 13);
+    assert_eq!(itself["validated"], 16);
     let out = Command::new(env!("CARGO_BIN_EXE_ferro"))
-        .args(["validate", "--content", ".", ".", "--json"])
+        .args(common::with_game(&[
+            "validate",
+            "--content",
+            ".",
+            ".",
+            "--json",
+        ]))
         .current_dir(&dir)
         .output()
         .expect("the ferro binary should start");
@@ -499,8 +519,11 @@ fn a_missing_content_folder_is_not_found() {
     assert_eq!(error["kind"], "not_found");
     let error = failure(1, &["validate", "--game", "nope"]);
     assert_eq!(error["kind"], "usage");
-    assert_eq!(
-        error["message"],
-        "unknown game `nope`; linked games: angle_trainer"
+    // Whatever other games `ferro new` linked (ADR-0161).
+    let message = error["message"].as_str().expect("a message");
+    assert!(
+        message.starts_with("unknown game `nope`; linked games: ")
+            && message.contains("angle_trainer"),
+        "{message}"
     );
 }

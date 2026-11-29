@@ -233,8 +233,9 @@ fn the_first_differing_tick_exits_2_with_both_hashes_and_the_state_of_that_tick(
         &original.to_string(),
         "(100 earlier hashes identical)",
         &format!("The state at tick 100 is in {snapshot_path};"),
-        "`ferro sim scenes/fps_course.ron --input recordings/course_session.input.ron --seed 7 \
-         --ticks 101 --out <dir>`",
+        // The game the tests choose (`common::ferro`) is in the command.
+        "`ferro --game angle_trainer sim scenes/fps_course.ron --input \
+         recordings/course_session.input.ron --seed 7 --ticks 101 --out <dir>`",
         &format!("`ferro diff <dir>/snapshot.json {snapshot_path}`"),
     ] {
         assert!(message.contains(part), "`{part}` in {message}");

@@ -66,6 +66,7 @@ fn record(bot_health: i64, kill_tick: u64) -> RunRecord {
         shots: [(12, PathBuf::from("out/shots/12.png"))]
             .into_iter()
             .collect(),
+        ..RunRecord::default()
     }
 }
 

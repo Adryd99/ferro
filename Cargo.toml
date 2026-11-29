@@ -71,6 +71,8 @@ serde_path_to_error = "0.1.20"
 syn = { version = "3.0.10", features = ["full"] }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
+# Parsing of the workspace manifests that `ferro new` checks and edits (ADR-0161).
+toml_edit = { version = "0.25.21", default-features = false, features = ["parse"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["fmt", "json", "env-filter"] }
 wgpu = "30.0.2" # naga: use the wgpu::naga re-export (same 30.x)
