@@ -1,5 +1,7 @@
 //! Golden images (design §9, ADR-0008, ADR-0070): reference layout, environment gate,
-//! comparison, bless and reports.
+//! comparison, bless and reports; [`manifest`] is what `ferro golden` renders (ADR-0201), and
+//! the screenshots of scenarios have their references under `golden/scenario-<name>/`
+//! ([`scenario_scene`], ADR-0200).
 //!
 //! A golden test asks the [`GoldenContext`] whether this machine can compare goldens, renders
 //! only if so, and asserts the report:

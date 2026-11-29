@@ -4,7 +4,8 @@
 //! blocks here need no running app:
 //!
 //! - [`compare`]: perceptual image comparison (CIE76 ΔE) with a diff image;
-//! - [`golden`]: golden-image layout, environment gate, bless and reports (ADR-0008, ADR-0070);
+//! - [`golden`]: golden-image layout, environment gate, bless and reports (ADR-0008, ADR-0070),
+//!   and the manifest of `ferro golden` (ADR-0201);
 //! - [`expr`]: assertion expressions over JSON component data (ADR-0071);
 //! - [`scenario`]: the scenario format and the evaluation of its expectations (ADR-0072);
 //! - [`determinism`]: comparison of per-tick state hashes of two runs;
@@ -12,7 +13,8 @@
 //! - [`image_io`]: PNG reading and writing with the path in every error.
 //!
 //! [`runner`] runs a scenario on a game's app (`ferro_app`) with its input (a recording or a
-//! script) and evaluates it (ADR-0160, ADR-0162).
+//! script), takes its screenshots with the runtime's offscreen capture when asked, compares
+//! them with their golden references and evaluates it (ADR-0160, ADR-0162, ADR-0200).
 
 pub mod compare;
 pub mod determinism;

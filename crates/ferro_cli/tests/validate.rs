@@ -89,7 +89,7 @@ fn the_trainer_content_is_valid() {
     // Scenes, prefabs and materials, and the example scenarios (ADR-0160).
     assert_eq!(
         (data["validated"].as_u64(), data["not_validated"].as_u64()),
-        (Some(19), Some(1))
+        (Some(32), Some(1))
     );
     assert!(
         formats(&data).contains(&("scenarios/bot_peeks_wide.ron".to_owned(), "scenario".into()))
@@ -102,6 +102,10 @@ fn the_trainer_content_is_valid() {
     );
     assert!(formats(&data).contains(&("scenes/range_a.ron".to_owned(), "scene".into())));
     assert!(formats(&data).contains(&("ui/hud.ron".to_owned(), "screen".into())));
+    // The style reference scene with its eleven materials, and the golden manifest (ADR-0201,
+    // ADR-0202).
+    assert!(formats(&data).contains(&("golden/golden.ron".to_owned(), "golden_manifest".into())));
+    assert!(formats(&data).contains(&("scenes/style_reference.ron".to_owned(), "scene".into())));
 
     let out = ferro(&["validate"]);
     assert_eq!(code(&out), Some(0), "{}", stderr(&out));
@@ -113,8 +117,8 @@ fn the_trainer_content_is_valid() {
     assert!(
         text.lines()
             .last()
-            .is_some_and(|l| l.starts_with("checked 20 files in ")
-                && l.ends_with(": 19 validated, 1 not validated; no errors, 1 warning")),
+            .is_some_and(|l| l.starts_with("checked 33 files in ")
+                && l.ends_with(": 32 validated, 1 not validated; no errors, 1 warning")),
         "{text}"
     );
 }
@@ -145,7 +149,7 @@ fn every_format_is_validated() {
     }
     assert_eq!(format_of("style/default.ron"), Value::Null);
     assert_eq!(
-        data["validated"], 22,
+        data["validated"], 35,
         "the example scenarios and the trainer's three UI screens included"
     );
 }
@@ -482,7 +486,8 @@ fn folder_arguments_may_end_with_a_separator_or_be_the_content_folder() {
             "prefabs/player.ron",
             "prefabs/rifle.ron",
             "scenes/fps_course.ron",
-            "scenes/range_a.ron"
+            "scenes/range_a.ron",
+            "scenes/style_reference.ron"
         ]
     );
     // The content folder itself, as a path or as `.` inside it, is every file.
@@ -490,8 +495,9 @@ fn folder_arguments_may_end_with_a_separator_or_be_the_content_folder() {
     let itself = data_of(&["validate", "--content", arg(&dir), arg(&dir)]);
     assert_eq!(formats(&itself), formats(&all));
     assert_eq!(
-        itself["validated"], 19,
-        "with the example scenarios and the three UI screens"
+        itself["validated"], 32,
+        "with the example scenarios, the three UI screens, the style reference scene with its \
+         materials and the golden manifest"
     );
     let out = Command::new(env!("CARGO_BIN_EXE_ferro"))
         .args(common::with_game(&[
