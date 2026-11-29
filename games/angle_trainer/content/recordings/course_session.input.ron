@@ -1,7 +1,7 @@
 InputRecording(
     version: 1,
     tick_rate: 128,
-    bindings_hash: "09102439f1eaaf3a",
+    bindings_hash: "22fab3a05a5e904f",
     mouse_motion_action: "Look",
     look: (
         sensitivity: 0.028,

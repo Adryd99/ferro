@@ -1,4 +1,5 @@
-// prefabs/player.ron: the player's FPS controller (design §8, §12; ADR-0041, ADR-0042, ADR-0121).
+// prefabs/player.ron: the player's FPS controller (design §8, §12; ADR-0041, ADR-0042, ADR-0121)
+// and the trainer's player (ADR-0170).
 //
 // - The body is a physics character: its capsule is the CharacterController (radius 0.3 m,
 //   1.8 m tall, feet at the origin), which collides with the level; a Collider on a character
@@ -8,7 +9,10 @@
 //   body takes the yaw, the eye the pitch. A scene sets the starting facing with an override of
 //   ViewAngles, not with the transform's yaw_deg, which the view replaces at the first tick.
 // - Every press of Fire is a hitscan shot from the eye along the view at the click (ADR-0009,
-//   ADR-0120); damage and rate of fire are the trainer's rules (M9).
+//   ADR-0120), if the rifle of the child `weapon` can fire it: the trainer's trigger keeps one
+//   shot per fire interval, while a round is in the magazine and not during a reload (R reloads).
+//   Shots on a bot's hitboxes deal the rifle's damage (ADR-0170).
+// - The player has 100 hit points, as in Valorant without armor, and dies to the bots' hits.
 // - The eye is the child `eye` at the weapon's eye height (1.62 m, the bots' head height): where
 //   shots start and where the camera sits; the eye takes the pitch of the view (Eye, ADR-0121).
 //   The renderer's Camera component joins it when the runtime brings it.
@@ -38,8 +42,10 @@ Prefab(
         "InputControlled": (),
         "ViewAngles": (yaw: 0.0, pitch: 0.0),
         "Hitscan": (range_m: 200.0, fire_action: "Fire", eye_height: 1.62),
+        "Health": (max: 100),
     },
     children: [
         (name: "eye", transform: (pos: (0, 1.62, 0)), components: { "Eye": () }),
+        (name: "weapon", prefab: "weapons/rifle.ron"),
     ],
 )

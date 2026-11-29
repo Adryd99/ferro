@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M5, M6
+- Precisata da: [ADR-0170](0170-arma-danni-e-uccisioni-del-trainer.md) (il giocatore ha `Health` e il fucile come figlio `weapon`), [ADR-0171](0171-bot-angoli-e-peek.md) (il `bot_peek` provvisorio diventa il peek libero dei bot fuori da una sessione)
 
 ## Contesto
 

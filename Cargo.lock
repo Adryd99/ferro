@@ -119,10 +119,12 @@ dependencies = [
  "ferro_input",
  "ferro_physics",
  "ferro_scene",
+ "libm",
  "schemars",
  "serde",
  "serde_json",
  "tempfile",
+ "tracing",
 ]
 
 [[package]]

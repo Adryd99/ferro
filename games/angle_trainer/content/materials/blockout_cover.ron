@@ -1,0 +1,9 @@
+// materials/blockout_cover.ron: cover a bot can hide behind (ADR-0172), a saturated teal that
+// reads at a glance against the gray walls and the bots' red.
+Material(
+    model: StandardPbr,
+    albedo_tint: (0.16, 0.52, 0.56),
+    roughness_scale: 0.8,
+    metallic_scale: 0.0,
+    style: StyleParams(rim: 0.2, wrap: 0.25, specular_clamp: 0.6, saturation: 1.1),
+)

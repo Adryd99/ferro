@@ -54,22 +54,42 @@ fn every_content_file_is_valid() {
             );
         }
     }
+    // The trainer's game files are prefabs (weapons, difficulties, sessions; ADR-0170).
     assert_eq!(
         checked,
         [
+            "prefab:difficulty/easy.ron",
+            "prefab:difficulty/hard.ron",
+            "prefab:difficulty/medium.ron",
+            "prefab:difficulty/pro.ron",
             "bindings:input/bindings.ron",
+            "material:materials/blockout_box.ron",
+            "material:materials/blockout_cover.ron",
+            "material:materials/blockout_floor.ron",
+            "material:materials/blockout_trim.ron",
+            "material:materials/blockout_wall.ron",
             "material:materials/bot_red.ron",
             "material:materials/concrete_floor.ron",
             "material:materials/concrete_wall.ron",
             "material:materials/rifle_black.ron",
             "prefab:prefabs/block.ron",
+            "prefab:prefabs/blockout/box.ron",
+            "prefab:prefabs/blockout/corner.ron",
+            "prefab:prefabs/blockout/cover_2.ron",
+            "prefab:prefabs/blockout/floor.ron",
+            "prefab:prefabs/blockout/wall_1.ron",
+            "prefab:prefabs/blockout/wall_2.ron",
+            "prefab:prefabs/blockout/wall_4.ron",
             "prefab:prefabs/bot.ron",
             "prefab:prefabs/floor_tile.ron",
             "prefab:prefabs/player.ron",
             "prefab:prefabs/rifle.ron",
             "recording:recordings/course_session.input.ron",
             "scene:scenes/fps_course.ron",
-            "scene:scenes/range_a.ron"
+            "scene:scenes/range_a.ron",
+            "scene:scenes/trainer_map.ron",
+            "prefab:sessions/standard.ron",
+            "prefab:weapons/rifle.ron"
         ]
     );
 }
@@ -78,16 +98,24 @@ fn every_content_file_is_valid() {
 fn every_content_file_is_used() {
     let root = GAME.content_root();
     let mut used = BTreeSet::new();
-    for scene in ["scenes/fps_course.ron", "scenes/range_a.ron"] {
+    for scene in [
+        "scenes/fps_course.ron",
+        "scenes/range_a.ron",
+        "scenes/trainer_map.ron",
+    ] {
         let data = GAME
             .load_scene(&root, &AssetPath::parse(scene).expect("path"))
             .unwrap_or_else(|error| panic!("{}", listing(&error.diagnostics)));
         used.extend(data.dependencies.keys().map(ToString::to_string));
     }
-    // The bindings of every app of the game (ADR-0140) and the session of M6 with the hashes
-    // of its replay on Windows (ADR-0122).
+    // The bindings of every app of the game (ADR-0140), the session of M6 with the hashes of
+    // its replay on Windows (ADR-0122), and the difficulty presets a session chooses from
+    // (ADR-0172; the standard session uses the medium one).
     used.extend(
         [
+            "difficulty/easy.ron",
+            "difficulty/hard.ron",
+            "difficulty/pro.ron",
             "input/bindings.ron",
             "recordings/course_session.hashes.jsonl",
             "recordings/course_session.input.ron",
@@ -125,7 +153,8 @@ fn fps_course_has_the_player_a_floor_a_wall_a_ledge_and_a_bot() {
             "bot_1/head",
             "bot_1/weapon",
             "player",
-            "player/eye"
+            "player/eye",
+            "player/weapon"
         ]
     );
     let player = scene.entity("player").expect("player");
@@ -135,9 +164,13 @@ fn fps_course_has_the_player_a_floor_a_wall_a_ledge_and_a_bot() {
         "InputControlled",
         "ViewAngles",
         "Hitscan",
+        "Health",
     ] {
         assert!(player.components.contains_key(component), "{component}");
     }
+    // The rifle of the weapon file is the child `weapon` (ADR-0170).
+    let weapon = scene.entity("player/weapon").expect("weapon");
+    assert_eq!(weapon.components["Weapon"]["fire_interval_ticks"], 13);
     assert!(
         !player.components.contains_key("Collider"),
         "the character controller is the capsule (ADR-0042)"
@@ -314,15 +347,16 @@ fn the_broken_examples_give_the_expected_diagnostics() {
              prefabs/loop_b.ron -> prefabs/loop_a.ron (field `children[0].prefab`, expected a \
              prefab that does not contain itself, found prefabs/loop_a.ron -> \
              prefabs/loop_b.ron -> prefabs/loop_a.ron)",
-            // The trainer's components and those of the engine's subsystems (ADR-0140) and
-            // gameplay (ADR-0121).
+            // The trainer's components (ADR-0170..0172) and those of the engine's subsystems
+            // (ADR-0140) and gameplay (ADR-0121).
             "scenes/broken.ron:5:24: error: unknown component `BotBrian`; did you mean \
-             `BotBrain`? (field `entities[0].components.BotBrian`, expected one of \
-             `AudioEmitter`, `AudioListener`, `BodyVelocity`, `BotBrain`, \
-             `CharacterController`, `Collider`, `CollisionLayers`, `Eye`, `Health`, \
-             `Hitboxes`, `Hitscan`, `InputControlled`, `MeshRenderer`, `MoveIntent`, \
-             `MoveState`, `MovementParams`, `PeekMotion`, `PoseHistory`, `RigidBody`, \
-             `SpawnPoint`, `TickStartView`, `ViewAngles`, found `BotBrian`)",
+             `BotBrain`? (field `entities[0].components.BotBrian`, expected one of `Angle`, \
+             `AudioEmitter`, `AudioListener`, `BodyVelocity`, `BotBrain`, `BotRound`, \
+             `CharacterController`, `Collider`, `CollisionLayers`, `Difficulty`, `Eye`, \
+             `Health`, `Hitboxes`, `Hitscan`, `InputControlled`, `MeshRenderer`, \
+             `MoveIntent`, `MoveState`, `MovementParams`, `PeekMotion`, `PoseHistory`, \
+             `RigidBody`, `SessionPlan`, `SessionState`, `SpawnPoint`, `TickStartView`, \
+             `ViewAngles`, `Weapon`, `WeaponState`, found `BotBrian`)",
             "scenes/broken.ron:6:54: error: `BotBrain` has no field `peak`; available: \
              `peek`, `reaction_ms`; did you mean `peek`? (field \
              `entities[0].overrides.BotBrain.peak`, expected one of `peek`, `reaction_ms`, \
