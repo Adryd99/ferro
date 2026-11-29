@@ -29,9 +29,9 @@ baseline, quando due misure si possono confrontare e quando una differenza è un
   camera (`Offscreen::capture`: stato al tick, `alpha = 1`, look della scena, vista `lit`), a
   2560 × 1440 di default (la risoluzione dell'obiettivo del design). Default 300 frame misurati
   dopo 30 di riscaldamento.
-- I primi `warmup` frame (e i loro tick) non entrano nelle statistiche: creano le pipeline,
-  caricano i contenuti, riempiono le cache (il primo tick di `fps_course` costa centinaia di
-  millisecondi nella fisica) e portano su il clock della GPU.
+- I primi `warmup` frame (e i loro tick) non entrano nelle statistiche: il primo frame crea le
+  pipeline e carica i contenuti, i primi tick riempiono le cache (nella build `--release` il tick
+  0 di `fps_course` costa circa sei volte la mediana dei tick) e intanto il clock della GPU sale.
 - Un tick per frame: il bench misura il costo di un tick e di un frame, non un frame rate in tempo
   reale (quello è `ferro run`, che dipende dall'orologio e dal vsync).
 
@@ -61,7 +61,9 @@ baseline, quando due misure si possono confrontare e quando una differenza è un
 **File** in `--out`: i file di `ferro sim` (`run.json`, `events.jsonl`, `metrics.jsonl`,
 `hashes.jsonl`, `snapshot.json`), `bench.json` e l'immagine dell'ultimo frame misurato con il suo
 sidecar (`shots/<camera>_<tick>.png`, ADR-0111), per vedere cosa è stato misurato; `run.json` li
-elenca. `bench.json` (JSON indentato, `\n`, a capo finale):
+elenca (`bench.json` solo quando ogni frame è stato misurato: un frame che non si rende o una
+simulazione che si ferma chiudono l'esecuzione con i suoi file, senza report). `bench.json` (JSON
+indentato, `\n`, a capo finale):
 
 ```json
 {
@@ -107,18 +109,26 @@ elenca. `bench.json` (JSON indentato, `\n`, a capo finale):
   **mediane**: `regressed` se la mediana nuova supera quella della baseline di più della
   tolleranza relativa **e** di più della soglia di rumore assoluta; `improved` nel senso opposto;
   `same` altrimenti; `new` e `missing` per le serie presenti da una parte sola. Default
-  `--tolerance 0.25` (25 %) e `--noise-floor-ms 0.05`: le misure ripetute sulla RX 9070 XT
-  dell'utente variano fino al 40 % tra un'esecuzione e l'altra quando il clock della GPU cambia
-  (M4), mentre 0,05 ms sono l'1,2 % del frame da 4,17 ms dei 240 fps. I contatori si confrontano
-  per mediana come `same` o `changed`: informano, non falliscono (cambiano con i contenuti).
+  `--tolerance 0.25` (25 %) e `--noise-floor-ms 0.05`, scelti sulle misure: tre esecuzioni
+  consecutive di `ferro bench` per ognuna delle tre scene del trainer (RX 9070 XT, Vulkan,
+  2560 × 1440, build `--release`, 300 frame dopo 30 di riscaldamento) hanno mediane GPU del frame
+  uguali entro lo 0,2 %, mentre il p95 varia fino al 26 % (alcuni frame trovano la GPU a un clock
+  più basso) e le mediane CPU dei tick, di 0,02–0,06 ms, fino al 40 % (la CPU è condivisa con le
+  build di altri processi) restando sotto la soglia di rumore; le misure di M4, con 3 frame di
+  riscaldamento, variavano fino al 40 % fra un'esecuzione e l'altra. Il 25 % segnala un
+  peggioramento vero (una passata o un sistema più lenti di un quarto) senza scattare sul rumore
+  di una macchina condivisa; 0,05 ms sono l'1,2 % del frame da 4,17 ms dei 240 fps. I contatori si
+  confrontano per mediana come `same` o `changed`: informano, non falliscono (cambiano con i
+  contenuti).
 - Con almeno una regressione il comando esce con 2 (`test_failed`, in `data` lo stesso documento
   del successo); `--save-baseline` scrive comunque il file chiesto, dopo il confronto.
 
 **Uscita**: testo con adapter, build, frame GPU (mediana, p95, massimo, fps), tabella delle
 passate, tick e sistemi della CPU, estrazione e cattura, contatori, file e l'esito del confronto
 con una riga per serie `regressed` o `improved`. Con `--json`, `data` ha `report` (il contenuto di
-`bench.json`), `out_dir`, `files`, `baseline` (`file` e `comparison`: tolleranza, conteggi, serie,
-contatori, avvisi) e `saved_baseline`. Codici (ADR-0002): 0 misura riuscita senza regressioni; 1
+`bench.json`), `out_dir`, `files`, `warnings` (avvisi dell'estrazione e dell'adapter, ognuno una
+volta), `baseline` (`file` e `comparison`: tolleranza, conteggi, serie, contatori, avvisi) e
+`saved_baseline`. Codici (ADR-0002): 0 misura riuscita senza regressioni; 1
 scena, argomenti o baseline non validi o non confrontabili, baseline predefinita mancante; 2
 regressione; 3 nessun adapter (`gpu_unavailable`), errore del GPU o simulazione che si ferma.
 
@@ -148,7 +158,16 @@ regressione; 3 nessun adapter (`gpu_unavailable`), errore del GPU o simulazione 
 - `content/bench/` del trainer contiene le baseline delle sue scene misurate sulla GPU dell'utente
   a 2560 × 1440 con una build `--release`; il test dei contenuti del trainer la esclude come
   `golden/`, e un test della CLI controlla che ogni baseline sia un report valido di una scena che
-  esiste, con il nome giusto.
+  esiste, con il nome giusto. Prima misura (2026-11-29, RX 9070 XT, Vulkan, driver 26.11.2,
+  `cargo build --release -p ferro_cli`, poi `ferro bench <scena> --save-baseline`): mediana del
+  frame GPU 0,905 ms per `fps_course` (circa 1100 fps di sola GPU), 0,867 ms per `range_a`
+  (circa 1150) e 1,047 ms per `style_reference` (circa 955, come la tabella di M4 per la stessa
+  camera); tick della CPU 0,02–0,05 ms, estrazione 0,01–0,02 ms, cattura con la lettura
+  dell'immagine circa 12 ms. Il frame GPU sta ampiamente dentro i 4,17 ms dell'obiettivo di
+  240 fps a 1440p (circa 4 volte di margine); il frame del bench non ha HUD né presentazione, che
+  aggiunge `ferro run`.
+- Una baseline si rinnova con `ferro bench <scena> --save-baseline` (build `--release`) dopo un
+  cambiamento voluto del renderer o dei contenuti che la rende `improved` o non confrontabile.
 - Test: statistiche, report e confronto con numeri sintetici (regressione, miglioramento, soglia
   di rumore, serie nuove e mancanti, contatori, incompatibilità); una misura breve su una scena
   piccola con un GPU (saltata senza adapter, salvo `FERRO_GPU_REQUIRE=1`), con `bench.json`, i file,

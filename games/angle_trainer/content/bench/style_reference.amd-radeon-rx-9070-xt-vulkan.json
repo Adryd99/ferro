@@ -1,0 +1,459 @@
+{
+  "version": 1,
+  "setup": {
+    "scene": "scenes/style_reference.ron",
+    "camera": "cam_overview",
+    "view": "lit",
+    "width": 2560,
+    "height": 1440,
+    "frames": 300,
+    "warmup": 30,
+    "seed": 1,
+    "tick_rate": 128,
+    "input": null,
+    "set": []
+  },
+  "build": {
+    "version": "0.1.0",
+    "profile": "release",
+    "os": "windows",
+    "arch": "x86_64",
+    "features": [
+      "window",
+      "audio-device"
+    ]
+  },
+  "adapter": {
+    "key": "amd-radeon-rx-9070-xt-vulkan",
+    "name": "AMD Radeon RX 9070 XT",
+    "backend": "vulkan",
+    "device_type": "discrete_gpu",
+    "driver": "AMD proprietary driver",
+    "driver_info": "26.11.2 (LLPC)",
+    "timestamp_queries": true
+  },
+  "cpu": {
+    "tick_ms": {
+      "samples": 300,
+      "min": 0.017,
+      "median": 0.0258,
+      "p95": 0.0975,
+      "max": 0.1452,
+      "mean": 0.033671
+    },
+    "extract_ms": {
+      "samples": 300,
+      "min": 0.013,
+      "median": 0.018,
+      "p95": 0.037,
+      "max": 0.072,
+      "mean": 0.02025
+    },
+    "capture_ms": {
+      "samples": 300,
+      "min": 11.903,
+      "median": 12.444,
+      "p95": 15.929,
+      "max": 29.791,
+      "mean": 12.990513
+    },
+    "systems": [
+      {
+        "name": "gameplay_record_poses",
+        "phase": "Input",
+        "ms": {
+          "samples": 300,
+          "min": 0.0014,
+          "median": 0.0022,
+          "p95": 0.0106,
+          "max": 0.0142,
+          "mean": 0.003126
+        }
+      },
+      {
+        "name": "input_read",
+        "phase": "Input",
+        "ms": {
+          "samples": 300,
+          "min": 0.0005,
+          "median": 0.0008,
+          "p95": 0.0039,
+          "max": 0.0062,
+          "mean": 0.00116
+        }
+      },
+      {
+        "name": "input_record",
+        "phase": "Input",
+        "ms": {
+          "samples": 300,
+          "min": 0.0,
+          "median": 0.0001,
+          "p95": 0.0004,
+          "max": 0.0011,
+          "mean": 0.000123
+        }
+      },
+      {
+        "name": "input_look",
+        "phase": "Input",
+        "ms": {
+          "samples": 300,
+          "min": 0.0008,
+          "median": 0.0011,
+          "p95": 0.0044,
+          "max": 0.0077,
+          "mean": 0.001485
+        }
+      },
+      {
+        "name": "input_bridge",
+        "phase": "Input",
+        "ms": {
+          "samples": 300,
+          "min": 0.0002,
+          "median": 0.0004,
+          "p95": 0.0018,
+          "max": 0.0043,
+          "mean": 0.000619
+        }
+      },
+      {
+        "name": "audio_begin_tick",
+        "phase": "Input",
+        "ms": {
+          "samples": 300,
+          "min": 0.0005,
+          "median": 0.0009,
+          "p95": 0.0041,
+          "max": 0.005,
+          "mean": 0.001284
+        }
+      },
+      {
+        "name": "gameplay_eye_pitch",
+        "phase": "PreUpdate",
+        "ms": {
+          "samples": 300,
+          "min": 0.0003,
+          "median": 0.0004,
+          "p95": 0.0015,
+          "max": 0.0133,
+          "mean": 0.000592
+        }
+      },
+      {
+        "name": "gameplay_fire_hitscan",
+        "phase": "Gameplay",
+        "ms": {
+          "samples": 300,
+          "min": 0.0004,
+          "median": 0.0006,
+          "p95": 0.0026,
+          "max": 0.0039,
+          "mean": 0.000834
+        }
+      },
+      {
+        "name": "bot_peek",
+        "phase": "Gameplay",
+        "ms": {
+          "samples": 300,
+          "min": 0.0012,
+          "median": 0.0016,
+          "p95": 0.0051,
+          "max": 0.0072,
+          "mean": 0.002073
+        }
+      },
+      {
+        "name": "physics_sync",
+        "phase": "Physics",
+        "ms": {
+          "samples": 300,
+          "min": 0.0022,
+          "median": 0.0034,
+          "p95": 0.0124,
+          "max": 0.0244,
+          "mean": 0.004542
+        }
+      },
+      {
+        "name": "physics_characters",
+        "phase": "Physics",
+        "ms": {
+          "samples": 300,
+          "min": 0.0006,
+          "median": 0.0008,
+          "p95": 0.0019,
+          "max": 0.0038,
+          "mean": 0.000972
+        }
+      },
+      {
+        "name": "physics_step",
+        "phase": "Physics",
+        "ms": {
+          "samples": 300,
+          "min": 0.0024,
+          "median": 0.0039,
+          "p95": 0.0145,
+          "max": 0.0281,
+          "mean": 0.005546
+        }
+      },
+      {
+        "name": "physics_write_back",
+        "phase": "Physics",
+        "ms": {
+          "samples": 300,
+          "min": 0.0004,
+          "median": 0.0005,
+          "p95": 0.0011,
+          "max": 0.0026,
+          "mean": 0.000587
+        }
+      },
+      {
+        "name": "propagate_transforms",
+        "phase": "PostUpdate",
+        "ms": {
+          "samples": 300,
+          "min": 0.0004,
+          "median": 0.0005,
+          "p95": 0.002,
+          "max": 0.0039,
+          "mean": 0.000785
+        }
+      },
+      {
+        "name": "audio_listener",
+        "phase": "PostUpdate",
+        "ms": {
+          "samples": 300,
+          "min": 0.0007,
+          "median": 0.0011,
+          "p95": 0.0025,
+          "max": 0.0063,
+          "mean": 0.001382
+        }
+      },
+      {
+        "name": "audio_requests",
+        "phase": "PostUpdate",
+        "ms": {
+          "samples": 300,
+          "min": 0.0005,
+          "median": 0.0007,
+          "p95": 0.0022,
+          "max": 0.0094,
+          "mean": 0.000984
+        }
+      },
+      {
+        "name": "audio_emitters",
+        "phase": "PostUpdate",
+        "ms": {
+          "samples": 300,
+          "min": 0.0005,
+          "median": 0.0007,
+          "p95": 0.0017,
+          "max": 0.0037,
+          "mean": 0.000926
+        }
+      },
+      {
+        "name": "audio_log",
+        "phase": "PostUpdate",
+        "ms": {
+          "samples": 300,
+          "min": 0.0002,
+          "median": 0.0004,
+          "p95": 0.0012,
+          "max": 0.0023,
+          "mean": 0.0005
+        }
+      },
+      {
+        "name": "apply_commands",
+        "phase": "Commands",
+        "ms": {
+          "samples": 300,
+          "min": 0.0001,
+          "median": 0.0002,
+          "p95": 0.0007,
+          "max": 0.0014,
+          "mean": 0.000272
+        }
+      }
+    ]
+  },
+  "gpu": {
+    "frame_ms": {
+      "samples": 300,
+      "min": 1.03408,
+      "median": 1.04748,
+      "p95": 1.27632,
+      "max": 2.52036,
+      "mean": 1.069073
+    },
+    "fps_median": 954.7,
+    "fps_p95": 783.5,
+    "passes": [
+      {
+        "name": "shadow",
+        "ms": {
+          "samples": 300,
+          "min": 0.05236,
+          "median": 0.05548,
+          "p95": 0.06688,
+          "max": 0.16996,
+          "mean": 0.056714
+        },
+        "draw_calls": 36,
+        "triangles": 6348
+      },
+      {
+        "name": "depth_prepass",
+        "ms": {
+          "samples": 300,
+          "min": 0.0498,
+          "median": 0.0504,
+          "p95": 0.0666,
+          "max": 0.11688,
+          "mean": 0.051859
+        },
+        "draw_calls": 14,
+        "triangles": 2078
+      },
+      {
+        "name": "light_culling",
+        "ms": {
+          "samples": 300,
+          "min": 0.00196,
+          "median": 0.00208,
+          "p95": 0.00264,
+          "max": 0.00492,
+          "mean": 0.00211
+        },
+        "draw_calls": 0,
+        "triangles": 0
+      },
+      {
+        "name": "ssao",
+        "ms": {
+          "samples": 300,
+          "min": 0.18984,
+          "median": 0.19724,
+          "p95": 0.253,
+          "max": 0.37884,
+          "mean": 0.201838
+        },
+        "draw_calls": 3,
+        "triangles": 3
+      },
+      {
+        "name": "opaque",
+        "ms": {
+          "samples": 300,
+          "min": 0.32292,
+          "median": 0.33244,
+          "p95": 0.40024,
+          "max": 1.00704,
+          "mean": 0.33965
+        },
+        "draw_calls": 14,
+        "triangles": 2078
+      },
+      {
+        "name": "sky",
+        "ms": {
+          "samples": 300,
+          "min": 0.02744,
+          "median": 0.02932,
+          "p95": 0.03468,
+          "max": 0.0448,
+          "mean": 0.029687
+        },
+        "draw_calls": 1,
+        "triangles": 1
+      },
+      {
+        "name": "transparent",
+        "ms": {
+          "samples": 300,
+          "min": 0.13816,
+          "median": 0.143,
+          "p95": 0.14684,
+          "max": 0.48276,
+          "mean": 0.144413
+        },
+        "draw_calls": 1,
+        "triangles": 2
+      },
+      {
+        "name": "bloom",
+        "ms": {
+          "samples": 300,
+          "min": 0.13392,
+          "median": 0.13868,
+          "p95": 0.18088,
+          "max": 0.18716,
+          "mean": 0.141698
+        },
+        "draw_calls": 11,
+        "triangles": 11
+      },
+      {
+        "name": "tonemap",
+        "ms": {
+          "samples": 300,
+          "min": 0.0942,
+          "median": 0.09904,
+          "p95": 0.12772,
+          "max": 0.13364,
+          "mean": 0.101104
+        },
+        "draw_calls": 1,
+        "triangles": 1
+      }
+    ]
+  },
+  "counters": {
+    "culled_instances": {
+      "min": 0,
+      "median": 0,
+      "max": 0
+    },
+    "draw_calls": {
+      "min": 81,
+      "median": 81,
+      "max": 81
+    },
+    "instances": {
+      "min": 20,
+      "median": 20,
+      "max": 20
+    },
+    "target_bytes": {
+      "min": 349730304,
+      "median": 349730304,
+      "max": 349730304
+    },
+    "texture_bytes": {
+      "min": 11861712,
+      "median": 11861712,
+      "max": 11861712
+    },
+    "triangles": {
+      "min": 10522,
+      "median": 10522,
+      "max": 10522
+    },
+    "visible_lights": {
+      "min": 2,
+      "median": 2,
+      "max": 2
+    }
+  }
+}
