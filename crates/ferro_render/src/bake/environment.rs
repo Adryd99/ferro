@@ -107,32 +107,33 @@ fn sky_gradient(direction: Vec3, zenith: Vec3, horizon: Vec3, ground: Vec3) -> V
 }
 
 /// The copy of `image` the bake reads: every texel clamped to the range of the renderer's
-/// half-float source cube (0 to 65 504); a map taller than [`MAP_HEIGHT`] is then reduced to
+/// half-float source cube (0 to 65 504); a map taller than [`MAP_HEIGHT`] is also reduced to
 /// exactly `2 * MAP_HEIGHT` x `MAP_HEIGHT` texels by [`reduced`], so the copy holds the same
 /// light as the map whatever its size.
 fn filtered(image: &EquirectImage) -> EquirectImage {
-    let clamped = EquirectImage {
-        width: image.width,
-        height: image.height,
-        texels: image
-            .texels
-            .iter()
-            .map(|texel| texel.map(|c| c.clamp(0.0, MAX_HALF)))
-            .collect(),
-    };
-    if clamped.height > MAP_HEIGHT {
-        reduced(&clamped, 2 * MAP_HEIGHT, MAP_HEIGHT)
+    if image.height > MAP_HEIGHT {
+        reduced(image, 2 * MAP_HEIGHT, MAP_HEIGHT)
     } else {
-        clamped
+        EquirectImage {
+            width: image.width,
+            height: image.height,
+            texels: image.texels.iter().map(|&texel| clamped(texel)).collect(),
+        }
     }
 }
 
-/// `image` reduced to `width` x `height` texels (fewer than it has on both axes): every texel of
-/// the copy is the mean radiance over the solid angle it covers. A separable box filter with
-/// fractional weights at the edges of every texel of the copy: along a row by the length each
-/// map texel covers (all the texels of a row span the same solid angle), across the rows by the
-/// solid angle each map row covers (`cos θ0 - cos θ1` between its polar angles), so a bright
-/// spot keeps its light near the poles too. Sums in `f64` in a fixed order.
+/// `texel` clamped to the range of the renderer's half-float source cube (0 to 65 504).
+fn clamped(texel: [f32; 3]) -> [f32; 3] {
+    texel.map(|c| c.clamp(0.0, MAX_HALF))
+}
+
+/// `image` reduced to `width` x `height` texels (fewer than it has on both axes), every texel
+/// [`clamped`] as it is read: every texel of the copy is the mean radiance over the solid angle
+/// it covers. A separable box filter with fractional weights at the edges of every texel of the
+/// copy: along a row by the length each map texel covers (all the texels of a row span the same
+/// solid angle), across the rows by the solid angle each map row covers (`cos θ0 - cos θ1`
+/// between its polar angles), so a bright spot keeps its light near the poles too. Sums in
+/// `f64` in a fixed order; no full-size copy of the map is made.
 fn reduced(image: &EquirectImage, width: u32, height: u32) -> EquirectImage {
     let columns: Vec<Vec<(usize, f64)>> = (0..width)
         .map(|x| taps(image.width, width, x, |start, end| end - start))
@@ -151,7 +152,7 @@ fn reduced(image: &EquirectImage, width: u32, height: u32) -> EquirectImage {
             narrow.push(weighted(
                 column
                     .iter()
-                    .map(|&(x, weight)| (row[x].map(f64::from), weight)),
+                    .map(|&(x, weight)| (clamped(row[x]).map(f64::from), weight)),
             ));
         }
     }
@@ -451,6 +452,24 @@ mod tests {
         let reduced = filtered(&odd);
         assert_eq!((reduced.width, reduced.height), (64, 32));
         assert!(reduced.texels.iter().all(|t| *t == [0.5; 3]));
+        // Texels out of the half-float range are clamped before they are averaged: texel 200
+        // of a 128 x 64 map (row 1, column 72) falls in texel 36 of the copy's top row.
+        let mut wild = EquirectImage {
+            width: 128,
+            height: 64,
+            texels: vec![[1.0; 3]; 128 * 64],
+        };
+        wild.texels[200] = [1.0e9, -50.0, 1.0];
+        let reduced = filtered(&wild);
+        assert!(
+            reduced
+                .texels
+                .iter()
+                .flatten()
+                .all(|c| (0.0..=65_504.0).contains(c))
+        );
+        let [red, green, _] = reduced.texels[36];
+        assert!(red > 20_000.0 && green < 1.0, "{:?}", reduced.texels[36]);
     }
 
     #[test]
