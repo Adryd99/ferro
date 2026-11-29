@@ -28,6 +28,8 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+# The adapter request of the offscreen captures of the trainer's screens (tests/screens_gpu.rs).
+ferro_render.workspace = true
 # The scenario runner runs the trainer's scenarios in its own tests (ADR-0160).
 ferro_testkit.workspace = true
 tempfile.workspace = true

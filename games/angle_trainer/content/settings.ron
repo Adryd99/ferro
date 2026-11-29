@@ -1,6 +1,8 @@
 // settings.ron: the player's settings (design §12, ADR-0174). They are the player's, not the
 // simulation's: no scene instances this prefab, the state hashes never depend on it, and the
-// game in a window reads it when it starts a play session (`angle_trainer::settings::load`).
+// game in a window reads it when it starts a play session (the `live_settings` hook,
+// ADR-0176). It is the base for every player: the player's own file, which the settings menu
+// writes (ADR-0177), and the command line win over it; the menu never writes this file.
 //
 // - sensitivity: imported from a game with the conversions of ferro_input (ADR-0050):
 //   Valorant(0.4) is 0.07° per count × 0.4, Cs2(1.27) is 0.022° per count × 1.27, or engine

@@ -3,16 +3,15 @@
 //! app of a play session reads them ([`load`]) and applies them before tick 0 — the look settings
 //! of the live input ([`live_input`]), the camera's field of view, the HUD's crosshair.
 
-use std::collections::BTreeMap;
-
-use ferro_app::EngineInput;
-use ferro_core::{AssetPath, ContentRoot, Diagnostic, RonSlice, suggest};
+use ferro_app::{EngineInput, LiveSettings};
+use ferro_core::{AssetPath, ContentRoot, Diagnostic, RonSlice};
 use ferro_ecs::Component;
 use ferro_input::{LookSettings, SensitivityError, SensitivitySetting};
 use ferro_ui::CrosshairStyle;
 use schemars::JsonSchema;
-use serde::de::IgnoredAny;
 use serde::{Deserialize, Serialize};
+
+use crate::prefab_file;
 
 /// The settings file in the content folder.
 pub const SETTINGS_FILE: &str = "settings.ron";
@@ -111,6 +110,17 @@ impl Settings {
         self.fov.vertical_deg()
     }
 
+    /// The settings as the window's session takes them (ADR-0176): the sensitivity as written,
+    /// the inversion, the vertical field of view and the crosshair.
+    pub fn live(&self) -> LiveSettings {
+        LiveSettings {
+            sensitivity: self.sensitivity,
+            invert_y: self.invert_y,
+            fov_y_degrees: Some(self.vertical_fov_deg()),
+            crosshair: Some(self.crosshair.clone()),
+        }
+    }
+
     /// The values the settings cannot be used with, as diagnostics of `file` whose field is the
     /// path inside the component (`sensitivity`, `fov`, `crosshair.thickness`), without a
     /// position: a sensitivity that is not finite and positive, a vertical field of view outside
@@ -152,39 +162,7 @@ impl Settings {
     /// prefab's shape, of the types, and of the values ([`Settings::problems`]).
     pub fn parse(text: &str, file: &str) -> Result<Self, Vec<Diagnostic>> {
         let document = RonSlice::document(file, text);
-        let shape: SettingsPrefab = document.parse().map_err(|problem| vec![problem])?;
-        let others: Vec<Diagnostic> = shape
-            .components
-            .keys()
-            .filter(|name| name.as_str() != Self::NAME)
-            .map(|name| {
-                let hint = suggest(name, [Self::NAME])
-                    .map(|close| format!("; did you mean `{close}`?"))
-                    .unwrap_or_default();
-                document.place(
-                    Diagnostic::error(format!(
-                        "a settings file holds only the `Settings` component, not `{name}`{hint}"
-                    ))
-                    .expected("`Settings`")
-                    .found(format!("`{name}`")),
-                    &format!("components.{name}"),
-                )
-            })
-            .collect();
-        if !others.is_empty() {
-            return Err(others);
-        }
-        let Some(slice) = document.field(&format!("components.{}", Self::NAME)) else {
-            return Err(vec![
-                document.place(
-                    Diagnostic::error("the settings file has no `Settings` component")
-                        .expected("`components: { \"Settings\": (sensitivity: Valorant(0.4)) }`")
-                        .found("no `Settings`"),
-                    "components",
-                ),
-            ]);
-        };
-        let settings: Self = slice.parse().map_err(|problem| vec![problem])?;
+        let (settings, slice): (Self, _) = prefab_file::component(&document, Self::NAME)?;
         let problems: Vec<Diagnostic> = settings
             .problems(file)
             .into_iter()
@@ -201,13 +179,6 @@ impl Settings {
     }
 }
 
-/// The shape of a settings file: a prefab with components and nothing else.
-#[derive(Deserialize)]
-#[serde(rename = "Prefab", deny_unknown_fields)]
-struct SettingsPrefab {
-    components: BTreeMap<String, IgnoredAny>,
-}
-
 /// Reads and checks [`SETTINGS_FILE`] of the content folder `root`.
 ///
 /// # Errors
@@ -219,6 +190,16 @@ pub fn load(root: &ContentRoot) -> Result<Settings, Vec<Diagnostic>> {
         .read_to_string(&path)
         .map_err(|error| vec![error.to_diagnostic()])?;
     Settings::parse(&text, SETTINGS_FILE)
+}
+
+/// The trainer's `live_settings` hook (ADR-0176): [`Settings::live`] of the settings file of
+/// `root`, the base of the player's settings in `ferro run` and `ferro record`.
+///
+/// # Errors
+///
+/// Every problem of the settings file ([`load`]).
+pub fn live_settings(root: &ContentRoot) -> Result<LiveSettings, Vec<Diagnostic>> {
+    load(root).map(|settings| settings.live())
 }
 
 /// The live input of a play session with the settings of `root` applied: the player's devices

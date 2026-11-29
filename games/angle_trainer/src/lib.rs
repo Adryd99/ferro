@@ -15,7 +15,12 @@
 //! - the statistics of every round and of the session ([`stats`], [`SessionStats`]), the
 //!   values the HUD binds ([`hud::values`]) and the JSON summary of a session
 //!   ([`SessionSummary`]) (ADR-0173);
-//! - the player's settings, read outside the simulation ([`settings::load`], ADR-0174).
+//! - the player's settings, read outside the simulation ([`settings::load`], ADR-0174);
+//! - the game in a window (ADR-0176, ADR-0178): the hooks of [`play`] (the settings file as the
+//!   base of the player's, the HUD values, the session's end and its JSON summary in
+//!   `sessions/` of the run's output folder, the start menu's preset), the player's hit and kill
+//!   [`Feedback`] for the HUD, the screens of `content/ui/` (HUD, start, pause, settings,
+//!   results).
 //!
 //! `content/` holds the training map (`scenes/trainer_map.ron`, built from the modular pieces
 //! of `prefabs/blockout/`), the drills of one angle each (`scenes/drills/`), the first range
@@ -31,7 +36,7 @@
 //! | Phase | Systems |
 //! |-------|---------|
 //! | `PreUpdate` | [`SESSION`], [`TRIGGER`] |
-//! | `Gameplay` | [`DAMAGE`], [`BOT_PEEK`], [`BOT_SIGHT`], [`BOT_FIRE`], [`STATS`], [`ROUND_END`] |
+//! | `Gameplay` | [`DAMAGE`], [`BOT_PEEK`], [`BOT_SIGHT`], [`BOT_FIRE`], [`STATS`], [`ROUND_END`], [`FEEDBACK`] |
 //! | `Physics` | [`ROUND_START`] |
 
 mod angle;
@@ -39,10 +44,13 @@ mod bot;
 mod components;
 mod damage;
 mod difficulty;
+mod feedback;
 pub mod hud;
 #[cfg(test)]
 mod logs;
 mod peek;
+pub mod play;
+mod prefab_file;
 mod problem;
 mod session;
 pub mod settings;
@@ -62,6 +70,7 @@ pub use bot::{
 pub use components::{BotBrain, Health, Peek, PeekMotion, PeekPhase, SpawnPoint};
 pub use damage::{DAMAGE, Damage, Kill, damage, hurt};
 pub use difficulty::{Difficulty, PeekWeights, draw_ms};
+pub use feedback::{FEEDBACK, Feedback, HIT_MARKER_MS, HURT_FLASH_MS, KILL_BANNER_MS, feedback};
 pub use peek::{BOT_PEEK, bot_peek, step_program};
 pub use problem::Problem;
 pub use session::{
@@ -88,10 +97,11 @@ pub const GAME: Game = Game {
     setup,
 };
 
-/// Registers the trainer's components and events and adds its systems in their order.
-/// `Settings` is registered for the schema of the settings file only: no scene instances it
-/// (ADR-0174).
+/// Registers the trainer's components and events, adds its systems in their order and its
+/// hooks for the runners ([`play::hooks`], ADR-0176). `Settings` is registered for the schema of
+/// the settings file only: no scene instances it (ADR-0174).
 pub fn setup(builder: &mut AppBuilder) {
+    *builder.hooks_mut() = play::hooks();
     builder
         .register::<Health>()
         .register::<BotBrain>()
@@ -105,6 +115,7 @@ pub fn setup(builder: &mut AppBuilder) {
         .register::<SessionPlan>()
         .register::<SessionState>()
         .register::<SessionStats>()
+        .register::<Feedback>()
         .register::<Settings>()
         .register_event::<Damage>()
         .register_event::<Kill>()
@@ -121,5 +132,6 @@ pub fn setup(builder: &mut AppBuilder) {
         .add_system(Phase::Gameplay, BOT_FIRE, bot_fire)
         .add_system(Phase::Gameplay, STATS, stats)
         .add_system(Phase::Gameplay, ROUND_END, round_end)
+        .add_system(Phase::Gameplay, FEEDBACK, feedback)
         .add_system(Phase::Physics, ROUND_START, round_start);
 }

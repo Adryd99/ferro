@@ -1,7 +1,8 @@
 //! The order of the trainer's systems among the engine's (ADR-0121, ADR-0140, ADR-0170,
-//! ADR-0172, ADR-0173): the session and the trigger after the eye's pitch and before the engine
-//! fires; damage, bots, statistics and the end of rounds after the shots, before the physics;
-//! the start of the next round after the physics, before the transforms propagate.
+//! ADR-0172, ADR-0173, ADR-0178): the session and the trigger after the eye's pitch and before
+//! the engine fires; damage, bots, statistics, the end of rounds and the player's feedback after
+//! the shots, before the physics; the start of the next round after the physics, before the
+//! transforms propagate.
 
 use angle_trainer::GAME;
 use ferro_app::Phase;
@@ -32,7 +33,8 @@ fn the_trainer_systems_run_in_their_places() {
             "bot_sight",
             "bot_fire",
             "trainer_stats",
-            "trainer_round_end"
+            "trainer_round_end",
+            "trainer_feedback"
         ]
     );
     assert_eq!(
@@ -55,6 +57,7 @@ fn the_trainer_systems_run_in_their_places() {
         "Angle",
         "BotRound",
         "Difficulty",
+        "Feedback",
         "SessionPlan",
         "SessionState",
         "SessionStats",

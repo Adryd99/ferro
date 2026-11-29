@@ -1,39 +1,134 @@
-// ui/hud.ron: the trainer's HUD in `ferro run` (ADR-0080, ADR-0112). Sizes in reference pixels
-// of 1920x1080. The keys read the runner (`frame.fps`, `run.recording`) and the world
-// (`Resource.field`, `entity.Component.field`, with `-` instead of `/` in hierarchical names).
-// Statistics, time and ammunition come with the gameplay (M9). The texts on screen are Italian.
+// ui/hud.ron: the trainer's HUD in `ferro run` (ADR-0080, ADR-0112, ADR-0178). Sizes are
+// reference pixels of 1920x1080. The keys are the trainer's (`angle_trainer::hud::KEYS`: session,
+// round, player, weapon, statistics, feedback), the runner's (`frame.fps`, `run.recording`) and
+// the world's. A node of a session, of a round, of the player, of the weapon or of a finite
+// reserve shows only while its flag is true (`visible:`), so a scene without a session (the
+// course) or without a player (the range) reads none of their keys; a measure that a round does
+// not have yet shows `--`. The texts on screen are Italian.
 Screen(
     nodes: [
-        // Top left: the simulation tick and the frames per second.
-        Rect(id: "run_panel", anchor: TopLeft, offset: (24, 24), size: (300, 112), color: "#0B0F14B8"),
-        Text(id: "tick_label", anchor: TopLeft, offset: (44, 36), text: Literal("TICK"), font_size: 18,
-             color: "#9AA4AF"),
-        Text(id: "tick", anchor: TopLeft, offset: (44, 58), text: Bind(key: "SimTime.tick", format: "{}"),
-             font_size: 40, bold: true, shadow: "#00000099"),
-        Text(id: "fps_label", anchor: TopLeft, offset: (190, 36), text: Literal("FPS"), font_size: 18,
-             color: "#9AA4AF"),
-        Text(id: "fps", anchor: TopLeft, offset: (190, 58), text: Bind(key: "frame.fps", format: "{:.0}"),
-             font_size: 40, bold: true, shadow: "#00000099"),
+        // Under everything: a red flash when a bot hits the player, a dark veil while the player
+        // is dead (until the next round).
+        Rect(id: "hurt_flash", color: "#FF20202E", visible: "feedback.hurt"),
+        Rect(id: "dead_veil", color: "#3A0000A6", visible: "player.dead"),
 
-        // Top right: the bot and its peek.
-        Text(id: "bot", anchor: TopRight, offset: (-32, 32), text: Literal("BOT 1"), font_size: 30, bold: true,
-             shadow: "#00000099"),
-        Text(id: "bot_reaction", anchor: TopRight, offset: (-32, 72),
-             text: Bind(key: "bot_1.BotBrain.reaction_ms", format: "reazione {} ms"), font_size: 20,
-             color: "#C8CDD2", shadow: "#00000099"),
-        Text(id: "bot_peek", anchor: TopRight, offset: (-32, 100),
-             text: Bind(key: "bot_1.PeekMotion.offset", format: "fuori di {:.2} m"), font_size: 20,
-             color: "#C8CDD2", shadow: "#00000099"),
+        // Top left: frames per second, small.
+        Text(id: "fps", anchor: TopLeft, offset: (24, 20), text: Bind(key: "frame.fps", format: "{:.0} FPS"),
+             font_size: 16, color: "#9AA4AF", shadow: "#00000099"),
+
+        // Top center: the session. Round and rounds on the left, the time on the center, the
+        // score on the right.
+        Rect(id: "session_panel", anchor: Top, offset: (0, 16), size: (680, 104), color: "#0B0F14B8",
+             visible: "session.active"),
+        Text(id: "round", anchor: Top, offset: (-230, 28), text: Bind(key: "session.round", format: "ROUND {}"),
+             font_size: 28, bold: true, shadow: "#00000099", visible: "session.active"),
+        Text(id: "rounds", anchor: Top, offset: (-230, 66), text: Bind(key: "session.rounds", format: "di {}"),
+             font_size: 18, color: "#9AA4AF", visible: "session.active"),
+        Text(id: "round_time", anchor: Top, offset: (0, 24), text: Bind(key: "session.round_time_left", format: "{:.1}"),
+             font_size: 44, bold: true, shadow: "#00000099", visible: "session.live"),
+        Text(id: "round_time_label", anchor: Top, offset: (0, 78), text: Literal("SECONDI"), font_size: 14,
+             color: "#9AA4AF", visible: "session.live"),
+        Text(id: "next_round", anchor: Top, offset: (0, 30), text: Literal("PROSSIMO ROUND"), font_size: 18,
+             color: "#C8CDD2", visible: "session.waiting"),
+        Text(id: "next_round_in", anchor: Top, offset: (0, 56), text: Bind(key: "session.next_round_in", format: "{:.1} s"),
+             font_size: 30, bold: true, shadow: "#00000099", visible: "session.waiting"),
+        Text(id: "finished", anchor: Top, offset: (0, 46), text: Literal("SESSIONE FINITA"), font_size: 26,
+             bold: true, visible: "session.finished"),
+        Text(id: "kills", anchor: Top, offset: (230, 26), text: Bind(key: "session.kills", format: "{} uccisi"),
+             font_size: 22, bold: true, color: "#7CF29A", visible: "session.active"),
+        Text(id: "deaths", anchor: Top, offset: (230, 56), text: Bind(key: "session.deaths", format: "{} morti"),
+             font_size: 18, color: "#FF8A95", visible: "session.active"),
+        Text(id: "timeouts", anchor: Top, offset: (230, 80), text: Bind(key: "session.timeouts", format: "{} scaduti"),
+             font_size: 18, color: "#F5D76E", visible: "session.active"),
+        Text(id: "time_left", anchor: Top, offset: (0, 128), text: Bind(key: "session.time_left", format: "sessione {:.0} s"),
+             font_size: 18, color: "#C8CDD2", shadow: "#00000099", visible: "session.timed"),
+
+        // Top right: the session's statistics so far, on a panel (the sky behind is bright).
+        Rect(id: "stats_panel", anchor: TopRight, offset: (-16, 16), size: (236, 128), color: "#0B0F14B8",
+             visible: "session.active"),
+        Text(id: "accuracy_label", anchor: TopRight, offset: (-32, 24), text: Literal("PRECISIONE"), font_size: 14,
+             color: "#9AA4AF", visible: "session.active"),
+        Text(id: "accuracy", anchor: TopRight, offset: (-32, 42), text: Bind(key: "stats.accuracy", format: "{:.0}%"),
+             font_size: 28, bold: true, shadow: "#00000099", visible: "session.active"),
+        Text(id: "mean_reaction_label", anchor: TopRight, offset: (-32, 80), text: Literal("REAZIONE MEDIA"),
+             font_size: 14, color: "#9AA4AF", visible: "session.active"),
+        Text(id: "mean_reaction", anchor: TopRight, offset: (-32, 98), text: Bind(key: "stats.reaction_ms", format: "{:.0} ms"),
+             font_size: 28, bold: true, shadow: "#00000099", visible: "session.active"),
 
         // A recording in progress (`ferro record`, `ferro run --record`).
-        Text(id: "recording", anchor: Top, offset: (0, 28), text: Literal("REGISTRAZIONE"), font_size: 24,
+        Text(id: "recording", anchor: TopLeft, offset: (24, 44), text: Literal("REGISTRAZIONE"), font_size: 18,
              bold: true, color: "#FF4655", shadow: "#000000B3", visible: "run.recording"),
 
-        // Bottom left: how to open the menu.
-        Text(id: "hint", anchor: BottomLeft, offset: (32, -28), text: Literal("ESC  pausa e impostazioni"),
-             font_size: 18, color: "#9AA4AF", shadow: "#00000099"),
+        // Below the crosshair, after every round until the next one: how it ended and what the
+        // statistics measured (ADR-0173). A measure the round does not have shows `--`.
+        Rect(id: "round_panel", anchor: Center, offset: (0, 200), size: (720, 170), color: "#0B0F14C8",
+             visible: "round.ended"),
+        Text(id: "outcome_kill", anchor: Center, offset: (0, 138), text: Literal("BOT ELIMINATO"), font_size: 30,
+             bold: true, color: "#7CF29A", shadow: "#000000B3", visible: "round.kill"),
+        Text(id: "outcome_death", anchor: Center, offset: (0, 138), text: Literal("SEI STATO ELIMINATO"), font_size: 30,
+             bold: true, color: "#FF4655", shadow: "#000000B3", visible: "round.death"),
+        Text(id: "outcome_timeout", anchor: Center, offset: (0, 138), text: Literal("TEMPO SCADUTO"), font_size: 30,
+             bold: true, color: "#F5D76E", shadow: "#000000B3", visible: "round.timeout"),
+        Text(id: "reaction_label", anchor: Center, offset: (-240, 186), text: Literal("REAZIONE"), font_size: 14,
+             color: "#9AA4AF", visible: "round.ended"),
+        Text(id: "reaction", anchor: Center, offset: (-240, 214), text: Bind(key: "round.reaction_ms", format: "{:.0} ms"),
+             font_size: 26, bold: true, visible: "round.ended"),
+        Text(id: "time_to_kill_label", anchor: Center, offset: (-80, 186), text: Literal("TEMPO PER UCCIDERE"),
+             font_size: 14, color: "#9AA4AF", visible: "round.ended"),
+        Text(id: "time_to_kill", anchor: Center, offset: (-80, 214), text: Bind(key: "round.time_to_kill_ms", format: "{:.0} ms"),
+             font_size: 26, bold: true, visible: "round.ended"),
+        Text(id: "placement_label", anchor: Center, offset: (90, 186), text: Literal("ERRORE MIRINO"), font_size: 14,
+             color: "#9AA4AF", visible: "round.ended"),
+        Text(id: "placement", anchor: Center, offset: (90, 214), text: Bind(key: "round.placement_error_deg", format: "{:.1}°"),
+             font_size: 26, bold: true, visible: "round.ended"),
+        Text(id: "peek_label", anchor: Center, offset: (250, 186), text: Literal("PEEK"), font_size: 14,
+             color: "#9AA4AF", visible: "round.ended"),
+        Text(id: "peek", anchor: Center, offset: (250, 214), text: Bind(key: "round.peek", format: "{}"),
+             font_size: 26, bold: true, visible: "round.ended"),
 
-        // The crosshair, over everything.
+        // Bottom left: health.
+        Rect(id: "health_panel", anchor: BottomLeft, offset: (24, -24), size: (380, 76), color: "#0B0F14B8",
+             visible: "player.active"),
+        Text(id: "health_label", anchor: BottomLeft, offset: (44, -70), text: Literal("SALUTE"), font_size: 14,
+             color: "#9AA4AF", visible: "player.active"),
+        Text(id: "health", anchor: BottomLeft, offset: (44, -32), text: Bind(key: "player.health", format: "{}"),
+             font_size: 40, bold: true, visible: "player.active"),
+        Bar(id: "health_bar", anchor: BottomLeft, offset: (140, -50), size: (240, 14), value: "player.health", min: 0,
+            max: 100, fill: "#7CF29A", background: "#FFFFFF26", visible: "player.active"),
+
+        // Bottom right: ammunition, the reserve (infinite or rounds) and the reload.
+        Rect(id: "ammo_panel", anchor: BottomRight, offset: (-24, -24), size: (300, 76), color: "#0B0F14B8",
+             visible: "weapon.active"),
+        Text(id: "ammo", anchor: BottomRight, offset: (-150, -32), text: Bind(key: "weapon.ammo", format: "{}"),
+             font_size: 40, bold: true, visible: "weapon.active"),
+        Text(id: "magazine", anchor: BottomRight, offset: (-96, -40), text: Bind(key: "weapon.magazine", format: "/ {}"),
+             font_size: 22, color: "#9AA4AF", visible: "weapon.active"),
+        Text(id: "reserve_infinite", anchor: BottomRight, offset: (-44, -38), text: Literal("∞"), font_size: 30,
+             color: "#9AA4AF", visible: "weapon.reserve_infinite"),
+        Text(id: "reserve", anchor: BottomRight, offset: (-44, -40), text: Bind(key: "weapon.reserve", format: "{}"),
+             font_size: 22, color: "#9AA4AF", visible: "weapon.reserve_finite"),
+        Text(id: "reloading", anchor: BottomRight, offset: (-110, -112), text: Literal("RICARICA"), font_size: 22,
+             bold: true, color: "#F5D76E", shadow: "#000000B3", visible: "weapon.reloading"),
+
+        // Bottom: how to open the menu.
+        Text(id: "hint", anchor: Bottom, offset: (0, -24), text: Literal("ESC  pausa e impostazioni   R  ricarica"),
+             font_size: 16, color: "#C8CDD2", shadow: "#000000B3"),
+
+        // Around the crosshair: the hit marker (white, red on the head) and the kill banner.
+        Rect(id: "hit_tl", anchor: Center, offset: (-14, -14), size: (5, 5), color: "#FFFFFF", visible: "feedback.hit"),
+        Rect(id: "hit_tr", anchor: Center, offset: (14, -14), size: (5, 5), color: "#FFFFFF", visible: "feedback.hit"),
+        Rect(id: "hit_bl", anchor: Center, offset: (-14, 14), size: (5, 5), color: "#FFFFFF", visible: "feedback.hit"),
+        Rect(id: "hit_br", anchor: Center, offset: (14, 14), size: (5, 5), color: "#FFFFFF", visible: "feedback.hit"),
+        Rect(id: "head_tl", anchor: Center, offset: (-14, -14), size: (5, 5), color: "#FF4655", visible: "feedback.headshot"),
+        Rect(id: "head_tr", anchor: Center, offset: (14, -14), size: (5, 5), color: "#FF4655", visible: "feedback.headshot"),
+        Rect(id: "head_bl", anchor: Center, offset: (-14, 14), size: (5, 5), color: "#FF4655", visible: "feedback.headshot"),
+        Rect(id: "head_br", anchor: Center, offset: (14, 14), size: (5, 5), color: "#FF4655", visible: "feedback.headshot"),
+        Text(id: "kill_banner", anchor: Center, offset: (0, 64), text: Literal("ELIMINATO"), font_size: 26, bold: true,
+             shadow: "#000000B3", visible: "feedback.kill"),
+        Text(id: "headshot_banner", anchor: Center, offset: (0, 96), text: Literal("COLPO ALLA TESTA"), font_size: 18,
+             bold: true, color: "#FF4655", shadow: "#000000B3", visible: "feedback.kill_headshot"),
+
+        // The crosshair over everything: the player's settings replace this style (ADR-0174).
         Crosshair(id: "crosshair", style: (color: "#00FFFF", thickness: 2, length: 7, gap: 4, dot: true,
                   outline: (thickness: 1, opacity: 0.65))),
     ],

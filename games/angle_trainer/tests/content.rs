@@ -49,7 +49,8 @@ fn every_content_file_is_valid() {
             checked.push(format!("recording:{file}"));
         } else {
             // UI screens and scenarios have their own formats, which `ferro validate` checks
-            // (`crates/ferro_cli/tests/validate.rs`); scenarios are run by the CLI's tests (ADR-0160).
+            // (`crates/ferro_cli/tests/validate.rs`); scenarios are run by the CLI's tests
+            // (ADR-0160), the screens by `tests/play.rs`.
             assert!(
                 ["style/", "ui/", "scenarios/"]
                     .iter()
@@ -128,9 +129,9 @@ fn every_content_file_is_used() {
         used.extend(data.dependencies.keys().map(ToString::to_string));
     }
     // The bindings of every app of the game (ADR-0140), the session of M6 with the hashes of
-    // its replay on Windows (ADR-0122), the screens of the window runner (ADR-0112) and the
-    // player's settings, which the game in a window reads outside any scene (ADR-0174). Every
-    // difficulty preset is used by a drill.
+    // its replay on Windows (ADR-0122), the screens of the window runner (ADR-0112, ADR-0178)
+    // and the player's settings, which the game in a window reads outside any scene (ADR-0174).
+    // Every difficulty preset is used by a drill.
     used.extend(
         [
             "input/bindings.ron",
@@ -139,7 +140,9 @@ fn every_content_file_is_used() {
             "settings.ron",
             "ui/hud.ron",
             "ui/pause.ron",
+            "ui/results.ron",
             "ui/settings.ron",
+            "ui/start.ron",
         ]
         .map(str::to_owned),
     );
@@ -382,14 +385,14 @@ fn the_broken_examples_give_the_expected_diagnostics() {
              prefabs/loop_b.ron -> prefabs/loop_a.ron (field `children[0].prefab`, expected a \
              prefab that does not contain itself, found prefabs/loop_a.ron -> \
              prefabs/loop_b.ron -> prefabs/loop_a.ron)",
-            // The trainer's components (ADR-0170..0174) and those of the engine's subsystems
-            // (ADR-0140, with the collision files of ADR-0130), gameplay (ADR-0121) and content
-            // (ADR-0110, ADR-0113).
+            // The trainer's components (ADR-0170..0174, `Feedback` of ADR-0178) and those of the
+            // engine's subsystems (ADR-0140, with the collision files of ADR-0130), gameplay
+            // (ADR-0121) and content (ADR-0110, ADR-0113).
             "scenes/broken.ron:5:24: error: unknown component `BotBrian`; did you mean \
              `BotBrain`? (field `entities[0].components.BotBrian`, expected one of `Angle`, \
              `AudioEmitter`, `AudioListener`, `BodyVelocity`, `BotBrain`, `BotRound`, `Camera`, \
              `CharacterController`, `Collider`, `CollisionFile`, `CollisionLayers`, \
-             `Difficulty`, `Eye`, `Health`, `Highlight`, `Hitboxes`, `Hitscan`, \
+             `Difficulty`, `Eye`, `Feedback`, `Health`, `Highlight`, `Hitboxes`, `Hitscan`, \
              `InputControlled`, `MeshRenderer`, `MoveIntent`, `MoveState`, `MovementParams`, \
              `PeekMotion`, `PointLight`, `PoseHistory`, `RigidBody`, `SessionPlan`, \
              `SessionState`, `SessionStats`, `Settings`, `SpawnPoint`, `SpotLight`, \
