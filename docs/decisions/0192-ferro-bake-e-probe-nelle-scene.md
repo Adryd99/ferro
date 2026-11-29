@@ -119,7 +119,8 @@ environment: Environment(
     impostazioni del file (geometria, materiali, luci o cielo cambiati dopo il bake). Il controllo
     costruisce l'app della scena ed estrae l'ingresso come `ferro bake`; una scena con errori di
     estrazione salta il confronto, un file senza `bake` (fatto a mano) anche.
-- Avviso per un `baked/**/*.probes` che nessuna scena della cartella dei contenuti usa.
+- Avviso per un file `.probes` (di solito in `baked/`) che nessuna scena della cartella dei
+  contenuti usa.
 - Selezione: senza percorsi tutto; con file o cartelle, i file `.probes` scelti e quelli delle
   scene scelte, con le scene che li usano cercate fra tutte le scene della cartella.
 
