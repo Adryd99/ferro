@@ -182,6 +182,10 @@ con zero decals la opaque non legge nemmeno i record.
   una scena con 18 decals coincidono; la striscia di 9 m sta in 26 cluster, la sua sfera di
   ingombro ne toccherebbe 1175), cluster pieno che tiene i più recenti, determinismo, metriche;
   golden della scena degli effetti con i decals (ADR-0152).
+- Verifica del rilievo posato sulla normale di shading (2026-11-29): le quattro golden `effects`
+  restano identiche su lavapipe (0 pixel cambiati, ΔE massimo 0), perché i loro materiali non
+  hanno normal map e i fori non si sovrappongono; nella vista `normals` del test sul pavimento a
+  piastrelle un decal piatto lascia intatti gli smussi e uno inclinato vi si somma.
 - Misure sulla scena degli effetti di ADR-0152 a 960×540 con 11–15 decals visibili: sulla RX 9070
   XT la `light_culling` passa da 0,001–0,003 ms a 0,005–0,011 ms e la opaque resta nel rumore del
   frame (0,07–0,17 ms con e senza decals); su lavapipe la `light_culling` passa da 0,62–0,71 ms a
