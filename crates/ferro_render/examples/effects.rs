@@ -1,5 +1,6 @@
-//! Renders the effects reference scene (ADR-0152) offscreen: one PNG (with its JSON sidecar)
-//! per golden frame, `<name>_<tick>.png`, and on request a contact sheet of the shot over time.
+//! Renders the effects reference scene (ADR-0152, ADR-0153) offscreen: one PNG (with its JSON
+//! sidecar) per golden frame, `<camera>_<tick>.png`, and on request a contact sheet of the shot
+//! over time.
 //!
 //! ```text
 //! cargo run --release -p ferro_render --example effects -- [OUTPUT_DIR] [--software]
@@ -10,7 +11,8 @@
 //!   otherwise, as the golden images).
 //! - `--prefix NAME` starts every file name with NAME (`--prefix m8-` gives `m8-shot_2.png`).
 //! - `--sheet` writes `effects-sheet.png`: the shot at 15 ticks from the trigger to two seconds
-//!   later (tick 0 is the shot, 128 ticks per second), and the overdraw view of the impact.
+//!   later (tick 0 is the shot, 128 ticks per second), the overdraw view of the impact, and the
+//!   bullet holes from close by in the final, albedo and normals views.
 //!
 //! The adapter follows `WGPU_BACKEND` / `WGPU_ADAPTER_NAME` (ADR-0023); `--software` forces the
 //! fallback adapter. The default output folder is `target/effects`. Logs go to stderr, filtered
@@ -88,15 +90,17 @@ fn main() -> ExitCode {
     }
 }
 
-/// The scene at `tick` captured with `settings`.
+/// The scene at `tick` seen by `camera`, captured with `settings`.
 fn render_at(
     renderer: &mut Renderer,
     scene: &EffectsScene,
     options: &Options,
-    tick: u64,
+    (camera, tick): (&str, u64),
     settings: &RenderSettings,
 ) -> Result<Capture, Box<dyn Error>> {
-    let frame = scene.at(effects::tick_time(tick));
+    let frame = scene
+        .frame(camera, effects::tick_time(tick))
+        .ok_or_else(|| format!("the effects scene has no camera `{camera}`"))?;
     Ok(renderer.capture(&frame, settings, options.width, options.height)?)
 }
 
@@ -119,11 +123,11 @@ fn run() -> Result<(), Box<dyn Error>> {
     let mut renderer = Renderer::new(gpu)?;
     let scene = effects::build(&mut renderer)?;
     let settings = look::base_settings(options.style.as_deref(), &mut renderer)?;
-    for (name, tick) in effects::FRAMES {
-        let capture = render_at(&mut renderer, &scene, &options, tick, &settings)?;
+    for (camera, tick) in effects::FRAMES {
+        let capture = render_at(&mut renderer, &scene, &options, (camera, tick), &settings)?;
         let path = options
             .out
-            .join(format!("{}{name}_{tick}.png", options.prefix));
+            .join(format!("{}{camera}_{tick}.png", options.prefix));
         capture.write(&path)?;
         let metrics = &capture.info.metrics;
         let gpu_ms = |pass: &str| match metrics.pass(pass).and_then(|pass| pass.gpu_ms) {
@@ -131,11 +135,15 @@ fn run() -> Result<(), Box<dyn Error>> {
             None => "n/a".to_owned(),
         };
         println!(
-            "{}: {} live particles in {} draws, {} draw calls; GPU particles {}, transparent {}",
+            "{}: {} live particles in {} draws, {} decals, {} draw calls; GPU light culling {}, \
+             opaque {}, particles {}, transparent {}",
             path.display(),
             metrics.live_particles,
             metrics.particle_draw_calls,
+            metrics.visible_decals,
             metrics.draw_calls,
+            gpu_ms("light_culling"),
+            gpu_ms("opaque"),
             gpu_ms("particles"),
             gpu_ms("transparent")
         );
@@ -143,20 +151,32 @@ fn run() -> Result<(), Box<dyn Error>> {
     if options.sheet {
         let mut images = Vec::new();
         for tick in SHEET_TICKS {
-            let capture = render_at(&mut renderer, &scene, &options, tick, &settings)?;
+            let capture = render_at(&mut renderer, &scene, &options, ("shot", tick), &settings)?;
             let label = format!(
-                "tick {tick} ({:.0} ms): {} particles",
+                "tick {tick} ({:.0} ms): {} particles, {} decals",
                 effects::tick_time(tick) * 1000.0,
-                capture.info.metrics.live_particles
+                capture.info.metrics.live_particles,
+                capture.info.metrics.visible_decals
             );
             images.push((label, rgba(&capture)?));
         }
-        let overdraw = RenderSettings {
-            debug_view: DebugView::Overdraw,
+        let with_view = |view| RenderSettings {
+            debug_view: view,
             ..settings.clone()
         };
-        let capture = render_at(&mut renderer, &scene, &options, 6, &overdraw)?;
+        let overdraw = with_view(DebugView::Overdraw);
+        let capture = render_at(&mut renderer, &scene, &options, ("shot", 6), &overdraw)?;
         images.push(("tick 6: overdraw".to_owned(), rgba(&capture)?));
+        for view in [DebugView::Final, DebugView::Albedo, DebugView::Normals] {
+            let capture = render_at(
+                &mut renderer,
+                &scene,
+                &options,
+                ("decals", 640),
+                &with_view(view),
+            )?;
+            images.push((format!("holes at 5 s: {view}"), rgba(&capture)?));
+        }
         let cells: Vec<SheetCell<'_>> = images
             .iter()
             .map(|(label, image)| SheetCell::new(label, image))
@@ -167,7 +187,7 @@ fn run() -> Result<(), Box<dyn Error>> {
                 columns: Some(4),
                 max_cell: Some([480, 270]),
                 title: Some(format!(
-                    "effects reference: the shot over time ({}x{}, {})",
+                    "effects reference: the shot over time and the bullet holes ({}x{}, {})",
                     options.width,
                     options.height,
                     renderer.adapter_info().name

@@ -299,7 +299,7 @@ fn dirt(p: Vec2) -> Sample {
     let falloff = 1.0 - smoothstep(0.45, 0.88, r);
     Sample {
         rgb: levels(98.0, 79.0, 58.0) + Vec3::splat(16.0 * tone),
-        alpha: 0.78 * smoothstep(0.36, 0.62, blotch) * falloff,
+        alpha: 0.78 * smoothstep(0.3, 0.56, blotch) * falloff,
         height: 0.0,
     }
 }
@@ -309,20 +309,69 @@ fn dirt(p: Vec2) -> Sample {
 fn arrow(p: Vec2) -> Sample {
     let shaft = p.x.abs() <= 0.14 && (-0.12..=0.78).contains(&p.y);
     let head = (-0.8..=-0.1).contains(&p.y) && p.x.abs() <= 0.52 * (p.y + 0.8) / 0.7;
-    let wear = smoothstep(0.58, 0.8, fractal(p * 5.0 + Vec2::new(2.0, 6.0), 41));
+    let wear = smoothstep(0.6, 0.82, fractal(p * 5.0 + Vec2::new(2.0, 6.0), 41));
     let tone = fractal(p * 11.0, 42) - 0.5;
     let painted = if shaft || head { 1.0 } else { 0.0 };
     Sample {
         rgb: levels(232.0, 182.0, 40.0) + Vec3::splat(10.0 * tone),
-        alpha: painted * 0.95 * (1.0 - 0.6 * wear),
+        alpha: painted * 0.95 * (1.0 - 0.5 * wear),
         height: 0.0,
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::{ATLAS_CELL, AtlasDecal, AtlasImages, engine_atlas};
+    use crate::capture::Image;
     use ferro_assets::{TextureData, TextureFormat};
+
+    /// The atlas images in `content/textures/`: color and coverage, then normals.
+    const CONTENT_IMAGES: [&str; 2] = ["decal_atlas.png", "decal_atlas_normal.png"];
+
+    /// `FERRO_GOLDEN_BLESS=1` (or `true`) rewrites the content images, like the goldens
+    /// (ADR-0070): only after opening and checking the new ones.
+    fn bless() -> bool {
+        std::env::var("FERRO_GOLDEN_BLESS").is_ok_and(|value| matches!(value.trim(), "1" | "true"))
+    }
+
+    #[test]
+    fn the_content_images_are_the_generated_atlas() {
+        let atlas = engine_atlas(ATLAS_CELL);
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("content/textures");
+        for (file, image) in CONTENT_IMAGES
+            .into_iter()
+            .zip([&atlas.albedo, &atlas.normal])
+        {
+            let path = folder.join(file);
+            if bless() {
+                Image::from_rgba8(image.width, image.height, image.mips[0].clone())
+                    .expect("RGBA8")
+                    .write_png(&path)
+                    .expect("write the content image");
+                continue;
+            }
+            let stored = image::open(&path)
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "{}: {error}; with Git LFS installed, regenerate it with \
+                         `FERRO_GOLDEN_BLESS=1 cargo test -p ferro_render --lib content_images`",
+                        path.display()
+                    )
+                })
+                .to_rgba8();
+            assert_eq!(
+                (stored.width(), stored.height()),
+                (image.width, image.height)
+            );
+            assert!(
+                stored.as_raw() == &image.mips[0],
+                "{} differs from the generator: regenerate it after checking the new images",
+                path.display()
+            );
+        }
+    }
 
     /// The RGBA bytes of texel `(x, y)` of the first level of `image`.
     fn texel(image: &TextureData, x: u32, y: u32) -> [u8; 4] {

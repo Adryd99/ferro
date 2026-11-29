@@ -1,6 +1,7 @@
 //! Golden images of the renderer (design §9, ADR-0008, ADR-0070, ADR-0106, ADR-0152): the style
 //! reference scene from its four cameras, four diagnostic views of its overview, the demo scene
-//! and three frozen frames of the effects reference scene, at 960x540 with the default settings.
+//! and four frozen frames of the effects reference scene (particles and decals, from its two
+//! cameras), at 960x540 with the default settings.
 //! References live in `content/golden/<scene>/`.
 //!
 //! The tests are `#[ignore]`d and compare only in the canonical environment (Linux + lavapipe
@@ -195,16 +196,17 @@ fn golden_demo_scene_960x540() {
 
 #[test]
 #[ignore = "golden: `cargo test -p ferro_render -- --ignored golden` (canonical lavapipe, ADR-0008)"]
-fn golden_particle_effects_960x540() {
+fn golden_effects_960x540() {
     let frames: Vec<(String, u64)> = effects::FRAMES
         .iter()
-        .map(|&(name, tick)| (name.to_owned(), tick))
+        .map(|&(camera, tick)| (camera.to_owned(), tick))
         .collect();
     let mut built: Option<EffectsScene> = None;
-    check_golden_frames(effects::SCENE, &frames, |renderer, _, tick| {
+    check_golden_frames(effects::SCENE, &frames, |renderer, camera, tick| {
         let scene = built
             .get_or_insert_with(|| effects::build(renderer).expect("effects scene"))
-            .at(effects::tick_time(tick));
+            .frame(camera, effects::tick_time(tick))
+            .expect("a camera of the scene");
         render(renderer, &scene, &RenderSettings::default())
     });
 }
