@@ -1,5 +1,5 @@
-//! The file formats the CLI knows (ADR-0099, ADR-0131): what `ferro validate` checks and
-//! `ferro schema` describes, besides the components, resources and events of the game.
+//! The file formats the CLI knows (ADR-0099, ADR-0131, ADR-0154): what `ferro validate` checks
+//! and `ferro schema` describes, besides the components, resources and events of the game.
 
 use ferro_core::{AssetPath, COLLISION_SUFFIX};
 use ferro_scene::ContentKind;
@@ -14,6 +14,8 @@ pub enum Format {
     Prefab,
     /// `Material(...)`, in `materials/` (`ferro_scene`).
     Material,
+    /// `particles/**/*.ron`, a particle effect (`ferro_render`).
+    Particles,
     /// `input/bindings.ron` (`ferro_input`).
     Bindings,
     /// `*.input.ron`, a recorded input session (`ferro_input`).
@@ -37,10 +39,11 @@ pub enum Format {
 
 impl Format {
     /// Every format, in the order `ferro schema` lists them.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Scene,
         Self::Prefab,
         Self::Material,
+        Self::Particles,
         Self::Bindings,
         Self::InputRecording,
         Self::Sound,
@@ -58,6 +61,7 @@ impl Format {
             Self::Scene => "scene",
             Self::Prefab => "prefab",
             Self::Material => "material",
+            Self::Particles => "particles",
             Self::Bindings => "bindings",
             Self::InputRecording => "input_recording",
             Self::Sound => "sound",
@@ -76,6 +80,7 @@ impl Format {
             Self::Scene => "scene file: Scene(seed, style, environment, entities), in scenes/",
             Self::Prefab => "prefab file: Prefab(components, children), in prefabs/",
             Self::Material => "material file: Material(model, albedo, ...), in materials/",
+            Self::Particles => "particle effect: ParticleEffect(emitters), in particles/",
             Self::Bindings => "input bindings: input/bindings.ron",
             Self::InputRecording => "recorded input session: *.input.ron",
             Self::Sound => "sound event: sounds/**/*.ron",
@@ -99,6 +104,7 @@ impl Format {
             Self::Scene => ContentKind::Scene.schema(),
             Self::Prefab => ContentKind::Prefab.schema(),
             Self::Material => ContentKind::Material.schema(),
+            Self::Particles => schemars::schema_for!(ferro_render::ParticleEffect),
             Self::Bindings => schemars::schema_for!(ferro_input::BindingsFile),
             Self::InputRecording => schemars::schema_for!(ferro_input::InputRecording),
             Self::Sound => schemars::schema_for!(ferro_audio::SoundDef),
@@ -115,7 +121,8 @@ impl Format {
     /// it: by name `*.meta.ron`, `*.collision.ron`, `import.ron` (at the root),
     /// `input/bindings.ron` and `*.input.ron`, a scene, prefab or material
     /// ([`ContentKind::detect`]: the struct name, otherwise the folder, even when the file
-    /// names another struct or has no value), then by folder: `sounds/`, `ui/`, `scenarios/`.
+    /// names another struct or has no value), then by folder: `particles/`, `sounds/`, `ui/`,
+    /// `scenarios/`.
     pub fn detect(path: &AssetPath, text: &str) -> Option<Self> {
         let path_text = path.path();
         if path_text.ends_with(ferro_assets::meta::MANIFEST_SUFFIX) {
@@ -141,6 +148,7 @@ impl Format {
             });
         }
         match path_text.split('/').next() {
+            Some("particles") => Some(Self::Particles),
             Some("sounds") => Some(Self::Sound),
             Some("ui") => Some(Self::Screen),
             Some("scenarios") => Some(Self::Scenario),
@@ -184,6 +192,11 @@ mod tests {
             Some(Format::Sound)
         );
         assert_eq!(detect("ui/hud.ron", "Screen()"), Some(Format::Screen));
+        assert_eq!(
+            detect("particles/fx/sparks.ron", "ParticleEffect()"),
+            Some(Format::Particles)
+        );
+        assert_eq!(detect("particles/empty.ron", ""), Some(Format::Particles));
         assert_eq!(
             detect("scenarios/t.ron", "Scenario()"),
             Some(Format::Scenario)

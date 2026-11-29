@@ -32,6 +32,7 @@ fn without_a_type_every_format_and_registered_type_is_listed() {
             "scene",
             "prefab",
             "material",
+            "particles",
             "bindings",
             "input_recording",
             "sound",
@@ -130,6 +131,21 @@ fn the_scene_format_and_a_component_have_their_schema() {
     ] {
         let data = success("schema", &[name]);
         assert!(data["schema"].is_object(), "{name}");
+    }
+
+    // The particle effects of the renderer (ADR-0150, ADR-0154) and the effect components.
+    let data = success("schema", &["particles"]);
+    let particles = &data["schema"];
+    assert_eq!(particles["title"], "ParticleEffect");
+    assert!(particles["properties"]["emitters"].is_object());
+    for (name, field) in [
+        ("ParticleEmitter", "effect"),
+        ("Decal", "image"),
+        ("ShotEffects", "muzzle"),
+    ] {
+        let data = success("schema", &[name]);
+        assert_eq!(data["kind"], "component", "{name}");
+        assert!(data["schema"]["properties"][field].is_object(), "{name}");
     }
 }
 

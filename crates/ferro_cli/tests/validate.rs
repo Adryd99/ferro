@@ -39,6 +39,10 @@ const RECORDING: &str = r#"InputRecording(
 const SOUND: &str = r#"SoundDef(files: ["sounds/shot.wav"], volume: (0.9, 1.0), spatial: ())
 "#;
 
+const PARTICLES: &str = r#"// Sparks of an impact (ADR-0150).
+ParticleEffect(emitters: [(spawn: (bursts: [(time: 0.0, count: 8)]), blend: Additive)])
+"#;
+
 const SCENARIO: &str = r#"// A bot of the range stands its ground.
 Scenario(
     scene: "scenes/range_a.ron",
@@ -61,6 +65,7 @@ fn every_format(name: &str) -> PathBuf {
     write(&dir, "recordings/fire.input.ron", RECORDING);
     write(&dir, "sounds/shot.ron", SOUND);
     write(&dir, "sounds/shot.wav", wav(&[0, 4000, -4000, 0], 8000));
+    write(&dir, "particles/sparks.ron", PARTICLES);
     write(&dir, "ui/hud.ron", ferro_ui::builtin::HUD);
     write(&dir, "scenarios/bot_stands.ron", SCENARIO);
     dir
@@ -138,6 +143,7 @@ fn every_format_is_validated() {
         ("sounds/shot.ron", "sound"),
         ("ui/hud.ron", "screen"),
         ("scenarios/bot_stands.ron", "scenario"),
+        ("particles/sparks.ron", "particles"),
         ("prefabs/bot.ron", "prefab"),
         ("materials/bot_red.ron", "material"),
     ] {
@@ -145,7 +151,7 @@ fn every_format_is_validated() {
     }
     assert_eq!(format_of("style/default.ron"), Value::Null);
     assert_eq!(
-        data["validated"], 22,
+        data["validated"], 23,
         "the example scenarios and the trainer's three UI screens included"
     );
 }
@@ -169,15 +175,16 @@ fn the_broken_examples_of_the_trainer_give_every_problem_at_its_position() {
              prefab that does not contain itself, found prefabs/loop_a.ron -> \
              prefabs/loop_b.ron -> prefabs/loop_a.ron)",
             // The trainer's components and those of the engine's subsystems (ADR-0140, with the
-            // collision files of ADR-0130), gameplay (ADR-0121) and content (ADR-0110, ADR-0113).
+            // collision files of ADR-0130), gameplay (ADR-0121) and content (ADR-0110, ADR-0113,
+            // ADR-0154, ADR-0155).
             "scenes/broken.ron:5:24: error: unknown component `BotBrian`; did you mean \
              `BotBrain`? (field `entities[0].components.BotBrian`, expected one of \
              `AudioEmitter`, `AudioListener`, `BodyVelocity`, `BotBrain`, `Camera`, \
-             `CharacterController`, `Collider`, `CollisionFile`, `CollisionLayers`, `Eye`, \
-             `Health`, `Highlight`, `Hitboxes`, `Hitscan`, `InputControlled`, `MeshRenderer`, \
-             `MoveIntent`, `MoveState`, `MovementParams`, `PeekMotion`, `PointLight`, \
-             `PoseHistory`, `RigidBody`, `SpawnPoint`, `SpotLight`, `TickStartView`, \
-             `ViewAngles`, found `BotBrian`)",
+             `CharacterController`, `Collider`, `CollisionFile`, `CollisionLayers`, `Decal`, \
+             `Eye`, `Health`, `Highlight`, `Hitboxes`, `Hitscan`, `InputControlled`, \
+             `MeshRenderer`, `MoveIntent`, `MoveState`, `MovementParams`, `ParticleEmitter`, \
+             `PeekMotion`, `PointLight`, `PoseHistory`, `RigidBody`, `ShotEffects`, \
+             `SpawnPoint`, `SpotLight`, `TickStartView`, `ViewAngles`, found `BotBrian`)",
             "scenes/broken.ron:6:54: error: `BotBrain` has no field `peak`; available: \
              `peek`, `reaction_ms`; did you mean `peek`? (field \
              `entities[0].overrides.BotBrain.peak`, expected one of `peek`, `reaction_ms`, \
@@ -239,6 +246,16 @@ fn problems_of_every_format_point_into_their_files() {
     );
     write(
         &dir,
+        "particles/sparks.ron",
+        PARTICLES.replace("count: 8", "count: 0"),
+    );
+    write(
+        &dir,
+        "particles/puffs.ron",
+        "ParticleEffect(emitters: [(spawn: (rate: 2.0), texture: \"textures/puf.png\")])\n",
+    );
+    write(
+        &dir,
         "scenarios/bot_stands.ron",
         SCENARIO
             .replace("entity: \"bot_1\"", "entity: \"bot_2\"")
@@ -274,6 +291,19 @@ fn problems_of_every_format_point_into_their_files() {
     let screen = one("ui/hud.ron:");
     assert!(screen.starts_with("ui/hud.ron:6:"), "{screen}");
     assert!(screen.contains("TopLeftt"), "{screen}");
+    let sparks = one("particles/sparks.ron:");
+    assert!(sparks.starts_with("particles/sparks.ron:2:"), "{sparks}");
+    assert!(
+        sparks.contains("emitters[0].spawn.bursts[0].count"),
+        "{sparks}"
+    );
+    let puffs = one("particles/puffs.ron:");
+    assert!(
+        puffs.starts_with("particles/puffs.ron:1:")
+            && puffs.contains("`textures/puf.png` does not exist")
+            && puffs.contains("emitters[0].texture"),
+        "{puffs}"
+    );
     let scenario = find("scenarios/bot_stands.ron:");
     assert_eq!(scenario.len(), 3, "{lines:#?}");
     // A script needs an entity to control (ADR-0162); the range has no player.
@@ -298,7 +328,7 @@ fn problems_of_every_format_point_into_their_files() {
         "{}",
         scenario[2]
     );
-    assert_eq!(lines.len(), 8, "{lines:#?}");
+    assert_eq!(lines.len(), 10, "{lines:#?}");
 }
 
 #[test]
