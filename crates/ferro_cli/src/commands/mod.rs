@@ -2,6 +2,7 @@
 //! `Result<Exit, Failure>` and prints its result only through `crate::output`.
 
 pub mod assets;
+pub mod bench;
 pub mod diff;
 pub mod golden;
 pub mod import;
@@ -34,6 +35,7 @@ pub fn run(command: &Command, global: &GlobalArgs) -> Result<Exit, Failure> {
         Command::Replay(args) => replay::run(args, global),
         Command::Scenario(args) => scenario::run(args, global),
         Command::Golden(args) => golden::run(args, global),
+        Command::Bench(args) => bench::run(args, global),
         Command::New(args) => new::run(args, global),
         Command::Import(args) => import::run(args, global),
         Command::Assets(args) => assets::run(args, global),

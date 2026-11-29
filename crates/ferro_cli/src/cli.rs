@@ -7,6 +7,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use tracing_subscriber::filter::LevelFilter;
 
 use crate::commands::assets::AssetsArgs;
+use crate::commands::bench::BenchArgs;
 use crate::commands::diff::DiffArgs;
 use crate::commands::golden::GoldenArgs;
 use crate::commands::import::ImportArgs;
@@ -71,6 +72,8 @@ pub enum Command {
     Scenario(ScenarioArgs),
     /// Render every golden of content/golden/golden.ron and compare it with its reference.
     Golden(GoldenArgs),
+    /// Measure CPU time per system and GPU time per pass of a scene, against a baseline.
+    Bench(BenchArgs),
     /// Create a game crate with its content folders, an empty scene and a CLAUDE.md.
     New(NewArgs),
     /// Import a raw model, tileable material or HDRI into the content folder (asset pipeline).
@@ -102,6 +105,7 @@ impl Command {
             Self::Replay(_) => "replay",
             Self::Scenario(_) => "scenario",
             Self::Golden(_) => "golden",
+            Self::Bench(_) => "bench",
             Self::New(_) => "new",
             Self::Import(_) => "import",
             Self::Assets(args) => args.command.name(),
@@ -384,6 +388,50 @@ mod tests {
             "sizes start at 1"
         );
         assert!(Cli::try_parse_from(["ferro", "sheet", "s.ron", "--views", "lit,shiny"]).is_err());
+    }
+
+    #[test]
+    fn bench_arguments_parse_with_their_defaults() {
+        let cli = Cli::try_parse_from(["ferro", "bench", "scenes/fps_course.ron"])
+            .expect("valid command line");
+        let Some(Command::Bench(args)) = cli.command else {
+            panic!("expected bench");
+        };
+        assert_eq!(
+            (args.frames, args.warmup, args.width, args.height),
+            (300, 30, 2560, 1440),
+            "1440p, the design's target"
+        );
+        assert_eq!((&args.baseline, &args.save_baseline), (&None, &None));
+        assert_eq!((args.tolerance, args.noise_floor_ms), (0.25, 0.05));
+        assert_eq!(args.out, PathBuf::from("out"));
+        let cli = Cli::try_parse_from([
+            "ferro",
+            "bench",
+            "s.ron",
+            "--baseline",
+            "--save-baseline",
+            "new.json",
+            "--frames",
+            "5",
+        ])
+        .expect("valid command line");
+        let Some(Command::Bench(args)) = cli.command else {
+            panic!("expected bench");
+        };
+        assert_eq!(
+            args.baseline,
+            Some(None),
+            "the adapter's baseline in the content"
+        );
+        assert_eq!(args.save_baseline, Some(Some(PathBuf::from("new.json"))));
+        assert_eq!(args.frames, 5);
+        assert!(Cli::try_parse_from(["ferro", "bench", "s.ron", "--frames", "0"]).is_err());
+        assert!(Cli::try_parse_from(["ferro", "bench", "s.ron", "--width", "0"]).is_err());
+        assert!(
+            Cli::try_parse_from(["ferro", "bench"]).is_err(),
+            "the scene is required"
+        );
     }
 
     #[test]

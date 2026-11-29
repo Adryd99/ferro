@@ -5,6 +5,8 @@
 - Milestone: M4
 - Precisata da: [ADR-0103](0103-ssao-gtao.md) (passata `ssao`),
   [ADR-0104](0104-post-processing.md) (passata `bloom` e resto del post in `tonemap`)
+- Precisata da: [ADR-0203](0203-comando-ferro-bench.md) (`ferro bench`: statistiche dei tempi GPU
+  per passata e dei contatori del frame, baseline per adapter)
 
 ## Contesto
 

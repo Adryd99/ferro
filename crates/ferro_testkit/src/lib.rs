@@ -15,7 +15,10 @@
 //! [`runner`] runs a scenario on a game's app (`ferro_app`) with its input (a recording or a
 //! script), takes its screenshots with the runtime's offscreen capture when asked, compares
 //! them with their golden references and evaluates it (ADR-0160, ADR-0162, ADR-0200).
+//! [`bench`] measures a scene the same way: CPU per tick and system, GPU per pass, frame
+//! counters, and the comparison with a baseline of the same adapter (ADR-0203).
 
+pub mod bench;
 pub mod compare;
 pub mod determinism;
 pub mod expr;

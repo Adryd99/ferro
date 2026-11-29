@@ -121,14 +121,19 @@ fn every_content_file_is_used() {
         .map(str::to_owned),
     );
     // The example scenarios use the scenes; nothing uses them (ADR-0160). The golden manifest
-    // and its references are used by `ferro golden` (ADR-0201).
+    // and its references are used by `ferro golden` (ADR-0201), the bench baselines by
+    // `ferro bench` (ADR-0203).
     let all: BTreeSet<String> = root
         .list(None, None)
         .expect("listing")
         .files
         .iter()
         .map(ToString::to_string)
-        .filter(|file| !file.starts_with("scenarios/") && !file.starts_with("golden/"))
+        .filter(|file| {
+            !["scenarios/", "golden/", "bench/"]
+                .iter()
+                .any(|folder| file.starts_with(folder))
+        })
         .collect();
     assert_eq!(used, all);
 }

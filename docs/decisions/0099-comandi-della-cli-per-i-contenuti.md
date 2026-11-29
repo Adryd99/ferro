@@ -5,6 +5,8 @@
 - Milestone: M2
 - Precisata da: [ADR-0131](0131-comandi-della-cli-per-gli-asset.md) (`ferro validate` su `*.meta.ron`, `*.collision.ron` e `import.ron`, con i budget; i tre formati in `ferro schema`)
 - Precisata da: [ADR-0140](0140-sottosistemi-nelle-app-dei-giochi.md) (`ferro sim --input`, `--ticks` facoltativo con una registrazione)
+- Precisata da: [ADR-0204](0204-validazione-dei-file-di-stile.md) (i file di `style/` si validano
+  con `Style::parse` e la loro LUT; formato `style` in `ferro schema`)
 
 ## Contesto
 

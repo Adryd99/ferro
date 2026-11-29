@@ -6,6 +6,7 @@
 mod assets;
 mod files;
 pub mod scenario;
+mod style;
 
 use clap::Args;
 use ferro_core::{AssetPath, ContentRoot, Diagnostic};
@@ -227,6 +228,8 @@ fn check_file(
         Format::Scenario => scenario::check(root, registry, file, text),
         // The manifest with the game's content and the references it must produce (ADR-0201).
         Format::GoldenManifest => crate::commands::golden::validate_manifest(root, registry),
+        // The look and the LUT it names (ADR-0204).
+        Format::Style => style::check(root, file, text),
         // Checked together (sounds) or by `AssetChecks`; snapshots are not content.
         Format::Sound
         | Format::Snapshot

@@ -10,6 +10,8 @@
 - Precisata da: [ADR-0111](0111-comandi-di-render-offscreen.md) (`run.json` elenca anche le immagini
   scritte da `ferro render`, `ferro shot` e `ferro sheet`)
 - Precisata da: [ADR-0112](0112-runner-con-finestra.md) (le stesse righe in una partita con finestra, più una riga per frame in `metrics.jsonl`)
+- Precisata da: [ADR-0203](0203-comando-ferro-bench.md) (`ferro bench` scrive anche `bench.json`
+  e ne ricava i tempi per tick e per sistema da `metrics.jsonl`)
 
 ## Contesto
 

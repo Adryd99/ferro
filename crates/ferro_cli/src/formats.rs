@@ -33,13 +33,15 @@ pub enum Format {
     ImportConfig,
     /// `golden/golden.ron`, what `ferro golden` renders (`ferro_testkit`, ADR-0201).
     GoldenManifest,
+    /// `style/**/*.ron`, the global look of a game (`ferro_render`, ADR-0105, ADR-0204).
+    Style,
     /// A state snapshot (`ferro inspect --out`, `snapshot.json` of a run); not content.
     Snapshot,
 }
 
 impl Format {
     /// Every format, in the order `ferro schema` lists them.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Scene,
         Self::Prefab,
         Self::Material,
@@ -52,6 +54,7 @@ impl Format {
         Self::Collision,
         Self::ImportConfig,
         Self::GoldenManifest,
+        Self::Style,
         Self::Snapshot,
     ];
 
@@ -70,6 +73,7 @@ impl Format {
             Self::Collision => "collision",
             Self::ImportConfig => "import_config",
             Self::GoldenManifest => "golden_manifest",
+            Self::Style => "style",
             Self::Snapshot => "snapshot",
         }
     }
@@ -89,6 +93,9 @@ impl Format {
             Self::Collision => "collision shapes of an imported model: *.collision.ron",
             Self::ImportConfig => "import budgets and settings: import.ron at the content root",
             Self::GoldenManifest => "goldens to render: golden/golden.ron (ferro golden)",
+            Self::Style => {
+                "global look of the game: Style(exposure_ev, bloom, lut, ...), in style/"
+            }
             Self::Snapshot => "state snapshot: ferro inspect --out, snapshot.json of a run",
         }
     }
@@ -115,6 +122,7 @@ impl Format {
             Self::GoldenManifest => {
                 schemars::schema_for!(ferro_testkit::golden::GoldenManifest)
             }
+            Self::Style => schemars::schema_for!(ferro_render::Style),
             Self::Snapshot => schemars::schema_for!(ferro_ecs::Snapshot),
         }
     }
@@ -123,7 +131,8 @@ impl Format {
     /// it: by name `*.meta.ron`, `*.collision.ron`, `import.ron` (at the root),
     /// `input/bindings.ron` and `*.input.ron`, a scene, prefab or material
     /// ([`ContentKind::detect`]: the struct name, otherwise the folder, even when the file
-    /// names another struct or has no value), then by folder: `sounds/`, `ui/`, `scenarios/`.
+    /// names another struct or has no value), then by folder: `sounds/`, `ui/`, `scenarios/`,
+    /// `style/`.
     pub fn detect(path: &AssetPath, text: &str) -> Option<Self> {
         let path_text = path.path();
         if path_text.ends_with(ferro_assets::meta::MANIFEST_SUFFIX) {
@@ -155,6 +164,7 @@ impl Format {
             Some("sounds") => Some(Self::Sound),
             Some("ui") => Some(Self::Screen),
             Some("scenarios") => Some(Self::Scenario),
+            Some("style") => Some(Self::Style),
             _ => None,
         }
     }
@@ -199,7 +209,12 @@ mod tests {
             detect("scenarios/t.ron", "Scenario()"),
             Some(Format::Scenario)
         );
-        assert_eq!(detect("style/default.ron", "()"), None);
+        assert_eq!(detect("style/default.ron", "()"), Some(Format::Style));
+        assert_eq!(
+            detect("style/maps/dusk.ron", "Style()"),
+            Some(Format::Style)
+        );
+        assert_eq!(detect("looks/dusk.ron", "Style()"), None, "by folder");
         assert_eq!(detect("input/other.ron", "()"), None);
         assert_eq!(
             detect(
