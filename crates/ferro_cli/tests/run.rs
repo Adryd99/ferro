@@ -55,15 +55,31 @@ fn settings_out_of_range_are_usage_errors() {
 
 #[cfg(feature = "window")]
 mod window {
+    use std::path::PathBuf;
+
     use super::common::{
         arg, copy_dir, diagnostic_lines, failure, temp_dir, trainer_content, write,
     };
 
+    /// A player's settings file that does not exist, in a folder of `test`: the session starts
+    /// before these errors are found, and no test reads the user's real file (ADR-0177).
+    fn no_settings(test: &str) -> PathBuf {
+        temp_dir("ferro_cli_run", &format!("{test}_settings")).join("settings.ron")
+    }
+
     #[test]
     fn an_unknown_camera_is_found_before_the_window_opens() {
+        let settings = no_settings("camera");
         let error = failure(
             1,
-            &["run", "scenes/range_a.ron", "--camera", "cam_ovreview"],
+            &[
+                "run",
+                "scenes/range_a.ron",
+                "--camera",
+                "cam_ovreview",
+                "--settings",
+                arg(&settings),
+            ],
         );
         assert_eq!(error["kind"], "not_found");
         assert_eq!(
@@ -74,9 +90,17 @@ mod window {
 
     #[test]
     fn a_wrong_set_is_reported_before_the_window_opens() {
+        let settings = no_settings("set");
         let error = failure(
             1,
-            &["record", "scenes/range_a.ron", "--set", "bot_1:Health.mx=3"],
+            &[
+                "record",
+                "scenes/range_a.ron",
+                "--set",
+                "bot_1:Health.mx=3",
+                "--settings",
+                arg(&settings),
+            ],
         );
         assert_eq!(error["kind"], "usage");
         assert!(
@@ -96,12 +120,49 @@ mod window {
             "scenes/range_a.ron",
             "Scene(entities: [(name: \"bot_1\", prefab: \"prefabs/bto.ron\")])",
         );
-        let error = failure(1, &["--content", arg(&dir), "run", "scenes/range_a.ron"]);
+        let settings = no_settings("broken_scene");
+        let error = failure(
+            1,
+            &[
+                "--content",
+                arg(&dir),
+                "run",
+                "scenes/range_a.ron",
+                "--settings",
+                arg(&settings),
+            ],
+        );
         assert_eq!(error["kind"], "validation");
         let lines = diagnostic_lines(&error["diagnostics"]);
         assert!(
             lines[0]
                 .starts_with("scenes/range_a.ron:1:42: error: `prefabs/bto.ron` does not exist"),
+            "{lines:?}"
+        );
+    }
+}
+
+#[test]
+fn broken_game_settings_are_a_validation_error_before_the_window_opens() {
+    let dir = temp_dir("ferro_cli_run", "broken_game_settings");
+    copy_dir(&trainer_content(), &dir);
+    let settings = dir.join("settings.ron");
+    let text = std::fs::read_to_string(&settings).expect("the trainer's settings");
+    std::fs::write(
+        &settings,
+        text.replace("sensitivity: Valorant(0.4)", "sensitivity: Valorant(0)"),
+    )
+    .expect("write");
+    for command in ["run", "record"] {
+        let error = failure(1, &["--content", arg(&dir), command, "scenes/range_a.ron"]);
+        assert_eq!(error["kind"], "validation", "{command}: {error}");
+        assert_eq!(
+            error["message"],
+            "the settings of the game `angle_trainer` cannot be read"
+        );
+        let lines = common::diagnostic_lines(&error["diagnostics"]);
+        assert!(
+            lines[0].starts_with("settings.ron:") && lines[0].contains("sensitivity"),
             "{lines:?}"
         );
     }
