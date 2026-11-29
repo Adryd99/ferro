@@ -30,6 +30,7 @@
 //! # Ok::<(), ferro_render::RenderError>(())
 //! ```
 
+pub mod bake;
 pub mod demo;
 pub mod procedural;
 pub mod reference;

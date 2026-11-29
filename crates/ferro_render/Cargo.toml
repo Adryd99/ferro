@@ -13,11 +13,15 @@ default = ["window"]
 window = []
 
 [dependencies]
+# CPU decoding of BC7 textures for the mean albedo of the light probe bake (ADR-0190).
+block_compression.workspace = true
 bytemuck.workspace = true
 ferro_assets.workspace = true
 ferro_core.workspace = true
 half.workspace = true
 image.workspace = true
+# Pure-Rust trigonometry for the light probe bake: the same bits on every platform (ADR-0190).
+libm.workspace = true
 pollster.workspace = true
 schemars.workspace = true
 serde.workspace = true

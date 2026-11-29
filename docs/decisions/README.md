@@ -104,3 +104,5 @@ Cosa cambia per il codice, i test, la CI e il lavoro dell'agente.
 | [0160](0160-runner-degli-scenari.md) | Runner degli scenari e comando `ferro scenario` | Accettata |
 | [0161](0161-comando-ferro-new.md) | `ferro new <gioco>` — crate del gioco e registrazione nella CLI | Accettata |
 | [0162](0162-input-degli-scenari.md) | Input degli scenari — registrazioni, script, `look_at` e sessione registrata | Accettata |
+| [0190](0190-bake-dei-light-probe.md) | Bake dei light probe — path tracer CPU deterministico | Accettata |
+| [0191](0191-file-dei-probe-cotti.md) | File dei light probe cotti (`.probes`) | Accettata |
