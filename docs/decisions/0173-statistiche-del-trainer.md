@@ -135,7 +135,8 @@ mostra `--`. Le chiavi, in `hud::KEYS`:
 ## Conseguenze
 
 - Nuovo sistema `trainer_stats` (`Gameplay`, dopo `bot_fire`); nuovo componente `SessionStats`;
-  `RoundResult`, `RoundEnded` e `SessionEnded` cambiano forma; `SessionPlan` riceve `fov`. Gli
+  `RoundResult`, `RoundEnded` e `SessionEnded` cambiano forma; `SessionPlan` riceve `fov` e
+  `SessionState` riceve `ended` (l'ultimo tick di una sessione finita, per lo storico). Gli
   hash delle sessioni cambiano (tests/session.rs); quelli di `range_a` e del percorso del
   controller FPS no, perché lì non c'è una sessione.
 - La crate del trainer dipende da `ferro_ui` (i valori dell'HUD e il mirino, ADR-0174), `libm`,
