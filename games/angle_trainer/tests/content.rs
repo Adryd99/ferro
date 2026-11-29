@@ -319,8 +319,8 @@ fn the_broken_examples_give_the_expected_diagnostics() {
             "scenes/broken.ron:5:24: error: unknown component `BotBrian`; did you mean \
              `BotBrain`? (field `entities[0].components.BotBrian`, expected one of \
              `AudioEmitter`, `AudioListener`, `BodyVelocity`, `BotBrain`, \
-             `CharacterController`, `Collider`, `CollisionLayers`, `Eye`, `Health`, \
-             `Hitboxes`, `Hitscan`, `InputControlled`, `MeshRenderer`, `MoveIntent`, \
+             `CharacterController`, `Collider`, `CollisionFile`, `CollisionLayers`, `Eye`, \
+             `Health`, `Hitboxes`, `Hitscan`, `InputControlled`, `MeshRenderer`, `MoveIntent`, \
              `MoveState`, `MovementParams`, `PeekMotion`, `PoseHistory`, `RigidBody`, \
              `SpawnPoint`, `TickStartView`, `ViewAngles`, found `BotBrian`)",
             "scenes/broken.ron:6:54: error: `BotBrain` has no field `peak`; available: \
