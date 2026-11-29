@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use ferro_core::math::Vec3;
-use ferro_core::{AssetPath, Diagnostic, Tick, TickRate, Transform};
+use ferro_core::{AssetPath, ContentRoot, Diagnostic, Tick, TickRate, Transform};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -18,7 +18,6 @@ use crate::error::AudioError;
 use crate::event::{
     BusVolumeChanged, EmitterId, SoundEvent, SoundHandle, SoundPlayed, SoundStopped,
 };
-use crate::files;
 use crate::library::SoundLibrary;
 use crate::null::NullBackend;
 use crate::spatial::spatialize;
@@ -200,20 +199,22 @@ impl<B: AudioBackend> AudioEngine<B> {
         }
     }
 
-    /// Validates `library`, decodes every audio file it uses (relative to `content_root`) and
-    /// makes its sounds playable, replacing the previous ones. All or nothing: on error every
-    /// problem is reported and the engine is unchanged. Playing voices continue.
+    /// Validates `library`, decodes every audio file it uses (relative to `content_root`, with
+    /// the exact letter case of [`ContentRoot`]) and makes its sounds playable, replacing the
+    /// previous ones. All or nothing: on error every problem is reported and the engine is
+    /// unchanged. Playing voices continue.
     pub fn load(&mut self, library: &SoundLibrary, content_root: &Path) -> Result<(), AudioError> {
         let mut diagnostics = validate(library);
         if !diagnostics.is_empty() {
             return Err(AudioError::Content(diagnostics));
         }
+        let root = ContentRoot::new(content_root);
         let mut clips = BTreeMap::new();
         let mut failures: BTreeMap<AssetPath, String> = BTreeMap::new();
         for (id, def) in library.iter() {
             for (index, file) in def.files.iter().enumerate() {
                 if !clips.contains_key(file) && !failures.contains_key(file) {
-                    match files::decode(content_root, file) {
+                    match decode(&root, file) {
                         Ok(clip) => {
                             clips.insert(file.clone(), clip);
                         }
@@ -625,6 +626,14 @@ fn warn_backend(backend: &str, action: &str, err: &BackendError) {
         error = %err,
         "audio backend failed; the event log is unaffected"
     );
+}
+
+/// Finds `file` in the content folder and decodes it; on failure, says why in the words of a
+/// diagnostic's `found`: the content folder's explanation (another letter case on disk, a close
+/// name) or the decoder's.
+fn decode(root: &ContentRoot, file: &AssetPath) -> Result<Clip, String> {
+    let path = root.resolve(file).map_err(|error| error.to_string())?;
+    Clip::decode_file(&path)
 }
 
 /// The validation problems of every definition, in the definition's file and, when its text is

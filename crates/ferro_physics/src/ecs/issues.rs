@@ -1,13 +1,15 @@
 //! Components and settings the physics systems could not apply: kept in the [`PhysicsWorld`]
 //! resource for tools and tests, and logged as warnings when they appear or change (ADR-0042).
+//! The issues a [`super::rebuild`] finds are logged by the next `physics_sync` instead
+//! (ADR-0130), so that a world rebuilt again before its first tick logs only what is still wrong.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use ferro_ecs::{Entity, World};
 
 use super::ids::body_entity;
-use crate::error::PhysicsError;
+use crate::error::{PhysicsError, list};
 use crate::shapes::ColliderShape;
 use crate::world::PhysicsWorld;
 
@@ -47,6 +49,11 @@ impl fmt::Display for PhysicsIssue {
                     problem.expected, problem.found
                 )
             }
+            PhysicsError::CollisionFile { problems, .. } => f.write_str(&list(problems)),
+            PhysicsError::TwoColliderSources { .. } => f.write_str(
+                "both a `Collider` and a `CollisionFile`: keep one (the colliders of a collision \
+                 file are numbered like its shapes)",
+            ),
             other => write!(f, "{other}"),
         }
     }
@@ -95,6 +102,23 @@ pub(crate) fn component_field(field: &str, shape: Option<&ColliderShape>) -> Opt
     Some(path.to_owned())
 }
 
+/// The reflection path behind the field path of a [`PhysicsWorld`] error about a body whose
+/// colliders come from a `CollisionFile` (ADR-0130): every collider has the component's material,
+/// and its shape comes from the file the component names.
+pub(crate) fn file_component_field(field: &str) -> Option<String> {
+    let Some(rest) = field
+        .strip_prefix("colliders[")
+        .and_then(|rest| rest.split_once("].").map(|(_, rest)| rest))
+    else {
+        return component_field(field, None);
+    };
+    let component = ["friction", "restitution", "sensor"]
+        .into_iter()
+        .find(|name| rest == *name || rest.starts_with(&format!("{name}.")))
+        .unwrap_or("collision");
+    Some(format!("CollisionFile.{component}"))
+}
+
 /// What an issue is about: a body id, or `None` for the `PhysicsConfig` resource (listed
 /// first).
 pub(crate) type Subject = Option<u64>;
@@ -118,6 +142,24 @@ impl Found {
         Self { error, field }
     }
 
+    /// The issue for `error`, met while applying the colliders of a `CollisionFile`.
+    pub(crate) fn from_file(error: PhysicsError) -> Self {
+        let field = match &error {
+            PhysicsError::Invalid { problem, .. } => file_component_field(&problem.field),
+            PhysicsError::CollisionFile { .. } => Some("CollisionFile.collision".to_owned()),
+            _ => None,
+        };
+        Self { error, field }
+    }
+
+    /// The issue for `error`, about the reflection path `field`.
+    pub(crate) fn at(error: PhysicsError, field: &str) -> Self {
+        Self {
+            error,
+            field: Some(field.to_owned()),
+        }
+    }
+
     fn into_issue(self, subject: Subject, system: &'static str) -> PhysicsIssue {
         PhysicsIssue {
             entity: subject.map(body_entity),
@@ -132,26 +174,42 @@ impl Found {
 #[derive(Debug, Default)]
 pub(crate) struct Issues {
     by_system: BTreeMap<&'static str, BTreeMap<Subject, Found>>,
+    /// The systems whose open issues were recorded without a log line
+    /// ([`Issues::record_unlogged`]): their next [`Issues::replace`] logs every issue still open.
+    unlogged: BTreeSet<&'static str>,
 }
 
 impl Issues {
     /// Replaces the issues of `system` with those it `found` this tick and returns the ones that
-    /// are new or changed (the ones worth a log line).
+    /// are new or changed, or all of them when the previous ones were not logged (the ones worth
+    /// a log line).
     pub(crate) fn replace(
         &mut self,
         system: &'static str,
         found: BTreeMap<Subject, Found>,
     ) -> Vec<(Subject, Found)> {
         let previous = self.by_system.remove(system).unwrap_or_default();
+        let logged = !self.unlogged.remove(system);
         let fresh = found
             .iter()
-            .filter(|(subject, issue)| previous.get(*subject) != Some(*issue))
+            .filter(|(subject, issue)| !logged || previous.get(*subject) != Some(*issue))
             .map(|(subject, issue)| (*subject, issue.clone()))
             .collect();
         if !found.is_empty() {
             self.by_system.insert(system, found);
         }
         fresh
+    }
+
+    /// Replaces the issues of `system` with those it `found`, without a log line: the next
+    /// [`Issues::replace`] of `system` returns every one still open.
+    pub(crate) fn record_unlogged(
+        &mut self,
+        system: &'static str,
+        found: BTreeMap<Subject, Found>,
+    ) {
+        self.replace(system, found);
+        self.unlogged.insert(system);
     }
 
     /// Every open issue: the config first, then in entity order, then by system.
@@ -173,7 +231,8 @@ impl Issues {
 impl PhysicsWorld {
     /// Components and settings the ECS systems could not apply: the `PhysicsConfig` first, then
     /// in entity order (empty when the world is used directly). Each one is also logged as a
-    /// warning when it appears or changes.
+    /// warning when it appears or changes; those found by [`super::rebuild`] are logged by the
+    /// next `physics_sync` if they are still open.
     pub fn issues(&self) -> Vec<PhysicsIssue> {
         self.sync.issues.list()
     }
@@ -289,6 +348,58 @@ mod tests {
     }
 
     #[test]
+    fn collision_file_errors_name_the_component() {
+        for (field, path) in [
+            ("colliders[3].friction", Some("CollisionFile.friction")),
+            (
+                "colliders[0].restitution",
+                Some("CollisionFile.restitution"),
+            ),
+            (
+                "colliders[12].shape.points",
+                Some("CollisionFile.collision"),
+            ),
+            ("pose.rotation", Some("Transform.rotation")),
+            ("gravity_scale", Some("RigidBody.gravity_scale")),
+            ("desired", None),
+        ] {
+            assert_eq!(
+                super::file_component_field(field).as_deref(),
+                path,
+                "{field}"
+            );
+        }
+        let entity = Entity::from_raw(2, 0);
+        let id = body_id(entity);
+        let friction = Found::from_file(invalid(id, "colliders[1].friction"))
+            .into_issue(Some(id), "physics_sync");
+        assert_eq!(
+            friction.to_string(),
+            "physics_sync: entity 2v0: `CollisionFile.friction`: expected a finite value > 0, \
+             found -1"
+        );
+        let file = PhysicsError::CollisionFile {
+            id,
+            path: "props/a.collision.ron".to_owned(),
+            problems: vec![
+                ferro_core::Diagnostic::error("broken")
+                    .in_file("props/a.collision.ron")
+                    .at(2, 5),
+            ],
+        };
+        let issue = Found::from_file(file).into_issue(Some(id), "physics_sync");
+        assert_eq!(issue.field.as_deref(), Some("CollisionFile.collision"));
+        assert_eq!(
+            issue.to_string(),
+            "physics_sync: entity 2v0: props/a.collision.ron:2:5: error: broken"
+        );
+        let both = Found::new(PhysicsError::TwoColliderSources { id }, None)
+            .into_issue(Some(id), "physics_sync");
+        assert_eq!(both.field, None);
+        assert!(both.to_string().contains("keep one"), "{both}");
+    }
+
+    #[test]
     fn the_config_is_an_issue_without_entity() {
         let gravity = PhysicsError::InvalidConfig {
             problem: InvalidValue::new("gravity", "three finite values", "[0.0, NaN, 0.0]"),
@@ -349,5 +460,28 @@ mod tests {
         );
         assert!(issues.replace("physics_sync", BTreeMap::new()).is_empty());
         assert_eq!(issues.list().len(), 1, "fixed issues disappear");
+    }
+
+    #[test]
+    fn issues_recorded_without_a_log_line_are_fresh_once_more() {
+        let mut issues = Issues::default();
+        let a = body_id(Entity::from_raw(1, 0));
+        let b = body_id(Entity::from_raw(2, 0));
+        let found = |id: u64| (Some(id), Found::new(invalid(id, "pose.translation"), None));
+        // A rebuild records its issues: they are open, but nobody logged them yet.
+        issues.record_unlogged("physics_sync", BTreeMap::from([found(a), found(b)]));
+        assert_eq!(issues.list().len(), 2);
+        // The next run logs every issue still open, then only the changes as usual.
+        let fresh = issues.replace("physics_sync", BTreeMap::from([found(a)]));
+        assert_eq!(fresh.len(), 1);
+        assert!(
+            issues
+                .replace("physics_sync", BTreeMap::from([found(a)]))
+                .is_empty()
+        );
+        // Issues fixed before the next run are never logged.
+        issues.record_unlogged("physics_sync", BTreeMap::from([found(b)]));
+        assert!(issues.replace("physics_sync", BTreeMap::new()).is_empty());
+        assert!(issues.list().is_empty());
     }
 }

@@ -9,7 +9,7 @@ mod validate;
 use std::fmt;
 use std::path::Path;
 
-use ferro_core::Diagnostic;
+use ferro_core::{Diagnostic, RonSlice};
 use ferro_ecs::Resource;
 use schemars::JsonSchema;
 use serde::de::{self, Deserializer, Visitor};
@@ -19,7 +19,6 @@ use xxhash_rust::xxh3::xxh3_64;
 use crate::device::{GamepadAxis, GamepadButton, GamepadStick, Input, MouseButton, WheelDirection};
 use crate::file::{self, FileError};
 use crate::key::Key;
-use crate::locate::FieldIndex;
 
 /// How an action reports its state to the game.
 #[derive(
@@ -170,13 +169,13 @@ pub struct Bindings {
 }
 
 impl Bindings {
-    /// Parses and validates the text of a bindings file; `file` names it in diagnostics.
+    /// Parses and validates the text of a bindings file; `file` names it in diagnostics, which
+    /// have the line, the column and the field path (`bindings[3].input`, ADR-0093).
     pub fn from_ron(text: &str, file: &str) -> Result<Self, Vec<Diagnostic>> {
         let text = file::without_bom(text);
-        let index = FieldIndex::scan(text);
-        let parsed: BindingsFile = ferro_core::from_ron(text, file)
-            .map_err(|diagnostic| vec![validate::locate_parse_error(diagnostic, &index)])?;
-        validate::validate(&parsed, file, Some(&index))
+        let document = RonSlice::document(file, text);
+        let parsed: BindingsFile = document.parse().map_err(|diagnostic| vec![diagnostic])?;
+        validate::validate(&parsed, file, Some(&document))
     }
 
     /// Reads, parses and validates a bindings file.

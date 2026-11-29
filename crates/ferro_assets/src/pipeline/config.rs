@@ -13,13 +13,15 @@
 use std::fmt;
 use std::str::FromStr;
 
-use ferro_core::{AssetPath, Diagnostic, from_ron};
+use ferro_core::{AssetPath, ContentRoot, Diagnostic, RonSlice};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::color::ColorSpace;
 use crate::meta::ImportProfile;
-use crate::root::ContentRoot;
+
+/// The import configuration of a content folder: this file at its root (ADR-0032, ADR-0131).
+pub const CONFIG_FILE: &str = "import.ron";
 
 /// Collision generated for a profile (design §7, ADR-0034).
 #[derive(
@@ -472,10 +474,19 @@ impl Default for ImportConfig {
 }
 
 impl ImportConfig {
-    /// Parses and validates a configuration; `file` is used in diagnostics.
+    /// Parses and validates a configuration; `file` is used in diagnostics, which have the line,
+    /// the column and the field path in the file (ADR-0093).
     pub fn from_ron(text: &str, file: &str) -> Result<Self, Vec<Diagnostic>> {
-        let config: Self = from_ron(text, file).map_err(|diagnostic| vec![diagnostic])?;
-        let problems = config.validate(file);
+        let document = RonSlice::document(file, text);
+        let config: Self = document.parse().map_err(|diagnostic| vec![diagnostic])?;
+        let problems: Vec<Diagnostic> = config
+            .validate(file)
+            .into_iter()
+            .map(|problem| match problem.field.clone() {
+                Some(field) => document.place(problem, &field),
+                None => problem,
+            })
+            .collect();
         if problems.is_empty() {
             Ok(config)
         } else {

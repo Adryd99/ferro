@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use ferro_core::AssetPath;
+use ferro_core::{AssetPath, ContentRoot};
 
 use crate::color::ColorSpace;
 use crate::decode::{ImageFileFormat, decode_texture};
@@ -13,7 +13,6 @@ use crate::gltf_read::load_gltf;
 use crate::ktx::read_ktx2;
 use crate::model::{Mesh, Model};
 use crate::raster::{HdrFormat, Mips};
-use crate::root::ContentRoot;
 use crate::texture::TextureData;
 use crate::uri::join_relative;
 

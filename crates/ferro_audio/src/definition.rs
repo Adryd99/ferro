@@ -11,13 +11,13 @@
 //! )
 //! ```
 
-use ferro_core::{AssetPath, Diagnostic};
+use ferro_core::{AssetPath, Diagnostic, RonSlice};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::bus::{Bus, MAX_GAIN};
 use crate::error::AudioError;
-use crate::locate;
+use crate::library::place;
 
 /// Lowest accepted playback-rate factor (two octaves down).
 pub const MIN_PITCH: f32 = 0.25;
@@ -146,9 +146,12 @@ impl SoundDef {
     }
 
     /// Parses and validates the text of a definition file; `file` names it in the diagnostics
-    /// of the [`AudioError::Content`] error.
+    /// of the [`AudioError::Content`] error, which have the line, the column and the field path
+    /// (`spatial.max_distance`, ADR-0093).
     pub fn from_ron(text: &str, file: &str) -> Result<Self, AudioError> {
-        let def: Self = ferro_core::from_ron(text, file)
+        let document = RonSlice::document(file, text);
+        let def: Self = document
+            .parse()
             .map_err(|diagnostic| AudioError::Content(vec![diagnostic]))?;
         let problems = def.validate();
         if problems.is_empty() {
@@ -157,7 +160,7 @@ impl SoundDef {
             Err(AudioError::Content(
                 problems
                     .into_iter()
-                    .map(|problem| locate::place(problem, text, file))
+                    .map(|problem| place(&document, problem))
                     .collect(),
             ))
         }
@@ -387,8 +390,16 @@ mod tests {
         assert_eq!(problems.len(), 1);
         let problem = &problems[0];
         assert_eq!(problem.file.as_deref(), Some("sounds/test.ron"));
-        assert_eq!(problem.line, Some(3));
-        assert_eq!(problem.field.as_deref(), Some("SoundDef.volum"));
+        assert_eq!((problem.line, problem.column), (Some(3), Some(5)));
+        assert_eq!(
+            problem.field.as_deref(),
+            Some("volum"),
+            "the field path, not the type name"
+        );
+        assert!(
+            problem.message.ends_with("did you mean `volume`?"),
+            "{problem}"
+        );
         assert!(
             problem
                 .expected
@@ -445,6 +456,22 @@ mod tests {
                 .all(|p| p.file.as_deref() == Some("sounds/test.ron"))
         );
         assert_eq!(problems.len(), 6);
+    }
+
+    #[test]
+    fn a_field_left_to_its_default_points_at_the_field_that_holds_it() {
+        let text =
+            "SoundDef(\n    files: [\"sounds/a.wav\"],\n    spatial: (min_distance: 60.0),\n)";
+        let problems = errors(text);
+        let [problem] = problems.as_slice() else {
+            panic!("one problem expected: {problems:?}");
+        };
+        assert_eq!(problem.field.as_deref(), Some("spatial.max_distance"));
+        assert_eq!(
+            (problem.line, problem.column),
+            (Some(3), Some(5)),
+            "`max_distance` keeps its default: the error points at `spatial`"
+        );
     }
 
     #[test]

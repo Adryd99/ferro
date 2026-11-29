@@ -2,24 +2,22 @@
 
 use std::collections::BTreeMap;
 
-use ferro_core::Diagnostic;
+use ferro_core::{Diagnostic, RonSlice, suggest};
 
 use super::{Action, ActionKind, Binding, Bindings, BindingsFile, InputDecl};
 use crate::device::Input;
 use crate::key::Key;
-use crate::locate::FieldIndex;
-use crate::suggest;
 
 /// Checks `file` and builds the canonical [`Bindings`], or returns every problem found.
-/// `index` (the field positions of the source text) adds line and column to diagnostics.
+/// `document` (the source text) adds the line and column of each problem's field.
 pub(super) fn validate(
     file: &BindingsFile,
     path: &str,
-    index: Option<&FieldIndex>,
+    document: Option<&RonSlice<'_>>,
 ) -> Result<Bindings, Vec<Diagnostic>> {
     let mut report = Report {
         path,
-        index,
+        document,
         diagnostics: Vec::new(),
     };
     let kinds = declared_actions(file, &mut report);
@@ -38,52 +36,21 @@ pub(super) fn validate(
     }
 }
 
-/// Adds the field path to a parse error of a bindings file when ron did not give one: the
-/// field written last before the error's position (`bindings[3].input` for `Key(KeyW)`).
-pub(super) fn locate_parse_error(diagnostic: Diagnostic, index: &FieldIndex) -> Diagnostic {
-    if diagnostic.field.is_some() {
-        return diagnostic;
-    }
-    let (Some(line), Some(column)) = (diagnostic.line, diagnostic.column) else {
-        return diagnostic;
-    };
-    let path = match index.field_before(line, column) {
-        Some((name @ ("action" | "input" | "scale"), i)) => format!("bindings[{i}].{name}"),
-        Some((name @ ("name" | "kind"), i)) => format!("actions[{i}].{name}"),
-        _ => return diagnostic,
-    };
-    diagnostic.field(path)
-}
-
 /// Collects diagnostics, adding the file and the position of the offending field.
 struct Report<'a> {
     path: &'a str,
-    index: Option<&'a FieldIndex>,
+    document: Option<&'a RonSlice<'a>>,
     diagnostics: Vec<Diagnostic>,
 }
 
 impl Report<'_> {
-    /// Records `diagnostic`, located at the `occurrence`-th field called `field_name`.
-    fn push(&mut self, diagnostic: Diagnostic, field_name: &str, occurrence: usize) {
-        let position = self
-            .index
-            .and_then(|index| index.find(field_name, occurrence));
-        self.push_at(diagnostic, position);
-    }
-
-    /// Records a diagnostic about the optional field `field_name` of `bindings[i]`.
-    fn push_binding_field(&mut self, diagnostic: Diagnostic, field_name: &str, i: usize) {
-        let position = self
-            .index
-            .and_then(|index| index.find_sibling(field_name, "action", i));
-        self.push_at(diagnostic, position);
-    }
-
-    fn push_at(&mut self, diagnostic: Diagnostic, position: Option<(u32, u32)>) {
-        let mut diagnostic = diagnostic.in_file(self.path);
-        if let Some((line, column)) = position {
-            diagnostic = diagnostic.at(line, column);
-        }
+    /// Records `diagnostic` in the file and, when the source text is known, at the position of
+    /// its field (`bindings[5].scale`; a field that is not written points at its binding).
+    fn push(&mut self, diagnostic: Diagnostic) {
+        let diagnostic = match (self.document, diagnostic.field.clone()) {
+            (Some(document), Some(field)) => document.place(diagnostic, &field),
+            _ => diagnostic.in_file(self.path),
+        };
         self.diagnostics.push(diagnostic);
     }
 }
@@ -111,7 +78,7 @@ fn declared_actions<'f>(
                 .field(field)
                 .expected("letters, digits and `_`, not starting with a digit (e.g. `MoveForward`)")
                 .found(found);
-            report.push(diagnostic, "name", i);
+            report.push(diagnostic);
         } else if let Some((_, first)) = kinds.get(decl.name.as_str()) {
             let diagnostic = Diagnostic::error(format!(
                 "action `{}` is declared twice (first at actions[{first}])",
@@ -120,7 +87,7 @@ fn declared_actions<'f>(
             .field(field)
             .expected("each action declared once")
             .found(found);
-            report.push(diagnostic, "name", i);
+            report.push(diagnostic);
         } else {
             kinds.insert(decl.name.as_str(), (decl.kind, i));
         }
@@ -161,12 +128,12 @@ fn checked_bindings(
     for (i, decl) in file.bindings.iter().enumerate() {
         let kind = kinds.get(decl.action.as_str()).map(|(kind, _)| *kind);
         if kind.is_none() {
-            report.push(unknown_action(i, &decl.action, kinds), "action", i);
+            report.push(unknown_action(i, &decl.action, kinds));
         }
         let input = match resolve(&decl.input) {
             Ok(input) => Some(input),
             Err(name) => {
-                report.push(unknown_key(i, name), "input", i);
+                report.push(unknown_key(i, name));
                 None
             }
         };
@@ -178,14 +145,14 @@ fn checked_bindings(
                 .map(|&(first, other)| (element, first, other))
         });
         if let Some((element, first, other)) = clash {
-            report.push(duplicate(i, input, element, first, other, file), "input", i);
+            report.push(duplicate(i, input, element, first, other, file));
             continue;
         }
         for element in elements(input) {
             used.insert(element, (i, input));
         }
         if !accepts(kind, input) {
-            report.push(incompatible(i, &decl.action, kind, input), "input", i);
+            report.push(incompatible(i, &decl.action, kind, input));
             continue;
         }
         if kind == ActionKind::Axis2 {
@@ -204,7 +171,7 @@ fn checked_bindings(
                     .field(format!("bindings[{i}].input"))
                     .expected("only MouseMotion or only GamepadStick inputs on one Axis2 action")
                     .found(input.to_string());
-                    report.push(diagnostic, "input", i);
+                    report.push(diagnostic);
                     continue;
                 }
                 Some(_) => {}
@@ -221,7 +188,7 @@ fn checked_bindings(
                     .field(format!("bindings[{i}].scale"))
                     .expected("a number such as 1.0 or -1.0")
                     .found(format!("{scale:?}"));
-                report.push_binding_field(diagnostic, "scale", i);
+                report.push(diagnostic);
                 continue;
             }
             (_, Some(scale)) => {
@@ -232,7 +199,7 @@ fn checked_bindings(
                 .field(format!("bindings[{i}].scale"))
                 .expected("no `scale`")
                 .found(format!("{scale:?}"));
-                report.push_binding_field(diagnostic, "scale", i);
+                report.push(diagnostic);
                 continue;
             }
         };
@@ -275,7 +242,7 @@ fn accepts(kind: ActionKind, input: Input) -> bool {
 
 fn unknown_action(i: usize, name: &str, kinds: &BTreeMap<&str, (ActionKind, usize)>) -> Diagnostic {
     let declared: Vec<&str> = kinds.keys().copied().collect();
-    let message = match suggest::closest(name, declared.iter().copied()) {
+    let message = match suggest(name, declared.iter().copied()) {
         Some(close) => format!("unknown action `{name}` (did you mean `{close}`?)"),
         None => format!("unknown action `{name}`"),
     };
@@ -566,6 +533,16 @@ mod tests {
         assert_eq!(errors.len(), 1);
         assert_eq!(errors[0].line, Some(1));
         assert_eq!(errors[0].found.as_deref(), Some("`inptu`"));
+        assert_eq!(
+            errors[0].field.as_deref(),
+            Some("bindings[0].inptu"),
+            "the field path, not the type name"
+        );
+        assert!(
+            errors[0].message.ends_with("did you mean `input`?"),
+            "{}",
+            errors[0]
+        );
         let errors = Bindings::from_ron(
             "Bindings(actions: [(name: \"X\", kind: Trigger)], bindings: [])",
             "a.ron",
@@ -574,6 +551,12 @@ mod tests {
         assert_eq!(
             errors[0].expected.as_deref(),
             Some("one of `Button`, `Axis1`, `Axis2`")
+        );
+        assert_eq!(errors[0].field.as_deref(), Some("actions[0].kind"));
+        assert_eq!(
+            (errors[0].line, errors[0].column),
+            (Some(1), Some(38)),
+            "the variant"
         );
     }
 

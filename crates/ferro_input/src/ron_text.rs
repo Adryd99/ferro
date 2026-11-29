@@ -1,7 +1,6 @@
 //! Writing input files as RON that diffs well: one list element per line.
 
 use ferro_core::Diagnostic;
-use ron::extensions::Extensions;
 use ron::ser::PrettyConfig;
 use serde::Serialize;
 
@@ -22,8 +21,7 @@ pub(crate) fn write<T: Serialize>(
         .indentor("    ")
         .new_line("\n")
         .struct_names(false);
-    let body = ron::Options::default()
-        .with_default_extension(Extensions::IMPLICIT_SOME)
+    let body = ferro_core::ron_options()
         .to_string_pretty(value, config)
         .map_err(|err| Diagnostic::error(format!("cannot write RON: {err}")))?;
     Ok(format!("{name}{body}\n"))

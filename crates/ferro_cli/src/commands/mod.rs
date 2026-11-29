@@ -1,7 +1,9 @@
 //! The commands of `ferro`, one module each (ADR-0014); every command returns
 //! `Result<Exit, Failure>` and prints its result only through `crate::output`.
 
+pub mod assets;
 pub mod diff;
+pub mod import;
 pub mod inspect;
 pub mod new;
 pub mod query;
@@ -26,5 +28,7 @@ pub fn run(command: &Command, global: &GlobalArgs) -> Result<Exit, Failure> {
         Command::Replay(args) => replay::run(args, global),
         Command::Scenario(args) => scenario::run(args, global),
         Command::New(args) => new::run(args, global),
+        Command::Import(args) => import::run(args, global),
+        Command::Assets(args) => assets::run(args, global),
     }
 }

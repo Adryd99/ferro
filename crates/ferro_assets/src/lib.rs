@@ -4,9 +4,10 @@
 //! crate) and the renderer (`ferro_render`, one layer above). Fields may be added; renaming or
 //! removing one requires an ADR because both sides depend on it.
 //!
-//! - [`ContentRoot`] resolves [`AssetPath`](ferro_core::AssetPath)s inside `content/`;
-//!   [`AssetDb`] loads and caches models and textures and drops them on
-//!   [`AssetDb::invalidate`] (ADR-0030).
+//! - [`ContentRoot`] (from `ferro_core`, ADR-0093) resolves and reads
+//!   [`AssetPath`](ferro_core::AssetPath)s inside `content/` with exact letter case on every
+//!   platform, and [`write_content`] writes there (ADR-0132); [`AssetDb`] loads and caches
+//!   models and textures and drops them on [`AssetDb::invalidate`] (ADR-0030).
 //! - glTF/GLB: [`load_gltf`] and [`load_gltf_file`] give a [`Model`] (meshes, materials,
 //!   images, nodes, and the features it skipped); every primitive has normals, UVs and
 //!   MikkTSpace tangents. [`write_glb`] writes one back, deterministically.
@@ -19,6 +20,7 @@
 //!   tileable materials and HDRIs.
 
 pub mod color;
+pub mod content;
 pub mod db;
 pub mod decode;
 pub mod error;
@@ -33,14 +35,15 @@ pub mod meta;
 pub mod model;
 pub mod pipeline;
 pub mod raster;
-pub mod root;
 pub mod texture;
 mod uri;
 
 pub use color::ColorSpace;
+pub use content::write_content;
 pub use db::{AssetDb, MeshRef};
 pub use decode::{DecodeError, ImageFileFormat, decode_linear, decode_rgba8, decode_texture};
 pub use error::AssetError;
+pub use ferro_core::ContentRoot;
 pub use gltf_read::{GltfError, load_gltf, load_gltf_file};
 pub use gltf_write::write_glb;
 pub use hash::{ContentHash, ContentHashError};
@@ -56,5 +59,4 @@ pub use model::{
     SelectError, TextureRef, TextureSlot,
 };
 pub use raster::{HdrFormat, LinearImage, Mips, RasterError, Rgba8Image};
-pub use root::{ContentRoot, FileListing};
 pub use texture::{TextureData, TextureError, TextureFormat};

@@ -7,7 +7,7 @@ mod check;
 
 use std::path::Path;
 
-use ferro_core::{Diagnostic, Tick, TickRate};
+use ferro_core::{Diagnostic, RonSlice, Tick, TickRate};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -15,7 +15,6 @@ use thiserror::Error;
 use crate::bindings::Bindings;
 use crate::file::{self, FileError};
 use crate::frame::InputFrame;
-use crate::locate::FieldIndex;
 use crate::view::LookSettings;
 
 /// Version of the recording format written by this build.
@@ -62,16 +61,18 @@ impl InputRecording {
         }
     }
 
-    /// Parses and checks the text of a recording; `file` names it in diagnostics. Axis values
+    /// Parses and checks the text of a recording; `file` names it in diagnostics, which have
+    /// the line, the column and the field path (`frames[2].presses[0].at`, ADR-0093). Axis values
     /// of 0 are dropped (frames omit them).
     pub fn from_ron(text: &str, file: &str) -> Result<Self, Vec<Diagnostic>> {
         let text = file::without_bom(text);
-        let mut recording: Self = ferro_core::from_ron(text, file).map_err(|d| vec![d])?;
+        let document = RonSlice::document(file, text);
+        let mut recording: Self = document.parse().map_err(|d| vec![d])?;
         for frame in &mut recording.frames {
             frame.axes.retain(|_, value| *value != 0.0);
             frame.axes2.retain(|_, value| *value != [0.0; 2]);
         }
-        let problems = check::structure(&recording, file, Some(&FieldIndex::scan(text)));
+        let problems = check::structure(&recording, file, Some(&document));
         if problems.is_empty() {
             Ok(recording)
         } else {

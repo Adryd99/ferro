@@ -1,7 +1,7 @@
-//! The file formats the CLI knows (ADR-0099): what `ferro validate` checks and `ferro schema`
-//! describes, besides the components, resources and events of the game.
+//! The file formats the CLI knows (ADR-0099, ADR-0131): what `ferro validate` checks and
+//! `ferro schema` describes, besides the components, resources and events of the game.
 
-use ferro_core::AssetPath;
+use ferro_core::{AssetPath, COLLISION_SUFFIX};
 use ferro_scene::ContentKind;
 use schemars::Schema;
 
@@ -24,13 +24,20 @@ pub enum Format {
     Screen,
     /// `scenarios/**/*.ron`, a gameplay test (`ferro_testkit`).
     Scenario,
+    /// `*.meta.ron`, the manifest of an imported asset (`ferro_assets`).
+    AssetMeta,
+    /// `*.collision.ron`, the collision shapes of an imported model (`ferro_core`, read by
+    /// `ferro_physics`).
+    Collision,
+    /// `import.ron` at the content root, the import budgets and settings (`ferro_assets`).
+    ImportConfig,
     /// A state snapshot (`ferro inspect --out`, `snapshot.json` of a run); not content.
     Snapshot,
 }
 
 impl Format {
     /// Every format, in the order `ferro schema` lists them.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 12] = [
         Self::Scene,
         Self::Prefab,
         Self::Material,
@@ -39,6 +46,9 @@ impl Format {
         Self::Sound,
         Self::Screen,
         Self::Scenario,
+        Self::AssetMeta,
+        Self::Collision,
+        Self::ImportConfig,
         Self::Snapshot,
     ];
 
@@ -53,6 +63,9 @@ impl Format {
             Self::Sound => "sound",
             Self::Screen => "screen",
             Self::Scenario => "scenario",
+            Self::AssetMeta => "asset_meta",
+            Self::Collision => "collision",
+            Self::ImportConfig => "import_config",
             Self::Snapshot => "snapshot",
         }
     }
@@ -68,6 +81,9 @@ impl Format {
             Self::Sound => "sound event: sounds/**/*.ron",
             Self::Screen => "HUD or menu screen: ui/**/*.ron",
             Self::Scenario => "gameplay test: scenarios/**/*.ron",
+            Self::AssetMeta => "import manifest: *.meta.ron next to every imported asset",
+            Self::Collision => "collision shapes of an imported model: *.collision.ron",
+            Self::ImportConfig => "import budgets and settings: import.ron at the content root",
             Self::Snapshot => "state snapshot: ferro inspect --out, snapshot.json of a run",
         }
     }
@@ -88,16 +104,29 @@ impl Format {
             Self::Sound => schemars::schema_for!(ferro_audio::SoundDef),
             Self::Screen => schemars::schema_for!(ferro_ui::Screen),
             Self::Scenario => schemars::schema_for!(ferro_testkit::Scenario),
+            Self::AssetMeta => schemars::schema_for!(ferro_assets::AssetMeta),
+            Self::Collision => schemars::schema_for!(ferro_core::CollisionAsset),
+            Self::ImportConfig => schemars::schema_for!(ferro_assets::pipeline::ImportConfig),
             Self::Snapshot => schemars::schema_for!(ferro_ecs::Snapshot),
         }
     }
 
     /// The format of the content file `path` whose text is `text`, if `ferro validate` knows
-    /// it: `input/bindings.ron`, `*.input.ron`, a scene, prefab or material
+    /// it: by name `*.meta.ron`, `*.collision.ron`, `import.ron` (at the root),
+    /// `input/bindings.ron` and `*.input.ron`, a scene, prefab or material
     /// ([`ContentKind::detect`]: the struct name, otherwise the folder, even when the file
     /// names another struct or has no value), then by folder: `sounds/`, `ui/`, `scenarios/`.
     pub fn detect(path: &AssetPath, text: &str) -> Option<Self> {
         let path_text = path.path();
+        if path_text.ends_with(ferro_assets::meta::MANIFEST_SUFFIX) {
+            return Some(Self::AssetMeta);
+        }
+        if path_text.ends_with(COLLISION_SUFFIX) {
+            return Some(Self::Collision);
+        }
+        if path_text == ferro_assets::pipeline::CONFIG_FILE {
+            return Some(Self::ImportConfig);
+        }
         if path_text == "input/bindings.ron" {
             return Some(Self::Bindings);
         }
@@ -161,6 +190,19 @@ mod tests {
         );
         assert_eq!(detect("style/default.ron", "()"), None);
         assert_eq!(detect("input/other.ron", "()"), None);
+        assert_eq!(
+            detect(
+                "processed/materials/rock_albedo.ktx2.meta.ron",
+                "AssetMeta()"
+            ),
+            Some(Format::AssetMeta)
+        );
+        assert_eq!(
+            detect("processed/props/crate.collision.ron", "CollisionAsset()"),
+            Some(Format::Collision)
+        );
+        assert_eq!(detect("import.ron", "()"), Some(Format::ImportConfig));
+        assert_eq!(detect("props/import.ron", "()"), None, "only at the root");
         // A mistyped struct name or an empty file in scenes/, prefabs/ or materials/ is
         // validated (and fails), not skipped.
         assert_eq!(detect("scenes/typo.ron", "Scen()"), Some(Format::Scene));

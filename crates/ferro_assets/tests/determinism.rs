@@ -175,7 +175,7 @@ mod pipeline_steps {
     };
     use ferro_assets::{
         ColorSpace, ContentHash, ContentRoot, ImportProfile, ImportSettings, LinearImage, Mesh,
-        write_glb,
+        write_content, write_glb,
     };
     use ferro_core::AssetPath;
 
@@ -289,8 +289,7 @@ mod pipeline_steps {
         let dir = tempfile::tempdir().expect("temp dir");
         let root = ContentRoot::new(dir.path().join("content"));
         let source = AssetPath::parse("raw/props/ball.glb").expect("valid");
-        root.write(&source, &write_glb(&model).expect("glb"))
-            .expect("write");
+        write_content(&root, &source, &write_glb(&model).expect("glb")).expect("write");
         let config = ImportConfig::default();
         let tools = MeshTools::Builtin;
         let work = dir.path().join("work");

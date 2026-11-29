@@ -3,25 +3,23 @@
 //! (the instance Rapier uses, with `enhanced-determinism`); hull points are sorted, so the file
 //! does not depend on the order the hull algorithm found them in.
 //!
+//! The file format ([`CollisionAsset`], [`CollisionShape`]) lives in `ferro_core`, which both
+//! this crate and the physics depend on (ADR-0130); it is re-exported here.
+//!
 //! ```ron
 //! CollisionAsset(shapes: [ConvexHull(points: [(0.0, 0.0, 0.0), (0.5, 0.0, 0.0), ...])])
 //! ```
 
 use std::collections::BTreeMap;
 
-use ferro_core::{Diagnostic, from_ron, to_ron};
+pub use ferro_core::collision::{COLLISION_SUFFIX, CollisionAsset, CollisionShape};
 use parry3d::math::Vector;
 use parry3d::transformation::vhacd::{VHACD, VHACDParameters};
 use parry3d::transformation::{ConvexHullError, try_convex_hull};
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::model::Mesh;
 use crate::pipeline::config::{CollisionKind, DecompositionSettings};
-
-/// Suffix of collision files, after the model's name.
-pub const COLLISION_SUFFIX: &str = ".collision.ron";
 
 /// Why no collision can be built from a mesh.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -35,59 +33,6 @@ pub enum CollisionError {
     /// The hull algorithm failed on a valid point set (a parry3d bug).
     #[error("the convex hull algorithm failed: {0}")]
     Hull(String),
-}
-
-/// The collision of a model in object space; the shapes add up (a compound).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct CollisionAsset {
-    /// Every shape.
-    pub shapes: Vec<CollisionShape>,
-}
-
-/// One collision shape.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub enum CollisionShape {
-    /// The convex hull of these points (meters, object space).
-    ConvexHull {
-        /// The hull's vertices.
-        points: Vec<[f32; 3]>,
-    },
-    /// A triangle mesh for static geometry.
-    TriMesh {
-        /// Vertex positions (meters, object space).
-        vertices: Vec<[f32; 3]>,
-        /// Counter-clockwise triangles.
-        indices: Vec<[u32; 3]>,
-    },
-}
-
-impl CollisionAsset {
-    /// Parses a collision file; `file` is used in the diagnostic.
-    pub fn from_ron(text: &str, file: &str) -> Result<Self, Diagnostic> {
-        from_ron(text, file)
-    }
-
-    /// The file's text: RON with LF line endings and a final newline.
-    pub fn to_ron(&self) -> Result<String, Diagnostic> {
-        let mut text = to_ron(self)?.replace("\r\n", "\n");
-        if !text.ends_with('\n') {
-            text.push('\n');
-        }
-        Ok(text)
-    }
-
-    /// Number of points (hull vertices and mesh vertices) over all shapes.
-    pub fn point_count(&self) -> usize {
-        self.shapes
-            .iter()
-            .map(|shape| match shape {
-                CollisionShape::ConvexHull { points } => points.len(),
-                CollisionShape::TriMesh { vertices, .. } => vertices.len(),
-            })
-            .sum()
-    }
 }
 
 /// The collision of `kind` for a model whose LOD0 is `lods[0]` (coarser LODs follow). `None`

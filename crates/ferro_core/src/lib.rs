@@ -10,8 +10,12 @@
 //! every platform) and parsed with [`from_ron`] or, value by value, with [`RonSlice`];
 //! [`SourceMap`] finds where a field path is written, so that every [`Diagnostic`] has a file,
 //! a line and a column, and [`suggest`] gives the "did you mean" of mistyped names.
+//!
+//! [`CollisionAsset`] is the collision file format (`*.collision.ron`, ADR-0130) that the import
+//! pipeline writes and the physics reads.
 
 pub mod asset_path;
+pub mod collision;
 pub mod content;
 pub mod content_root;
 pub mod debug_draw;
@@ -32,6 +36,7 @@ pub mod math {
 }
 
 pub use asset_path::{AssetPath, AssetPathError};
+pub use collision::{COLLISION_SUFFIX, CollisionAsset, CollisionShape};
 pub use content::{from_ron, ron_options, to_ron};
 pub use content_root::{ContentError, ContentRoot, FileListing};
 pub use debug_draw::{DebugLine, DebugLines};

@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M7 (fase 1: runtime)
+- Precisata da: [ADR-0131](0131-comandi-della-cli-per-gli-asset.md) (`ferro validate` sui manifest, budget compresi; uscita di `ferro assets licenses`)
 
 ## Contesto
 

@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M2
+- Precisata da: [ADR-0131](0131-comandi-della-cli-per-gli-asset.md) (`ferro validate` su `*.meta.ron`, `*.collision.ron` e `import.ron`, con i budget; i tre formati in `ferro schema`)
 - Precisata da: [ADR-0140](0140-sottosistemi-nelle-app-dei-giochi.md) (`ferro sim --input`, `--ticks` facoltativo con una registrazione)
 
 ## Contesto

@@ -164,13 +164,13 @@ fn the_broken_examples_of_the_trainer_give_every_problem_at_its_position() {
              prefabs/loop_b.ron -> prefabs/loop_a.ron (field `children[0].prefab`, expected a \
              prefab that does not contain itself, found prefabs/loop_a.ron -> \
              prefabs/loop_b.ron -> prefabs/loop_a.ron)",
-            // The trainer's components and those of the engine's subsystems (ADR-0140) and
-            // gameplay (ADR-0121).
+            // The trainer's components and those of the engine's subsystems (ADR-0140, with the
+            // collision files of ADR-0130) and gameplay (ADR-0121).
             "scenes/broken.ron:5:24: error: unknown component `BotBrian`; did you mean \
              `BotBrain`? (field `entities[0].components.BotBrian`, expected one of \
              `AudioEmitter`, `AudioListener`, `BodyVelocity`, `BotBrain`, \
-             `CharacterController`, `Collider`, `CollisionLayers`, `Eye`, `Health`, \
-             `Hitboxes`, `Hitscan`, `InputControlled`, `MeshRenderer`, `MoveIntent`, \
+             `CharacterController`, `Collider`, `CollisionFile`, `CollisionLayers`, `Eye`, \
+             `Health`, `Hitboxes`, `Hitscan`, `InputControlled`, `MeshRenderer`, `MoveIntent`, \
              `MoveState`, `MovementParams`, `PeekMotion`, `PoseHistory`, `RigidBody`, \
              `SpawnPoint`, `TickStartView`, `ViewAngles`, found `BotBrian`)",
             "scenes/broken.ron:6:54: error: `BotBrain` has no field `peak`; available: \

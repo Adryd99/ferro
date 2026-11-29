@@ -5,8 +5,9 @@
 
 use std::collections::BTreeMap;
 
-use ferro_core::{AssetPath, Diagnostic};
+use ferro_core::{AssetPath, ContentRoot, Diagnostic};
 
+use crate::content::write_content;
 use crate::gltf_read::load_gltf;
 use crate::gltf_write::write_glb;
 use crate::hash::ContentHash;
@@ -15,6 +16,7 @@ use crate::mesh::MeshData;
 use crate::meta::{AssetMeta, ImportProfile, ImportSettings, InputFile, License, MaterialTexture};
 use crate::model::{Material, Mesh, Model, Node};
 use crate::pipeline::bake::{Reduced, reduce_with_blender};
+use crate::pipeline::budget::{budget_checks, lod_warnings};
 use crate::pipeline::cleanup;
 use crate::pipeline::collision::{self, COLLISION_SUFFIX, CollisionError};
 use crate::pipeline::config::{Budget, CollisionKind};
@@ -30,12 +32,7 @@ use crate::pipeline::report::{
 };
 use crate::pipeline::source::{check_output, check_raw, output_base};
 use crate::pipeline::textures::{material_textures, plan_materials};
-use crate::root::ContentRoot;
 use crate::uri::join_relative;
-
-/// How far above its target a LOD may stay before the report warns (seams and open borders
-/// stop the simplifier early).
-const LOD_SLACK: f64 = 1.2;
 
 /// A model import request.
 #[derive(Debug, Clone, PartialEq)]
@@ -305,15 +302,6 @@ pub fn import_model(
     };
     let committed = commit(root, &request.output, meta, outputs)?;
 
-    // 8. Preview.
-    let preview = render_preview(
-        root,
-        options,
-        &request.output,
-        &texture_reports,
-        &mut warnings,
-    );
-
     let lod_reports: Vec<LodReport> = lods
         .iter()
         .enumerate()
@@ -323,9 +311,33 @@ pub fn import_model(
             vertices: mesh.primitives.iter().map(|p| p.data.vertex_count()).sum(),
         })
         .collect();
-    let triangles: Vec<usize> = lod_reports.iter().map(|lod| lod.triangles).collect();
-    warnings.extend(lod_warnings(&budget.lods, &triangles));
-    let checks = budget_checks(&budget, &lod_reports, &texture_reports, &mut warnings);
+    let checks = budget_report(&budget, &lod_reports, &texture_reports, &mut warnings);
+
+    // 8. Preview, titled with the budget verdict.
+    let verdict = if checks.iter().all(|check| check.ok) {
+        "within budget"
+    } else {
+        "OVER BUDGET"
+    };
+    let title = format!(
+        "{} - profile {profile} - lod0 {} triangles - {verdict}",
+        request.output,
+        lod_reports.first().map_or(0, |lod| lod.triangles)
+    );
+    let preview = render_preview(
+        root,
+        options,
+        &request.output,
+        title,
+        &texture_reports,
+        &mut warnings,
+    );
+    let mut removed = committed.removed;
+    if preview.is_none()
+        && let Some(stale) = remove_stale_preview(root, &request.output)
+    {
+        removed.push(stale);
+    }
     Ok(ImportReport {
         source: request.source.clone(),
         manifest: committed.manifest,
@@ -337,7 +349,7 @@ pub fn import_model(
         textures: texture_reports,
         collision: Some(collision_report),
         outputs: committed.outputs,
-        removed: committed.removed,
+        removed,
         checks,
         warnings,
         preview,
@@ -444,17 +456,18 @@ fn asset(text: &str) -> Result<AssetPath, ImportError> {
     AssetPath::parse(text).map_err(|error| ImportError::internal("output path", error.to_string()))
 }
 
+/// Step 8: the contact sheet from the caller's renderer, written to `processed/previews/`. No
+/// renderer means the caller skips the preview (`ferro import --no-preview`); a renderer that
+/// fails gives a warning, never a failed import (ADR-0133).
 fn render_preview(
     root: &ContentRoot,
     options: &ImportOptions<'_>,
     output: &AssetPath,
+    title: String,
     textures: &[TextureReport],
     warnings: &mut Vec<String>,
 ) -> Option<AssetPath> {
-    let Some(renderer) = options.preview else {
-        warnings.push("no preview renderer: the contact sheet was not produced".to_owned());
-        return None;
-    };
+    let renderer = options.preview?;
     let path = preview_path(output)?;
     let request = PreviewRequest {
         model: output.clone(),
@@ -463,11 +476,12 @@ fn render_preview(
             .map(|t| (t.material, t.role, t.path.clone()))
             .collect(),
         views: PreviewView::ALL.to_vec(),
+        title,
         output: path.clone(),
     };
     match renderer
         .render(root, &request)
-        .and_then(|png| root.write(&path, &png).map_err(|error| error.to_string()))
+        .and_then(|png| write_content(root, &path, &png).map_err(|error| error.to_string()))
     {
         Ok(()) => Some(path),
         Err(reason) => {
@@ -477,77 +491,37 @@ fn render_preview(
     }
 }
 
-/// Warnings for LODs that did not simplify (no fewer triangles than the level before) or that
-/// stayed well above their fraction of LOD0; `triangles` starts with LOD0.
-fn lod_warnings(fractions: &[f32], triangles: &[usize]) -> Vec<String> {
-    let Some(&lod0) = triangles.first() else {
-        return Vec::new();
-    };
-    let mut warnings = Vec::new();
-    for (level, (window, &fraction)) in triangles.windows(2).zip(fractions).enumerate() {
-        let level = level + 1;
-        let [previous, count] = [window[0], window[1]];
-        let target = (lod0 as f64 * f64::from(fraction)).round() as usize;
-        // Rounded to a tenth of a percent: `0.1f32` reads as 10, not 10.000000149.
-        let percent = (f64::from(fraction) * 1000.0).round() / 10.0;
-        if count >= previous {
-            warnings.push(format!(
-                "LOD{level} has {count} triangles, no fewer than LOD{}: UV seams or open borders \
-                 stop the simplifier; drop the level from the profile's `lods` or rework the UVs",
-                level - 1
-            ));
-        } else if count as f64 > LOD_SLACK * target as f64 {
-            warnings.push(format!(
-                "LOD{level} has {count} triangles, above its target of {target} ({percent}% of \
-                 LOD0): UV seams or open borders stop the simplifier"
-            ));
-        }
-    }
-    warnings
+/// Deletes the contact sheet an earlier import of `output` left in `processed/previews/` when
+/// this one writes none (`--no-preview`, or a renderer that failed): it shows the LODs and maps
+/// of that import, not of the files just written. Returns it if it was there and is now gone.
+fn remove_stale_preview(root: &ContentRoot, output: &AssetPath) -> Option<AssetPath> {
+    let path = preview_path(output)?;
+    let file = root.resolve(&path).ok()?;
+    std::fs::remove_file(file).ok().map(|()| path)
 }
 
-fn budget_checks(
+/// The import's budget checks and warnings: LOD0 and every texture against the profile, the
+/// LOD warnings, and where the hitboxes of a character go.
+fn budget_report(
     budget: &Budget,
     lods: &[LodReport],
     textures: &[TextureReport],
     warnings: &mut Vec<String>,
 ) -> Vec<BudgetCheck> {
-    let mut checks = Vec::new();
-    let triangles = lods.first().map_or(0, |lod| lod.triangles);
-    if let Some(max) = budget.triangles.max {
-        checks.push(BudgetCheck {
-            check: "lod0 triangles".to_owned(),
-            limit: format!("<= {max}"),
-            value: triangles.to_string(),
-            ok: triangles <= max as usize,
-        });
-    }
-    if triangles < budget.triangles.min as usize {
-        warnings.push(format!(
-            "LOD0 has {triangles} triangles, below the profile's minimum of {}: check that \
-             the model keeps enough detail",
-            budget.triangles.min
-        ));
-    }
-    for texture in textures {
-        checks.push(BudgetCheck {
-            check: format!("texture size of `{}`", texture.path),
-            limit: format!("<= {}", budget.texture_size),
-            value: texture.size.to_string(),
-            ok: texture.size <= budget.texture_size,
-        });
-    }
+    let triangles: Vec<usize> = lods.iter().map(|lod| lod.triangles).collect();
+    let sizes: Vec<(&AssetPath, u32)> = textures.iter().map(|t| (&t.path, t.size)).collect();
+    warnings.extend(lod_warnings(budget, &triangles));
     if budget.collision == CollisionKind::PrefabHitboxes {
         warnings.push("collision: write the hitboxes in the prefab (ADR-0007)".to_owned());
     }
-    checks
+    budget_checks(budget, &triangles, &sizes)
 }
 
 #[cfg(test)]
 mod tests {
     use ferro_core::AssetPath;
 
-    use super::{flat_collision, lod_warnings, texture_prefix};
+    use super::{flat_collision, texture_prefix};
     use crate::meta::ImportProfile;
     use crate::pipeline::config::CollisionKind;
 
@@ -559,26 +533,6 @@ mod tests {
         assert_eq!(texture_prefix(base, Some(3), 4), "processed/props/crate_m3");
         assert_eq!(texture_prefix(base, None, 1), "processed/props/crate_mnone");
         assert_eq!(texture_prefix(base, None, 0), "processed/props/crate_mnone");
-    }
-
-    #[test]
-    fn lods_short_of_their_target_are_reported() {
-        let fractions = [0.5, 0.25, 0.1];
-        assert!(lod_warnings(&fractions, &[1000, 500, 250, 100]).is_empty());
-        assert!(
-            lod_warnings(&fractions, &[1000, 500, 250, 119]).is_empty(),
-            "within 20% of the target"
-        );
-        let warnings = lod_warnings(&fractions, &[1000, 500, 250, 150]);
-        assert_eq!(warnings.len(), 1, "{warnings:?}");
-        assert!(
-            warnings[0].starts_with("LOD3 has 150 triangles, above its target of 100 (10% of"),
-            "{warnings:?}"
-        );
-        let warnings = lod_warnings(&fractions, &[1000, 500, 250, 250]);
-        assert!(warnings[0].contains("no fewer than LOD2"), "{warnings:?}");
-        assert!(lod_warnings(&[], &[12]).is_empty());
-        assert!(lod_warnings(&fractions, &[]).is_empty());
     }
 
     #[test]

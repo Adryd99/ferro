@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M2
+- Precisata da: [ADR-0132](0132-strumenti-dei-contenuti-condivisi.md) (le copie private di asset, audio, UI e input passano a questi strumenti; un collegamento simbolico rotto è `Unreadable`, non un file mancante)
 
 ## Contesto
 

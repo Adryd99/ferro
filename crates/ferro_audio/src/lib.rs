@@ -64,11 +64,9 @@ pub mod ecs;
 mod engine;
 mod error;
 mod event;
-mod files;
 #[cfg(feature = "audio-device")]
 mod kira_backend;
 mod library;
-mod locate;
 mod null;
 pub mod spatial;
 pub mod variation;

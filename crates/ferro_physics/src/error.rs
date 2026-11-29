@@ -56,7 +56,8 @@ pub(crate) fn diagnostics(problems: Vec<InvalidValue>) -> Vec<Diagnostic> {
     problems.iter().map(InvalidValue::to_diagnostic).collect()
 }
 
-/// Misuse of [`crate::PhysicsWorld`]: unknown or duplicate ids, invalid content, wrong body kind.
+/// Misuse of [`crate::PhysicsWorld`] (unknown or duplicate ids, invalid content, wrong body
+/// kind) and, from the ECS sync, components that cannot make a body.
 #[derive(Debug, Clone, PartialEq, Error)]
 pub enum PhysicsError {
     /// A body with this id already exists.
@@ -119,6 +120,35 @@ pub enum PhysicsError {
         /// What is wrong, with the field path.
         problem: InvalidValue,
     },
+    /// The collision file of a body ([`crate::CollisionFile`], ADR-0130) cannot be read, or its
+    /// shapes cannot be colliders.
+    #[error("body {id}: {}", list(.problems))]
+    CollisionFile {
+        /// The user id.
+        id: u64,
+        /// The file, as the component names it.
+        path: String,
+        /// What is wrong, each problem with its file, line, column and field.
+        problems: Vec<Diagnostic>,
+    },
+    /// An entity has both a [`crate::Collider`] and a [`crate::CollisionFile`].
+    #[error(
+        "body {id} has both a `Collider` and a `CollisionFile`: keep one (the colliders of a \
+         collision file are numbered like its shapes)"
+    )]
+    TwoColliderSources {
+        /// The user id.
+        id: u64,
+    },
+}
+
+/// Diagnostics on one line, separated by `; `.
+pub(crate) fn list(problems: &[Diagnostic]) -> String {
+    problems
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 #[cfg(test)]

@@ -96,6 +96,10 @@ Cosa cambia per il codice, i test, la CI e il lavoro dell'agente.
 | [0120](0120-sparo-hitscan-sub-tick.md) | Sparo hitscan sub-tick — storia delle pose, valutazione del colpo, evento `Shot` | Accettata |
 | [0121](0121-controller-fps-da-file-di-scena.md) | Controller FPS da file di scena — gameplay in ogni app di gioco, occhio con il pitch, giocatore e percorso del trainer | Accettata |
 | [0122](0122-ferro-replay.md) | `ferro replay` — replay headless di una registrazione e confronto degli hash tick per tick | Accettata |
+| [0130](0130-file-di-collisione-nella-fisica.md) | File di collisione nella fisica — formato in `ferro_core`, componente `CollisionFile` | Accettata |
+| [0131](0131-comandi-della-cli-per-gli-asset.md) | Comandi della CLI per gli asset — `ferro import`, `ferro assets licenses`, validazione | Accettata |
+| [0132](0132-strumenti-dei-contenuti-condivisi.md) | Strumenti dei contenuti di `ferro_core` in asset, audio, UI e input | Accettata |
+| [0133](0133-anteprima-dell-import.md) | Anteprima dell'import — contact sheet di `ferro_render` nella CLI | Accettata |
 | [0140](0140-sottosistemi-nelle-app-dei-giochi.md) | Fisica, input e audio nelle app dei giochi — ordine dei sistemi, ponte input-fisica, `ferro sim --input` | Accettata |
 | [0160](0160-runner-degli-scenari.md) | Runner degli scenari e comando `ferro scenario` | Accettata |
 | [0161](0161-comando-ferro-new.md) | `ferro new <gioco>` — crate del gioco e registrazione nella CLI | Accettata |

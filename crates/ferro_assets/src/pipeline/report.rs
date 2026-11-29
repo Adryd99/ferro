@@ -102,7 +102,8 @@ pub struct ImportReport {
     pub collision: Option<CollisionReport>,
     /// Every output with its hash, as in the manifest.
     pub outputs: Vec<OutputFile>,
-    /// Outputs of a previous import of the same asset that are no longer produced (deleted).
+    /// Files of a previous import of the same asset that this one did not produce (deleted):
+    /// outputs of its manifest, and its contact sheet when this import writes none.
     pub removed: Vec<AssetPath>,
     /// Comparisons with the budget.
     pub checks: Vec<BudgetCheck>,

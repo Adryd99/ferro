@@ -1,17 +1,18 @@
 //! Loading and checking UI screens: RON syntax errors and semantic errors, all as
 //! [`Diagnostic`]s with file, line, column, field path, what was expected and what was found.
+//! Positions and field paths come from `ferro_core`'s [`RonSlice`] and [`SourceMap`] (ADR-0093,
+//! ADR-0132).
 
 use std::collections::BTreeSet;
 use std::fmt;
 
-use ferro_core::Diagnostic;
+use ferro_core::{Diagnostic, RonSlice, SourceMap};
 use thiserror::Error;
 
 use crate::crosshair::{MAX_GAP, MAX_LENGTH, MAX_OUTLINE, MAX_THICKNESS};
 use crate::format::Format;
 use crate::menu::{Menu, MenuItem};
 use crate::model::{CrosshairStyle, Node, Screen, TextSource};
-use crate::source::{Pos, SourceMap};
 
 /// Largest offset magnitude and size, in reference pixels, that a screen may use: about five
 /// reference screens. Larger values are content mistakes.
@@ -42,35 +43,33 @@ impl fmt::Display for ScreenError {
 }
 
 /// Parses and validates the RON text of a screen; `file` is used in diagnostics, which all carry
-/// the line and column of the offending field.
+/// the line and column of the offending field and its path (`nodes[2].max`).
 pub fn parse_screen(text: &str, file: &str) -> Result<Screen, ScreenError> {
-    let screen: Screen = ferro_core::from_ron(text, file).map_err(|diagnostic| ScreenError {
-        diagnostics: vec![explain_syntax_error(&SourceMap::new(text), diagnostic)],
+    let document = RonSlice::document(file, text);
+    let screen: Screen = document.parse().map_err(|diagnostic| ScreenError {
+        diagnostics: vec![explain_syntax_error(text, diagnostic)],
     })?;
-    let mut diagnostics = screen.validate(file);
+    let diagnostics = screen.validate(file);
     if diagnostics.iter().any(Diagnostic::is_error) {
-        let map = SourceMap::new(text);
-        for diagnostic in &mut diagnostics {
-            if let (None, Some(field)) = (diagnostic.line, &diagnostic.field)
-                && let Some(Pos { line, column }) = map.locate(field)
-            {
-                diagnostic.line = Some(line);
-                diagnostic.column = Some(column);
-            }
-        }
+        let diagnostics = diagnostics
+            .into_iter()
+            .map(
+                |diagnostic| match (diagnostic.line, diagnostic.field.clone()) {
+                    (None, Some(field)) => document.place(diagnostic, &field),
+                    _ => diagnostic,
+                },
+            )
+            .collect();
         return Err(ScreenError { diagnostics });
     }
     Ok(screen)
 }
 
-/// Completes a RON error with the field path at its position, what that field accepts (for
-/// enum-valued fields, where RON only says "Expected identifier") and the text found there.
-fn explain_syntax_error(map: &SourceMap<'_>, mut diagnostic: Diagnostic) -> Diagnostic {
-    let (Some(line), Some(column)) = (diagnostic.line, diagnostic.column) else {
-        return diagnostic;
-    };
-    let pos = Pos { line, column };
-    let Some(path) = map.path_at(pos) else {
+/// Completes a RON error about an enum-valued field (where RON only says "Expected identifier")
+/// with what that field accepts and the value written there. The error already has the field
+/// path at its position ([`RonSlice`]).
+fn explain_syntax_error(text: &str, mut diagnostic: Diagnostic) -> Diagnostic {
+    let Some(path) = diagnostic.field.clone() else {
         return diagnostic;
     };
     if diagnostic.expected.is_none()
@@ -78,13 +77,13 @@ fn explain_syntax_error(map: &SourceMap<'_>, mut diagnostic: Diagnostic) -> Diag
     {
         diagnostic.expected = Some(expected.to_owned());
         if diagnostic.found.is_none()
-            && let Some(token) = map.token_at(pos)
+            && let Some(written) = SourceMap::new(text)
+                .find(&path)
+                .and_then(|location| location.value_bytes)
+                .and_then(|bytes| text.get(bytes))
         {
-            diagnostic.found = Some(format!("`{}`", shorten(token)));
+            diagnostic.found = Some(format!("`{}`", shorten(written)));
         }
-    }
-    if diagnostic.field.is_none() {
-        diagnostic.field = Some(path);
     }
     diagnostic
 }
@@ -514,6 +513,12 @@ mod tests {
         .expect_err("typo");
         let d = &err.diagnostics[0];
         assert_eq!((d.file.as_deref(), d.line), (Some("ui/hud.ron"), Some(3)));
+        assert_eq!(
+            d.field.as_deref(),
+            Some("nodes[0].colour"),
+            "the field path, not the type name"
+        );
+        assert!(d.message.ends_with("did you mean `color`?"), "{d}");
         assert_eq!(d.found.as_deref(), Some("`colour`"));
         assert!(
             d.expected.as_deref().is_some_and(|e| e.contains("`color`")),

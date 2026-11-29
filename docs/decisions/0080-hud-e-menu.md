@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M8
+- Precisata da: [ADR-0132](0132-strumenti-dei-contenuti-condivisi.md) (posizioni e percorsi dei campi con `RonSlice` e `SourceMap` di `ferro_core`)
 
 ## Contesto
 

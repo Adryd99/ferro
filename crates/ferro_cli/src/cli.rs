@@ -6,7 +6,9 @@ use std::path::PathBuf;
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use tracing_subscriber::filter::LevelFilter;
 
+use crate::commands::assets::AssetsArgs;
 use crate::commands::diff::DiffArgs;
+use crate::commands::import::ImportArgs;
 use crate::commands::inspect::InspectArgs;
 use crate::commands::new::NewArgs;
 use crate::commands::query::QueryArgs;
@@ -63,6 +65,10 @@ pub enum Command {
     Scenario(ScenarioArgs),
     /// Create a game crate with its content folders, an empty scene and a CLAUDE.md.
     New(NewArgs),
+    /// Import a raw model, tileable material or HDRI into the content folder (asset pipeline).
+    Import(ImportArgs),
+    /// Inspect the imported assets (`ferro assets licenses`).
+    Assets(AssetsArgs),
 }
 
 impl Command {
@@ -78,6 +84,8 @@ impl Command {
             Self::Replay(_) => "replay",
             Self::Scenario(_) => "scenario",
             Self::New(_) => "new",
+            Self::Import(_) => "import",
+            Self::Assets(args) => args.command.name(),
         }
     }
 }

@@ -16,7 +16,7 @@ use ferro_assets::pipeline::{
 };
 use ferro_assets::{
     AlphaMode, AssetMeta, ContentRoot, ImportProfile, ImportSettings, MaterialTexture, ModelImage,
-    Rgba8Image, TextureFormat, TextureRef, read_ktx2, write_glb,
+    Rgba8Image, TextureFormat, TextureRef, read_ktx2, write_content, write_glb,
 };
 use ferro_core::AssetPath;
 
@@ -29,7 +29,8 @@ fn content(rings: u32, segments: u32, texture: u32) -> (tempfile::TempDir, Conte
     let dir = tempfile::tempdir().expect("temp dir");
     let root = ContentRoot::new(dir.path().join("content"));
     let model = textured_model(bumpy_sphere(rings, segments), texture, 0.5);
-    root.write(
+    write_content(
+        &root,
         &asset("raw/props/ball.glb"),
         &write_glb(&model).expect("glb"),
     )
@@ -131,8 +132,12 @@ fn a_prop_comes_out_within_budget_with_every_output() {
     }
 
     // The GLB: one mesh per LOD, LOD0 in the scene, no images.
-    let model = ferro_assets::load_gltf_file(&root.resolve(&asset("processed/props/ball.glb")))
-        .expect("load output");
+    let model = ferro_assets::load_gltf_file(
+        &root
+            .resolve(&asset("processed/props/ball.glb"))
+            .expect("written"),
+    )
+    .expect("load output");
     let names: Vec<Option<&str>> = model.meshes.iter().map(|m| m.name.as_deref()).collect();
     assert_eq!(
         names,
@@ -178,8 +183,10 @@ fn a_prop_comes_out_within_budget_with_every_output() {
         ]
     );
     assert_eq!(manifest.outputs, report.outputs);
+    // Without a renderer the caller skipped the preview: no sheet and no warning (ADR-0133).
+    assert_eq!(report.preview, None);
     assert!(
-        report.warnings.iter().any(|w| w.contains("preview")),
+        !report.warnings.iter().any(|w| w.contains("preview")),
         "{:?}",
         report.warnings
     );
@@ -239,8 +246,12 @@ fn profiles_decide_scale_collision_and_lods() {
         &dir.path().join("c"),
     )
     .expect("character");
-    let model = ferro_assets::load_gltf_file(&root.resolve(&asset("processed/props/ball.glb")))
-        .expect("load");
+    let model = ferro_assets::load_gltf_file(
+        &root
+            .resolve(&asset("processed/props/ball.glb"))
+            .expect("written"),
+    )
+    .expect("load");
     let (_, max) = model.meshes[0].bounds().expect("bounds");
     assert!((max[1] - 1.8).abs() < 0.02, "scaled to 1.8 m: {max:?}");
     assert_eq!(
@@ -272,8 +283,12 @@ fn profiles_decide_scale_collision_and_lods() {
     small.settings.height = Some(0.25);
     let weapon = run(&root, &small, &config, &dir.path().join("w")).expect("weapon");
     assert_eq!(weapon.collision.expect("report").path, None);
-    let model = ferro_assets::load_gltf_file(&root.resolve(&asset("processed/props/ball.glb")))
-        .expect("load");
+    let model = ferro_assets::load_gltf_file(
+        &root
+            .resolve(&asset("processed/props/ball.glb"))
+            .expect("written"),
+    )
+    .expect("load");
     let (_, max) = model.meshes[0].bounds().expect("bounds");
     assert!((max[1] - 0.25).abs() < 0.01, "--height wins: {max:?}");
 
@@ -293,7 +308,7 @@ fn profiles_decide_scale_collision_and_lods() {
 fn stylize_and_config_files_change_and_record_the_import() {
     let (dir, root) = content(12, 24, 32);
     let config_path = asset("import.ron");
-    root.write(&config_path, b"ImportConfig(palette: [\"#806040\"])")
+    write_content(&root, &config_path, b"ImportConfig(palette: [\"#806040\"])")
         .expect("write config");
     let config = ImportConfig::load(&root, &config_path).expect("config");
     let tools = MeshTools::Builtin;
@@ -325,11 +340,25 @@ fn stylize_and_config_files_change_and_record_the_import() {
 
 struct FakeRenderer {
     requests: RefCell<Vec<PreviewRequest>>,
+    /// Fails every render with this reason, if set.
+    failure: Option<&'static str>,
+}
+
+impl FakeRenderer {
+    fn new(failure: Option<&'static str>) -> Self {
+        Self {
+            requests: RefCell::new(Vec::new()),
+            failure,
+        }
+    }
 }
 
 impl PreviewRenderer for FakeRenderer {
     fn render(&self, _: &ContentRoot, request: &PreviewRequest) -> Result<Vec<u8>, String> {
         self.requests.borrow_mut().push(request.clone());
+        if let Some(reason) = self.failure {
+            return Err(reason.to_owned());
+        }
         Ok(png(
             &Rgba8Image::filled(4, 4, [255, 0, 255, 255]).expect("valid")
         ))
@@ -341,24 +370,89 @@ fn the_preview_hook_gets_the_model_and_its_textures() {
     let (dir, root) = content(12, 24, 32);
     let config = ImportConfig::default();
     let tools = MeshTools::Builtin;
-    let renderer = FakeRenderer {
-        requests: RefCell::new(Vec::new()),
-    };
+    let renderer = FakeRenderer::new(None);
     let work = dir.path().join("work");
     let mut options = ImportOptions::new(&config, &tools, &work);
     options.preview = Some(&renderer);
     let report = import_model(&root, &request(ImportProfile::Prop), &options).expect("import");
-    let preview = report.preview.expect("a preview");
+    let preview = report.preview.clone().expect("a preview");
     assert_eq!(preview, asset("processed/previews/props/ball.png"));
     assert!(root.exists(&preview));
     let requests = renderer.requests.borrow();
     assert_eq!(requests[0].model, asset("processed/props/ball.glb"));
     assert_eq!(requests[0].textures.len(), 3);
     assert_eq!(requests[0].views.len(), 6);
+    assert_eq!(requests[0].output, preview);
+    // The title carries the output, the profile, LOD0 and the budget verdict.
+    assert_eq!(
+        requests[0].title,
+        format!(
+            "processed/props/ball.glb - profile prop - lod0 {} triangles - within budget",
+            report.lods[0].triangles
+        )
+    );
     assert!(
         report.outputs.iter().all(|o| o.path != preview),
         "previews are not manifest outputs"
     );
+}
+
+#[test]
+fn a_preview_that_fails_is_a_warning() {
+    let (dir, root) = content(12, 24, 32);
+    let config = ImportConfig::default();
+    let tools = MeshTools::Builtin;
+    let renderer = FakeRenderer::new(Some("no GPU adapter"));
+    let work = dir.path().join("work");
+    let mut options = ImportOptions::new(&config, &tools, &work);
+    options.preview = Some(&renderer);
+    let report = import_model(&root, &request(ImportProfile::Prop), &options).expect("import");
+    assert_eq!(report.preview, None);
+    assert!(
+        report
+            .warnings
+            .contains(&"the contact sheet could not be rendered: no GPU adapter".to_owned()),
+        "{:?}",
+        report.warnings
+    );
+    assert!(!root.exists(&asset("processed/previews/props/ball.png")));
+    let manifest = AssetMeta::load(&root, &report.manifest).expect("manifest");
+    assert_eq!(manifest.verify(&root, report.manifest.path()), vec![]);
+}
+
+#[test]
+fn an_import_without_a_new_preview_removes_the_old_one() {
+    let (dir, root) = content(12, 24, 32);
+    let config = ImportConfig::default();
+    let tools = MeshTools::Builtin;
+    let work = dir.path().join("work");
+    let sheet = asset("processed/previews/props/ball.png");
+    let drawn = FakeRenderer::new(None);
+    let mut options = ImportOptions::new(&config, &tools, &work);
+    options.preview = Some(&drawn);
+    let first = import_model(&root, &request(ImportProfile::Prop), &options).expect("import");
+    assert_eq!(first.preview.as_ref(), Some(&sheet));
+
+    // A renderer that fails leaves no sheet of the earlier import behind: it would show the
+    // LODs and maps of that one. It is listed with the removed files.
+    let failing = FakeRenderer::new(Some("device lost"));
+    options.preview = Some(&failing);
+    let mut taller = request(ImportProfile::Prop);
+    taller.settings.height = Some(2.0);
+    let second = import_model(&root, &taller, &options).expect("import");
+    assert_eq!(second.preview, None);
+    assert_eq!(second.removed, std::slice::from_ref(&sheet));
+    assert!(!root.exists(&sheet));
+
+    // Without a renderer (`--no-preview`) the same, and nothing is removed twice.
+    options.preview = Some(&drawn);
+    let redrawn = import_model(&root, &request(ImportProfile::Prop), &options).expect("import");
+    assert!(redrawn.preview.is_some() && root.exists(&sheet));
+    let skipped = run(&root, &taller, &config, &work).expect("import");
+    assert_eq!(skipped.removed, std::slice::from_ref(&sheet));
+    assert!(!root.exists(&sheet));
+    let again = run(&root, &taller, &config, &work).expect("import");
+    assert!(again.removed.is_empty(), "{:?}", again.removed);
 }
 
 #[test]
@@ -435,8 +529,7 @@ fn tileable_materials_import_and_stylize() {
         ("rock_Roughness.png", &rough),
         ("rock_AmbientOcclusion.png", &ao),
     ] {
-        root.write(&asset(&format!("raw/materials/{name}")), &png(image))
-            .expect("write");
+        write_content(&root, &asset(&format!("raw/materials/{name}")), &png(image)).expect("write");
     }
     let maps = MaterialMaps::discover(&root, &asset("raw/materials/rock_Color.png")).expect("maps");
     let prefix = maps.default_prefix().expect("prefix");
@@ -520,7 +613,7 @@ fn hdris_become_half_float_ktx2_with_mips() {
         .write_image(&bytes, width, height, image::ExtendedColorType::Rgba32F)
         .expect("encode exr");
     let source = asset("raw/hdri/noon.exr");
-    root.write(&source, &exr.into_inner()).expect("write");
+    write_content(&root, &source, &exr.into_inner()).expect("write");
     let config = ImportConfig::default();
     let tools = MeshTools::Builtin;
     let request = HdriImport {
@@ -553,8 +646,8 @@ fn hdris_become_half_float_ktx2_with_mips() {
 
 /// Every file under `processed/`, with its bytes.
 fn processed_files(root: &ContentRoot) -> BTreeMap<String, Vec<u8>> {
-    root.walk_files()
-        .expect("walk")
+    root.list(None, None)
+        .expect("list")
         .files
         .into_iter()
         .filter(|path| path.path().starts_with("processed/"))
@@ -642,7 +735,8 @@ fn a_failed_reimport_leaves_the_previous_import_intact() {
     // Fails after the work: the new source is a flat poster, which a convex hull cannot hold.
     let mut poster = common::quad(0.0);
     poster.generate_tangents().expect("tangents");
-    root.write(
+    write_content(
+        &root,
         &asset("raw/props/ball.glb"),
         &write_glb(&textured_model(poster, 8, 1.0)).expect("glb"),
     )
@@ -682,7 +776,8 @@ fn textures_are_named_per_material_and_mapped_in_the_manifest() {
     let dir = tempfile::tempdir().expect("temp dir");
     let root = ContentRoot::new(dir.path().join("content"));
     let source = asset("raw/props/spheres.glb");
-    root.write(
+    write_content(
+        &root,
         &source,
         &write_glb(&three_spheres(true, true)).expect("glb"),
     )
@@ -737,7 +832,8 @@ fn textures_are_named_per_material_and_mapped_in_the_manifest() {
         .collect();
     assert_eq!(manifest.textures, mapped);
     assert_eq!(manifest.verify(&root, "m"), vec![]);
-    let model = ferro_assets::load_gltf_file(&root.resolve(&request.output)).expect("load");
+    let model = ferro_assets::load_gltf_file(&root.resolve(&request.output).expect("written"))
+        .expect("load");
     let materials: Vec<Option<usize>> = model.meshes[0]
         .primitives
         .iter()
@@ -747,7 +843,8 @@ fn textures_are_named_per_material_and_mapped_in_the_manifest() {
     assert_eq!(model.materials[1].name.as_deref(), Some("Right"));
 
     // Material 1 loses its texture: the files of material 0 keep their names.
-    root.write(
+    write_content(
+        &root,
         &request.source,
         &write_glb(&three_spheres(false, true)).expect("glb"),
     )
@@ -788,7 +885,8 @@ fn emissive_and_alpha_tested_materials_keep_their_maps() {
         tex_coord: 0,
     });
     material.emissive_factor = [1.0; 3];
-    root.write(
+    write_content(
+        &root,
         &asset("raw/props/ball.glb"),
         &write_glb(&model).expect("glb"),
     )
@@ -830,7 +928,9 @@ fn emissive_and_alpha_tested_materials_keep_their_maps() {
         alphas.iter().copied().max().unwrap_or(0),
     );
     assert!(low <= 16 && high >= 232, "alpha {low}..{high}");
-    let output = ferro_assets::load_gltf_file(&root.resolve(&report.outputs[0].path)).expect("glb");
+    let output =
+        ferro_assets::load_gltf_file(&root.resolve(&report.outputs[0].path).expect("written"))
+            .expect("glb");
     assert_eq!(output.materials[0].alpha_mode, AlphaMode::Mask);
     assert_eq!(output.materials[0].emissive_factor, [1.0; 3]);
 }
@@ -846,7 +946,8 @@ fn reused_source_maps_carry_the_normal_scale_and_occlusion_strength() {
         model.images[3].image = Rgba8Image::filled(16, 16, [100, 100, 100, 255]).expect("valid");
         model.materials[0].normal_scale = normal_scale;
         model.materials[0].occlusion_strength = occlusion_strength;
-        root.write(
+        write_content(
+            &root,
             &asset("raw/props/ball.glb"),
             &write_glb(&model).expect("glb"),
         )
@@ -858,8 +959,9 @@ fn reused_source_maps_carry_the_normal_scale_and_occlusion_strength() {
             &dir.path().join("work"),
         )
         .expect("import");
-        let output = ferro_assets::load_gltf_file(&root.resolve(&report.outputs[0].path))
-            .expect("output glb");
+        let output =
+            ferro_assets::load_gltf_file(&root.resolve(&report.outputs[0].path).expect("written"))
+                .expect("output glb");
         let material = &output.materials[0];
         assert_eq!(
             (material.normal_scale, material.occlusion_strength),
@@ -888,7 +990,7 @@ fn rigged_sources_warn_that_the_rig_is_dropped() {
     let (dir, root) = content(8, 12, 8);
     let source = asset("raw/props/ball.glb");
     let rigged = with_rig(&root.read(&source).expect("read"));
-    root.write(&source, &rigged).expect("write");
+    write_content(&root, &source, &rigged).expect("write");
     let report = run(
         &root,
         &request(ImportProfile::Character),
@@ -940,8 +1042,7 @@ fn packed_arm_maps_become_the_orm_texture() {
     let albedo = common::pattern(16, 16);
     let arm = Rgba8Image::filled(16, 16, [100, 150, 50, 255]).expect("valid");
     for (name, image) in [("brick_diff_1k.png", &albedo), ("brick_arm_1k.png", &arm)] {
-        root.write(&asset(&format!("raw/materials/{name}")), &png(image))
-            .expect("write");
+        write_content(&root, &asset(&format!("raw/materials/{name}")), &png(image)).expect("write");
     }
     let maps =
         MaterialMaps::discover(&root, &asset("raw/materials/brick_diff_1k.png")).expect("maps");
@@ -1003,7 +1104,7 @@ fn wide_hdris_are_filtered_down_to_the_maximum_width() {
         .write_image(&bytes, width, height, image::ExtendedColorType::Rgba32F)
         .expect("encode exr");
     let source = asset("raw/hdri/wide.exr");
-    root.write(&source, &exr.into_inner()).expect("write");
+    write_content(&root, &source, &exr.into_inner()).expect("write");
     let config = ImportConfig::default();
     let tools = MeshTools::Builtin;
     let request = HdriImport {

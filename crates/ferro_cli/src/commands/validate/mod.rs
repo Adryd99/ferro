@@ -1,7 +1,9 @@
 //! `ferro validate [paths...]`: checks every RON file of the content folder, or the given files
 //! and folders, with the validator of its format, and reports every problem with file, line,
-//! column and field (design §5, §9, ADR-0002, ADR-0099).
+//! column and field (design §5, §9, ADR-0002, ADR-0099); import manifests, collision files and
+//! budgets follow ADR-0131.
 
+mod assets;
 mod files;
 pub mod scenario;
 
@@ -15,6 +17,7 @@ use crate::formats::Format;
 use crate::games::Project;
 use crate::output::{self, Exit, Failure};
 
+use assets::AssetChecks;
 use files::Selection;
 
 /// Arguments of `ferro validate`.
@@ -162,6 +165,7 @@ fn check(root: &ContentRoot, registry: &Registry, selection: &Selection) -> Chec
     let mut diagnostics = selection.diagnostics.clone();
     let mut formats = Vec::new();
     let mut sounds = Vec::new();
+    let mut asset_checks = AssetChecks::new(root);
     for file in &selection.files {
         let text = match root.read_to_string(file) {
             Ok(text) => text,
@@ -174,6 +178,9 @@ fn check(root: &ContentRoot, registry: &Registry, selection: &Selection) -> Chec
         let format = Format::detect(file, &text);
         match format {
             Some(Format::Sound) => sounds.push(file.clone()),
+            Some(format) if AssetChecks::handles(format) => {
+                diagnostics.extend(asset_checks.check(format, file, &text));
+            }
             Some(format) => diagnostics.extend(check_file(format, root, registry, file, &text)),
             None => diagnostics.push(files::not_validated(
                 file.path(),
@@ -218,7 +225,12 @@ fn check_file(
             .map(|error| error.diagnostics)
             .unwrap_or_default(),
         Format::Scenario => scenario::check(root, registry, file, text),
-        Format::Sound | Format::Snapshot => Vec::new(),
+        // Checked together (sounds) or by `AssetChecks`; snapshots are not content.
+        Format::Sound
+        | Format::Snapshot
+        | Format::AssetMeta
+        | Format::Collision
+        | Format::ImportConfig => Vec::new(),
     }
 }
 

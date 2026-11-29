@@ -700,10 +700,9 @@ fn load_decodes_files_and_reports_missing_or_corrupt_ones() {
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert_eq!(problems[0].file.as_deref(), Some(SHOT));
     assert_eq!(problems[0].field.as_deref(), Some("files[1]"));
-    assert_eq!(
-        problems[0].found.as_deref(),
-        Some("file not found in the content folder")
-    );
+    let missing = "`sounds/shot_b.wav` does not exist in the content folder; did you mean \
+                   `sounds/shot_a.wav`?";
+    assert_eq!(problems[0].found.as_deref(), Some(missing));
     assert!(problems[0].message.contains("sounds/shot_b.wav"));
     assert_eq!(engine.sound_ids().count(), 0, "nothing loaded");
 
@@ -716,10 +715,7 @@ fn load_decodes_files_and_reports_missing_or_corrupt_ones() {
         .load(&library(), root.path())
         .expect_err("shot_b is corrupt");
     assert_eq!(err.diagnostics()[0].field.as_deref(), Some("files[1]"));
-    assert_ne!(
-        err.diagnostics()[0].found.as_deref(),
-        Some("file not found in the content folder")
-    );
+    assert_ne!(err.diagnostics()[0].found.as_deref(), Some(missing));
 
     write(root.path(), "sounds/shot_b.wav", &wav(8000, 2000));
     engine
@@ -762,7 +758,11 @@ fn file_problems_point_at_the_line_of_the_file_name() {
     assert_eq!(problem.field.as_deref(), Some("files[1]"));
     assert_eq!((problem.line, problem.column), (Some(4), Some(9)));
     let found = problem.found.as_deref().unwrap_or_default();
-    assert!(found.starts_with("`sounds/Shot.wav` on disk"), "{found}");
+    assert!(
+        found
+            .starts_with("`sounds/shot.wav` differs in letter case from `sounds/Shot.wav` on disk"),
+        "{found}"
+    );
 
     // Decoded clips missing from `load_clips` are placed the same way.
     let err = engine
