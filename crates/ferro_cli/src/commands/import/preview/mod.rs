@@ -267,8 +267,8 @@ fn material_desc(material: &Material, slots: Slots) -> MaterialDesc {
     }
 }
 
-/// Uploads the maps and sorts them into the texture slots of their materials. The M3 material
-/// has no emissive texture: that map is only shown on the sheet.
+/// Uploads the maps and sorts them into the texture slots of their materials. The renderer's
+/// material has no emissive texture: that map is only shown on the sheet.
 fn upload_textures(
     renderer: &mut Renderer,
     maps: &[Map],
