@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::RenderError;
 use crate::handle::{EnvironmentHandle, MaterialHandle, MeshHandle, ProbeGridHandle};
 use crate::lights::{Light, MAX_LIGHTS};
+use crate::particles::ParticleInstance;
 
 /// Perspective camera: looks along -Z of its transform with +Y up; the scale is ignored.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -365,6 +366,12 @@ pub struct RenderScene {
     pub lights: Vec<Light>,
     /// Meshes to draw.
     pub instances: Vec<RenderInstance>,
+    /// Time of the frame in seconds, from an origin of the caller's choice (usually
+    /// `(tick + alpha) / tick_rate`): the particles are a function of it (ADR-0150).
+    pub time: f64,
+    /// Particle effects running in the frame (ADR-0150).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub particles: Vec<ParticleInstance>,
 }
 
 /// What [`check_non_negative`] and [`check_color`] accept.
@@ -443,6 +450,12 @@ impl RenderScene {
             if let Some(highlight) = &instance.highlight {
                 highlight.validate(index)?;
             }
+        }
+        if !self.time.is_finite() {
+            return Err(invalid("time", "a finite time in seconds", self.time));
+        }
+        for (index, particles) in self.particles.iter().enumerate() {
+            particles.validate(index)?;
         }
         Ok(())
     }

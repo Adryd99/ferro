@@ -84,7 +84,7 @@ fn the_reference_scene_renders_from_every_camera() {
         );
         assert!(metrics.instances >= 8, "{}: {metrics:?}", camera.name);
         assert!(metrics.visible_lights >= 1, "{}: {metrics:?}", camera.name);
-        assert_eq!(metrics.passes.len(), 9, "{}", camera.name);
+        assert_eq!(metrics.passes.len(), 10, "{}", camera.name);
         let lumas: Vec<f32> = (0..HEIGHT)
             .step_by(9)
             .flat_map(|y| (0..WIDTH).step_by(9).map(move |x| (x, y)))

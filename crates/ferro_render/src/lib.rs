@@ -17,7 +17,9 @@
 //! highlight, frustum culling and the diagnostic debug views are in ADR-0101; the indirect
 //! light (HDR environments, the procedural sky baked as one, light probes) in ADR-0102. The
 //! look of a game comes from its style file ([`Style`], ADR-0105); the [`reference`] scene fixes
-//! the default look and its golden images protect it (ADR-0106).
+//! the default look and its golden images protect it (ADR-0106). GPU [`particles`] defined in
+//! RON are simulated by the `particles` pass and drawn in the transparent one (ADR-0150,
+//! ADR-0151).
 //!
 //! ```no_run
 //! use ferro_render::{AdapterRequest, Gpu, RenderSettings, Renderer, demo};
@@ -31,6 +33,7 @@
 //! ```
 
 pub mod demo;
+pub mod particles;
 pub mod procedural;
 pub mod reference;
 pub mod sh;
@@ -72,13 +75,15 @@ pub use capture::{Capture, CaptureInfo, FrameMetrics, Image, PassMetrics};
 pub use error::RenderError;
 pub use gpu::{AdapterInfo, AdapterRequest, Gpu, GpuBackend, GpuDeviceType, GpuFeatures};
 pub use handle::{
-    EnvironmentHandle, LutHandle, MaterialHandle, MeshHandle, ProbeGridHandle, TextureHandle,
+    EnvironmentHandle, LutHandle, MaterialHandle, MeshHandle, ParticleEffectHandle,
+    ProbeGridHandle, TextureHandle,
 };
 pub use lights::{Light, MAX_LIGHTS, PointLight, SpotLight};
 pub use lut::{LUT_SIZE_RANGE, Lut3d};
 pub use material::{MaterialDesc, MaterialError, MaterialModel, StyleParams};
 pub use mesh::{MeshUploadError, generate_tangents};
 pub use overlay::FrameOutput;
+pub use particles::{ParticleAssets, ParticleEffect, ParticleEmitter, ParticleInstance};
 pub use probes::{MAX_PROBES, ProbeGrid, ProbeGridError};
 pub use renderer::Renderer;
 pub use scene::{Camera, Environment, Highlight, RenderInstance, RenderScene, Sky, Sun};

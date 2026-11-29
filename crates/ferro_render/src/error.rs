@@ -88,6 +88,14 @@ pub enum RenderError {
         #[source]
         source: ProbeGridError,
     },
+    /// A particle effect is invalid or names assets that were not uploaded (ADR-0150).
+    #[error("particle effect `{label}`: {}", summary(problems))]
+    ParticleEffect {
+        /// Label given to `add_particle_effect` (usually the asset path).
+        label: String,
+        /// Every problem, with its field.
+        problems: Vec<ferro_core::Diagnostic>,
+    },
     /// A field of the render scene is invalid.
     #[error("render scene: field `{field}`: expected {expected}, found {found}")]
     InvalidScene {
@@ -176,6 +184,15 @@ pub enum RenderError {
     /// Serializing the capture sidecar failed.
     #[error("cannot serialize the capture sidecar: {0}")]
     Json(#[source] serde_json::Error),
+}
+
+/// The problems of a particle effect in one line: the first, and how many more there are.
+fn summary(problems: &[ferro_core::Diagnostic]) -> String {
+    match problems {
+        [] => "invalid".to_owned(),
+        [only] => only.to_string(),
+        [first, rest @ ..] => format!("{first} (and {} more)", rest.len()),
+    }
 }
 
 impl RenderError {

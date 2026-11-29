@@ -3,6 +3,7 @@
 //! bloom, tonemap), captured offscreen (ADR-0020) or presented to a window (ADR-0026),
 //! optionally with the caller's overlay (the HUD) on top (ADR-0027).
 
+mod particles;
 mod upload;
 
 use ferro_core::math::Vec3;
@@ -22,7 +23,8 @@ use crate::lut::{GpuLut, Lut3d};
 use crate::material::GpuMaterial;
 use crate::mesh::GpuMesh;
 use crate::overlay::FrameOutput;
-use crate::passes::{self, FRAME_PASSES, FrameContext, tonemap};
+use crate::particles::{self as effects, ParticleCounts, ParticleSystem, TransparentItem};
+use crate::passes::{self, FRAME_PASSES, FrameContext, prepass, tonemap};
 use crate::pipeline::{CAPTURE_FORMAT, Layouts, Pipelines};
 use crate::probes::GpuProbeGrid;
 use crate::readback::map_read;
@@ -41,6 +43,12 @@ struct PreparedFrame {
     visible_lights: u32,
     /// The SSAO pass computes occlusion.
     ssao: bool,
+    /// The depth prepass draws (for the SSAO or the particles).
+    prepass: bool,
+    /// The frame's live particles and emitter draws (ADR-0151).
+    particles: ParticleCounts,
+    /// Draws of the transparent pass, farthest first (lent from the scratch lists).
+    transparent: Vec<TransparentItem>,
     /// Levels of the bloom chain, 0 without bloom.
     bloom_levels: u32,
     /// Environment and probes of group 3.
@@ -63,6 +71,9 @@ struct FrameScratch {
     plan: FramePlan,
     draw: PlanScratch,
     lights: FrameLights,
+    /// Distances of the particle draws, and the transparent order lent to the frame.
+    emitter_distances: Vec<f32>,
+    transparent: Vec<TransparentItem>,
 }
 
 /// Owns the GPU resources of a game and renders [`RenderScene`]s with them.
@@ -97,6 +108,8 @@ pub struct Renderer {
     luts: Vec<GpuLut>,
     /// Bound when the settings have no LUT (never sampled: the LUT strength is then 0).
     identity_lut: GpuLut,
+    /// Particle effects and the frame's particles (ADR-0150, ADR-0151).
+    particles: ParticleSystem,
     /// Reused between frames; taken out while a frame is being recorded.
     instance_buffer: Option<wgpu::Buffer>,
     /// Reused between captures of the same size; taken out while a capture is in flight.
@@ -164,7 +177,8 @@ impl Renderer {
                 "identity lut",
                 &Lut3d::identity(2),
             );
-            let texture_bytes = sky_maps.bytes;
+            let particles = ParticleSystem::new(&device, &queue, &adapter)?;
+            let texture_bytes = sky_maps.bytes + particles.sprite_bytes();
             Ok(Self {
                 no_probes: GpuProbeGrid::none(&device, &queue),
                 gpu,
@@ -188,6 +202,7 @@ impl Renderer {
                 probe_grids: Vec::new(),
                 luts: Vec::new(),
                 identity_lut,
+                particles,
                 instance_buffer: None,
                 capture_target: None,
                 window_targets: None,
@@ -260,6 +275,7 @@ impl Renderer {
             })?,
         };
         self.bind_indirect(&mut target.scene, frame.indirect)?;
+        self.bind_particles(&target.scene)?;
         let tonemap_index = self
             .pipelines
             .tonemap_index(&device, &self.layouts, CAPTURE_FORMAT)?;
@@ -302,6 +318,7 @@ impl Renderer {
         self.capture_target = Some(target);
         self.instance_buffer = Some(instances);
         self.scratch.plan = frame.plan;
+        self.scratch.transparent = frame.transparent;
 
         let image = Image::from_rgba8(width, height, pixels)
             .ok_or_else(|| RenderError::Readback("the image has an unexpected size".to_owned()))?;
@@ -311,6 +328,7 @@ impl Renderer {
                 width,
                 height,
                 tick: None,
+                time: scene.time,
                 camera: scene.camera,
                 settings: settings.clone(),
                 adapter: self.gpu.info().clone(),
@@ -362,6 +380,7 @@ impl Renderer {
             })?,
         };
         self.bind_indirect(&mut targets, frame.indirect)?;
+        self.bind_particles(&targets)?;
 
         let ctx = self.context(&frame, settings, &targets, &instances, None);
         let passes = catch_errors(&device, "presenting a frame", || {
@@ -395,6 +414,7 @@ impl Renderer {
         self.window_targets = Some(targets);
         self.instance_buffer = Some(instances);
         self.scratch.plan = frame.plan;
+        self.scratch.transparent = frame.transparent;
         Ok(Some(FrameMetrics::from_passes(counters, passes)))
     }
 
@@ -462,6 +482,9 @@ impl Renderer {
             plan: &frame.plan,
             view: settings.debug_view,
             ssao: frame.ssao,
+            prepass: frame.prepass,
+            particles: &self.particles,
+            transparent: &frame.transparent,
             bloom_levels: frame.bloom_levels,
             meshes: &self.meshes,
             materials: &self.materials,
@@ -483,6 +506,8 @@ impl Renderer {
             instances: frame.plan.drawn(),
             culled_instances: frame.plan.culled,
             visible_lights: frame.visible_lights,
+            live_particles: frame.particles.live,
+            particle_draw_calls: frame.particles.draws,
             texture_bytes: self.texture_bytes,
             target_bytes: target_bytes + self.resources.shadow_map.bytes(),
         }
@@ -555,16 +580,29 @@ impl Renderer {
         let cascade_count = scratch.cascades.len();
 
         let view = settings.debug_view;
+        let particles = self.particles.plan(scene, &frustum, view)?;
+        self.particles
+            .distances_into(&mut self.scratch.emitter_distances);
+        let mut transparent = std::mem::take(&mut self.scratch.transparent);
+        effects::merge_into(
+            &mut transparent,
+            &plan.transparent,
+            &plan.transparent_distances,
+            &self.scratch.emitter_distances,
+        );
         let ssao = settings.ssao.is_enabled() && view.uses_ssao();
+        let prepass = prepass::draws(ssao, particles.needs_depth);
         let bloom_levels = if view == DebugView::Final && settings.bloom.is_enabled() {
             target::bloom_levels((width, height))
         } else {
             0
         };
         let device = self.gpu.device().clone();
-        for key in passes::required_pipelines(&plan, view, ssao) {
+        for key in passes::required_pipelines(&plan, view, prepass) {
             self.pipelines.ensure(&device, &self.layouts, key)?;
         }
+        self.particles
+            .upload(&device, self.gpu.queue(), &self.layouts, &self.textures)?;
         for key in passes::required_effects(ssao, bloom_levels) {
             self.pipelines.ensure_effect(&device, &self.layouts, key)?;
         }
@@ -602,6 +640,9 @@ impl Renderer {
                 plan,
                 visible_lights,
                 ssao,
+                prepass,
+                particles,
+                transparent,
                 bloom_levels,
                 indirect: IndirectKey {
                     environment: scene.environment.map(|environment| environment.map),
@@ -712,6 +753,18 @@ impl Renderer {
             let (handle, loaded) = (probes.index(), self.probe_grids.len());
             if handle as usize >= loaded {
                 return Err(unknown("probes".to_owned(), "probe grid", handle, loaded));
+            }
+        }
+        let effects = self.particles.effect_count();
+        for (index, instance) in scene.particles.iter().enumerate() {
+            let handle = instance.effect.index();
+            if handle as usize >= effects {
+                return Err(unknown(
+                    format!("particles[{index}].effect"),
+                    "particle effect",
+                    handle,
+                    effects,
+                ));
             }
         }
         if let Some(lut) = settings.lut

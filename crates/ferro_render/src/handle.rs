@@ -58,6 +58,10 @@ handle!(
     /// A color grading 3D LUT uploaded with [`crate::Renderer::add_lut`] (ADR-0104).
     LutHandle
 );
+handle!(
+    /// A particle effect uploaded with [`crate::Renderer::add_particle_effect`] (ADR-0150).
+    ParticleEffectHandle
+);
 
 #[cfg(test)]
 mod tests {

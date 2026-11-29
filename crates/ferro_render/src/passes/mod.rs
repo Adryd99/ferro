@@ -5,6 +5,7 @@
 pub(crate) mod bloom;
 pub(crate) mod light_culling;
 pub(crate) mod opaque;
+pub(crate) mod particles;
 pub(crate) mod prepass;
 pub(crate) mod shadow;
 pub(crate) mod sky;
@@ -16,6 +17,7 @@ use crate::capture::PassMetrics;
 use crate::draw::{Batch, FramePlan};
 use crate::material::GpuMaterial;
 use crate::mesh::GpuMesh;
+use crate::particles::{ParticleSystem, TransparentItem};
 use crate::pipeline::{EffectKey, PipelineKey, Pipelines};
 use crate::resources::FrameResources;
 use crate::settings::DebugView;
@@ -43,6 +45,8 @@ pub(crate) enum FrameResource {
     HdrImage,
     /// The bloom chain (ADR-0104).
     Bloom,
+    /// The simulated particles of the frame and their draw order (ADR-0151).
+    Particles,
     /// The sRGB output (capture texture or window frame).
     Output,
 }
@@ -59,13 +63,14 @@ pub(crate) struct PassInfo {
 }
 
 /// The passes of a frame in execution order; the position is also the timestamp slot.
-pub(crate) const FRAME_PASSES: [PassInfo; 9] = [
+pub(crate) const FRAME_PASSES: [PassInfo; 10] = [
     shadow::INFO,
     prepass::INFO,
     light_culling::INFO,
     ssao::INFO,
     opaque::INFO,
     sky::INFO,
+    particles::INFO,
     transparent::INFO,
     bloom::INFO,
     tonemap::INFO,
@@ -78,9 +83,10 @@ pub(crate) const LIGHT_CULLING: usize = 2;
 pub(crate) const SSAO: usize = 3;
 pub(crate) const OPAQUE: usize = 4;
 pub(crate) const SKY: usize = 5;
-pub(crate) const TRANSPARENT: usize = 6;
-pub(crate) const BLOOM: usize = 7;
-pub(crate) const TONEMAP: usize = 8;
+pub(crate) const PARTICLES: usize = 6;
+pub(crate) const TRANSPARENT: usize = 7;
+pub(crate) const BLOOM: usize = 8;
+pub(crate) const TONEMAP: usize = 9;
 
 /// Counters of pass `index` before its GPU time is known.
 pub(crate) fn pass_counters(index: usize, draw_calls: u32, triangles: u64) -> PassMetrics {
@@ -99,6 +105,12 @@ pub(crate) struct FrameContext<'a> {
     pub view: DebugView,
     /// Whether the SSAO pass computes occlusion (ADR-0103).
     pub ssao: bool,
+    /// Whether the depth prepass draws: for the SSAO or the particles (ADR-0151).
+    pub prepass: bool,
+    /// The frame's particles, simulated and drawn (ADR-0151).
+    pub particles: &'a ParticleSystem,
+    /// The draws of the transparent pass, farthest first: mesh batches and emitters.
+    pub transparent: &'a [TransparentItem],
     /// Levels of the bloom chain, 0 without bloom (ADR-0104).
     pub bloom_levels: u32,
     pub meshes: &'a [GpuMesh],
@@ -206,18 +218,18 @@ fn batch_counts(mesh: &GpuMesh, batch: &Batch) -> DrawCounts {
 }
 
 /// The mesh pipelines a frame of `plan` in `view` draws with, once per batch that uses them
-/// (repeats included: creating a pipeline that exists is a lookup); `ssao` says whether its
-/// SSAO computes occlusion, and so whether the depth prepass draws.
+/// (repeats included: creating a pipeline that exists is a lookup); `prepass` says whether the
+/// depth prepass draws (for the SSAO or the particles).
 pub(crate) fn required_pipelines(
     plan: &FramePlan,
     view: DebugView,
-    ssao: bool,
+    prepass: bool,
 ) -> impl Iterator<Item = PipelineKey> + '_ {
     let shadows = plan.shadows.iter().flatten().map(shadow::pipeline);
     let prepass = plan
         .opaque
         .iter()
-        .filter(move |_| prepass::draws(ssao))
+        .filter(move |_| prepass)
         .map(prepass::pipeline);
     let camera = plan.opaque.iter().chain(&plan.transparent);
     let wireframe = camera
@@ -276,6 +288,7 @@ pub(crate) fn encode_frame(
         ssao::encode(ctx, encoder),
         opaque::encode(ctx, encoder),
         sky::encode(ctx, encoder),
+        particles::encode(ctx, encoder),
         transparent::encode(ctx, encoder),
         bloom::encode(ctx, encoder),
         tonemap::encode(ctx, encoder, output),
@@ -287,8 +300,8 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::{
-        BLOOM, FRAME_PASSES, FrameResource, LIGHT_CULLING, OPAQUE, PREPASS, SHADOW, SKY, SSAO,
-        TONEMAP, TRANSPARENT, pass_counters, required_effects, required_pipelines,
+        BLOOM, FRAME_PASSES, FrameResource, LIGHT_CULLING, OPAQUE, PARTICLES, PREPASS, SHADOW,
+        SKY, SSAO, TONEMAP, TRANSPARENT, pass_counters, required_effects, required_pipelines,
     };
     use crate::draw::{Batch, FramePlan};
     use crate::handle::{MaterialHandle, MeshHandle};
@@ -297,7 +310,7 @@ mod tests {
     use crate::settings::DebugView;
 
     #[test]
-    fn passes_run_in_the_order_of_adr_0028() {
+    fn passes_run_in_the_order_of_adr_0028_and_adr_0151() {
         let names: Vec<_> = FRAME_PASSES.iter().map(|pass| pass.name).collect();
         assert_eq!(
             names,
@@ -308,6 +321,7 @@ mod tests {
                 "ssao",
                 "opaque",
                 "sky",
+                "particles",
                 "transparent",
                 "bloom",
                 "tonemap"
@@ -320,11 +334,12 @@ mod tests {
             SSAO,
             OPAQUE,
             SKY,
+            PARTICLES,
             TRANSPARENT,
             BLOOM,
             TONEMAP,
         ];
-        assert_eq!(slots, [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(slots, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
         let pass = pass_counters(SKY, 1, 1);
         assert_eq!((pass.name.as_str(), pass.gpu_ms), ("sky", None));
     }
@@ -364,6 +379,10 @@ mod tests {
         assert!(opaque.reads.contains(&FrameResource::LightClusters));
         assert!(opaque.reads.contains(&FrameResource::AmbientOcclusion));
         assert!(FRAME_PASSES[TONEMAP].reads.contains(&FrameResource::Bloom));
+        // The transparent pass draws the simulated particles, soft against the prepass depth.
+        let transparent = FRAME_PASSES[TRANSPARENT];
+        assert!(transparent.reads.contains(&FrameResource::Particles));
+        assert!(transparent.reads.contains(&FrameResource::PrepassDepth));
         let mut names: Vec<_> = FRAME_PASSES.iter().map(|pass| pass.name).collect();
         names.sort_unstable();
         names.dedup();

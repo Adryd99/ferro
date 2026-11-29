@@ -47,6 +47,9 @@ const SOURCES: &[SourceFile] = &[
     source!("bloom.wgsl"),
     source!("tonemap.wgsl"),
     source!("environment_bake.wgsl"),
+    source!("particle_data.wgsl"),
+    source!("particle_simulate.wgsl"),
+    source!("particle_draw.wgsl"),
 ];
 
 /// Names of the embedded WGSL files.
@@ -204,6 +207,52 @@ impl ShaderProgram {
     /// The split-sum BRDF LUT.
     pub const BRDF_LUT: Self = Self::bake("brdf_lut", "cs_brdf_lut");
 
+    /// A compute program of `particle_simulate.wgsl` (ADR-0151).
+    const fn particle_compute(name: &'static str, compute: &'static str) -> Self {
+        Self {
+            name,
+            file: "particle_simulate.wgsl",
+            vertex: None,
+            fragment: None,
+            compute: Some(compute),
+        }
+    }
+
+    /// A render program of `particle_draw.wgsl` (ADR-0151).
+    const fn particle_draw(
+        name: &'static str,
+        vertex: &'static str,
+        fragment: &'static str,
+    ) -> Self {
+        Self {
+            name,
+            file: "particle_draw.wgsl",
+            vertex: Some(vertex),
+            fragment: Some(fragment),
+            compute: None,
+        }
+    }
+
+    /// Simulation of the frame's live particles from their birth (ADR-0150, ADR-0151).
+    pub const PARTICLE_SIMULATE: Self = Self::particle_compute("particle_simulate", "cs_simulate");
+    /// Far-to-near sort of the particles of each `Alpha` emitter.
+    pub const PARTICLE_SORT: Self = Self::particle_compute("particle_sort", "cs_sort");
+    /// Billboard and stretched particles in the transparent pass.
+    pub const PARTICLE_SPRITE: Self =
+        Self::particle_draw("particle_sprite", "vs_sprite", "fs_particle");
+    /// Mesh particles in the transparent pass.
+    pub const PARTICLE_MESH: Self =
+        Self::particle_draw("particle_mesh", "vs_particle_mesh", "fs_particle");
+    /// Sprite particles in the overdraw view.
+    pub const PARTICLE_SPRITE_OVERDRAW: Self =
+        Self::particle_draw("particle_sprite_overdraw", "vs_sprite", "fs_particle_overdraw");
+    /// Mesh particles in the overdraw view.
+    pub const PARTICLE_MESH_OVERDRAW: Self = Self::particle_draw(
+        "particle_mesh_overdraw",
+        "vs_particle_mesh",
+        "fs_particle_overdraw",
+    );
+
     /// Every program the renderer creates pipelines for; the shader tests validate them all.
     pub const ALL: &'static [Self] = &[
         Self::FORWARD_STANDARD,
@@ -233,6 +282,12 @@ impl ShaderProgram {
         Self::ENVIRONMENT_SH,
         Self::ENVIRONMENT_PREFILTER,
         Self::BRDF_LUT,
+        Self::PARTICLE_SIMULATE,
+        Self::PARTICLE_SORT,
+        Self::PARTICLE_SPRITE,
+        Self::PARTICLE_MESH,
+        Self::PARTICLE_SPRITE_OVERDRAW,
+        Self::PARTICLE_MESH_OVERDRAW,
     ];
 
     /// The entry points with their stage names and naga stages.
@@ -520,6 +575,10 @@ mod tests {
     use crate::passes::light_culling::{
         CLUSTER_STRIDE, CLUSTER_X, CLUSTER_Y, CLUSTER_Z, MAX_LIGHTS_PER_CLUSTER,
     };
+    use crate::particles::gpu::{
+        self as particle_gpu, GpuEmitterDraw, GpuEmitterParams, GpuParticle, GpuParticleFrame,
+        GpuParticleSlot,
+    };
     use crate::passes::shadow::ShadowPassUniform;
     use crate::probes::ProbeGridUniform;
     use crate::settings::{DebugView, MAX_CASCADES, Tonemapper};
@@ -756,6 +815,31 @@ mod tests {
             BakeUniform::field_offsets(),
             size_of::<BakeUniform>(),
         );
+        let emitter_params = (
+            "EmitterParams",
+            GpuEmitterParams::field_offsets(),
+            size_of::<GpuEmitterParams>(),
+        );
+        let emitter_draw = (
+            "EmitterDraw",
+            GpuEmitterDraw::field_offsets(),
+            size_of::<GpuEmitterDraw>(),
+        );
+        let slot = (
+            "ParticleSlot",
+            GpuParticleSlot::field_offsets(),
+            size_of::<GpuParticleSlot>(),
+        );
+        let particle = (
+            "Particle",
+            GpuParticle::field_offsets(),
+            size_of::<GpuParticle>(),
+        );
+        let particle_frame = (
+            "ParticleFrame",
+            GpuParticleFrame::field_offsets(),
+            size_of::<GpuParticleFrame>(),
+        );
         let checks = [
             ("forward.wgsl", &material),
             ("shadow.wgsl", &material),
@@ -766,6 +850,15 @@ mod tests {
             ("forward.wgsl", &probe_grid),
             ("tonemap.wgsl", &lut),
             ("environment_bake.wgsl", &bake),
+            ("particle_simulate.wgsl", &emitter_params),
+            ("particle_simulate.wgsl", &emitter_draw),
+            ("particle_simulate.wgsl", &slot),
+            ("particle_simulate.wgsl", &particle),
+            ("particle_simulate.wgsl", &particle_frame),
+            ("particle_simulate.wgsl", &environment_sh),
+            ("particle_draw.wgsl", &emitter_params),
+            ("particle_draw.wgsl", &emitter_draw),
+            ("particle_draw.wgsl", &particle),
         ];
         for (file, (name, fields, size)) in checks {
             let (_, module) = parse_and_validate(file).expect("valid");
@@ -875,6 +968,59 @@ mod tests {
                 "{name}"
             );
         }
+    }
+
+    #[test]
+    fn particle_constants_match_rust() {
+        use crate::particles::hash::Stream;
+        use crate::particles::{MAX_CURVE_KEYS, MAX_SORTED_PARTICLES};
+        let (_, module) = parse_and_validate("particle_simulate.wgsl").expect("valid");
+        let curve_keys = u32::try_from(MAX_CURVE_KEYS).expect("small");
+        let expected = [
+            ("SHAPE_POINT", particle_gpu::SHAPE_POINT),
+            ("SHAPE_SPHERE", particle_gpu::SHAPE_SPHERE),
+            ("SHAPE_CONE", particle_gpu::SHAPE_CONE),
+            ("SHAPE_BOX", particle_gpu::SHAPE_BOX),
+            ("RENDER_BILLBOARD", particle_gpu::RENDER_BILLBOARD),
+            ("RENDER_STRETCHED", particle_gpu::RENDER_STRETCHED),
+            ("RENDER_MESH", particle_gpu::RENDER_MESH),
+            ("BLEND_ALPHA", particle_gpu::BLEND_ALPHA),
+            ("BLEND_ADDITIVE", particle_gpu::BLEND_ADDITIVE),
+            ("FLAG_LIT", particle_gpu::FLAG_LIT),
+            ("FLAG_COLLISION", particle_gpu::FLAG_COLLISION),
+            ("ATLAS_STILL", particle_gpu::ATLAS_STILL),
+            ("ATLAS_RANDOM", particle_gpu::ATLAS_RANDOM),
+            ("ATLAS_OVER_LIFE", particle_gpu::ATLAS_OVER_LIFE),
+            ("ATLAS_FPS", particle_gpu::ATLAS_FPS),
+            ("STREAM_SPEED", Stream::Speed as u32),
+            ("STREAM_DIRECTION_A", Stream::DirectionA as u32),
+            ("STREAM_DIRECTION_B", Stream::DirectionB as u32),
+            ("STREAM_POSITION_A", Stream::PositionA as u32),
+            ("STREAM_POSITION_B", Stream::PositionB as u32),
+            ("STREAM_POSITION_C", Stream::PositionC as u32),
+            ("STREAM_SIZE", Stream::Size as u32),
+            ("STREAM_ANGLE", Stream::Angle as u32),
+            ("STREAM_SPIN", Stream::Spin as u32),
+            ("STREAM_FRAME", Stream::Frame as u32),
+            ("STREAM_AXIS_A", Stream::AxisA as u32),
+            ("STREAM_AXIS_B", Stream::AxisB as u32),
+            ("MAX_CURVE_KEYS", curve_keys),
+            ("SORT_SIZE", MAX_SORTED_PARTICLES),
+            ("SIMULATE_WORKGROUP", particle_gpu::SIMULATE_WORKGROUP),
+        ];
+        for (name, value) in expected {
+            assert_eq!(wgsl_u32_constant(&module, name), value, "{name}");
+        }
+        let (_, step) = module
+            .constants
+            .iter()
+            .find(|(_, constant)| constant.name.as_deref() == Some("COLLISION_STEP"))
+            .expect("COLLISION_STEP");
+        assert!(matches!(
+            module.global_expressions[step.init],
+            naga::Expression::Literal(naga::Literal::F32(value))
+                if value == particle_gpu::COLLISION_STEP
+        ));
     }
 
     #[test]

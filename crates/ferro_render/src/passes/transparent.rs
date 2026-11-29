@@ -1,10 +1,11 @@
-//! Transparent pass (ADR-0101): the camera's `Transparent` instances, farthest first, blended
-//! over the opaque scene and the sky; the last multisampled pass, so it resolves the HDR color
-//! (ADR-0028). Soft particles join it in M8.
+//! Transparent pass (ADR-0101, ADR-0151): the camera's `Transparent` instances and the particle
+//! emitters, farthest first in one list, blended over the opaque scene and the sky; the last
+//! multisampled pass, so it resolves the HDR color (ADR-0028).
 
-use super::{FrameContext, FrameResource, PassInfo, TRANSPARENT, pass_counters};
+use super::{DrawCounts, FrameContext, FrameResource, PassInfo, TRANSPARENT, pass_counters};
 use crate::capture::PassMetrics;
 use crate::draw::Batch;
+use crate::particles::TransparentItem;
 use crate::pipeline::PipelineKey;
 use crate::settings::DebugView;
 
@@ -16,6 +17,8 @@ pub(crate) const INFO: PassInfo = PassInfo {
         FrameResource::SceneDepth,
         FrameResource::ShadowMap,
         FrameResource::LightClusters,
+        FrameResource::Particles,
+        FrameResource::PrepassDepth,
     ],
     writes: &[FrameResource::HdrImage],
 };
@@ -46,14 +49,11 @@ pub(crate) fn encode(ctx: &FrameContext<'_>, encoder: &mut wgpu::CommandEncoder)
         occlusion_query_set: None,
         multiview_mask: None,
     });
-    let batches = &ctx.plan.transparent;
-    // The wireframe view drew them in the opaque pass.
-    if batches.is_empty() || ctx.view == DebugView::Wireframe {
+    // The wireframe view drew the meshes in the opaque pass; it shows no particles.
+    if ctx.transparent.is_empty() || ctx.view == DebugView::Wireframe {
         return pass_counters(TRANSPARENT, 0, 0);
     }
     pass.set_bind_group(0, ctx.frame_group, &[]);
-    pass.set_bind_group(2, &ctx.resources.lighting_group, &[]);
-    pass.set_bind_group(3, ctx.indirect_group, &[]);
     let overdraw = ctx.view == DebugView::Overdraw;
     let key = |batch: &Batch| {
         let (model, mirrored) = (batch.model, batch.mirrored);
@@ -63,6 +63,40 @@ pub(crate) fn encode(ctx: &FrameContext<'_>, encoder: &mut wgpu::CommandEncoder)
             PipelineKey::Forward { model, mirrored }
         }
     };
-    let counts = ctx.draw_batches(&mut pass, batches, key, |_| true);
+    let mut counts = DrawCounts::default();
+    // Consecutive mesh draws share one call, as before particles existed; an emitter in
+    // between binds its own groups 1 and 2, so the meshes after it bind theirs again.
+    let mut run: Vec<Batch> = Vec::new();
+    let flush = |pass: &mut wgpu::RenderPass<'_>, run: &mut Vec<Batch>| {
+        if run.is_empty() {
+            return DrawCounts::default();
+        }
+        pass.set_bind_group(2, &ctx.resources.lighting_group, &[]);
+        pass.set_bind_group(3, ctx.indirect_group, &[]);
+        let drawn = ctx.draw_batches(pass, run, key, |_| true);
+        run.clear();
+        drawn
+    };
+    for item in ctx.transparent {
+        match item {
+            TransparentItem::Meshes { batch, instances } => {
+                if let Some(batch) = ctx.plan.transparent.get(*batch) {
+                    run.push(Batch {
+                        instances: instances.clone(),
+                        ..batch.clone()
+                    });
+                }
+            }
+            TransparentItem::Emitter(index) => {
+                counts.add(flush(&mut pass, &mut run));
+                let (draw_calls, triangles) = ctx.particles.draw(&mut pass, *index, ctx.meshes);
+                counts.add(DrawCounts {
+                    draw_calls,
+                    triangles,
+                });
+            }
+        }
+    }
+    counts.add(flush(&mut pass, &mut run));
     pass_counters(TRANSPARENT, counts.draw_calls, counts.triangles)
 }

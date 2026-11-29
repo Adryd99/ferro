@@ -100,6 +100,9 @@ pub(crate) struct FramePlan {
     pub opaque: Vec<Batch>,
     /// Camera-visible `Transparent` instances, farthest first.
     pub transparent: Vec<Batch>,
+    /// Camera distance of every instance of `transparent`, in their order: the particle
+    /// emitters are sorted in between (ADR-0151).
+    pub transparent_distances: Vec<f32>,
     /// Camera-visible opaque instances with an outline (`highlight.w` is the width in pixels).
     pub outlines: Vec<Batch>,
     /// Casters of each cascade.
@@ -246,6 +249,9 @@ pub(crate) fn plan_into(
     );
     // Transparent: farthest first; a stable sort keeps the scene order on ties.
     transparent.sort_by(|(a, _), (b, _)| b.total_cmp(a));
+    plan.transparent_distances.clear();
+    plan.transparent_distances
+        .extend(transparent.iter().map(|(distance, _)| *distance));
     push_batches(
         &mut plan.instances,
         &mut plan.transparent,
@@ -509,6 +515,7 @@ mod tests {
                 .map(|b| b.material.index())
                 .collect();
             assert_eq!(order, [2, 0, 1], "farthest first, whatever the input order");
+            assert_eq!(plan.transparent_distances, [25.0, 20.0, 15.0]);
             assert!(plan.opaque.is_empty());
             assert_eq!(plan.drawn(), 3);
         }

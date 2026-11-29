@@ -3,6 +3,8 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M0 (vale da M5)
+- Precisata da: [ADR-0150](0150-particelle-formato-e-simulazione.md) (particelle senza stato,
+  seed dell'istanza combinato con quello del file)
 
 ## Contesto
 

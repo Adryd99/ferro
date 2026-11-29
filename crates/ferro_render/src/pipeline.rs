@@ -147,6 +147,9 @@ impl Layouts {
         use wgpu::ShaderStages as Stages;
         use wgpu::TextureViewDimension as Dim;
         let fragment = Stages::FRAGMENT;
+        // The particle simulation lights particles in compute (ADR-0151): the sun's shadow map
+        // and the SH and probes of the indirect light are visible to it too.
+        let lit_compute = Stages::FRAGMENT | Stages::COMPUTE;
         Self {
             frame: layout(
                 device,
@@ -173,7 +176,7 @@ impl Layouts {
                 &[
                     wgpu::BindGroupLayoutEntry {
                         binding: 0,
-                        visibility: fragment,
+                        visibility: lit_compute,
                         ty: wgpu::BindingType::Texture {
                             sample_type: wgpu::TextureSampleType::Depth,
                             view_dimension: wgpu::TextureViewDimension::D2Array,
@@ -183,7 +186,7 @@ impl Layouts {
                     },
                     wgpu::BindGroupLayoutEntry {
                         binding: 1,
-                        visibility: fragment,
+                        visibility: lit_compute,
                         ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                         count: None,
                     },
@@ -199,9 +202,9 @@ impl Layouts {
                     texture_of(1, Dim::Cube, true),
                     texture_entry(2, true),
                     sampler_entry(3),
-                    uniform_entry::<EnvironmentShUniform>(4, fragment),
-                    uniform_entry::<ProbeGridUniform>(5, fragment),
-                    storage_entry(6, fragment, true, 9 * 16),
+                    uniform_entry::<EnvironmentShUniform>(4, lit_compute),
+                    uniform_entry::<ProbeGridUniform>(5, lit_compute),
+                    storage_entry(6, lit_compute, true, 9 * 16),
                 ],
             ),
             culling: layout(
@@ -458,18 +461,19 @@ impl Pipelines {
 }
 
 /// Everything that tells one render pipeline from another.
-struct RenderSpec<'a> {
-    program: &'static ShaderProgram,
-    module: &'a wgpu::ShaderModule,
-    groups: &'a [Option<&'a wgpu::BindGroupLayout>],
-    buffers: &'a [Option<wgpu::VertexBufferLayout<'a>>],
-    primitive: wgpu::PrimitiveState,
-    depth: Option<wgpu::DepthStencilState>,
-    samples: u32,
-    target: Option<wgpu::ColorTargetState>,
+pub(crate) struct RenderSpec<'a> {
+    pub program: &'static ShaderProgram,
+    pub module: &'a wgpu::ShaderModule,
+    pub groups: &'a [Option<&'a wgpu::BindGroupLayout>],
+    pub buffers: &'a [Option<wgpu::VertexBufferLayout<'a>>],
+    pub primitive: wgpu::PrimitiveState,
+    pub depth: Option<wgpu::DepthStencilState>,
+    pub samples: u32,
+    pub target: Option<wgpu::ColorTargetState>,
 }
 
-fn render_pipeline(device: &wgpu::Device, spec: RenderSpec<'_>) -> wgpu::RenderPipeline {
+/// The render pipeline of `spec`.
+pub(crate) fn render_pipeline(device: &wgpu::Device, spec: RenderSpec<'_>) -> wgpu::RenderPipeline {
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some(spec.program.name),
         bind_group_layouts: spec.groups,
@@ -521,7 +525,7 @@ fn triangles(cull_mode: Option<wgpu::Face>, mirrored: bool) -> wgpu::PrimitiveSt
 }
 
 /// Reverse-Z depth test (`Greater`), writing depth unless `write` is false.
-fn depth_test(write: bool, bias: wgpu::DepthBiasState) -> Option<wgpu::DepthStencilState> {
+pub(crate) fn depth_test(write: bool, bias: wgpu::DepthBiasState) -> Option<wgpu::DepthStencilState> {
     Some(wgpu::DepthStencilState {
         format: DEPTH_FORMAT,
         depth_write_enabled: Some(write),
@@ -542,13 +546,13 @@ fn color_target(
     })
 }
 
-fn hdr_target(blend: Option<wgpu::BlendState>) -> Option<wgpu::ColorTargetState> {
+pub(crate) fn hdr_target(blend: Option<wgpu::BlendState>) -> Option<wgpu::ColorTargetState> {
     color_target(HDR_FORMAT, blend)
 }
 
 /// Adds the source to the target: the fragment count of the overdraw view and the bloom
 /// upsamples.
-const ADDITIVE: wgpu::BlendState = wgpu::BlendState {
+pub(crate) const ADDITIVE: wgpu::BlendState = wgpu::BlendState {
     color: wgpu::BlendComponent {
         src_factor: wgpu::BlendFactor::One,
         dst_factor: wgpu::BlendFactor::One,
