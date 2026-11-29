@@ -130,8 +130,9 @@ pub fn check_input(scenario: &Scenario, root: &ContentRoot, file: &str) -> Vec<D
 /// Every problem of the input of `scenario` (named `file`) in `scene`, the scene it runs
 /// (ADR-0162): a script with steps needs a controlled entity (the first with
 /// `InputControlled`), a `look_at` needs its `ViewAngles`, and every `look_at` target must be
-/// in the scene, as an entity or as an entity with that hitbox. The diagnostics name their
-/// fields.
+/// in the scene, as an entity or as an entity with that hitbox, and must not be the controlled
+/// entity or a part of it (its eye, another child, a hitbox): the view would turn towards the
+/// point it looks from, or with it. The diagnostics name their fields.
 pub fn check_scene_input(scenario: &Scenario, scene: &SceneData, file: &str) -> Vec<Diagnostic> {
     let ScenarioInput::Script(steps) = &scenario.input else {
         return Vec::new();
@@ -178,7 +179,9 @@ pub fn check_scene_input(scenario: &Scenario, scene: &SceneData, file: &str) -> 
         );
     }
     for (index, target) in looks {
-        if let Some(problem) = missing_target(scene, target) {
+        let problem =
+            own_target(&controlled.name, target).or_else(|| missing_target(scene, target));
+        if let Some(problem) = problem {
             diagnostics.push(
                 problem
                     .in_file(file)
@@ -187,6 +190,32 @@ pub fn check_scene_input(scenario: &Scenario, scene: &SceneData, file: &str) -> 
         }
     }
     diagnostics
+}
+
+/// The problem of a `look_at` target that is the controlled entity `controlled` or a part of it
+/// (`player/eye`, `player/head`: a child or a hitbox, ADR-0090).
+fn own_target(controlled: &str, target: &EntityPath) -> Option<Diagnostic> {
+    let name = target.as_str();
+    let message = if name == controlled {
+        format!("`{name}` is the controlled entity: `look_at` turns its view towards another one")
+    } else if name
+        .strip_prefix(controlled)
+        .is_some_and(|rest| rest.starts_with('/'))
+    {
+        format!(
+            "`{name}` is a part of the controlled entity `{controlled}` (its eye, a child or a \
+             hitbox): `look_at` turns its view towards another entity"
+        )
+    } else {
+        return None;
+    };
+    Some(
+        Diagnostic::error(message)
+            .expected(format!(
+                "an entity or hitbox that is not `{controlled}` or a part of it"
+            ))
+            .found(format!("`{name}`")),
+    )
 }
 
 /// The problem of a `look_at` target that is neither an entity of `scene` nor a hitbox of one.

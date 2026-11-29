@@ -46,8 +46,11 @@ produrre, quindi la sanificazione delle sorgenti esterne (ADR-0052) non lo cambi
   `Hitboxes` (il centro: la posa dell'entità applicata all'offset della hitbox, ADR-0007). Il punto
   è la traslazione del `Transform` nel mondo alla fine di T − 1.
 - **Occhio**: l'entità controllata è la prima con `InputControlled` (`controlled_entity`);
-  guarda dalla posizione nel mondo del figlio `eye`, altrimenti del figlio `camera`
-  (`player/eye`, `player/camera`: `runner::EYE_CHILDREN`), altrimenti dalla propria.
+  guarda dalla posizione nel mondo del suo figlio attaccato con `Eye` (il primo in ordine di
+  entità, ADR-0121: dove sta la camera), altrimenti, se ha un `Hitscan`, dal suo occhio
+  (`Hitscan::eye` della posa: `eye_height` sopra i piedi, dove partono i colpi, ADR-0120),
+  altrimenti dalla propria posizione. Nel prefab del giocatore del trainer i due occhi
+  coincidono, quindi un `Fire` dopo `look_at` parte verso il bersaglio.
 - **Movimento del mouse**: yaw = atan2(−dx, −dz) e pitch = atan2(dy, distanza orizzontale), in
   gradi, con `libm` in `f64` (i count entrano nello stato simulato: stessi bit su ogni
   piattaforma); il pitch si limita a `pitch_limit`, e un bersaglio sulla verticale dell'occhio non
@@ -79,7 +82,9 @@ posizioni nel file, ADR-0160):
   legge, è compatibile con i binding);
 - scena (`runner::check_scene_input`): uno script con passi richiede un'entità controllata nella
   scena (con `InputControlled`), un `look_at` richiede che abbia `ViewAngles`, e ogni bersaglio
-  deve essere nella scena (entità o entità con la hitbox).
+  deve essere nella scena (entità o entità con la hitbox) e non essere l'entità controllata o
+  una sua parte (`player`, `player/eye`, un altro figlio, una sua hitbox: i nomi sotto il suo,
+  ADR-0090), perché la visuale si girerebbe verso il punto da cui guarda o insieme a esso.
 
 Gli errori sono `RunnerError::Invalid` nel runner e `validation` (codice 1) nella CLI; i problemi
 dei sottosistemi che `Game::scene_app_with` trova da sé sono `RunnerError::Engine`, `validation`
@@ -90,9 +95,16 @@ salvo l'installazione della sorgente (errore del runner, codice 3).
 quel tick, con il motivo come ultimo errore (`input.Script[i]: look_at ... cannot be applied:
 ...`): lo scenario fallisce (codice 2), come per un panic (ADR-0160). Il `RunRecord` ha
 `stopped_at` a quel tick e al posto dell'errore `unfinished` di `HeadlessRun` il motivo; `run.json`
-resta quello di `ferro_app` (un'esecuzione finita prima della fine). `run_app` (app costruita da
-chi chiama) rifiuta gli scenari con input: l'app non ha la sorgente dello scenario; `run` la
-costruisce con l'input.
+resta quello di `ferro_app` (un'esecuzione finita prima della fine), e il log ha il motivo come
+errore prima della riga di `HeadlessRun`, che dice solo dopo quanti tick è finita. I casi che la
+scena mostra già (bersaglio mancante, l'entità controllata stessa) sono errori di validazione
+prima di eseguire. `run_app` (app costruita da chi chiama) rifiuta gli scenari con input: l'app
+non ha la sorgente dello scenario; `run` la costruisce con l'input.
+
+**Avvisi**: gli avvisi dei controlli che non fermano l'esecuzione (del formato, come un'azione
+tenuta oltre la fine; dell'input, come una registrazione fatta con altri binding) sono in
+`ScenarioRun::warnings`, per chi chiama il runner dalla libreria (`run_file` nel `cargo test` di
+un gioco); `ferro scenario` li mostra con le sue diagnostiche.
 
 **Eventi**: il runner legge le righe di ogni tick con `ferro_app::event_lines`, quindi le righe
 sonore (`SoundPlayed`, `SoundStopped`, `BusVolumeChanged`, con l'entità dell'emettitore) valgono
@@ -108,9 +120,12 @@ per `Event` come gli eventi del mondo.
   mosso.
 - Sostituire la risorsa `ActiveSource` a ogni tick: meno codice, ma il runner cambierebbe a ogni
   tick una risorsa dell'engine; una sorgente alimentata è una sola per l'esecuzione.
-- Occhio dal componente `Eye` (onda del gameplay) o dalla camera (onda del runtime): non sono in
-  `main`; i nomi `eye` e `camera` coincidono con il prefab del giocatore di quell'onda, e i
-  componenti potranno sostituirli quando arrivano.
+- Occhio dai figli chiamati `eye` o `camera` (il primo passo, prima che `Eye` arrivasse in
+  `main`): un nome non dice dove sta la camera; il marcatore `Eye` sì, e `Hitscan::eye` è dove
+  partono i colpi. Il componente `Camera` dell'onda del runtime non è ancora in `main`: quando
+  arriva, il figlio con la camera potrà venire prima di `Eye`.
+- Occhio sempre da `Hitscan::eye`, anche con un figlio `Eye`: in un prefab in cui i due non
+  coincidono la visuale non metterebbe il bersaglio al centro dello schermo.
 - Count arrotondati a interi come un mouse vero: la visuale non arriverebbe sul bersaglio.
 - Un `look_at` non applicabile ignorato, o errore del runner (codice 3): darebbe esiti falsi, e a
   cambiare è il gioco, non il runner.
@@ -121,22 +136,27 @@ per `Event` come gli eventi del mondo.
 
 - `ferro_testkit` dipende anche da `ferro_input`, `ferro_physics`, `ferro_scene` e `libm`
   (`ferro_audio` solo nei test); `RunnerError::Input` sparisce, arriva `RunnerError::Engine`;
-  `ScenarioRun` riceve `session`, `runner::SESSION_INPUT` è il nome del file;
+  `ScenarioRun` riceve `session` e `warnings`, `runner::SESSION_INPUT` è il nome del file;
   `runner::check_input` e `runner::check_scene_input` sono i controlli che `ferro validate`
-  colloca nel file.
-- Il trainer non ha ancora una scena con un'entità controllata: l'esempio con lo script sta nei
-  test della CLI (`crates/ferro_cli/tests/data/scripted/`: `scenes/duel.ron` e
-  `scenarios/duel_aim.ron`, copiati sopra i contenuti del trainer). Il giocatore guarda la testa
-  di `bot_1`, la segue mentre il bot sbuca e spara nello stesso tick, poi cammina verso di lui;
-  la sua sessione rigiocata da `ferro sim --input` e da uno scenario con `Recording` dà gli
-  stessi `hashes.jsonl` byte per byte, e l'hash finale (`183cb670757e14ff`) è fissato nel test
-  con quelli degli esempi del trainer dopo ADR-0140 (`bot_peeks_wide` `dfbcce020fb97505`,
-  `range_spawns` `1eaf13a87d78eae3`). Su Windows e su Linux (WSL, 2026-11-29) `report.json`,
-  `events.jsonl`, `hashes.jsonl`, gli snapshot e `session.input.ron` dei tre esempi sono
-  identici byte per byte. Quando arrivano il prefab del giocatore e `scenes/fps_course.ron`
-  (onda del gameplay) il trainer riceve un esempio sulla sua scena.
+  colloca nel file. `runner::EYE_CHILDREN` (i nomi `eye` e `camera` del primo passo) non c'è
+  più: l'occhio è il figlio con `Eye`.
+- L'esempio con lo script è nei contenuti del trainer: `scenarios/headshot_on_course.ron` su
+  `scenes/fps_course.ron` (il giocatore del prefab, con `Hitscan` e il figlio `eye` con `Eye`).
+  Il giocatore si gira verso la testa di `bot_1` al tick 0 e spara al tick 16; lo scenario
+  aspetta l'evento `Shot` di `player` su `bot_1` in quel tick (il test della CLI controlla anche
+  la parte `head` e l'origine nell'occhio) e la sua sessione rigiocata da `ferro sim --input` e
+  da uno scenario con `Recording` dà gli stessi `hashes.jsonl` byte per byte. Il fixture del
+  duello dei test della CLI (`tests/data/scripted`) è stato tolto: i test di input sbagliati
+  usano `scenes/fps_course.ron`, il bersaglio in movimento e la camminata restano nei test del
+  runner. Hash finali fissati nel test dopo l'onda del gameplay (che aggiunge `PoseHistory` alle
+  entità con `Hitboxes` o `Hitscan`): `bot_peeks_wide` `01737e36873cba07`,
+  `headshot_on_course` `a324b1013affe0b5`, `range_spawns` `9444c2cd5223921c`. Su Windows e su
+  Linux (WSL, 2026-11-29) `report.json`, `events.jsonl`, `hashes.jsonl`, gli snapshot e
+  `session.input.ron` dei tre esempi sono identici byte per byte.
 - Test del runner in `crates/ferro_testkit/tests/runner_input.rs`: entità, figli, hitbox e
-  bersagli in movimento, azioni tenute e rilasciate, campione della pressione, sessione
-  rigiocata con gli stessi hash, due esecuzioni identiche, controlli prima di eseguire,
-  `look_at` che ferma l'esecuzione, righe sonore negli `Event`.
+  bersagli in movimento, uno sparo che colpisce il bersaglio in movimento dove `look_at` ha
+  girato la visuale, azioni tenute e rilasciate, campione della pressione, sessione rigiocata
+  con gli stessi hash, due esecuzioni identiche, controlli prima di eseguire (l'entità
+  controllata e le sue parti come bersaglio comprese), avvisi restituiti, `look_at` che ferma
+  l'esecuzione, righe sonore negli `Event`.
 - ADR-0052, ADR-0072 e ADR-0160 ricevono la riga "Precisata da: ADR-0162".

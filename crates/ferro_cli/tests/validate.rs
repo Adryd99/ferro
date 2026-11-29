@@ -89,7 +89,7 @@ fn the_trainer_content_is_valid() {
     // Scenes, prefabs and materials, and the example scenarios (ADR-0160).
     assert_eq!(
         (data["validated"].as_u64(), data["not_validated"].as_u64()),
-        (Some(15), Some(1))
+        (Some(16), Some(1))
     );
     assert!(
         formats(&data).contains(&("scenarios/bot_peeks_wide.ron".to_owned(), "scenario".into()))
@@ -112,8 +112,8 @@ fn the_trainer_content_is_valid() {
     assert!(
         text.lines()
             .last()
-            .is_some_and(|l| l.starts_with("checked 16 files in ")
-                && l.ends_with(": 15 validated, 1 not validated; no errors, 1 warning")),
+            .is_some_and(|l| l.starts_with("checked 17 files in ")
+                && l.ends_with(": 16 validated, 1 not validated; no errors, 1 warning")),
         "{text}"
     );
 }
@@ -143,7 +143,7 @@ fn every_format_is_validated() {
         assert_eq!(format_of(file), format, "{file}");
     }
     assert_eq!(format_of("style/default.ron"), Value::Null);
-    assert_eq!(data["validated"], 19);
+    assert_eq!(data["validated"], 20);
 }
 
 #[test]
@@ -484,9 +484,15 @@ fn folder_arguments_may_end_with_a_separator_or_be_the_content_folder() {
     let all = data_of(&["validate", "--content", arg(&dir)]);
     let itself = data_of(&["validate", "--content", arg(&dir), arg(&dir)]);
     assert_eq!(formats(&itself), formats(&all));
-    assert_eq!(itself["validated"], 15);
+    assert_eq!(itself["validated"], 16);
     let out = Command::new(env!("CARGO_BIN_EXE_ferro"))
-        .args(["validate", "--content", ".", ".", "--json"])
+        .args(common::with_game(&[
+            "validate",
+            "--content",
+            ".",
+            ".",
+            "--json",
+        ]))
         .current_dir(&dir)
         .output()
         .expect("the ferro binary should start");
@@ -513,8 +519,11 @@ fn a_missing_content_folder_is_not_found() {
     assert_eq!(error["kind"], "not_found");
     let error = failure(1, &["validate", "--game", "nope"]);
     assert_eq!(error["kind"], "usage");
-    assert_eq!(
-        error["message"],
-        "unknown game `nope`; linked games: angle_trainer"
+    // Whatever other games `ferro new` linked (ADR-0161).
+    let message = error["message"].as_str().expect("a message");
+    assert!(
+        message.starts_with("unknown game `nope`; linked games: ")
+            && message.contains("angle_trainer"),
+        "{message}"
     );
 }

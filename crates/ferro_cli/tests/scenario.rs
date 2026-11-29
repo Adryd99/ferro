@@ -1,7 +1,7 @@
 //! End-to-end tests of `ferro scenario` (ADR-0072, ADR-0160, ADR-0162): the trainer's example
-//! scenarios, the scripted example of `tests/data/scripted`, reports in text and JSON, run
-//! files, the recorded session of a script replayed by `ferro sim --input`, exit codes and
-//! determinism across processes.
+//! scenarios (the scripted one included), reports in text and JSON, run files, the recorded
+//! session of a script replayed by `ferro sim --input`, exit codes and determinism across
+//! processes.
 
 mod common;
 
@@ -17,15 +17,25 @@ use ferro_testkit::runner::SESSION_INPUT;
 use serde_json::{Value, json};
 
 /// The trainer's example scenarios with the hash of their final state: the same on Windows
-/// and Linux (with the physics, input and audio of ADR-0140 in every game's app).
-const EXAMPLES: [(&str, &str); 2] = [
-    ("bot_peeks_wide", "dfbcce020fb97505"),
-    ("range_spawns", "1eaf13a87d78eae3"),
+/// and Linux (with the engine's subsystems of ADR-0140 and the gameplay of ADR-0120 in every
+/// game's app). `headshot_on_course` is driven by a script.
+const EXAMPLES: [(&str, &str); 3] = [
+    ("bot_peeks_wide", "01737e36873cba07"),
+    ("headshot_on_course", "a324b1013affe0b5"),
+    ("range_spawns", "9444c2cd5223921c"),
 ];
 
-/// The hash of the final state of the scripted example (`scenarios/duel_aim.ron` of
-/// `tests/data/scripted`): the same on Windows and Linux.
-const DUEL_HASH: &str = "183cb670757e14ff";
+/// The scripted example of the trainer.
+const HEADSHOT: &str = "scenarios/headshot_on_course.ron";
+
+/// The hash of the final state of [`HEADSHOT`].
+fn headshot_hash() -> &'static str {
+    EXAMPLES
+        .iter()
+        .find(|(name, _)| HEADSHOT.contains(name))
+        .map(|(_, hash)| *hash)
+        .expect("an example")
+}
 
 /// Runs `ferro <args> --json`, expects exit code `expected` and returns the whole envelope.
 fn envelope(expected: i32, args: &[&str]) -> Value {
@@ -85,22 +95,43 @@ const SPAWNS: &str = r#"Scenario(
 fn the_trainer_examples_pass_and_write_their_files() {
     let out = out_dir("examples");
     let data = success("scenario", &["--all", "--out", arg(&out)]);
-    let expected: Vec<&str> = EXAMPLES.iter().map(|(name, _)| *name).collect();
-    assert_eq!(names(&data), expected);
+    // Every scenario of the trainer passes; the examples are among them, in path order.
+    let listed = names(&data);
+    let examples: Vec<&str> = EXAMPLES.iter().map(|(name, _)| *name).collect();
+    let found: Vec<&str> = listed
+        .iter()
+        .copied()
+        .filter(|name| examples.contains(name))
+        .collect();
+    assert_eq!(found, examples, "{listed:?}");
+    let entries = data["scenarios"].as_array().expect("scenarios");
+    let expectations: u64 = entries
+        .iter()
+        .map(|entry| {
+            entry["report"]["counts"]["passed"]
+                .as_u64()
+                .expect("a count")
+        })
+        .sum();
+    let skipped = entries
+        .iter()
+        .filter_map(|entry| entry["report"]["shots"].as_array())
+        .flatten()
+        .filter(|shot| shot["status"] == "skipped")
+        .count();
     assert_eq!(
         data["summary"],
         json!({
-            "scenarios": 2, "passed": 2, "failed": 0, "errors": 0,
-            "expectations": {"passed": 15, "failed": 0, "errors": 0},
-            "shots_skipped": 0,
+            "scenarios": listed.len(), "passed": listed.len(), "failed": 0, "errors": 0,
+            "expectations": {"passed": expectations, "failed": 0, "errors": 0},
+            "shots_skipped": skipped,
         })
     );
-    for (entry, (name, hash)) in data["scenarios"]
-        .as_array()
-        .expect("scenarios")
-        .iter()
-        .zip(EXAMPLES)
-    {
+    for (name, hash) in EXAMPLES {
+        let entry = entries
+            .iter()
+            .find(|entry| entry["name"] == name)
+            .expect("the example ran");
         assert_eq!(entry["file"], format!("scenarios/{name}.ron"));
         assert_eq!(entry["outcome"], "passed", "{entry}");
         assert_eq!(
@@ -160,6 +191,8 @@ fn the_examples_run_from_the_game_crate_too() {
             Some(hash)
         );
         assert!(run.files.is_empty(), "no output folder");
+        assert!(run.warnings.is_empty(), "{name}: {:?}", run.warnings);
+        assert_eq!(run.session.is_some(), file == HEADSHOT, "{name}");
     }
 }
 
@@ -398,16 +431,11 @@ fn a_check_of_the_wrong_type_is_a_mistake_of_the_scenario() {
     assert_eq!(doc["data"]["scenarios"][0]["outcome"], "error");
 }
 
-/// The trainer's content with the scripted example of `tests/data/scripted` copied over it: a
-/// scene with a player (`scenes/duel.ron`) and its scenario (`scenarios/duel_aim.ron`).
-fn scripted_content(name: &str, scenarios: &[(&str, &str)]) -> PathBuf {
+/// A copy of the trainer's content, its scenarios included, plus `files` (file, text).
+fn trainer_copy(name: &str, files: &[(&str, &str)]) -> PathBuf {
     let dir = temp_dir("ferro_scenario", &format!("{name}_content"));
     copy_dir(&trainer_content(), &dir);
-    copy_dir(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/scripted"),
-        &dir,
-    );
-    for (file, text) in scenarios {
+    for (file, text) in files {
         write(&dir, file, text);
     }
     dir
@@ -420,28 +448,31 @@ fn actual(entry: &Value, index: usize, path: &str) -> f64 {
         .unwrap_or_else(|| panic!("no `{path}` in expectation {index}: {entry}"))
 }
 
+/// The lines of `events.jsonl` in `dir` of `kind`.
+fn events_of(dir: &Path, kind: &str) -> Vec<Value> {
+    fs::read_to_string(dir.join("events.jsonl"))
+        .expect("events.jsonl")
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).expect("a JSON line"))
+        .filter(|line| line["kind"] == kind)
+        .collect()
+}
+
 #[test]
-fn the_scripted_example_aims_shoots_and_walks() {
-    let content = scripted_content("duel", &[]);
-    let out = out_dir("duel");
-    let args = [
-        "scenario",
-        "scenarios/duel_aim.ron",
-        "--content",
-        arg(&content),
-        "--out",
-        arg(&out),
-    ];
+fn the_scripted_example_turns_to_the_head_of_the_bot_and_hits_it() {
+    let out = out_dir("headshot");
+    let args = ["scenario", HEADSHOT, "--out", arg(&out)];
     let data = success(args[0], &args[1..]);
     let entry = &data["scenarios"][0];
     assert_eq!(entry["outcome"], "passed", "{entry}");
-    assert_eq!(entry["final_hash"], DUEL_HASH, "the state at its last tick");
-    // The view at the end of the look_at ticks: towards the head where it was when the tick
-    // started (243.435 and 242.794 degrees, see the scenario).
+    assert_eq!(
+        entry["final_hash"],
+        headshot_hash(),
+        "the state at its last tick"
+    );
+    // From the eye to the head: atan2(3, 10) in degrees.
     let yaw = actual(entry, 0, "ViewAngles.yaw");
-    assert!((yaw - 243.434_949).abs() < 1e-4, "{yaw}");
-    let followed = actual(entry, 2, "ViewAngles.yaw");
-    assert!((followed - 242.794_288).abs() < 1e-4, "{followed}");
+    assert!((yaw - 16.699_244).abs() < 1e-4, "{yaw}");
     let files: Vec<&str> = entry["files"]
         .as_array()
         .expect("files")
@@ -450,41 +481,67 @@ fn the_scripted_example_aims_shoots_and_walks() {
         .collect();
     assert!(files.contains(&SESSION_INPUT), "{files:?}");
 
-    // The session: the turns, the shot with the turn of its tick as its sample, the walk.
-    let dir = out.join("scenarios").join("duel_aim");
+    // One shot, from the eye, into the head of bot_1.
+    let dir = out.join("scenarios").join("headshot_on_course");
+    let shots = events_of(&dir, "Shot");
+    assert_eq!(shots.len(), 1, "{shots:?}");
+    let shot = &shots[0];
+    assert_eq!(
+        (
+            &shot["tick"],
+            &shot["by"],
+            &shot["entity"],
+            &shot["data"]["part"]
+        ),
+        (
+            &json!(16),
+            &json!("player"),
+            &json!("bot_1"),
+            &json!("head")
+        ),
+        "{shot}"
+    );
+    // The eye 1.62 m above the feet, which the character controller has settled by a hair.
+    let origin: Vec<f64> = shot["data"]["origin"]
+        .as_array()
+        .expect("an origin")
+        .iter()
+        .map(|c| c.as_f64().expect("a coordinate"))
+        .collect();
+    assert!(
+        origin[0] == 0.0 && (origin[1] - 1.62).abs() < 1e-4 && origin[2] == 0.0,
+        "{shot}"
+    );
+    assert_eq!(entry["report"]["expectations"][1]["actual"], *shot);
+
+    // The session: the turn of tick 0, the shot with the motion of its tick as its sample, and
+    // the release.
     let text = fs::read_to_string(dir.join(SESSION_INPUT)).expect("the session");
     let session = ferro_input::InputRecording::from_ron(&text, SESSION_INPUT).expect("valid");
-    assert_eq!(session.ticks, 160);
+    assert_eq!(session.ticks, 32);
     let stored: Vec<u64> = session.frames.iter().map(|frame| frame.tick.0).collect();
-    assert_eq!(stored, [0, 40, 41, 60, 124]);
-    let shot = &session.frames[1];
-    assert_eq!(shot.presses.len(), 1);
-    assert_eq!(shot.presses[0].action, "Fire");
-    assert_eq!(shot.presses[0].mouse, shot.mouse);
+    assert_eq!(stored, [0, 16, 17]);
+    assert_ne!(session.frames[0].mouse, [0.0; 2], "the turn");
+    let press = &session.frames[1];
+    assert_eq!(press.presses.len(), 1);
+    assert_eq!(press.presses[0].action, "Fire");
+    assert_eq!(press.presses[0].mouse, press.mouse);
 
     // Human output, and the same files from a second process.
     let run = ferro(&args);
     assert_eq!(code(&run), Some(0), "{}", stderr(&run));
     assert!(
         stdout(&run).starts_with(
-            "PASSED scenarios/duel_aim.ron (scene scenes/duel.ron, seed 7, 160 ticks)\n"
+            "PASSED scenarios/headshot_on_course.ron (scene scenes/fps_course.ron, seed 7, 32 \
+             ticks)\n"
         ),
         "{}",
         stdout(&run)
     );
-    let again = out_dir("duel_again");
-    success(
-        "scenario",
-        &[
-            "scenarios/duel_aim.ron",
-            "--content",
-            arg(&content),
-            "--out",
-            arg(&again),
-        ],
-    );
+    let again = out_dir("headshot_again");
+    success("scenario", &[HEADSHOT, "--out", arg(&again)]);
     let a = stable_files(&dir);
-    let b = stable_files(&again.join("scenarios").join("duel_aim"));
+    let b = stable_files(&again.join("scenarios").join("headshot_on_course"));
     assert_eq!(a.len(), b.len());
     for ((file, bytes), (_, other)) in a.iter().zip(&b) {
         assert!(bytes == other, "{file} differs between two runs");
@@ -493,19 +550,13 @@ fn the_scripted_example_aims_shoots_and_walks() {
 
 #[test]
 fn the_session_of_a_script_replays_with_the_same_hash_at_every_tick() {
-    let content = scripted_content("replay", &[]);
+    let content = trainer_copy("replay", &[]);
     let out = out_dir("replay");
     success(
         "scenario",
-        &[
-            "scenarios/duel_aim.ron",
-            "--content",
-            arg(&content),
-            "--out",
-            arg(&out),
-        ],
+        &[HEADSHOT, "--content", arg(&content), "--out", arg(&out)],
     );
-    let dir = out.join("scenarios").join("duel_aim");
+    let dir = out.join("scenarios").join("headshot_on_course");
     let session = dir.join(SESSION_INPUT);
     let hashes = fs::read_to_string(dir.join("hashes.jsonl")).expect("hashes");
 
@@ -514,7 +565,7 @@ fn the_session_of_a_script_replays_with_the_same_hash_at_every_tick() {
     let sim = success(
         "sim",
         &[
-            "scenes/duel.ron",
+            "scenes/fps_course.ron",
             "--content",
             arg(&content),
             "--input",
@@ -527,27 +578,32 @@ fn the_session_of_a_script_replays_with_the_same_hash_at_every_tick() {
             arg(&sim_out),
         ],
     );
-    assert_eq!(sim["final_hash"], DUEL_HASH);
-    assert_eq!(sim["ticks"], 160, "the length of the session");
+    assert_eq!(sim["final_hash"], headshot_hash());
+    assert_eq!(sim["ticks"], 32, "the length of the session");
     let replayed = fs::read_to_string(sim_out.join("hashes.jsonl")).expect("hashes");
     assert_eq!(replayed, hashes, "the same state at every tick");
+    assert_eq!(
+        events_of(&sim_out, "Shot"),
+        events_of(&dir, "Shot"),
+        "the same shot"
+    );
 
     // A scenario that replays the session as a recording of the game.
     let recording = fs::read_to_string(&session).expect("the session");
-    write(&content, "recordings/duel_aim.input.ron", &recording);
-    let script = fs::read_to_string(content.join("scenarios/duel_aim.ron")).expect("scenario");
+    write(&content, "recordings/headshot.input.ron", &recording);
+    let script = fs::read_to_string(content.join(HEADSHOT)).expect("scenario");
     let start = script.find("    input: Script([").expect("the script");
     let end = start + script[start..].find("    ]),\n").expect("its end") + "    ]),\n".len();
     let replay = format!(
-        "{}    input: Recording(\"recordings/duel_aim.input.ron\"),\n{}",
+        "{}    input: Recording(\"recordings/headshot.input.ron\"),\n{}",
         &script[..start],
         &script[end..]
     );
-    write(&content, "scenarios/duel_replay.ron", &replay);
+    write(&content, "scenarios/headshot_replay.ron", &replay);
     let data = success(
         "scenario",
         &[
-            "scenarios/duel_replay.ron",
+            "scenarios/headshot_replay.ron",
             "--content",
             arg(&content),
             "--out",
@@ -556,8 +612,8 @@ fn the_session_of_a_script_replays_with_the_same_hash_at_every_tick() {
     );
     let entry = &data["scenarios"][0];
     assert_eq!(entry["outcome"], "passed", "{entry}");
-    assert_eq!(entry["final_hash"], DUEL_HASH);
-    let replay_dir = out.join("scenarios").join("duel_replay");
+    assert_eq!(entry["final_hash"], headshot_hash());
+    let replay_dir = out.join("scenarios").join("headshot_replay");
     assert_eq!(
         fs::read_to_string(replay_dir.join("hashes.jsonl")).expect("hashes"),
         hashes
@@ -572,11 +628,11 @@ fn the_session_of_a_script_replays_with_the_same_hash_at_every_tick() {
 fn input_that_does_not_fit_the_game_is_reported_at_its_position_before_anything_runs() {
     let scenario = |input: &str| {
         format!(
-            "Scenario(\n    scene: \"scenes/duel.ron\",\n    seed: 1,\n    input: {input},\n    \
-             run_ticks: 10,\n)\n"
+            "Scenario(\n    scene: \"scenes/fps_course.ron\",\n    seed: 1,\n    input: \
+             {input},\n    run_ticks: 10,\n)\n"
         )
     };
-    let content = scripted_content(
+    let content = content_with(
         "bad_input",
         &[
             (
@@ -590,11 +646,15 @@ fn input_that_does_not_fit_the_game_is_reported_at_its_position_before_anything_
             (
                 "scenarios/no_player.ron",
                 &scenario("Script([(tick: 0, action: Fire)])")
-                    .replace("scenes/duel.ron", "scenes/range_a.ron"),
+                    .replace("scenes/fps_course.ron", "scenes/range_a.ron"),
             ),
             (
                 "scenarios/no_recording.ron",
-                &scenario("Recording(\"recordings/duel.input.ron\")"),
+                &scenario("Recording(\"recordings/headshot.input.ron\")"),
+            ),
+            (
+                "scenarios/own_eye.ron",
+                &scenario("Script([(tick: 0, look_at: \"player/eye\")])"),
             ),
         ],
     );
@@ -609,17 +669,23 @@ fn input_that_does_not_fit_the_game_is_reported_at_its_position_before_anything_
     ];
     let doc = envelope(1, &args);
     assert_eq!(doc["error"]["kind"], "validation");
+    assert_eq!(
+        doc["error"]["message"],
+        "5 scenarios invalid (5 errors); nothing was run"
+    );
     let lines = diagnostic_lines(&doc["error"]["diagnostics"]);
-    assert_eq!(lines.len(), 4, "{lines:#?}");
+    assert_eq!(lines.len(), 5, "{lines:#?}");
     for (line, start) in lines.iter().zip([
         "scenarios/bad_action.ron:4:38: error: action `Shoot` is not in the game's bindings",
         "scenarios/bad_target.ron:4:39: error: no entity `bot_1/hed` in the scene \
-         `scenes/duel.ron`, nor an entity `bot_1` with a hitbox `hed`; did you mean \
+         `scenes/fps_course.ron`, nor an entity `bot_1` with a hitbox `hed`; did you mean \
          `bot_1/head`?",
         "scenarios/no_player.ron:4:12: error: the scene `scenes/range_a.ron` has no controlled \
          entity",
-        "scenarios/no_recording.ron:4:22: error: `recordings/duel.input.ron` does not exist in \
-         the content folder",
+        "scenarios/no_recording.ron:4:22: error: `recordings/headshot.input.ron` does not exist \
+         in the content folder",
+        "scenarios/own_eye.ron:4:39: error: `player/eye` is a part of the controlled entity \
+         `player` (its eye, a child or a hitbox)",
     ]) {
         assert!(line.starts_with(start), "{line}\nexpected: {start}");
     }
@@ -627,6 +693,61 @@ fn input_that_does_not_fit_the_game_is_reported_at_its_position_before_anything_
     // `ferro validate` reports the same problems.
     let validate = envelope(1, &["validate", "--content", arg(&content), "scenarios"]);
     assert_eq!(diagnostic_lines(&validate["error"]["diagnostics"]), lines);
+}
+
+#[test]
+fn a_broken_file_that_scenarios_use_makes_each_of_them_invalid() {
+    let scripted = |tick: u64| {
+        format!(
+            "Scenario(\n    scene: \"scenes/fps_course.ron\",\n    seed: 1,\n    input: \
+             Script([(tick: {tick}, action: Fire)]),\n    run_ticks: 10,\n)\n"
+        )
+    };
+    let (first, second) = (scripted(1), scripted(2));
+    let bindings =
+        "Bindings(\n    actions: [(name: \"Fire\", kind: Trigger)],\n    bindings: [],\n)\n";
+    let content = content_with(
+        "broken_bindings",
+        &[
+            ("scenarios/a.ron", &first),
+            ("scenarios/b.ron", &second),
+            ("input/bindings.ron", bindings),
+        ],
+    );
+    let doc = envelope(1, &["scenario", "--all", "--content", arg(&content)]);
+    assert_eq!(
+        doc["error"]["message"],
+        "2 scenarios invalid (1 error); nothing was run"
+    );
+    let lines = diagnostic_lines(&doc["error"]["diagnostics"]);
+    assert_eq!(lines.len(), 1, "{lines:#?}");
+    assert!(
+        lines[0].starts_with("input/bindings.ron:2:"),
+        "{}",
+        lines[0]
+    );
+
+    // A sound file the runner loads for every app: the scenario cannot be set up.
+    let content = content_with(
+        "broken_sound",
+        &[
+            ("scenarios/a.ron", SPAWNS),
+            ("sounds/shot.ron", "SoundDef(fils: [])\n"),
+        ],
+    );
+    let doc = envelope(1, &["scenario", "--all", "--content", arg(&content)]);
+    assert_eq!(doc["error"]["kind"], "validation");
+    let message = doc["error"]["message"].as_str().expect("a message");
+    assert!(
+        message.starts_with(
+            "the scenario `scenarios/a.ron` cannot be set up: the sounds cannot be loaded: "
+        ),
+        "{message}"
+    );
+    assert!(
+        diagnostic_lines(&doc["error"]["diagnostics"])[0].starts_with("sounds/shot.ron:1:"),
+        "{doc}"
+    );
 }
 
 #[test]
@@ -763,6 +884,23 @@ fn missing_files_and_bad_arguments_are_user_errors() {
         message.contains("did you mean `scenarios/range_spawns.ron`?"),
         "{message}"
     );
+    // Not a content path and not a file on disk: why it is not a content path.
+    for (arg, why) in [
+        (
+            "scenarios\\range_spawns.ron",
+            "asset path `scenarios\\range_spawns.ron` uses `\\`; use forward slashes",
+        ),
+        (
+            "./scenarios/range_spawns.ron",
+            "asset path `./scenarios/range_spawns.ron` must not contain `.`, `..` or empty \
+             segments",
+        ),
+    ] {
+        let doc = envelope(1, &["scenario", arg]);
+        assert_eq!(doc["error"]["kind"], "not_found", "{arg}");
+        let message = doc["error"]["message"].as_str().expect("message");
+        assert!(message.ends_with(why), "{arg}: {message}");
+    }
     for args in [
         vec!["scenario"],
         vec!["scenario", "scenarios/range_spawns.ron", "--all"],

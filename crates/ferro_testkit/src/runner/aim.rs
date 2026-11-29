@@ -4,17 +4,15 @@
 //! The motion becomes simulated state (the tick's `InputFrame`), so the angles are computed with
 //! `libm` in `f64`: the same bits on every platform.
 
+use ferro_app::gameplay::{Eye, Hitscan};
 use ferro_core::Transform;
 use ferro_core::math::Vec3;
-use ferro_ecs::{Entity, World};
+use ferro_ecs::{Entity, With, World};
 use ferro_input::{LookSettings, ViewAngles};
 use ferro_physics::{Hitboxes, Pose};
+use ferro_scene::Attachment;
 
 use crate::scenario::EntityPath;
-
-/// The children of the controlled entity it looks from, in the order they are tried
-/// (`player/eye`, then `player/camera`); without them, the entity's own position.
-pub const EYE_CHILDREN: [&str; 2] = ["eye", "camera"];
 
 /// The raw mouse counts (x right, y down) that turn the view of `controlled` from where it is now
 /// to `target` in one tick, with the world's `LookSettings`: the state at the end of the last
@@ -40,21 +38,27 @@ pub(crate) fn look_counts(
     Ok(counts(view, yaw, pitch, &look))
 }
 
-/// Where `controlled` looks from: the world position of its first child of [`EYE_CHILDREN`]
-/// that has a `Transform`, otherwise its own.
+/// Where `controlled` looks from (ADR-0121, ADR-0162): the world position of its first attached
+/// child marked [`Eye`] (in entity order), where the camera sits; otherwise, with a [`Hitscan`],
+/// the eye of its weapon (`eye_height` above its pose: where its shots start); otherwise its
+/// own position.
 fn eye(world: &World, controlled: Entity, label: &str) -> Result<Vec3, String> {
-    if let Some(name) = world.name_of(controlled) {
-        for child in EYE_CHILDREN {
-            let position = world
-                .find_by_name(&format!("{name}/{child}"))
-                .and_then(|eye| translation(world, eye));
-            if let Some(position) = position {
-                return Ok(position);
-            }
-        }
+    let marked = world
+        .query_filtered::<&Attachment, With<Eye>>()
+        .iter()
+        .filter(|(_, attachment)| attachment.parent == controlled)
+        .find_map(|(eye, _)| translation(world, eye));
+    if let Some(position) = marked {
+        return Ok(position);
     }
-    translation(world, controlled)
-        .ok_or_else(|| format!("`{label}` has no `Transform`: there is no eye to look from"))
+    let transform = world
+        .get::<Transform>(controlled)
+        .map(|transform| *transform)
+        .ok_or_else(|| format!("`{label}` has no `Transform`: there is no eye to look from"))?;
+    Ok(match world.get::<Hitscan>(controlled) {
+        Some(weapon) => weapon.eye(&Pose::from(transform)),
+        None => transform.translation,
+    })
 }
 
 /// The point `target` names: the entity with that whole name, otherwise the hitbox after the
@@ -144,11 +148,13 @@ fn plain_zero(value: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use ferro_app::gameplay::{Eye, Hitscan};
     use ferro_core::Transform;
     use ferro_core::math::{Vec2, Vec3};
-    use ferro_ecs::{Name, World};
+    use ferro_ecs::{Entity, Name, World};
     use ferro_input::{LookSettings, ViewAngles};
     use ferro_physics::{Hitbox, Hitboxes, Pose, PrimitiveShape};
+    use ferro_scene::Attachment;
 
     use super::{angles_towards, counts, eye, shortest_turn, target_point};
     use crate::scenario::EntityPath;
@@ -157,21 +163,59 @@ mod tests {
         Transform::from_translation(Vec3::new(x, y, z))
     }
 
+    /// A child of `parent`, `y` meters above it.
+    fn above(parent: Entity, y: f32) -> Attachment {
+        Attachment {
+            parent,
+            local: at(0.0, y, 0.0),
+        }
+    }
+
     #[test]
-    fn the_eye_is_the_child_eye_then_camera_then_the_entity() {
+    fn the_eye_is_the_marked_child_then_the_weapon_then_the_entity() {
         let mut world = World::new();
         let player = world
             .spawn((Name::new("player"), at(1.0, 0.0, 1.0)))
             .expect("spawn");
         assert_eq!(eye(&world, player, "player"), Ok(Vec3::new(1.0, 0.0, 1.0)));
+        // A weapon's eye: `eye_height` above the pose, where its shots start.
+        let weapon = Hitscan {
+            eye_height: 1.5,
+            ..Hitscan::new(100.0)
+        };
+        world.insert(player, weapon).expect("a weapon");
+        assert_eq!(eye(&world, player, "player"), Ok(Vec3::new(1.0, 1.5, 1.0)));
+        // A child called `eye` without the marker, or the marked eye of another entity, is not
+        // the player's eye.
         world
-            .spawn((Name::new("player/camera"), at(1.0, 1.7, 1.0)))
+            .spawn((
+                Name::new("player/eye"),
+                above(player, 1.7),
+                at(1.0, 1.7, 1.0),
+            ))
             .expect("spawn");
-        assert_eq!(eye(&world, player, "player"), Ok(Vec3::new(1.0, 1.7, 1.0)));
+        let other = world
+            .spawn((Name::new("other"), at(5.0, 0.0, 5.0)))
+            .expect("spawn");
         world
-            .spawn((Name::new("player/eye"), at(1.0, 1.6, 1.0)))
+            .spawn((
+                Name::new("other/eye"),
+                above(other, 1.6),
+                at(5.0, 1.6, 5.0),
+                Eye {},
+            ))
             .expect("spawn");
-        assert_eq!(eye(&world, player, "player"), Ok(Vec3::new(1.0, 1.6, 1.0)));
+        assert_eq!(eye(&world, player, "player"), Ok(Vec3::new(1.0, 1.5, 1.0)));
+        // The marked child wins, whatever its name: the camera sits there.
+        world
+            .spawn((
+                Name::new("player/head"),
+                above(player, 1.62),
+                at(1.0, 1.62, 1.0),
+                Eye {},
+            ))
+            .expect("spawn");
+        assert_eq!(eye(&world, player, "player"), Ok(Vec3::new(1.0, 1.62, 1.0)));
         let ghost = world.spawn((Name::new("ghost"),)).expect("spawn");
         assert_eq!(
             eye(&world, ghost, "ghost"),

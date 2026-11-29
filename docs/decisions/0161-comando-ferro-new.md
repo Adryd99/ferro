@@ -104,10 +104,21 @@ manifesto modificato; il primo che fallisce decide l'errore e nulla viene scritt
 - I test di `ferro new` lavorano su una copia temporanea dei file che il comando modifica e non
   creano mai giochi nel repository; il sorgente di `src/lib.rs` generato si compila anche dentro i
   test della CLI (un modulo che lo include), così un cambio di `Game` rompe subito il modello, e
-  la scena vuota generata si carica e gira. I test non compilano il crate generato (servirebbe un
-  workspace intero): il flusso completo (creazione, `cargo test -p <gioco>`, clippy con e senza
-  feature di default, `ferro --game <gioco> validate|sim|scenario`, `ferro validate` senza
-  `--game` che chiede di sceglierlo) è stato verificato a mano il 2026-11-28 e va ripetuto quando
-  cambia il modello.
-- Con un secondo gioco collegato ogni comando che usa i contenuti chiede `--game`, anche i test
-  della CLI scritti con il solo trainer (ADR-0099): chi aggiunge il secondo gioco li aggiorna.
+  la scena vuota generata si carica e gira. Il crate generato intero (con `tests/smoke.rs`) lo
+  compila il test ignorato `the_generated_crate_compiles_and_passes_clippy` di
+  `crates/ferro_cli/tests/new.rs`: `ferro new demo_game` in un workspace temporaneo con i soli
+  `games/*` come membri e le dipendenze dell'engine verso le crate del repository (percorsi
+  assoluti, `Cargo.lock` copiato), poi `cargo clippy -p demo_game --all-targets --offline -- -D
+  warnings` con una cartella target sua. Controlla tutto l'engine da capo (minuti), quindi gira
+  su richiesta: `cargo test -p ferro_cli --test new -- --ignored generated_crate`, da ripetere
+  quando cambiano il modello, `Game` o l'API delle esecuzioni (`RunOptions`, `run_headless`). Il
+  flusso a mano (`cargo test -p <gioco>`, `ferro --game <gioco> validate|sim|scenario`, `ferro
+  validate` senza `--game` che chiede di sceglierlo) è stato verificato il 2026-11-28.
+- Con un secondo gioco collegato ogni comando che usa i contenuti chiede `--game` (ADR-0099).
+  I test della CLI scelgono il trainer da sé: `common::ferro` (e l'aiuto di `tests/sim.rs`)
+  aggiunge `--game angle_trainer` quando la riga di comando non sceglie un gioco, e i test di
+  `games.rs` provano la scelta del gioco su elenchi dati, non su `GAMES`; così il primo `ferro
+  new` lascia verdi i cinque controlli (verificato il 2026-11-29 con un secondo gioco provvisorio
+  in `GAMES`: ogni test di `ferro_cli` passa).
+- `toml_edit` ha la versione nel manifesto di `ferro_cli` (la tabella del workspace era fuori
+  dall'ambito di questa onda): va spostata in `[workspace.dependencies]`.

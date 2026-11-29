@@ -76,7 +76,8 @@ in `main`, quali file scrive, come `ferro scenario` sceglie e riporta più scena
 - `<file>` è un percorso di contenuto (`scenarios/bot_peeks_wide.ron`) se esiste nella cartella
   dei contenuti, altrimenti un percorso del file system, anche fuori dalla cartella (uno scenario
   scritto al volo usa comunque scene e prefab del gioco); un file che non esiste è `not_found`
-  con il "did you mean". `--all` prende ogni `.ron` sotto `scenarios/`, ricorsivamente, in ordine
+  con il "did you mean", o con il motivo per cui l'argomento non è un percorso di contenuto
+  (`\` come separatore, `./` all'inizio), come in `ferro sim`. `--all` prende ogni `.ron` sotto `scenarios/`, ricorsivamente, in ordine
   di percorso; senza scenari il comando riesce con zero scenari. `<file>` e `--all` si escludono;
   nessuno dei due è un errore `usage`.
 - **Nome** di uno scenario: il percorso sotto `scenarios/` senza `.ron` (`sub/peek`), altrimenti
@@ -84,8 +85,12 @@ in `main`, quali file scrive, come `ferro scenario` sceglie e riporta più scena
 - **Prima di eseguire** ogni scenario scelto riceve i controlli di `ferro validate` (parse,
   `validate` con le posizioni, l'input con i binding e la scena del gioco come dice ADR-0162, la
   scena si carica, le entità nominate esistono). Con almeno un errore il comando esce con
-  `validation` (codice 1) e tutte le diagnostiche, senza eseguire nulla; gli avvisi compaiono
-  nel risultato.
+  `validation` (codice 1) e tutte le diagnostiche, senza eseguire nulla (`2 scenarios invalid (1
+  error); nothing was run`): uno scenario è non valido quando i suoi controlli trovano un
+  errore, anche in un file che usa (i binding del gioco, la sua registrazione), e l'errore di
+  un file usato da più scenari compare una volta. Gli avvisi compaiono nel risultato. Un
+  problema che solo la costruzione dell'app trova (un file dei suoni rotto) è anch'esso
+  `validation`, con il messaggio del runner, che nomina lo scenario.
 - **Uscita umana** (stdout): per scenario una riga `PASSED|FAILED|ERROR <file> (scene <scena>,
   seed <s>, <n> ticks)`, poi per aspettativa `[i] passed|failed|error[ (fonte)] <aspettativa
   come scritta>` con il messaggio (tick e valori trovati), per quelle non superate anche
@@ -133,9 +138,12 @@ in `main`, quali file scrive, come `ferro scenario` sceglie e riporta più scena
   in `main`: allora `shots` diventa `taken` con il percorso relativo alla cartella dello scenario.
 - Gli scenari d'esempio del trainer stanno in `games/angle_trainer/content/scenarios/`
   (`bot_peeks_wide.ron`: il movimento provvisorio di `bot_peek` di `bot_1` con `At` a tick noti;
+  `headshot_on_course.ron`: lo script di ADR-0162, un colpo alla testa di `bot_1`;
   `range_spawns.ron`: gli `Spawned` della scena, gli override e `NoErrors`) e sono test
   end-to-end della CLI (`crates/ferro_cli/tests/scenario.rs`, che fissa anche l'hash del loro
-  stato finale); il loro report è lo stesso su Windows e Linux. Il test dei contenuti del
-  trainer salta `scenarios/`, che controlla `ferro validate`. Chi cambia `bot_peek`, la scena o
-  lo stato simulato dell'engine (gli hash sono cambiati con ADR-0140) aggiorna i tick e gli hash
-  degli esempi.
+  stato finale); il loro report è lo stesso su Windows e Linux. `ferro scenario --all` sul
+  trainer esegue anche gli scenari che altre onde aggiungono: il test vuole che passino tutti
+  e che gli esempi ci siano, con i loro hash, senza contarli. Il test dei contenuti del trainer
+  salta `scenarios/`, che controlla `ferro validate`. Chi cambia `bot_peek`, la scena o lo
+  stato simulato dell'engine (gli hash sono cambiati con ADR-0140 e con l'onda del gameplay,
+  ADR-0120) aggiorna i tick e gli hash degli esempi.

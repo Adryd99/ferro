@@ -447,3 +447,48 @@ fn workspaces_that_are_not_ferros_are_refused() {
     let doc = json_in(&dir, 1, &["new", "demo_game"]);
     assert_eq!(doc["error"]["kind"], "validation");
 }
+
+/// The crate `ferro new` writes compiles and passes clippy with `-D warnings`, its smoke test
+/// included, against the engine crates of this repository: in a temporary workspace whose
+/// members are only `games/*` and whose engine dependencies point at the repository's crates.
+/// It checks the engine in a target folder of its own (minutes), so it is ignored: `cargo test
+/// -p ferro_cli --test new -- --ignored generated_crate` when the template, `Game` or the run
+/// API change (ADR-0161).
+#[test]
+#[ignore = "checks the whole engine in a fresh target folder"]
+fn the_generated_crate_compiles_and_passes_clippy() {
+    let dir = temp_dir("ferro_new", "generated_crate");
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("the repository")
+        .to_string_lossy()
+        .replace('\\', "/");
+    let manifest = original(EDITED[0])
+        .replace(
+            "members = [\"crates/*\", \"games/*\"]",
+            "members = [\"games/*\"]",
+        )
+        .replace("path = \"crates/", &format!("path = \"{repo}/crates/"));
+    assert!(
+        manifest.contains("members = [\"games/*\"]")
+            && manifest.contains(&format!("path = \"{repo}/crates/ferro_app\"")),
+        "the layout of the workspace manifest changed:\n{manifest}"
+    );
+    write(&dir, EDITED[0], manifest);
+    for file in ["Cargo.lock", EDITED[1], EDITED[2]] {
+        write(&dir, file, original(file));
+    }
+    json_in(&dir, 0, &["new", "demo_game"]);
+    // The workspace is made again at every run, its target folder is kept: later runs are
+    // incremental.
+    let target = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("ferro_new_generated_target");
+    let clippy = Command::new(env!("CARGO"))
+        .args(["clippy", "-p", "demo_game", "--all-targets", "--offline"])
+        .args(["--", "-D", "warnings"])
+        .current_dir(&dir)
+        .env("CARGO_TARGET_DIR", &target)
+        .output()
+        .expect("cargo should start");
+    assert!(clippy.status.success(), "{}", stderr(&clippy));
+}

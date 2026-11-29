@@ -114,13 +114,20 @@ pub fn run(args: &ScenarioArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
 }
 
 /// The checks of `ferro validate` on every selected scenario; any error fails the command
-/// (`validation`, exit 1) before anything runs. Returns the warnings.
+/// (`validation`, exit 1) before anything runs. A scenario is invalid when its checks find an
+/// error, also one in a file it uses (the game's bindings, its recording); an error of a file
+/// several scenarios use is listed once. Returns the warnings.
 fn check(project: &Project, selection: &Selection) -> Result<Vec<Diagnostic>, Failure> {
     let root = project.content()?;
     let registry = project.game.registry();
     let mut diagnostics = selection.warnings.clone();
+    let mut invalid = 0;
     for selected in &selection.scenarios {
-        diagnostics.extend(check_text(root, &registry, &selected.file, &selected.text));
+        let found = check_text(root, &registry, &selected.file, &selected.text);
+        if found.iter().any(Diagnostic::is_error) {
+            invalid += 1;
+        }
+        diagnostics.extend(found);
     }
     diagnostics.sort_by(|a, b| {
         (&a.file, a.line, a.column, a.severity).cmp(&(&b.file, b.line, b.column, b.severity))
@@ -128,15 +135,6 @@ fn check(project: &Project, selection: &Selection) -> Result<Vec<Diagnostic>, Fa
     diagnostics.dedup();
     let errors = diagnostics.iter().filter(|d| d.is_error()).count();
     if errors > 0 {
-        let invalid = selection
-            .scenarios
-            .iter()
-            .filter(|s| {
-                diagnostics
-                    .iter()
-                    .any(|d| d.is_error() && d.file.as_deref() == Some(s.file.as_str()))
-            })
-            .count();
         return Err(Failure::validation(
             format!(
                 "{} invalid ({}); nothing was run",
@@ -153,15 +151,16 @@ fn check(project: &Project, selection: &Selection) -> Result<Vec<Diagnostic>, Fa
 /// the command (a problem of the content or of the output folder).
 fn not_run(selected: &Selected, error: RunnerError) -> Result<Entry, Failure> {
     match error {
-        RunnerError::Invalid { .. }
-        | RunnerError::Scene { .. }
-        | RunnerError::Engine {
-            error: EngineError::Sounds(_) | EngineError::Bindings(_) | EngineError::Recording(_),
-            ..
-        } => Err(Failure::validation(
+        RunnerError::Scene { .. } => Err(Failure::validation(
             format!("the scenario `{}` cannot run: {error}", selected.file),
             error.diagnostics(),
         )),
+        // Their messages name the scenario.
+        RunnerError::Invalid { .. }
+        | RunnerError::Engine {
+            error: EngineError::Sounds(_) | EngineError::Bindings(_) | EngineError::Recording(_),
+            ..
+        } => Err(Failure::validation(error.to_string(), error.diagnostics())),
         RunnerError::Output(_) | RunnerError::Write { .. } => Err(Failure::io(error.to_string())),
         RunnerError::Engine {
             error: EngineError::Input(_),

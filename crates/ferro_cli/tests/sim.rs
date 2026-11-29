@@ -7,9 +7,12 @@ use std::process::{Command, Output};
 
 use serde_json::Value;
 
+/// Runs `ferro <args> --game angle_trainer`: with a second game linked (`ferro new`), `sim`
+/// needs `--game` (ADR-0099, ADR-0161).
 fn ferro(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_ferro"))
         .args(args)
+        .args(["--game", "angle_trainer"])
         .output()
         .expect("the ferro binary should start")
 }
@@ -101,7 +104,9 @@ fn json_output_has_the_summary_and_the_run_files_exist() {
             "--out",
             path(&dir),
             "--ticks",
-            "200"
+            "200",
+            "--game",
+            "angle_trainer"
         ])
     );
     assert_eq!(run["events"], data["events"]);

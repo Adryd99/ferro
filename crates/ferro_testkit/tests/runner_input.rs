@@ -74,8 +74,9 @@ const GAME: Game = Game {
     setup,
 };
 
-/// A floor, a player that looks from its eye 1.5 m above its feet, a still target, a dummy
-/// with a chest hitbox, a target that runs along +X and one that disappears at tick 2.
+/// A floor, a player with a hitscan weapon that looks from its eye 1.5 m above its feet (the
+/// child marked `Eye`, where its shots start too), a still target, a dummy with a chest hitbox,
+/// a target with a hitbox that runs along +X and one that disappears at tick 2.
 const RANGE: &str = r#"Scene(
     seed: 4,
     entities: [
@@ -86,15 +87,19 @@ const RANGE: &str = r#"Scene(
              "CharacterController": (),
              "InputControlled": (),
              "ViewAngles": (yaw: 0, pitch: 0),
+             "Hitscan": (range_m: 100.0, eye_height: 1.5),
          },
-         children: [(name: "eye", transform: (pos: (0, 1.5, 0)))]),
+         children: [(name: "eye", transform: (pos: (0, 1.5, 0)), components: { "Eye": () })]),
         (name: "target", transform: (pos: (4, 1.5, -4))),
         (name: "dummy", transform: (pos: (-3, 0, -3), yaw_deg: 90),
          components: { "Hitboxes": (parts: [
              (name: "chest", shape: Sphere(radius: 0.2), offset: (translation: (0, 1.2, 0.5))),
          ]) }),
         (name: "runner", transform: (pos: (0, 1.5, -10)),
-         components: { "Mover": (step: (0.25, 0, 0)) }),
+         components: {
+             "Mover": (step: (0.25, 0, 0)),
+             "Hitboxes": (parts: [(name: "core", shape: Sphere(radius: 0.3))]),
+         }),
         (name: "doomed", transform: (pos: (0, 3, -5)), components: { "Doomed": (at: 2) }),
     ],
 )"#;
@@ -124,6 +129,8 @@ const SCRIPT: &str = r#"Script([
     ])"#;
 
 /// A 60-tick scenario of the range with `input`; its `At` ticks keep the states the test needs.
+/// The shot of tick 9 hits the runner where the screen showed it when the tick started, which
+/// is where `look_at` turned the view.
 fn looking(input: &str) -> String {
     format!(
         r#"Scenario(
@@ -137,6 +144,7 @@ fn looking(input: &str) -> String {
         At(tick: 5, entity: "player", check: "ViewAngles.pitch < 0"),
         At(tick: 8, entity: "runner", check: "Transform.translation.x == 2.25"),
         At(tick: 9, entity: "player", check: "ViewAngles.pitch > -0.01 && ViewAngles.pitch < 0.01"),
+        Event(kind: "Shot", by: "player", entity: "runner", within_ticks: (9, 9)),
         At(tick: 59, entity: "player", check: "Transform.translation.z < -0.2"),
         NoErrors,
     ],
@@ -443,6 +451,31 @@ fn scripts_are_checked_against_the_bindings_and_the_scene_before_running() {
         "{:?}",
         invalid(&error)
     );
+    // The view cannot turn towards the controlled entity or a part of it: its eye is where it
+    // looks from.
+    for (name, target, message) in [
+        (
+            "own_eye",
+            "player/eye",
+            "`player/eye` is a part of the controlled entity `player` (its eye, a child or a \
+             hitbox): `look_at` turns its view towards another entity",
+        ),
+        (
+            "itself",
+            "player",
+            "`player` is the controlled entity: `look_at` turns its view towards another one",
+        ),
+    ] {
+        let script = format!("[(tick: 0, look_at: \"target\"), (tick: 1, look_at: \"{target}\")]");
+        let error = run(name, &scripted("range", &script)).expect_err("its own part");
+        assert_eq!(
+            invalid(&error),
+            [(
+                Some("input.Script[1].look_at".to_owned()),
+                message.to_owned()
+            )]
+        );
+    }
 
     let error = run(
         "uncontrolled",
@@ -566,6 +599,33 @@ fn recordings_are_read_from_the_content_and_checked_against_the_bindings() {
         *diagnostics,
         "what `ferro validate` reports"
     );
+
+    // Made with other bindings but with their actions: it runs, and the run returns the
+    // warning, as the warnings of the format.
+    let walk = sprint.replace(
+        "        (tick: 2, held: [\"Sprint\"], axes: {\"MoveForward\": 1.0}),\n",
+        "",
+    );
+    write(&dir.join("content"), "recordings/walk.input.ron", walk);
+    let text = replaying("recordings/walk.input.ron")
+        .replace("run_ticks: 10", "run_ticks: 10, shots: [4, 4]");
+    let walked = runner::run(&GAME, &root, &scenario(&text), &options(None)).expect("it runs");
+    assert_eq!(walked.result.outcome, ScenarioOutcome::Passed);
+    let warnings: Vec<(Option<&str>, Option<&str>)> = walked
+        .warnings
+        .iter()
+        .map(|w| (w.file.as_deref(), w.field.as_deref()))
+        .collect();
+    assert_eq!(
+        warnings,
+        [
+            (Some("scenarios/test.ron"), Some("shots[1]")),
+            (Some("recordings/walk.input.ron"), Some("bindings_hash")),
+        ],
+        "{:?}",
+        walked.warnings
+    );
+    assert!(walked.warnings.iter().all(|w| !w.is_error()));
 }
 
 #[test]

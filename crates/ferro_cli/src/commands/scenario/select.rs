@@ -35,25 +35,30 @@ pub struct Selection {
 
 /// The scenario `arg`: a content path (`scenarios/bot_peeks_wide.ron`) if the file exists in the
 /// content folder, otherwise a file on disk, inside the content folder or not. A missing file
-/// is `not_found`, with the "did you mean" of the content folder.
+/// is `not_found`, with the "did you mean" of the content folder, or with why `arg` is not a
+/// content path (`\` separators, a path outside the folder), as `ferro sim` reports it.
 pub fn one(project: &Project, arg: &str) -> Result<Selection, Failure> {
     let root = project.content()?;
-    if let Ok(path) = project.content_path(arg)
-        && root.exists(&path)
+    let in_content = project.content_path(arg);
+    if let Ok(path) = &in_content
+        && root.exists(path)
     {
-        let text = read_content(root, &path)?;
+        let text = read_content(root, path)?;
         return Ok(Selection {
-            scenarios: vec![content_file(&path, text)],
+            scenarios: vec![content_file(path, text)],
             warnings: Vec::new(),
         });
     }
     let file = Path::new(arg);
     if !file.is_file() {
-        let hint = AssetPath::parse(arg)
-            .ok()
-            .and_then(|path| root.resolve(&path).err())
-            .map(|error| format!(": {error}"))
-            .unwrap_or_default();
+        let hint = match &in_content {
+            Ok(path) => root
+                .resolve(path)
+                .err()
+                .map(|error| format!(": {error}"))
+                .unwrap_or_default(),
+            Err(failure) => format!(": {}", failure.message),
+        };
         return Err(Failure::not_found(format!(
             "the scenario `{arg}` is neither a file of the content folder `{}` nor a file on \
              disk{hint}",

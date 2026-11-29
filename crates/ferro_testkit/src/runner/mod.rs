@@ -19,7 +19,9 @@
 //!   failed hash).
 //! - Input (ADR-0162): a recording is replayed through the engine's replay source; a script is
 //!   fed to the app one frame ahead, its `look_at` computed from the state at the end of the
-//!   tick before, and its session recorded ([`ScenarioRun::session`], [`SESSION_INPUT`]).
+//!   tick before (from the controlled entity's eye: its child marked `Eye`, else its weapon's
+//!   eye), and its session recorded ([`ScenarioRun::session`], [`SESSION_INPUT`]); the warnings
+//!   of the checks before the run are in [`ScenarioRun::warnings`].
 //! - A run that stops early fails the scenario, a `look_at` that cannot be applied stops it;
 //!   screenshots are reported as skipped until the runner has an offscreen capture.
 //! - With an output directory the files of the run are written there (`events.jsonl`,
@@ -52,7 +54,6 @@ use crate::scenario::{
     RunRecord, Scenario, ScenarioInput, ScenarioOutcome, ScenarioReport, evaluate,
 };
 
-pub use aim::EYE_CHILDREN;
 pub use files::{REPORT_JSON, SESSION_INPUT, snapshot_file};
 pub use input::{check_input, check_scene_input};
 
@@ -111,6 +112,10 @@ pub struct ScenarioRun {
     pub session: Option<InputRecording>,
     /// Files written in the output directory, relative to it, sorted.
     pub files: Vec<String>,
+    /// The warnings of the checks before the run, which did not stop it: of the format
+    /// (`Scenario::validate`, such as an action held past the end) and of the input (a
+    /// recording made with other bindings, ADR-0162).
+    pub warnings: Vec<Diagnostic>,
 }
 
 /// Why a scenario could not run.
@@ -239,10 +244,11 @@ pub fn run(
     scenario: &Scenario,
     options: &RunnerOptions,
 ) -> Result<ScenarioRun, RunnerError> {
-    check(scenario, options)?;
+    let mut warnings = check(scenario, options)?;
     let file = &options.file;
-    let (prepared, _) =
+    let (prepared, input_warnings) =
         input::prepare(scenario, root, file).map_err(|problems| invalid(file, problems))?;
+    warnings.extend(input_warnings);
     let scene = scenario.scene.to_string();
     let engine = EngineOptions {
         input: prepared.engine,
@@ -273,8 +279,11 @@ pub fn run(
     if problems.iter().any(Diagnostic::is_error) {
         return Err(invalid(file, problems));
     }
+    warnings.extend(problems);
     let mut app = built.app;
-    execute(&mut app, scenario, options, prepared.driver.as_ref())
+    let mut run = execute(&mut app, scenario, options, prepared.driver.as_ref())?;
+    run.warnings = warnings;
+    Ok(run)
 }
 
 /// Runs `scenario` on `app`, which must be the app of its scene right after loading (tick 0)
@@ -285,7 +294,7 @@ pub fn run_app(
     scenario: &Scenario,
     options: &RunnerOptions,
 ) -> Result<ScenarioRun, RunnerError> {
-    check(scenario, options)?;
+    let warnings = check(scenario, options)?;
     if let Some(input) = describe_input(&scenario.input) {
         return Err(RunnerError::App(format!(
             "the scenario `{}` has {input}, but an app given to `run_app` has no input of the \
@@ -308,7 +317,9 @@ pub fn run_app(
             scenario.seed
         )));
     }
-    execute(app, scenario, options, None)
+    let mut run = execute(app, scenario, options, None)?;
+    run.warnings = warnings;
+    Ok(run)
 }
 
 /// `a script of 3 step(s)`, `the recording `recordings/a.input.ron``; `None` without input.
@@ -320,13 +331,13 @@ fn describe_input(input: &ScenarioInput) -> Option<String> {
     }
 }
 
-/// What every run checks first: the rules of the format.
-fn check(scenario: &Scenario, options: &RunnerOptions) -> Result<(), RunnerError> {
+/// What every run checks first: the rules of the format. Returns the warnings.
+fn check(scenario: &Scenario, options: &RunnerOptions) -> Result<Vec<Diagnostic>, RunnerError> {
     let diagnostics: Vec<Diagnostic> = scenario.validate(&options.file);
     if diagnostics.iter().any(Diagnostic::is_error) {
         return Err(invalid(&options.file, diagnostics));
     }
-    Ok(())
+    Ok(diagnostics)
 }
 
 /// Steps the run (feeding a script's frames between ticks), captures what the expectations
@@ -398,6 +409,15 @@ fn execute(
             }
         }
     }
+    if let Some(stop) = &input_stop {
+        // `HeadlessRun::finish` logs only that the run ended early: the input is why.
+        tracing::error!(
+            scenario = %options.file,
+            tick = stop.tick,
+            "the input of the scenario stopped the run: {}",
+            stop.message
+        );
+    }
     let run = headless.finish()?;
     record.errors = run.errors.iter().map(capture::run_error).collect();
     if let Some(stop) = input_stop {
@@ -445,6 +465,7 @@ fn execute(
         run,
         session,
         files,
+        warnings: Vec::new(),
     })
 }
 
