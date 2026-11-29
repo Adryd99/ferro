@@ -926,6 +926,7 @@ dependencies = [
 name = "ferro_render"
 version = "0.1.0"
 dependencies = [
+ "block_compression",
  "bytemuck",
  "ferro_assets",
  "ferro_core",

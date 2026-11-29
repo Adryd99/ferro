@@ -10,7 +10,8 @@
 //! environment (an HDR map through a filtered 64 × 32 copy), and the incident radiance is
 //! projected on SH L2 (the renderer convolves it).
 //! Probes inside geometry are filled from their neighbours. The same input gives the same
-//! bytes with any number of threads, on Windows and Linux.
+//! bytes with any number of threads, on Windows and Linux. Renderer materials become bake
+//! materials with [`BakeMaterial::from_textures`] (the means of their textures, [`mean_linear`]).
 //!
 //! ```
 //! use ferro_render::bake::{self, BakeMaterial, BakeScene, BakeSettings};
@@ -42,6 +43,7 @@ mod ray;
 mod sampling;
 mod scene;
 mod settings;
+mod texture;
 mod tracer;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -59,6 +61,7 @@ pub use fill::BACKFACE_THRESHOLD;
 pub use hash::input_hash;
 pub use scene::{BakeEnvironment, BakeMaterial, BakeScene, BakeTriangle, EquirectImage};
 pub use settings::{BakeSettings, MAX_BOUNCES, MAX_SAMPLES, MAX_THREADS};
+pub use texture::mean_linear;
 
 /// Probes baked so far, reported after each one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

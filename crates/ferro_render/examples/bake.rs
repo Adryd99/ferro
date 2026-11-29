@@ -13,10 +13,13 @@
 //!   see back faces, count as inside geometry and take the light of their neighbours (ADR-0190),
 //!   so the floor and the walls get the light of the probes in the open next to them. A probe
 //!   exactly on a surface would sit on the edge of that test.
-//! - The reference scene keeps its meshes on the GPU, so they are rebuilt here from the
-//!   instance names with the same procedural shapes; materials become their diffuse albedo
-//!   (texture average times tint, linear), metals are black (no diffuse), emitters emit, the
-//!   transparent painted letter is left out (it casts no shadow either, ADR-0101).
+//! - The materials are the reference's own (`Renderer::material`) mapped by
+//!   `BakeMaterial::from_textures` (ADR-0190): diffuse albedo from the mean of the albedo
+//!   texture times the tint, metals black (no diffuse), emitters emit, the transparent painted
+//!   letter left out (it casts no shadow either, ADR-0101). The renderer keeps only GPU copies
+//!   of meshes and textures, so the meshes are rebuilt here from the instance names with the
+//!   same procedural shapes and the textures come from `reference::textures`; the bake stops
+//!   with an error when a mesh's triangle count or a material's texture slots no longer match.
 //! - `--render` writes `<camera>.png` and `<camera>-baked.png` (the final image without and
 //!   with the probes) and `<camera>-probes.png` / `<camera>-probes-baked.png` (the `probes`
 //!   debug view), plus `bake-sheet.png` with all of them. `--style` applies a style file
@@ -40,8 +43,7 @@ use ferro_core::math::Vec3;
 use ferro_render::bake::{
     self, BakeEnvironment, BakeMaterial, BakeProgress, BakeScene, BakeSettings, EquirectImage,
 };
-use ferro_render::demo::srgb;
-use ferro_render::reference::{self, ReferenceScene};
+use ferro_render::reference::{self, ReferenceScene, ReferenceTextures};
 use ferro_render::{
     AdapterRequest, Capture, DebugView, Gpu, RenderScene, RenderSettings, Renderer, procedural,
 };
@@ -121,23 +123,8 @@ fn main() -> ExitCode {
     }
 }
 
-/// Mean linear color of an sRGB texture's top level, weighted by alpha.
-fn mean_albedo(texture: &TextureData) -> [f32; 3] {
-    let mut sum = [0.0f64; 3];
-    let mut weight = 0.0f64;
-    for texel in texture.mips[0].as_chunks::<4>().0 {
-        let alpha = f64::from(texel[3]) / 255.0;
-        let linear = srgb(texel[0], texel[1], texel[2]);
-        for (total, c) in sum.iter_mut().zip(linear) {
-            *total += f64::from(c) * alpha;
-        }
-        weight += alpha;
-    }
-    sum.map(|c| (c / weight.max(1e-9)) as f32)
-}
-
 /// The shape of every reference instance (its mesh was uploaded to the GPU only), or `None`
-/// for instances the bake leaves out.
+/// for a name this example does not know.
 fn mesh_of(name: &str) -> Option<MeshData> {
     let block = |x, y, z| procedural::block(Vec3::new(x, y, z));
     Some(match name {
@@ -152,35 +139,29 @@ fn mesh_of(name: &str) -> Option<MeshData> {
         barrel if barrel.starts_with("barrel_") => procedural::cylinder(0.35, 1.0, 32),
         pipe if pipe.starts_with("pipe_") => procedural::cylinder(0.06, 1.0, 16),
         reference::ENEMY => procedural::capsule(0.32, 1.16, 32, 12),
-        // The painted letter is a transparent decal: no shadow, no bounce.
         _ => return None,
     })
 }
 
-/// The bake material of every reference instance: diffuse albedo, emission for the emitters.
-fn material_of(name: &str, textures: &reference::ReferenceTextures) -> BakeMaterial {
-    let emit = |albedo: [f32; 3], emissive: [f32; 3]| {
-        BakeMaterial::emitter([0, 1, 2].map(|i| albedo[i] * emissive[i]))
-    };
+/// The CPU data of the albedo texture of a reference instance (its material holds only the
+/// handle of the GPU copy), `None` for instances without one.
+fn albedo_of<'a>(name: &str, textures: &'a ReferenceTextures) -> Option<&'a TextureData> {
     match name {
-        "floor" => BakeMaterial::diffuse(mean_albedo(&textures.floor)),
-        wall if wall.starts_with("wall_") => BakeMaterial::diffuse(mean_albedo(&textures.wall)),
-        "cover" => BakeMaterial::diffuse(srgb(156, 150, 140)),
-        crate_name if crate_name.starts_with("crate_") => {
-            BakeMaterial::diffuse(mean_albedo(&textures.crate_planks))
-        }
-        barrel if barrel.starts_with("barrel_") => BakeMaterial::diffuse(srgb(78, 110, 150)),
-        reference::ENEMY => BakeMaterial::diffuse(srgb(228, 46, 38)),
-        "sign" => emit(mean_albedo(&textures.sign), [6.0, 4.6, 2.2]),
-        "lamp_warm" => emit([1.0; 3], [9.0, 6.5, 3.5]),
-        "lamp_spot" => emit([1.0; 3], [6.0, 5.6, 4.8]),
-        // Metal (pipes, the sign frame): no diffuse reflection.
-        _ => BakeMaterial::diffuse([0.0; 3]),
+        "floor" => Some(&textures.floor),
+        wall if wall.starts_with("wall_") => Some(&textures.wall),
+        crate_name if crate_name.starts_with("crate_") => Some(&textures.crate_planks),
+        "sign" => Some(&textures.sign),
+        "letter_a" => Some(&textures.letter),
+        _ => None,
     }
 }
 
-/// The bake input of the reference scene: its instances, sun, lights and HDR sky.
-fn bake_scene(reference: &ReferenceScene) -> Result<BakeScene, Box<dyn Error>> {
+/// The bake input of the reference scene: its instances with their own materials, its sun,
+/// lights and HDR sky.
+fn bake_scene(
+    renderer: &Renderer,
+    reference: &ReferenceScene,
+) -> Result<BakeScene, Box<dyn Error>> {
     let textures = reference::textures();
     let sky = EquirectImage::from_texture(&reference::sky_image(reference::SKY_WIDTH))?;
     let mut scene = BakeScene {
@@ -194,12 +175,28 @@ fn bake_scene(reference: &ReferenceScene) -> Result<BakeScene, Box<dyn Error>> {
         ..BakeScene::default()
     };
     for (instance, name) in reference.scene.instances.iter().zip(&reference.names) {
-        let Some(mesh) = mesh_of(name) else {
+        let desc = renderer
+            .material(instance.material)
+            .ok_or_else(|| format!("reference instance `{name}`: no material"))?;
+        let material = BakeMaterial::from_textures(desc, albedo_of(name, &textures), None)
+            .map_err(|err| format!("reference instance `{name}`: {err}"))?;
+        // Transparent surfaces cast no shadow and bounce no light.
+        let Some(material) = material else {
             continue;
         };
-        let material = u32::try_from(scene.materials.len())?;
-        scene.materials.push(material_of(name, &textures));
-        scene.add_mesh(&mesh, instance.transform, material)?;
+        let mesh = mesh_of(name).ok_or_else(|| format!("unknown reference instance `{name}`"))?;
+        let triangles = u32::try_from(mesh.indices.len() / 3)?;
+        let uploaded = renderer.mesh_triangles(instance.mesh);
+        if uploaded != Some(triangles) {
+            return Err(format!(
+                "reference instance `{name}`: the renderer's mesh has {uploaded:?} triangles, \
+                 the copy of this example {triangles}"
+            )
+            .into());
+        }
+        let index = u32::try_from(scene.materials.len())?;
+        scene.materials.push(material);
+        scene.add_mesh(&mesh, instance.transform, index)?;
     }
     Ok(scene)
 }
@@ -287,7 +284,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     std::fs::create_dir_all(&options.out)?;
     let mut renderer = Renderer::new(Gpu::new(&options.request)?)?;
     let reference = reference::build(&mut renderer)?;
-    let scene = bake_scene(&reference)?;
+    let scene = bake_scene(&renderer, &reference)?;
     let settings = options.settings;
 
     let step = AtomicUsize::new(0);
