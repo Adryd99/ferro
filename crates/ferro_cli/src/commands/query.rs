@@ -91,6 +91,8 @@ pub fn run(args: &QueryArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
 /// The evaluator of `state.query` in a live session (ADR-0210): the result of `ferro query`
 /// (`expression`, `paths`, `entities`, `count`, `matches`) on the snapshot of the state, with
 /// the same rules and diagnostics.
+// Only the windowed `ferro run --live` serves the protocol; a headless build has no window.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
 pub(crate) fn live_query(snapshot: &Snapshot, expression: &str) -> Result<Value, QueryFailure> {
     let into = |failure: Failure| QueryFailure {
         message: failure.message,
