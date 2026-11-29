@@ -1,0 +1,64 @@
+//! The order of the trainer's systems among the engine's (ADR-0121, ADR-0140, ADR-0170): the
+//! session and the trigger after the eye's pitch and before the engine fires; damage, bots and
+//! the end of rounds after the shots, before the physics.
+
+use angle_trainer::GAME;
+use ferro_app::Phase;
+
+#[test]
+fn the_trainer_systems_run_in_their_places() {
+    let app = GAME
+        .builder()
+        .build()
+        .unwrap_or_else(|error| panic!("{error}"));
+    let of = |phase: Phase| -> Vec<String> {
+        app.systems()
+            .into_iter()
+            .filter(|system| system.phase == phase)
+            .map(|system| system.name)
+            .collect()
+    };
+    assert_eq!(
+        of(Phase::PreUpdate),
+        ["gameplay_eye_pitch", "trainer_session", "trainer_trigger"]
+    );
+    assert_eq!(
+        of(Phase::Gameplay),
+        [
+            "gameplay_fire_hitscan",
+            "trainer_damage",
+            "bot_peek",
+            "bot_sight",
+            "bot_fire",
+            "trainer_round_end"
+        ]
+    );
+    let registry = app.world().registry();
+    for component in [
+        "Angle",
+        "BotRound",
+        "Difficulty",
+        "SessionPlan",
+        "SessionState",
+        "Weapon",
+        "WeaponState",
+    ] {
+        assert!(registry.contains(component), "{component}");
+        assert!(
+            registry.schema(component).is_ok(),
+            "{component} has a schema"
+        );
+    }
+    let events = registry.event_names();
+    for event in [
+        "BotShot",
+        "Damage",
+        "Kill",
+        "ReloadStarted",
+        "RoundEnded",
+        "RoundStarted",
+        "SessionEnded",
+    ] {
+        assert!(events.contains(&event), "{event}");
+    }
+}

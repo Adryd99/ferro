@@ -103,14 +103,14 @@ drill, chiuse da muri alti 3 m, con il giocatore che parte in fondo a ciascuna g
 | doppio angolo | `angle_double_left`, `angle_double_right` | una porta con due coperture: il giocatore non sa da che lato |
 | box | `angle_box` | una cassa alta 2 m nel mezzo: il bot esce da un lato |
 
-I pezzi sono prefab modulari a misura fissa in `prefabs/blockout/` (muro da 4, 2 e 1 m, angolo
-0,4 × 0,4, cassa da 2 m, pavimento 8 × 8): ognuno ha il `Collider` della sua misura con
-l'origine a terra e un figlio `mesh` che disegna la stessa forma, così una scena li posa con
-posizione e rotazione, senza scala né collider da riscrivere (la fisica non ha scala, ADR-0040).
-Materiali stilizzati solo con tinte e parametri di stile (`materials/blockout_*.ron`): muri chiari,
-pavimento più scuro, coperture e cassa in colori d'accento leggibili. Niente texture: verranno
-generate proceduralmente o importate (M7). Le camere per gli screenshot arrivano quando il
-componente `Camera` è in `main` (onda del runtime).
+I pezzi sono prefab modulari a misura fissa in `prefabs/blockout/` (muro da 4, 2 e 1 m,
+copertura da 2 m, angolo 0,4 × 0,4, cassa da 2 m, pavimento 8 × 8): ognuno ha il `Collider`
+della sua misura con l'origine a terra e un figlio `mesh` che disegna la stessa forma, così una
+scena li posa con posizione e rotazione, senza scala né collider da riscrivere (la fisica non ha
+scala, ADR-0040). Materiali stilizzati solo con tinte e parametri di stile
+(`materials/blockout_*.ron`): muri chiari, pavimento più scuro, coperture e cassa in colori
+d'accento leggibili. Niente texture: verranno generate proceduralmente o importate (M7). Le
+camere per gli screenshot arrivano quando il componente `Camera` è in `main` (onda del runtime).
 
 ## Alternative considerate
 
