@@ -17,9 +17,10 @@
 //! - The engine's content: [`MeshRenderer`] with a mesh or a [`Primitive`], [`Material`] files,
 //!   the [`Environment`] (sky image or procedural [`Sky`], sun, probes) and [`Style`] resources
 //!   (ADR-0096, ADR-0113), the [`Camera`], [`PointLight`] and [`SpotLight`] components
-//!   (ADR-0110) and the enemy [`Highlight`] (ADR-0101, ADR-0113), registered by [`register`];
-//!   the loader checks their ranges where they are written ([`component_issues`],
-//!   [`Environment::issues`]).
+//!   (ADR-0110), the enemy [`Highlight`] (ADR-0101, ADR-0113) and the effects: the
+//!   [`ParticleEmitter`], the static [`Decal`] and the [`ShotEffects`] of a shooter with its
+//!   [`BulletHole`] (ADR-0154, ADR-0155), registered by [`register`]; the loader checks their
+//!   ranges where they are written ([`component_issues`], [`Environment::issues`]).
 //! - [`ContentKind`] detects, checks and gives the JSON Schema of each format (`ferro
 //!   validate`, `ferro schema`); [`SceneData::dependencies`] drives hot reload (ADR-0098).
 //!
@@ -47,6 +48,7 @@
 //! ```
 
 mod camera;
+mod decal;
 mod environment;
 mod error;
 mod format;
@@ -58,11 +60,14 @@ mod limits;
 mod load;
 mod material;
 mod mesh;
+mod particle;
 mod register;
 mod scene_data;
+mod shot;
 mod transform;
 
 pub use camera::Camera;
+pub use decal::{Decal, DecalCell, DecalFade, DecalImage, MAX_DECAL_NORMAL_STRENGTH};
 pub use environment::{Environment, Sky, Style, Sun};
 pub use error::LoadError;
 pub use hierarchy::{Attachment, propagate_transforms};
@@ -73,6 +78,8 @@ pub use limits::{FieldIssue, component_issues};
 pub use load::{check_prefab, load_material, load_scene};
 pub use material::{Material, MaterialIssue, MaterialModel, StyleParams};
 pub use mesh::{MeshRenderer, Primitive};
+pub use particle::ParticleEmitter;
 pub use register::{RESERVED_COMPONENTS, register};
 pub use scene_data::{Dependency, EntityData, SceneData};
+pub use shot::{BulletHole, DEFAULT_TRACER_SPEED, MAX_SHOT_EFFECT_FILES, ShotEffects};
 pub use transform::{Scale, TransformDesc, TransformError};

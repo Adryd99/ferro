@@ -87,6 +87,9 @@ pub struct Material {
     pub alpha_cutoff: f32,
     /// `Transparent`: multiplies the albedo alpha (0 invisible, 1 as the texture).
     pub opacity: f32,
+    /// Whether decals (bullet holes, dirt, signage) show on the surface: off for characters
+    /// (ADR-0153); only opaque lit models (`StandardPbr`, `Foliage`) receive them.
+    pub receive_decals: bool,
     /// Stylization parameters.
     pub style: StyleParams,
     /// Texture coordinate scale (tiling).
@@ -107,6 +110,7 @@ impl Default for Material {
             emissive: [0.0; 3],
             alpha_cutoff: 0.5,
             opacity: 1.0,
+            receive_decals: true,
             style: StyleParams::default(),
             uv_scale: [1.0; 2],
         }
@@ -270,6 +274,7 @@ Material(
         assert_eq!(material.uv_scale, [1.0; 2]);
         assert_eq!(material.alpha_cutoff, 0.5);
         assert_eq!(material.opacity, 1.0);
+        assert!(material.receive_decals);
         assert_eq!(material.style.specular_clamp, 1.0);
         assert_eq!(material.style.saturation, 1.0);
         let parsed: Material = RonSlice::document("m.ron", "Material()")
@@ -289,6 +294,10 @@ Material(
             .parse()
             .expect("ok");
         assert_eq!((glass.alpha_cutoff, glass.opacity), (0.5, 0.25));
+        let skin: Material = RonSlice::document("m.ron", "Material(receive_decals: false)")
+            .parse()
+            .expect("ok");
+        assert!(!skin.receive_decals);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Range checks of the engine's content components (cameras, lights and highlights, ADR-0110,
-//! ADR-0113): every value outside its limits is reported with the field, what a valid value
-//! looks like and what was found, so the loader can point at it in the file.
+//! ADR-0113; particle emitters, decals and shot effects, ADR-0154, ADR-0155): every value
+//! outside its limits is reported with the field, what a valid value looks like and what was
+//! found, so the loader can point at it in the file.
 
 use std::fmt;
 
@@ -8,8 +9,11 @@ use ferro_ecs::Component;
 use serde_json::Value;
 
 use crate::camera::Camera;
+use crate::decal::Decal;
 use crate::highlight::Highlight;
 use crate::light::{PointLight, SpotLight};
+use crate::particle::ParticleEmitter;
+use crate::shot::ShotEffects;
 
 /// A field of a content value outside its valid range.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,8 +101,9 @@ fn is_non_negative(value: f32) -> bool {
 }
 
 /// The range issues of `value`, the registry's JSON form of the component `component`, for the
-/// components that have limits (`Camera`, `PointLight`, `SpotLight`, `Highlight`); `None` for
-/// the others or a value that is not of the component's type (the registry reports that).
+/// components that have limits (`Camera`, `PointLight`, `SpotLight`, `Highlight`,
+/// `ParticleEmitter`, `Decal`, `ShotEffects`); `None` for the others or a value that is not of
+/// the component's type (the registry reports that).
 pub fn component_issues(component: &str, value: &Value) -> Option<Vec<FieldIssue>> {
     fn parse<T: serde::de::DeserializeOwned>(value: &Value) -> Option<T> {
         serde_json::from_value(value.clone()).ok()
@@ -108,6 +113,9 @@ pub fn component_issues(component: &str, value: &Value) -> Option<Vec<FieldIssue
         PointLight::NAME => parse::<PointLight>(value).map(|light| light.issues()),
         SpotLight::NAME => parse::<SpotLight>(value).map(|light| light.issues()),
         Highlight::NAME => parse::<Highlight>(value).map(|highlight| highlight.issues()),
+        ParticleEmitter::NAME => parse::<ParticleEmitter>(value).map(|emitter| emitter.issues()),
+        Decal::NAME => parse::<Decal>(value).map(|decal| decal.issues()),
+        ShotEffects::NAME => parse::<ShotEffects>(value).map(|effects| effects.issues()),
         _ => None,
     }
 }
@@ -166,6 +174,21 @@ mod tests {
         );
         assert_eq!(component_issues("Camera", &json!({})), Some(Vec::new()));
         assert_eq!(component_issues("MeshRenderer", &json!({})), None);
+        let decal = component_issues("Decal", &json!({"image": {"Cell": "Dirt"}, "opacity": 3}));
+        assert_eq!(
+            decal.map(|issues| issues.iter().map(|i| i.field).collect::<Vec<_>>()),
+            Some(vec!["opacity"])
+        );
+        let shot = component_issues("ShotEffects", &json!({"hole": {"size": 0}}));
+        assert_eq!(
+            shot.map(|issues| issues.iter().map(|i| i.field).collect::<Vec<_>>()),
+            Some(vec!["hole.size"])
+        );
+        let emitter = component_issues(
+            "ParticleEmitter",
+            &json!({"effect": "particles/a.ron", "start_delay": 1.0}),
+        );
+        assert_eq!(emitter, Some(Vec::new()));
         assert_eq!(
             component_issues("PointLight", &json!({"range": "far"})),
             None,
