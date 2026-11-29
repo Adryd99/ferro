@@ -7,8 +7,10 @@
 //! draws each frame with `Renderer::render_to_surface_with` and the session's draw list as the
 //! UI overlay (ADR-0027), captures the cursor while the player plays, follows resizes, replaces
 //! a lost surface (or one whose vsync changed) after dropping the old one, and waits for the
-//! frame cap. The logic it drives lives in the session and is tested there; this adapter opens
-//! a real window and is checked by hand (`docs/milestones/M3.md`).
+//! frame cap. After each frame it gives the session the frame for the screenshots of the live
+//! protocol (`Session::capture_live`, ADR-0210). The logic it drives lives in the session and
+//! is tested there; this adapter opens a real window and is checked by hand
+//! (`docs/milestones/M3.md`).
 
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -25,7 +27,9 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{CursorGrabMode, Fullscreen, Window, WindowId};
 
 use crate::render::UiOverlay;
-use crate::session::{FrameTimings, Session, SessionError, SessionInput, SessionReport};
+use crate::session::{
+    FrameTimings, FrameView, Session, SessionError, SessionInput, SessionReport,
+};
 
 /// How the window opens.
 #[derive(Debug, Clone)]
@@ -326,11 +330,22 @@ impl Runner {
                 let timings = FrameTimings { extract, render };
                 if let Err(error) = self.session.presented(timings, Some(&metrics)) {
                     self.fail(event_loop, WindowError::Session(error));
+                    return;
                 }
+                // The screenshots of the live protocol (ADR-0210): this frame, drawn again.
+                let shown = frame.as_ref().ok().map(|frame| FrameView {
+                    scene: &frame.scene,
+                    settings: &settings,
+                    ui: &draw,
+                    size: (width, height),
+                    camera: &frame.camera_name,
+                });
+                self.session.capture_live(renderer, shown);
             }
             Ok(None) => {
                 self.idle = true;
                 self.session.skipped();
+                self.session.capture_live(renderer, None);
             }
             Err(RenderError::SurfaceLost) => {
                 tracing::warn!("the window surface was lost: creating a new one");

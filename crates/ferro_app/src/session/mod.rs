@@ -19,7 +19,13 @@
 //!    [`Session::skipped`].
 //!
 //! [`Session::finish`] saves the recording and writes the run files.
+//!
+//! With [`SessionOptions::live`] the session also serves the live protocol (ADR-0210): the
+//! calls queued by its server are executed at the start of [`Session::advance`], between two
+//! ticks, and the screenshots they ask for are taken by [`Session::capture_live`] after the
+//! frame.
 
+mod live;
 mod notice;
 mod pace;
 mod screens;
@@ -45,6 +51,7 @@ use ferro_scene::{Attachment, Camera, Dependency};
 use ferro_ui::{DrawList, MenuAction, MenuEvent, MenuInput, MenuStack, Screen, ScreenSize, Values};
 use thiserror::Error;
 
+pub use self::live::{FrameView, LiveSummary};
 pub use self::notice::{MAX_LINES, Notice, Notices};
 pub use self::pace::{FrameLimiter, FrameStats, IDLE_FRAME_WAIT};
 pub use self::screens::{
@@ -59,6 +66,7 @@ use crate::app::App;
 use crate::engine::{AudioOutput, EngineInput, EngineOptions};
 use crate::game::{Game, SceneAppError};
 use crate::headless::{RunIssue, RunOptions, RunReport};
+use crate::live::LiveOptions;
 use crate::output::{FrameLine, OutputError, nanos};
 use crate::recorder::RunRecorder;
 use crate::render::{
@@ -105,11 +113,13 @@ pub struct SessionOptions {
     pub hot_reload: bool,
     /// Changes the world after every build (`--set`).
     pub prepare: Option<Prepare>,
+    /// Serves the live protocol (ADR-0210) with this server, started by the caller.
+    pub live: Option<LiveOptions>,
 }
 
 impl SessionOptions {
     /// Plays `scene` with the defaults: its seed and default camera, default settings, the null
-    /// audio backend, no recording, no run files, no limits, no hot reload.
+    /// audio backend, no recording, no run files, no limits, no hot reload, no live protocol.
     pub fn new(scene: AssetPath) -> Self {
         Self {
             scene,
@@ -125,6 +135,7 @@ impl SessionOptions {
             frames: None,
             hot_reload: false,
             prepare: None,
+            live: None,
         }
     }
 }
@@ -142,6 +153,7 @@ impl fmt::Debug for SessionOptions {
             .field("ticks", &self.ticks)
             .field("frames", &self.frames)
             .field("hot_reload", &self.hot_reload)
+            .field("live", &self.live)
             .finish_non_exhaustive()
     }
 }
@@ -278,6 +290,19 @@ pub struct SessionReport {
     pub recording: Option<RecordingReport>,
     /// What hot reload did.
     pub reloads: ReloadCounts,
+    /// What the live protocol did, if the session served it (ADR-0210).
+    pub live: Option<LiveSummary>,
+}
+
+/// What running one tick of a session did.
+enum TickOutcome {
+    /// The tick ran and was recorded.
+    Ran,
+    /// The `--ticks` limit was reached: no tick ran.
+    Limit,
+    /// The run is over (a system panicked, the state could not be serialized): the issue that
+    /// stopped it, if any.
+    Stopped(Option<RunIssue>),
 }
 
 /// A game session (ADR-0112); see the module documentation.
@@ -326,6 +351,8 @@ pub struct Session {
     watcher: Option<ContentWatcher>,
     /// Messages logged once (extract issues, missing values, unhandled actions).
     logged: BTreeSet<String>,
+    /// The live protocol, if served (ADR-0210).
+    live: Option<live::LiveLink>,
 }
 
 impl fmt::Debug for Session {
@@ -350,6 +377,7 @@ impl Session {
         mut options: SessionOptions,
     ) -> Result<Self, SessionError> {
         let mut prepare = options.prepare.take();
+        let live = options.live.take().map(live::LiveLink::new);
         let (mut app, dependencies) = build(
             &game,
             &root,
@@ -426,6 +454,7 @@ impl Session {
             reloads: ReloadCounts::default(),
             watcher,
             logged: BTreeSet::new(),
+            live,
         })
     }
 
@@ -506,9 +535,11 @@ impl Session {
     }
 
     /// The render settings of the frames: the defaults with the look of the last extracted
-    /// frame, the scene's style file (ADR-0105, ADR-0113), which hot reload keeps current.
+    /// frame, the scene's style file (ADR-0105, ADR-0113), which hot reload keeps current, and
+    /// the style values set through the live protocol on top (ADR-0210).
     pub fn render_settings(&self) -> RenderSettings {
-        self.look.settings(RenderSettings::default())
+        self.live_render_settings()
+            .unwrap_or_else(|| self.look.settings(RenderSettings::default()))
     }
 
     /// Handles one input of the player at the clock time `now`.
@@ -652,22 +683,7 @@ impl Session {
             Ok(change) => {
                 self.notices.clear("settings");
                 tracing::info!(setting = key, value = %value, "setting changed");
-                match change {
-                    SettingChange::Sensitivity => {
-                        let world = self.app.world_mut();
-                        let current = world
-                            .get_resource::<LookSettings>()
-                            .map(|look| *look)
-                            .unwrap_or_default();
-                        world.insert_resource(LookSettings {
-                            sensitivity: self.settings.sensitivity,
-                            ..current
-                        });
-                    }
-                    SettingChange::Volume => set_volume(self.app.world_mut(), &self.settings),
-                    SettingChange::Vsync => self.vsync_changed = true,
-                    SettingChange::Fov | SettingChange::FrameCap => {}
-                }
+                self.setting_changed(change);
             }
             Err(message) => {
                 self.notices.set(
@@ -681,7 +697,29 @@ impl Session {
         }
     }
 
-    /// Starts a frame at the clock time `now`: runs the ticks due (each after the events of its
+    /// The side effects of a setting the player's settings already hold (menu or live
+    /// protocol): the world's look settings, the master volume, a new surface for vsync.
+    fn setting_changed(&mut self, change: SettingChange) {
+        match change {
+            SettingChange::Sensitivity => {
+                let world = self.app.world_mut();
+                let current = world
+                    .get_resource::<LookSettings>()
+                    .map(|look| *look)
+                    .unwrap_or_default();
+                world.insert_resource(LookSettings {
+                    sensitivity: self.settings.sensitivity,
+                    ..current
+                });
+            }
+            SettingChange::Volume => set_volume(self.app.world_mut(), &self.settings),
+            SettingChange::Vsync => self.vsync_changed = true,
+            SettingChange::Fov | SettingChange::FrameCap => {}
+        }
+    }
+
+    /// Starts a frame at the clock time `now`: first serves the calls of the live protocol
+    /// (between two ticks, ADR-0210), then runs the ticks due (each after the events of its
     /// interval and after the extract keeps the poses, ADR-0110) and gives the open tick its
     /// events. Nothing runs while paused.
     ///
@@ -691,6 +729,7 @@ impl Session {
     /// written by [`Session::finish`]), [`SessionError::Output`] if a run file cannot be
     /// written.
     pub fn advance(&mut self, now: Duration) -> Result<Advance, SessionError> {
+        self.serve_live(now);
         self.frame_time = self
             .frame_start
             .map_or(Duration::ZERO, |start| now.saturating_sub(start));
@@ -700,21 +739,11 @@ impl Session {
         let mut ran = 0;
         let mut stopped = None;
         for events in frame.ticks {
-            if self
-                .tick_limit
-                .is_some_and(|limit| self.completed_ticks() >= limit)
-            {
-                break;
-            }
-            push_live(self.app.world_mut(), events);
-            self.extract.begin_tick(self.app.world());
-            let Some(recorder) = self.recorder.as_mut() else {
-                break;
-            };
-            match recorder.step(&mut self.app)? {
-                Some(_) => ran += 1,
-                None => {
-                    stopped = recorder.failure().cloned();
+            match self.run_tick(events)? {
+                TickOutcome::Ran => ran += 1,
+                TickOutcome::Limit => break,
+                TickOutcome::Stopped(issue) => {
+                    stopped = issue;
                     break;
                 }
             }
@@ -738,6 +767,27 @@ impl Session {
             return Err(SessionError::Stopped(issue));
         }
         Ok(self.last)
+    }
+
+    /// Runs one tick with `events` pushed into the live input first and the poses kept for the
+    /// extract, through the recorder (the ticks of [`Session::advance`] and of the live `step`),
+    /// unless the `--ticks` limit was reached.
+    fn run_tick(&mut self, events: Vec<RawEvent>) -> Result<TickOutcome, OutputError> {
+        if self
+            .tick_limit
+            .is_some_and(|limit| self.completed_ticks() >= limit)
+        {
+            return Ok(TickOutcome::Limit);
+        }
+        push_live(self.app.world_mut(), events);
+        self.extract.begin_tick(self.app.world());
+        let Some(recorder) = self.recorder.as_mut() else {
+            return Ok(TickOutcome::Stopped(None));
+        };
+        Ok(match recorder.step(&mut self.app)? {
+            Some(_) => TickOutcome::Ran,
+            None => TickOutcome::Stopped(recorder.failure().cloned()),
+        })
     }
 
     /// Ticks run in the current world.
@@ -895,17 +945,22 @@ impl Session {
         draw
     }
 
-    /// The runner's values of the UI keys.
-    fn runner_values(&self) -> Values {
+    /// The field of view of the camera the frames are seen from, without the setting.
+    fn camera_fov(&self) -> f32 {
         let world = self.app.world();
-        let camera_fov = select_camera(world, &self.camera)
+        select_camera(world, &self.camera)
             .ok()
             .and_then(|camera| {
                 world
                     .get::<Camera>(camera)
                     .map(|camera| camera.fov_y_degrees)
             })
-            .unwrap_or(DEFAULT_FOV);
+            .unwrap_or(DEFAULT_FOV)
+    }
+
+    /// The runner's values of the UI keys.
+    fn runner_values(&self) -> Values {
+        let camera_fov = self.camera_fov();
         let mut values = Values::new();
         for key in KEYS {
             if let Some(value) = self.settings.value(key, camera_fov) {
@@ -1169,6 +1224,8 @@ impl Session {
     /// If the recording cannot be saved or a run file cannot be written; the run files are
     /// written even when saving the recording fails.
     pub fn finish(mut self) -> Result<SessionReport, SessionError> {
+        // The live server stops first: nothing can change the world while it is saved.
+        let live = self.live.take().map(live::LiveLink::close);
         let recording = self.save_recording();
         let run = match self.recorder.take() {
             Some(recorder) => recorder.finish(&self.app)?,
@@ -1180,6 +1237,7 @@ impl Session {
             skipped_frames: self.skipped,
             recording: recording?,
             reloads: self.reloads,
+            live,
         })
     }
 
