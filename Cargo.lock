@@ -932,6 +932,7 @@ dependencies = [
  "ferro_testkit",
  "half",
  "image",
+ "libm",
  "pollster",
  "schemars",
  "serde",

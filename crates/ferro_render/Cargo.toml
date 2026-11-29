@@ -18,6 +18,8 @@ ferro_assets.workspace = true
 ferro_core.workspace = true
 half.workspace = true
 image.workspace = true
+# Pure-Rust trigonometry for the light probe bake: the same bits on every platform (ADR-0190).
+libm.workspace = true
 pollster.workspace = true
 schemars.workspace = true
 serde.workspace = true

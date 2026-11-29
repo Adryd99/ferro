@@ -3,6 +3,9 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M4
+- Precisata da: [ADR-0190](0190-bake-dei-light-probe.md) (bake della griglia con un path tracer
+  CPU deterministico, probe dentro la geometria), [ADR-0191](0191-file-dei-probe-cotti.md) (file
+  `.probes` binario con intestazione RON, percorso `baked/<scena>.probes`)
 
 ## Contesto
 
