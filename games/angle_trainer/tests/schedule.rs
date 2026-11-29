@@ -1,6 +1,6 @@
-//! The order of the trainer's systems among the engine's (ADR-0121, ADR-0140, ADR-0170): the
-//! session and the trigger after the eye's pitch and before the engine fires; damage, bots and
-//! the end of rounds after the shots, before the physics.
+//! The order of the trainer's systems among the engine's (ADR-0121, ADR-0140, ADR-0170,
+//! ADR-0173): the session and the trigger after the eye's pitch and before the engine fires;
+//! damage, bots, statistics and the end of rounds after the shots, before the physics.
 
 use angle_trainer::GAME;
 use ferro_app::Phase;
@@ -30,6 +30,7 @@ fn the_trainer_systems_run_in_their_places() {
             "bot_peek",
             "bot_sight",
             "bot_fire",
+            "trainer_stats",
             "trainer_round_end"
         ]
     );
@@ -40,6 +41,8 @@ fn the_trainer_systems_run_in_their_places() {
         "Difficulty",
         "SessionPlan",
         "SessionState",
+        "SessionStats",
+        "Settings",
         "Weapon",
         "WeaponState",
     ] {

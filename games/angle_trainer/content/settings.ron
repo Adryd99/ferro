@@ -1,0 +1,31 @@
+// settings.ron: the player's settings (design §12, ADR-0174). They are the player's, not the
+// simulation's: no scene instances this prefab, the state hashes never depend on it, and the
+// game in a window reads it when it starts a play session (`angle_trainer::settings::load`).
+//
+// - sensitivity: imported from a game with the conversions of ferro_input (ADR-0050):
+//   Valorant(0.4) is 0.07° per count × 0.4, Cs2(1.27) is 0.022° per count × 1.27, or engine
+//   units: DegreesPerCount(0.028), CmPer360(cm: 40.8, dpi: 800). It becomes the look settings
+//   of the live input before the session is recorded, so a replay never reads this file.
+// - invert_y: moving the mouse forward looks down.
+// - fov: Valorant (103° horizontal at 16:9), Cs2 (90° horizontal at 4:3, 106.26° at 16:9),
+//   Horizontal(degrees at 16:9) or Vertical(degrees); the vertical field of view stays when the
+//   window's aspect ratio changes. Allowed: 30° to 120° vertical.
+// - crosshair: the HUD's crosshair (ADR-0080), as in Valorant and CS2: color, thickness, length
+//   and gap in pixels of a 1920 x 1080 screen, center dot, black outline.
+Prefab(
+    components: {
+        "Settings": (
+            sensitivity: Valorant(0.4),
+            invert_y: false,
+            fov: Valorant,
+            crosshair: (
+                color: "#00FFFF",
+                thickness: 2.0,
+                length: 5.0,
+                gap: 2.0,
+                dot: false,
+                outline: (thickness: 1.0, opacity: 0.5),
+            ),
+        ),
+    },
+)

@@ -31,6 +31,7 @@ fn plan(length: SessionLength, order: AngleOrder) -> SessionPlan {
         order,
         round_delay_ms: 16,   // 2.048 ticks: 3
         round_timeout_ms: 78, // 9.98 ticks: 10
+        fov: crate::settings::FovSetting::default(),
     }
 }
 

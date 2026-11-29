@@ -16,6 +16,7 @@ use crate::bot::BotRound;
 use crate::components::{BotBrain, Health, Peek, PeekMotion, PeekPhase};
 use crate::difficulty::{Difficulty, draw_ms};
 use crate::problem::Problem;
+use crate::stats::{RoundStats, SessionStats, StatsSummary};
 use crate::ticks::{after, ticks_for_ms};
 use crate::weapon::refill;
 
@@ -24,9 +25,10 @@ use crate::weapon::refill;
 pub const SESSION: &str = "trainer_session";
 
 /// `trainer_session` (phase `PreUpdate`, before the trigger): starts the sessions of the scene
-/// (the first in entity order plays, any other one finishes at once with a problem), then for
-/// every session waiting between rounds either ends it when its time is up or starts the next
-/// round at `next_round_at` (ADR-0172).
+/// (the first in entity order plays, any other one finishes at once with a problem) with empty
+/// [`SessionStats`] next to their state, then for every session waiting between rounds either
+/// ends it when its time is up or starts the next round at `next_round_at` (ADR-0172,
+/// ADR-0173).
 pub fn session(world: &mut World) {
     let time = *world.resource::<SimTime>();
     let new: Vec<(Entity, SessionPlan)> = world
@@ -39,7 +41,7 @@ pub fn session(world: &mut World) {
             .query::<&SessionState>()
             .iter()
             .any(|(_, state)| state.phase != SessionPhase::Finished);
-        let state = if running {
+        let mut state = if running {
             refused(
                 time.tick,
                 vec!["another session of the scene is running".to_owned()],
@@ -49,6 +51,9 @@ pub fn session(world: &mut World) {
         };
         let finished = state.phase == SessionPhase::Finished;
         if finished {
+            state.ended = Some(time.tick);
+        }
+        if finished {
             tracing::warn!(
                 session = world.name_of(entity).unwrap_or("?"),
                 problems = %state.problems.join("; "),
@@ -56,7 +61,7 @@ pub fn session(world: &mut World) {
             );
         }
         // Alive: the query just found it.
-        let _ = world.insert(entity, state);
+        let _ = world.insert_bundle(entity, (state, SessionStats::default()));
         if finished {
             world.send_event(SessionEnded {
                 session: entity,
@@ -65,6 +70,7 @@ pub fn session(world: &mut World) {
                 deaths: 0,
                 timeouts: 0,
                 ticks: 0,
+                stats: StatsSummary::default(),
             });
         }
     }
@@ -85,7 +91,7 @@ pub fn session(world: &mut World) {
 }
 
 /// A session that finished before it started, because of `problems`.
-fn refused(now: Tick, problems: Vec<String>) -> SessionState {
+pub(super) fn refused(now: Tick, problems: Vec<String>) -> SessionState {
     SessionState {
         phase: SessionPhase::Finished,
         round: 0,
@@ -97,6 +103,7 @@ fn refused(now: Tick, problems: Vec<String>) -> SessionState {
         next: 0,
         angle: None,
         started: now,
+        ended: None,
         ends_at: None,
         round_started: now,
         round_ends_at: now,
@@ -353,6 +360,9 @@ fn begin_round(world: &mut World, session: Entity, time: SimTime) {
     state.round_ends_at = after(now, ticks_for_ms(plan.round_timeout_ms, rate).max(1));
     if let Some(slot) = world.get_mut::<SessionState>(session) {
         *slot = state;
+    }
+    if let Some(stats) = world.get_mut::<SessionStats>(session) {
+        stats.current = RoundStats::default();
     }
     world.send_event(RoundStarted {
         angle: angle_entity,

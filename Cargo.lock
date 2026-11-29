@@ -120,11 +120,13 @@ dependencies = [
  "ferro_physics",
  "ferro_scene",
  "ferro_testkit",
+ "ferro_ui",
  "libm",
  "schemars",
  "serde",
  "serde_json",
  "tempfile",
+ "thiserror 2.0.21",
  "tracing",
 ]
 

@@ -1,0 +1,20 @@
+// scenarios/body_shot_does_not_kill.ron: a shot on the body of bot_1 on the course deals the
+// rifle's 40 damage (ADR-0170) and leaves it standing with 110 of its 150 hit points. The view
+// turns to the center of the drawn body (the child `bot_1/body`, 0.75 m high); from the eye the
+// ray meets the front of the body hitbox just above the hips.
+Scenario(
+    scene: "scenes/fps_course.ron",
+    seed: 7,
+    input: Script([
+        (tick: 0, look_at: "bot_1/body"),
+        (tick: 8, look_at: "bot_1/body", action: Fire),
+    ]),
+    run_ticks: 64,
+    expect: [
+        Event(kind: "Shot", by: "player", entity: "bot_1", within_ticks: (8, 8)),
+        Event(kind: "Damage", by: "player", entity: "bot_1", within_ticks: (8, 8)),
+        At(tick: 8, entity: "bot_1", check: "Health.current == 110"),
+        At(tick: 63, entity: "bot_1", check: "Health.current == 110 && Health.max == 150"),
+        NoErrors,
+    ],
+)

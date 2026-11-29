@@ -1,0 +1,26 @@
+// scenarios/peek_shoulder.ron: the shoulder peek of the hard bot in scenes/drills/shoulder.ron
+// (ADR-0171). The round starts at tick 64 with 64 ticks behind cover; from tick 128 the bot goes
+// out 11/256 m per tick along +X, reaches 0.32 m at tick 136 (the 8th step, clamped), stays out
+// for the pause of 64 ticks, turns back at tick 200, is behind cover at tick 208 and goes out
+// again at tick 273. A shoulder shows, the head never does: the bot never sees the player and
+// the player never sees its head.
+Scenario(
+    scene: "scenes/drills/shoulder.ron",
+    seed: 3,
+    run_ticks: 300,
+    expect: [
+        At(tick: 64, entity: "bot_1", check: "BotBrain.peek == 'Shoulder' && BotRound.distance == 0.32 && BotRound.hold_ticks == 64"),
+        At(tick: 128, entity: "bot_1", check: "PeekMotion.phase == 'Out' && PeekMotion.offset == 0"),
+        // 7 steps: 0.30078125 m.
+        At(tick: 135, entity: "bot_1", check: "PeekMotion.phase == 'Out' && PeekMotion.offset > 0.3007 && PeekMotion.offset < 0.3008"),
+        At(tick: 136, entity: "bot_1", check: "PeekMotion.phase == 'Holding' && PeekMotion.offset == 0.32 && PeekMotion.wait_ticks == 64"),
+        At(tick: 150, entity: "bot_1", check: "BotRound.seen_since == null"),
+        At(tick: 199, entity: "bot_1", check: "PeekMotion.phase == 'Holding' && PeekMotion.wait_ticks == 1"),
+        At(tick: 200, entity: "bot_1", check: "PeekMotion.phase == 'Back' && PeekMotion.offset == 0.32"),
+        At(tick: 208, entity: "bot_1", check: "PeekMotion.phase == 'Waiting' && PeekMotion.offset == 0 && PeekMotion.wait_ticks == 64"),
+        At(tick: 273, entity: "bot_1", check: "PeekMotion.phase == 'Out' && PeekMotion.offset == 0"),
+        At(tick: 299, entity: "session", check: "SessionStats.current.visible_at == null"),
+        At(tick: 299, entity: "player", check: "Health.current == null"),
+        NoErrors,
+    ],
+)

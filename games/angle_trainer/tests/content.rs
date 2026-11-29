@@ -87,13 +87,22 @@ fn every_content_file_is_valid() {
             "prefab:prefabs/player.ron",
             "prefab:prefabs/rifle.ron",
             "recording:recordings/course_session.input.ron",
+            "scene:scenes/drills/duel.ron",
+            "scene:scenes/drills/hold.ron",
+            "scene:scenes/drills/jiggle.ron",
+            "scene:scenes/drills/shoulder.ron",
+            "scene:scenes/drills/wide.ron",
             "scene:scenes/fps_course.ron",
             "scene:scenes/range_a.ron",
             "scene:scenes/trainer_map.ron",
             "prefab:sessions/standard.ron",
+            "prefab:settings.ron",
             "prefab:weapons/rifle.ron"
         ]
     );
+    // The player's settings pass the checks of their values too (ADR-0174).
+    angle_trainer::settings::load(&root)
+        .unwrap_or_else(|problems| panic!("settings.ron:\n{}", listing(&problems)));
 }
 
 #[test]
@@ -101,6 +110,11 @@ fn every_content_file_is_used() {
     let root = GAME.content_root();
     let mut used = BTreeSet::new();
     for scene in [
+        "scenes/drills/duel.ron",
+        "scenes/drills/hold.ron",
+        "scenes/drills/jiggle.ron",
+        "scenes/drills/shoulder.ron",
+        "scenes/drills/wide.ron",
         "scenes/fps_course.ron",
         "scenes/range_a.ron",
         "scenes/trainer_map.ron",
@@ -111,16 +125,14 @@ fn every_content_file_is_used() {
         used.extend(data.dependencies.keys().map(ToString::to_string));
     }
     // The bindings of every app of the game (ADR-0140), the session of M6 with the hashes of
-    // its replay on Windows (ADR-0122), and the difficulty presets a session chooses from
-    // (ADR-0172; the standard session uses the medium one).
+    // its replay on Windows (ADR-0122), and the player's settings, which the game in a window
+    // reads outside any scene (ADR-0174). Every difficulty preset is used by a drill.
     used.extend(
         [
-            "difficulty/easy.ron",
-            "difficulty/hard.ron",
-            "difficulty/pro.ron",
             "input/bindings.ron",
             "recordings/course_session.hashes.jsonl",
             "recordings/course_session.input.ron",
+            "settings.ron",
         ]
         .map(str::to_owned),
     );
@@ -359,8 +371,9 @@ fn the_broken_examples_give_the_expected_diagnostics() {
              `CharacterController`, `Collider`, `CollisionLayers`, `Difficulty`, `Eye`, \
              `Health`, `Hitboxes`, `Hitscan`, `InputControlled`, `MeshRenderer`, \
              `MoveIntent`, `MoveState`, `MovementParams`, `PeekMotion`, `PoseHistory`, \
-             `RigidBody`, `SessionPlan`, `SessionState`, `SpawnPoint`, `TickStartView`, \
-             `ViewAngles`, `Weapon`, `WeaponState`, found `BotBrian`)",
+             `RigidBody`, `SessionPlan`, `SessionState`, `SessionStats`, `Settings`, \
+             `SpawnPoint`, `TickStartView`, `ViewAngles`, `Weapon`, `WeaponState`, found \
+             `BotBrian`)",
             "scenes/broken.ron:6:54: error: `BotBrain` has no field `peak`; available: \
              `peek`, `reaction_ms`; did you mean `peek`? (field \
              `entities[0].overrides.BotBrain.peak`, expected one of `peek`, `reaction_ms`, \

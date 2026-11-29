@@ -1,0 +1,29 @@
+// scenarios/peek_wide.ron: the wide peek of the easy bot in scenes/drills/wide.ron (ADR-0171).
+// The round starts at tick 64 with 64 ticks behind cover; from tick 128 the bot goes out 3/128 m
+// per tick along +X (its left, facing the player), its head shows at tick 151 (0.539 m out),
+// it reaches 1.8 m at tick 205 (the 77th step, clamped), stays there for the pause of 64 ticks,
+// turns back at tick 269, is behind cover again at tick 346 and goes out again at tick 411.
+Scenario(
+    scene: "scenes/drills/wide.ron",
+    seed: 3,
+    run_ticks: 420,
+    expect: [
+        Event(kind: "RoundStarted", entity: "angle", within_ticks: (64, 64)),
+        At(tick: 64, entity: "bot_1", check: "BotBrain.peek == 'Wide' && BotRound.distance == 1.8 && BotRound.hold_ticks == 64 && BotRound.cover_ticks == 64"),
+        At(tick: 127, entity: "bot_1", check: "PeekMotion.phase == 'Waiting' && PeekMotion.wait_ticks == 0 && PeekMotion.offset == 0 && Transform.translation.x == -2.75"),
+        At(tick: 128, entity: "bot_1", check: "PeekMotion.phase == 'Out' && PeekMotion.offset == 0"),
+        At(tick: 150, entity: "session", check: "SessionStats.current.visible_at == null"),
+        At(tick: 151, entity: "session", check: "SessionStats.current.visible_at == 151"),
+        At(tick: 160, entity: "bot_1", check: "PeekMotion.phase == 'Out' && PeekMotion.offset == 0.75 && Transform.translation.x == -2"),
+        At(tick: 204, entity: "bot_1", check: "PeekMotion.phase == 'Out' && PeekMotion.offset == 1.78125"),
+        At(tick: 205, entity: "bot_1", check: "PeekMotion.phase == 'Holding' && PeekMotion.offset == 1.8 && PeekMotion.wait_ticks == 64"),
+        At(tick: 268, entity: "bot_1", check: "PeekMotion.phase == 'Holding' && PeekMotion.wait_ticks == 1 && PeekMotion.offset == 1.8"),
+        At(tick: 269, entity: "bot_1", check: "PeekMotion.phase == 'Back' && PeekMotion.offset == 1.8"),
+        At(tick: 300, entity: "bot_1", check: "PeekMotion.phase == 'Back' && PeekMotion.offset > 1.07 && PeekMotion.offset < 1.08"),
+        At(tick: 346, entity: "bot_1", check: "PeekMotion.phase == 'Waiting' && PeekMotion.offset == 0 && PeekMotion.wait_ticks == 64 && Transform.translation.x == -2.75"),
+        At(tick: 410, entity: "bot_1", check: "PeekMotion.phase == 'Waiting' && PeekMotion.wait_ticks == 0"),
+        At(tick: 411, entity: "bot_1", check: "PeekMotion.phase == 'Out' && PeekMotion.offset == 0"),
+        At(tick: 419, entity: "session", check: "SessionState.phase == 'Live' && SessionState.round == 1"),
+        NoErrors,
+    ],
+)

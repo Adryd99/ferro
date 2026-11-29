@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use angle_trainer::{
     BotRound, BotShot, GAME, Health, Kill, Peek, PeekMotion, RoundEnded, RoundOutcome,
-    RoundStarted, SessionEnded, SessionPhase, SessionState, WeaponState, bot_eye, clear_line,
-    player_eye,
+    RoundStarted, RoundStats, SessionEnded, SessionPhase, SessionState, SessionSummary,
+    StatsSummary, WeaponState, bot_eye, clear_line, player_eye,
 };
 use ferro_app::{App, EngineInput, EngineOptions};
 use ferro_core::math::Vec3;
@@ -25,10 +25,10 @@ const MAP: &str = "scenes/trainer_map.ron";
 /// ticks); Windows and Linux must agree. It changes with the map, the standard session, the
 /// medium preset, the player's prefab or the trainer's systems: run the test on both systems,
 /// then update both constants.
-const SESSION_CHAIN: &str = "760fae99e39a93eb";
+const SESSION_CHAIN: &str = "80bb20857d9f197e";
 
 /// State hash at the end of that session; Windows and Linux must agree.
-const SESSION_HASH: &str = "9f4c35997039ed38";
+const SESSION_HASH: &str = "3fe46c6b347d9143";
 
 /// The frame of the next tick, set by the test before every tick: a source fed from outside,
 /// like the scenario runner's (ADR-0162).
@@ -288,9 +288,20 @@ fn each_peek_shows_what_it_should_of_the_bot() {
     }
 }
 
-/// Plays the standard session to its end with the scripted player; returns the hashes, the
-/// events of its rounds and its summary.
-fn whole_session() -> (Vec<Hash64>, Vec<(RoundStarted, RoundEnded)>, SessionEnded) {
+/// A standard session played to its end by the scripted player.
+struct WholeSession {
+    /// The state hash after every tick.
+    hashes: Vec<Hash64>,
+    /// The events of every round.
+    rounds: Vec<(RoundStarted, RoundEnded)>,
+    /// The event of its end.
+    ended: SessionEnded,
+    /// Its JSON summary, taken right after the last tick.
+    summary: SessionSummary,
+}
+
+/// Plays the standard session to its end with the scripted player.
+fn whole_session() -> WholeSession {
     let fed = Fed::default();
     let mut app = map(&fed);
     let mut hashes = Vec::new();
@@ -304,8 +315,13 @@ fn whole_session() -> (Vec<Hash64>, Vec<(RoundStarted, RoundEnded)>, SessionEnde
             let start = started.pop().expect("a round started");
             rounds.push((start, ended.clone()));
         }
-        if let Some(summary) = world.events::<SessionEnded>().first() {
-            return (hashes, rounds, summary.clone());
+        if let Some(ended) = world.events::<SessionEnded>().first() {
+            return WholeSession {
+                hashes,
+                rounds,
+                ended: ended.clone(),
+                summary: SessionSummary::first(world).expect("a session"),
+            };
         }
     }
     panic!("the session never ended");
@@ -313,7 +329,12 @@ fn whole_session() -> (Vec<Hash64>, Vec<(RoundStarted, RoundEnded)>, SessionEnde
 
 #[test]
 fn the_whole_standard_session() {
-    let (hashes, rounds, summary) = whole_session();
+    let WholeSession {
+        hashes,
+        rounds,
+        ended: summary,
+        summary: history,
+    } = whole_session();
     let outcomes: Vec<RoundOutcome> = rounds.iter().map(|(_, ended)| ended.outcome).collect();
     eprintln!(
         "the standard session: {} ticks, rounds {:?}",
@@ -323,6 +344,7 @@ fn the_whole_standard_session() {
             .map(|(start, end)| (start.peek, start.reaction_ms, end.outcome, end.ticks))
             .collect::<Vec<_>>()
     );
+    eprintln!("its statistics: {:?}", summary.stats);
     assert_eq!(rounds.len(), 10);
     assert_eq!(
         (summary.rounds, summary.ticks),
@@ -352,9 +374,49 @@ fn the_whole_standard_session() {
         angles.dedup();
         assert_eq!(angles.len(), 5, "{pass:?}");
     }
+    // The statistics (ADR-0173): the scripted player reacts after the bot's own sight of it, so
+    // in every round it killed, it fired after the head showed; the summary of the session is
+    // that of its rounds, and the JSON history holds them all.
+    for (_, ended) in rounds
+        .iter()
+        .filter(|(_, e)| e.outcome == RoundOutcome::Kill)
+    {
+        let stats = &ended.stats;
+        assert!(stats.visible_at.is_some(), "{ended:?}");
+        assert!(
+            stats.reaction_ms.is_some() && stats.time_to_kill_ms.is_some(),
+            "{ended:?}"
+        );
+        assert!(stats.reaction_ms <= stats.time_to_kill_ms, "{ended:?}");
+        assert!(stats.hits >= 1, "{ended:?}");
+    }
+    let per_round: Vec<RoundStats> = rounds.iter().map(|(_, e)| e.stats.clone()).collect();
+    assert_eq!(summary.stats, StatsSummary::of(&per_round));
+    assert_eq!(summary.stats.rounds, 10);
+    assert_eq!(history.stats, summary.stats);
+    assert_eq!(history.rounds.len(), 10);
+    assert_eq!(history.phase, SessionPhase::Finished);
+    assert_eq!(history.ended, Some(Tick(hashes.len() as u64 - 1)));
+    assert!(
+        history.rounds.iter().all(|r| r.angle.starts_with("angle_")),
+        "angles by name"
+    );
+    assert_eq!(
+        history.difficulty.as_ref().map(|d| d.accuracy),
+        Some(0.3),
+        "the medium bot"
+    );
+    let dir = tempfile::tempdir().expect("a folder");
+    let file = dir.path().join("sessions").join("standard.json");
+    history.write(&file).expect("the summary is written");
+    let back: SessionSummary =
+        serde_json::from_str(&std::fs::read_to_string(&file).expect("the summary reads back"))
+            .expect("a summary");
+    assert_eq!(back, history);
     // Twice the same, and the same on every platform.
-    let (again, _, _) = whole_session();
-    assert_eq!(again, hashes);
+    let again = whole_session();
+    assert_eq!(again.hashes, hashes);
+    assert_eq!(again.summary, history, "the same history");
     let last = *hashes.last().expect("hashes");
     let chained = chain(&hashes);
     eprintln!("the standard session: final hash {last}, chain {chained}");
@@ -395,110 +457,20 @@ fn a_session_restored_in_the_middle_of_a_round_continues_the_same() {
     assert!(restored.world().get::<WeaponState>(weapon).is_some());
 }
 
-/// The scenario of design §9, adapted to the trainer's names: the scene with a player is the
-/// course of the FPS controller, where `bot_1` stands 10 m away. Its expectations are written
-/// as in the design.
-const DESIGN_EXAMPLE: &str = r#"Scenario(
-    scene: "scenes/fps_course.ron",
-    seed: 7,
-    input: Script([
-        (tick: 0,  look_at: "bot_1/head"),
-        (tick: 10, action: Fire),
-    ]),
-    run_ticks: 60,
-    expect: [
-        At(tick: 12, entity: "bot_1", check: "Health.current == 0"),
-        Event(kind: "Kill", by: "player", within_ticks: (10, 14)),
-        NoErrors,
-    ],
-    shots: [12],
-)
-"#;
-
-/// The frame of `tick` for the design's script, from the state after the previous tick: at
-/// tick 0 the view turns to the head of `bot_1` (the runner's `look_at`, ADR-0162), at tick 10
-/// a press of `Fire`.
-fn design_script(world: &World, tick: u64) -> InputFrame {
-    let mut frame = InputFrame::empty(Tick(tick));
-    if tick == 0 {
-        let eye = world
-            .get::<ferro_core::Transform>(entity(world, "player/eye"))
-            .expect("the eye")
-            .translation;
-        let head = world
-            .get::<ferro_core::Transform>(entity(world, "bot_1/head"))
-            .expect("the head")
-            .translation;
-        let view = *world
-            .get::<ViewAngles>(entity(world, "player"))
-            .expect("a view");
-        let (yaw, pitch) = angles_to(eye, head);
-        let per_count = f64::from(LookSettings::default().sensitivity.degrees_per_count());
-        let turn = libm::fmod(f64::from(yaw) - f64::from(view.yaw) + 540.0, 360.0) - 180.0;
-        frame.mouse = [
-            (-turn / per_count) as f32,
-            ((f64::from(view.pitch) - f64::from(pitch)) / per_count) as f32,
-        ];
-    }
-    if tick == 10 {
-        frame.presses.push(Press::new("Fire"));
-    }
-    frame
-}
-
+/// The scenario of design §9 as a content file (`scenarios/bot_dies_to_headshot.ron`, written as
+/// in the design with the trainer's names), run by the scenario runner: the rifle's headshot
+/// kills `bot_1` in the tick of the shot, and the design's screenshot is reported as skipped.
 #[test]
 fn the_design_example_kills_the_bot_with_a_headshot() {
-    use ferro_testkit::scenario::{EventRecord, RunRecord, Scenario, evaluate};
-
-    let scenario = Scenario::parse(DESIGN_EXAMPLE, "scenarios/bot_dies_to_headshot.ron")
-        .unwrap_or_else(|problem| panic!("{problem}"));
-    let fed = Fed::default();
-    let options = EngineOptions {
-        input: EngineInput::Custom {
-            source: Box::new(fed.clone()),
-            look: LookSettings::default(),
-        },
-        ..EngineOptions::default()
-    };
-    let mut app = GAME
-        .scene_app_with(
-            &GAME.content_root(),
-            &scenario.scene,
-            Some(scenario.seed),
-            options,
-        )
-        .unwrap_or_else(|error| panic!("{error}"))
-        .app;
-    let snapshot_ticks = scenario.snapshot_ticks();
-    let mut record = RunRecord::default();
-    for tick in 0..scenario.run_ticks {
-        fed.set(design_script(app.world(), tick));
-        app.tick();
-        let world = app.world();
-        for line in ferro_app::event_lines(world, Tick(tick)).expect("event lines") {
-            let value = serde_json::to_value(&line).expect("a line");
-            let event: EventRecord = serde_json::from_value(value).expect("an event record");
-            record.events.push(event);
-        }
-        if snapshot_ticks.contains(&tick) {
-            let snapshot = world.snapshot().expect("snapshot");
-            record.snapshots.push(ferro_testkit::scenario::Snapshot {
-                tick,
-                entities: snapshot
-                    .entities
-                    .into_iter()
-                    .filter_map(|e| {
-                        let components = e.components.into_iter().collect();
-                        e.name
-                            .map(|name| (name, serde_json::Value::Object(components)))
-                    })
-                    .collect(),
-            });
-        }
-    }
-    let report = evaluate(&scenario, &record);
-    report.assert_passed();
-    let kills: Vec<&EventRecord> = record.events.iter().filter(|e| e.kind == "Kill").collect();
+    let run = ferro_testkit::runner::run_file(&GAME, "scenarios/bot_dies_to_headshot.ron")
+        .unwrap_or_else(|error| panic!("{error}"));
+    run.result.report.assert_passed();
+    let kills: Vec<_> = run
+        .record
+        .events
+        .iter()
+        .filter(|event| event.kind == "Kill")
+        .collect();
     assert_eq!(kills.len(), 1);
     assert_eq!(
         (
@@ -507,5 +479,11 @@ fn the_design_example_kills_the_bot_with_a_headshot() {
             kills[0].by.as_deref()
         ),
         (10, Some("bot_1"), Some("player"))
+    );
+    assert_eq!(kills[0].fields["data"]["part"], "head");
+    assert_eq!(
+        run.record.skipped_shots.len(),
+        1,
+        "the screenshot of tick 12"
     );
 }

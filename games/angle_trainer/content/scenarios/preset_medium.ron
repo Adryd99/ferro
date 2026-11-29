@@ -1,0 +1,18 @@
+// scenarios/preset_medium.ron: the medium preset applied (ADR-0172). scenes/drills/jiggle.ron
+// plays difficulty/medium.ron with three free values (only jiggles, fixed pauses): the other
+// fields are the preset's, and the round of tick 64 gives them to the bot in ticks at 128 Hz.
+Scenario(
+    scene: "scenes/drills/jiggle.ron",
+    seed: 3,
+    run_ticks: 65,
+    expect: [
+        // The preset with the free values of the scene, field by field.
+        At(tick: 0, entity: "session/difficulty", check: "Difficulty.accuracy == 0.3 && Difficulty.peek_speed == 4.5 && Difficulty.damage == 30 && Difficulty.fire_interval_ms == 250 && Difficulty.reaction_ms[0] == 300 && Difficulty.reaction_ms[1] == 450"),
+        At(tick: 0, entity: "session/difficulty", check: "Difficulty.peek_weights.jiggle == 1 && Difficulty.peek_weights.wide == 0 && Difficulty.cover_pause_ms[0] == 500"),
+        Event(kind: "RoundStarted", entity: "angle", within_ticks: (64, 64)),
+        // 250 ms between shots are 32 ticks; a reaction of 300 to 450 ms is 39 to 58 ticks.
+        At(tick: 64, entity: "bot_1", check: "BotRound.active && BotRound.accuracy == 0.3 && BotRound.speed == 4.5 && BotRound.damage == 30 && BotRound.fire_interval_ticks == 32"),
+        At(tick: 64, entity: "bot_1", check: "BotRound.reaction_ticks >= 39 && BotRound.reaction_ticks <= 58 && BotBrain.reaction_ms >= 300 && BotBrain.reaction_ms <= 450"),
+        NoErrors,
+    ],
+)

@@ -1,9 +1,9 @@
 //! Sessions and rounds (ADR-0172): a session file's plan, the state of the session on its
-//! entity, and the events of rounds and sessions.
+//! entity, and the events of rounds and sessions, with the statistics of ADR-0173.
 //!
 //! [`session`] (phase `PreUpdate`) starts sessions and rounds and places the bot and the
 //! player; [`round_end`] (the last trainer system of `Gameplay`) ends rounds on a kill, a death
-//! or a timeout and ends the session.
+//! or a timeout, keeps their statistics and ends the session.
 
 mod end;
 mod start;
@@ -18,6 +18,8 @@ pub use start::{SESSION, session};
 
 use crate::components::Peek;
 use crate::problem::Problem;
+use crate::settings::FovSetting;
+use crate::stats::{RoundStats, StatsSummary};
 
 /// A session's plan, the component of a session file (`sessions/standard.ron`), whose child
 /// `difficulty` gives the bot's parameters (ADR-0172).
@@ -42,6 +44,10 @@ pub struct SessionPlan {
     pub round_delay_ms: u32,
     /// A round without a kill or a death ends after this long, in milliseconds.
     pub round_timeout_ms: u32,
+    /// The field of view the statistics give the player, at 16:9: when the bot's head is in
+    /// the view (ADR-0173). Not the player's settings, which are not simulated state.
+    #[serde(default)]
+    pub fov: FovSetting,
 }
 
 fn default_bot() -> String {
@@ -132,6 +138,9 @@ pub struct SessionState {
     pub angle: Option<Entity>,
     /// The tick the session started.
     pub started: Tick,
+    /// The last tick of a session that is over.
+    #[serde(default)]
+    pub ended: Option<Tick>,
     /// The first tick after the time of a session that lasts some seconds.
     #[serde(default)]
     pub ends_at: Option<Tick>,
@@ -167,7 +176,7 @@ pub enum SessionPhase {
 }
 
 /// One round played.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RoundResult {
     /// The round's number.
@@ -182,6 +191,9 @@ pub struct RoundResult {
     pub started: Tick,
     /// Its last tick.
     pub ended: Tick,
+    /// What the statistics measured in it (ADR-0173).
+    #[serde(default)]
+    pub stats: RoundStats,
 }
 
 /// How a round ended.
@@ -214,7 +226,7 @@ pub struct RoundStarted {
     pub tick: Tick,
 }
 
-/// A round ended.
+/// A round ended, with its statistics.
 #[derive(Event, Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RoundEnded {
@@ -225,12 +237,16 @@ pub struct RoundEnded {
     pub round: u32,
     /// How it ended.
     pub outcome: RoundOutcome,
+    /// The peek of the round.
+    pub peek: Peek,
     /// Its first tick.
     pub started: Tick,
     /// Its last tick.
     pub ended: Tick,
     /// How many ticks it lasted.
     pub ticks: u64,
+    /// What the statistics measured in it (ADR-0173).
+    pub stats: RoundStats,
 }
 
 /// A session ended, with its summary.
@@ -250,6 +266,28 @@ pub struct SessionEnded {
     pub timeouts: u32,
     /// How many ticks the session lasted.
     pub ticks: u64,
+    /// The statistics of its rounds (ADR-0173).
+    pub stats: StatsSummary,
+}
+
+/// Helpers of the other modules' tests.
+#[cfg(test)]
+pub(crate) mod tests_support {
+    use ferro_core::Tick;
+    use ferro_ecs::Entity;
+
+    use super::{SessionPhase, SessionState};
+
+    /// The state of a session whose round against `bot` and `player` started at tick 0.
+    pub(crate) fn live_state(bot: Entity, player: Entity) -> SessionState {
+        SessionState {
+            phase: SessionPhase::Live,
+            round: 1,
+            bot: Some(bot),
+            player: Some(player),
+            ..super::start::refused(Tick(0), Vec::new())
+        }
+    }
 }
 
 #[cfg(test)]

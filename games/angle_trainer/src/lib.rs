@@ -11,30 +11,40 @@
 //! - the bots: the [`Angle`]s of the map, the peek programs and the free peek ([`bot_peek`]),
 //!   their line of sight, reaction and accuracy ([`bot_sight`], [`bot_fire`]) (ADR-0171);
 //! - sessions of rounds from a session file with a [`Difficulty`] preset, as simulated state on
-//!   the session's entity ([`session`], [`round_end`], ADR-0172).
+//!   the session's entity ([`session`], [`round_end`], ADR-0172);
+//! - the statistics of every round and of the session ([`stats`], [`SessionStats`]), the
+//!   values the HUD binds ([`hud::values`]) and the JSON summary of a session
+//!   ([`SessionSummary`]) (ADR-0173);
+//! - the player's settings, read outside the simulation ([`settings::load`], ADR-0174).
 //!
 //! `content/` holds the training map (`scenes/trainer_map.ron`, built from the modular pieces
-//! of `prefabs/blockout/`), the first range (`scenes/range_a.ron`, the scene of design §5), the
-//! course of the FPS controller (`scenes/fps_course.ron`), the player and bot prefabs, the
-//! rifle (`weapons/`), the difficulty presets (`difficulty/`), the sessions (`sessions/`), the
-//! materials, the controls (`input/bindings.ron`) and the session of M6 (`recordings/`).
-//! Broken examples for tests live under `tests/data`, never in `content/`.
+//! of `prefabs/blockout/`), the drills of one angle each (`scenes/drills/`), the first range
+//! (`scenes/range_a.ron`, the scene of design §5), the course of the FPS controller
+//! (`scenes/fps_course.ron`), the player and bot prefabs, the rifle (`weapons/`), the difficulty
+//! presets (`difficulty/`), the sessions (`sessions/`), the player's settings (`settings.ron`),
+//! the materials, the controls (`input/bindings.ron`), the session of M6 (`recordings/`) and
+//! the scenarios (`scenarios/`). Broken examples for tests live under `tests/data`, never in
+//! `content/`.
 //!
 //! The order of the trainer's systems, after the engine's of each phase:
 //!
 //! | Phase | Systems |
 //! |-------|---------|
 //! | `PreUpdate` | [`SESSION`], [`TRIGGER`] |
-//! | `Gameplay` | [`DAMAGE`], [`BOT_PEEK`], [`BOT_SIGHT`], [`BOT_FIRE`], [`ROUND_END`] |
+//! | `Gameplay` | [`DAMAGE`], [`BOT_PEEK`], [`BOT_SIGHT`], [`BOT_FIRE`], [`STATS`], [`ROUND_END`] |
 
 mod angle;
 mod bot;
 mod components;
 mod damage;
 mod difficulty;
+pub mod hud;
 mod peek;
 mod problem;
 mod session;
+pub mod settings;
+mod stats;
+mod summary;
 mod ticks;
 mod weapon;
 
@@ -55,6 +65,12 @@ pub use session::{
     AngleOrder, ROUND_END, RoundEnded, RoundOutcome, RoundResult, RoundStarted, SESSION,
     SessionEnded, SessionLength, SessionPhase, SessionPlan, SessionState, round_end, session,
 };
+pub use settings::{FovSetting, Settings};
+pub use stats::{
+    FirstShot, HEAD, RoundStats, STATS, SessionStats, StatsSummary, angle_deg, elapsed_ms,
+    head_in_sight, in_frustum, stats,
+};
+pub use summary::{RoundSummary, SessionSummary, SummaryError};
 pub use ticks::ticks_for_ms;
 pub use weapon::{
     RELOAD, ReloadStarted, Reserve, TRIGGER, Weapon, WeaponState, refill, trigger, weapon_of,
@@ -69,6 +85,8 @@ pub const GAME: Game = Game {
 };
 
 /// Registers the trainer's components and events and adds its systems in their order.
+/// `Settings` is registered for the schema of the settings file only: no scene instances it
+/// (ADR-0174).
 pub fn setup(builder: &mut AppBuilder) {
     builder
         .register::<Health>()
@@ -82,6 +100,8 @@ pub fn setup(builder: &mut AppBuilder) {
         .register::<Difficulty>()
         .register::<SessionPlan>()
         .register::<SessionState>()
+        .register::<SessionStats>()
+        .register::<Settings>()
         .register_event::<Damage>()
         .register_event::<Kill>()
         .register_event::<ReloadStarted>()
@@ -95,5 +115,6 @@ pub fn setup(builder: &mut AppBuilder) {
         .add_system(Phase::Gameplay, BOT_PEEK, bot_peek)
         .add_system(Phase::Gameplay, BOT_SIGHT, bot_sight)
         .add_system(Phase::Gameplay, BOT_FIRE, bot_fire)
+        .add_system(Phase::Gameplay, STATS, stats)
         .add_system(Phase::Gameplay, ROUND_END, round_end);
 }

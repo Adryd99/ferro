@@ -1,0 +1,39 @@
+// scenarios/standard_session.ron: a whole standard session on the training map, deterministic
+// (ADR-0172, ADR-0173, ADR-0175): ten rounds over the five angles in the order drawn from the
+// seed, against the medium bot. The script shoots the bot's head 10 ticks after it shows (a
+// reaction of 78.125 ms) in every round but the third, sixth and ninth, which the player lets
+// go: two shoulder peeks and a jiggle time out (the bot never sees the player long enough), and
+// the hold of round 9 kills the passive player. Every shot is a headshot that kills.
+//
+// The steps follow the session tick by tick: when the map, the standard session, the medium
+// preset or the trainer's systems change, write them again with
+// `cargo test -p angle_trainer --test scenarios -- --ignored --nocapture` and update the hashes
+// pinned in tests/scenarios.rs on Windows and Linux.
+Scenario(
+    scene: "scenes/trainer_map.ron",
+    seed: 9,
+    input: Script([
+        (tick: 350, look_at: "bot_1/head", action: Fire),
+        (tick: 695, look_at: "bot_1/head", action: Fire),
+        (tick: 2215, look_at: "bot_1/head", action: Fire),
+        (tick: 2533, look_at: "bot_1/head", action: Fire),
+        (tick: 4084, look_at: "bot_1/head", action: Fire),
+        (tick: 6360, look_at: "bot_1/head", action: Fire),
+    ]),
+    run_ticks: 6361,
+    expect: [
+        Event(kind: "Kill", by: "player", entity: "bot_1", within_ticks: (350, 350)),
+        Event(kind: "Kill", by: "player", entity: "bot_1", within_ticks: (695, 695)),
+        Event(kind: "Kill", by: "player", entity: "bot_1", within_ticks: (2215, 2215)),
+        Event(kind: "Kill", by: "player", entity: "bot_1", within_ticks: (2533, 2533)),
+        Event(kind: "Kill", by: "player", entity: "bot_1", within_ticks: (4084, 4084)),
+        Event(kind: "Kill", by: "bot_1", entity: "player", within_ticks: (6006, 6006)),
+        Event(kind: "Kill", by: "player", entity: "bot_1", within_ticks: (6360, 6360)),
+        Event(kind: "SessionEnded", entity: "session", within_ticks: (6360, 6360)),
+        At(tick: 6360, entity: "session", check: "SessionState.phase == 'Finished' && SessionState.round == 10 && SessionState.kills == 6 && SessionState.deaths == 1 && SessionState.timeouts == 3"),
+        At(tick: 6360, entity: "session", check: "SessionState.results[2].outcome == 'Timeout' && SessionState.results[2].peek == 'Shoulder' && SessionState.results[8].outcome == 'Death' && SessionState.results[8].peek == 'Hold'"),
+        At(tick: 6360, entity: "session", check: "SessionStats.summary.rounds == 10 && SessionStats.summary.shots == 6 && SessionStats.summary.headshots == 6 && SessionStats.summary.accuracy == 100 && SessionStats.summary.first_shot_accuracy == 100"),
+        At(tick: 6360, entity: "session", check: "SessionStats.summary.reaction_ms == 78.125 && SessionStats.summary.time_to_kill_ms == 78.125 && SessionStats.summary.placement_error_deg > 11.64 && SessionStats.summary.placement_error_deg < 11.65"),
+        NoErrors,
+    ],
+)

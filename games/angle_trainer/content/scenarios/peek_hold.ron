@@ -1,0 +1,26 @@
+// scenarios/peek_hold.ron: the hold of the pro bot in scenes/drills/hold.ron (ADR-0171). The
+// round starts at tick 64 with 64 ticks behind cover; from tick 128 the bot goes out 27/512 m per
+// tick along +X, its head shows at tick 138 (0.527 m out) and it reaches 1 m at tick 147 (the
+// 19th step, clamped), where it holds the angle for good. Its first shot comes after its
+// reaction (160 to 230 ms: 21 to 30 ticks), and the pro bot kills the passive player.
+Scenario(
+    scene: "scenes/drills/hold.ron",
+    seed: 3,
+    run_ticks: 400,
+    expect: [
+        At(tick: 64, entity: "bot_1", check: "BotBrain.peek == 'Hold' && BotRound.distance == 1 && BotRound.hold_ticks == null"),
+        At(tick: 128, entity: "bot_1", check: "PeekMotion.phase == 'Out' && PeekMotion.offset == 0"),
+        // 9 steps: 0.474609375 m (exact in f32; the state's JSON writes the shortest decimal
+        // that reads back as the same f32, 0.47460938).
+        At(tick: 137, entity: "bot_1", check: "PeekMotion.phase == 'Out' && PeekMotion.offset > 0.4746 && PeekMotion.offset < 0.4747 && BotRound.seen_since == null"),
+        At(tick: 138, entity: "bot_1", check: "BotRound.seen_since == 138"),
+        At(tick: 138, entity: "session", check: "SessionStats.current.visible_at == 138"),
+        At(tick: 147, entity: "bot_1", check: "PeekMotion.phase == 'Holding' && PeekMotion.offset == 1 && Transform.translation.x == -1.75"),
+        At(tick: 158, entity: "player", check: "Health.current == null"),
+        Event(kind: "BotShot", by: "bot_1", entity: "player", within_ticks: (159, 168)),
+        Event(kind: "Kill", by: "bot_1", entity: "player"),
+        At(tick: 399, entity: "bot_1", check: "PeekMotion.phase == 'Holding' && PeekMotion.offset == 1"),
+        At(tick: 399, entity: "session", check: "SessionState.phase == 'Finished' && SessionState.deaths == 1"),
+        NoErrors,
+    ],
+)

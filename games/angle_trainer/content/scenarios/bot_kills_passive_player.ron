@@ -1,0 +1,24 @@
+// scenarios/bot_kills_passive_player.ron: a bot kills a player who does nothing exactly at its
+// reaction time (ADR-0171). In scenes/drills/duel.ron the bot holds, its head shows at tick 143
+// and it sees the player in the same tick; after its reaction of 250 ms (32 ticks) it fires at
+// tick 175, hits (accuracy 1) and kills with one shot (100 damage). The round ends in that tick
+// as a death, and the one-round session ends with it.
+Scenario(
+    scene: "scenes/drills/duel.ron",
+    seed: 3,
+    run_ticks: 200,
+    expect: [
+        At(tick: 142, entity: "bot_1", check: "BotRound.seen_since == null"),
+        At(tick: 143, entity: "bot_1", check: "BotRound.seen_since == 143 && BotRound.reaction_ticks == 32"),
+        At(tick: 174, entity: "player", check: "Health.current == null"),
+        Event(kind: "BotShot", by: "bot_1", entity: "player", within_ticks: (175, 175)),
+        Event(kind: "Kill", by: "bot_1", entity: "player", within_ticks: (175, 175)),
+        At(tick: 175, entity: "player", check: "Health.current == 0"),
+        Event(kind: "RoundEnded", entity: "angle", within_ticks: (175, 175)),
+        Event(kind: "SessionEnded", entity: "session", within_ticks: (175, 175)),
+        At(tick: 175, entity: "session", check: "SessionState.phase == 'Finished' && SessionState.deaths == 1 && SessionState.results[0].outcome == 'Death'"),
+        // The player never fired: the head was in view from tick 143, nothing else.
+        At(tick: 175, entity: "session", check: "SessionStats.current.visible_at == 143 && SessionStats.current.shots == 0 && SessionStats.current.reaction_ms == null"),
+        NoErrors,
+    ],
+)

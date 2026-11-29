@@ -1,0 +1,28 @@
+// scenarios/peek_jiggle.ron: the jiggle of the medium bot in scenes/drills/jiggle.ron (ADR-0171).
+// The round starts at tick 64 with 64 ticks behind cover; from tick 128 the bot goes out 9/256 m
+// per tick along +X, its head shows at tick 143 (0.527 m out), it reaches 0.8 m at tick 151 (the
+// 23rd step, clamped) and turns back at once, its head hides again at tick 159, it is behind
+// cover at tick 174 and goes out again at tick 239. In sight for 16 ticks, less than its
+// reaction (39 to 58 ticks), it never fires at the player.
+Scenario(
+    scene: "scenes/drills/jiggle.ron",
+    seed: 3,
+    run_ticks: 300,
+    expect: [
+        At(tick: 64, entity: "bot_1", check: "BotBrain.peek == 'Jiggle' && BotRound.distance == 0.8 && BotRound.hold_ticks == 0"),
+        At(tick: 128, entity: "bot_1", check: "PeekMotion.phase == 'Out' && PeekMotion.offset == 0"),
+        At(tick: 142, entity: "session", check: "SessionStats.current.visible_at == null"),
+        At(tick: 143, entity: "session", check: "SessionStats.current.visible_at == 143"),
+        // 15 steps: 0.52734375 m; 22 steps: 0.7734375 m.
+        At(tick: 143, entity: "bot_1", check: "BotRound.seen_since == 143 && PeekMotion.offset > 0.5273 && PeekMotion.offset < 0.5274"),
+        At(tick: 150, entity: "bot_1", check: "PeekMotion.phase == 'Out' && PeekMotion.offset > 0.7734 && PeekMotion.offset < 0.7735"),
+        At(tick: 151, entity: "bot_1", check: "PeekMotion.phase == 'Back' && PeekMotion.offset == 0.8"),
+        At(tick: 158, entity: "bot_1", check: "BotRound.seen_since == 143"),
+        At(tick: 159, entity: "bot_1", check: "BotRound.seen_since == null && PeekMotion.phase == 'Back'"),
+        At(tick: 174, entity: "bot_1", check: "PeekMotion.phase == 'Waiting' && PeekMotion.offset == 0 && PeekMotion.wait_ticks == 64 && Transform.translation.x == -2.75"),
+        At(tick: 239, entity: "bot_1", check: "PeekMotion.phase == 'Out' && PeekMotion.offset == 0"),
+        At(tick: 262, entity: "bot_1", check: "PeekMotion.phase == 'Back' && PeekMotion.offset == 0.8"),
+        At(tick: 299, entity: "player", check: "Health.current == null"),
+        NoErrors,
+    ],
+)

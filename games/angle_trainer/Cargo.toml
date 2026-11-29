@@ -16,16 +16,20 @@ ferro_ecs.workspace = true
 ferro_input.workspace = true
 ferro_physics.workspace = true
 ferro_scene.workspace = true
+# The player's crosshair in the HUD's format and the HUD's values (ADR-0173, ADR-0174).
+ferro_ui.workspace = true
+# Angles of the statistics and of the fields of view: the same bits on every platform.
+libm.workspace = true
 schemars.workspace = true
 serde.workspace = true
+# The JSON summary of a session (ADR-0173).
+serde_json.workspace = true
+thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-# The design's scenario evaluated on the trainer (ADR-0072) until the runner is in main.
+# The scenario runner runs the trainer's scenarios in its own tests (ADR-0160).
 ferro_testkit.workspace = true
-# The aim of the scripted shots: the same deterministic math on every platform.
-libm.workspace = true
-serde_json.workspace = true
 tempfile.workspace = true
 
 [lints]
