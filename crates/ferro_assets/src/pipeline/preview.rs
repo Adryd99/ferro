@@ -20,7 +20,7 @@ pub enum PreviewView {
     Back,
     /// From the front-right, above.
     ThreeQuarter,
-    /// Edges of LOD0 over the shaded model.
+    /// The triangle edges of LOD0, hidden lines removed (the renderer's wireframe view).
     Wireframe,
     /// The albedo debug view (unlit base color), to check the delighting.
     Albedo,

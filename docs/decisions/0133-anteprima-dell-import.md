@@ -14,9 +14,11 @@ manifest, perché dipende da GPU e driver. ADR-0131 lo ha lasciato a questa fase
 `--no-preview`. La milestone M7 chiede in più di vedere i LOD affiancati sotto una luce e un cielo
 neutri e le mappe albedo, normal e ORM, con le etichette, attraverso `ferro_testkit::contact_sheet`;
 senza un adapter GPU l'anteprima è un avviso e non un errore. Restano da fissare: dove sta
-l'implementazione (gli strati di ADR-0005), cosa contiene il foglio e in che ordine, camere e
-luce, come si disegna il wireframe con il renderer di M3 (che non ha una vista wireframe), come si
-mostrano texture BC7 e BC5, cosa succede quando qualcosa fallisce e cosa fa l'opzione.
+l'implementazione (gli strati di ADR-0005), cosa contiene il foglio e in che ordine, camere,
+luce e look, come si disegnano wireframe e materiali, come si mostrano texture BC7 e BC5, cosa
+succede quando qualcosa fallisce e cosa fa l'opzione. La prima versione usava il renderer di M3;
+questa è adattata a M4 (luce indiretta dal cielo, stile, vista `wireframe`, modelli di
+materiale), entrato in `main` prima dell'integrazione di M7.
 
 ## Decisione
 
@@ -43,23 +45,32 @@ completano la riga precedente):
 30°, alla distanza minima perché tutti i vertici del LOD0 stiano nel 90% dell'immagine (i LOD usano
 l'inquadratura del LOD0). `front` guarda lungo -Z (il fronte glTF è +Z), `side` lungo -X dal lato
 destro, `back` lungo +Z, `three_quarter` dal davanti a destra, 30° più in alto. Il sole è bianco
-e segue la camera (dall'alto a sinistra, alle spalle di chi guarda), così ogni vista è illuminata
-allo stesso modo; il cielo è un grigio uniforme e neutro, tonemapper AgX ed esposizione di
-default. Con il renderer di M3 la luce ambiente è quella
-di default di `RenderScene` (una tinta di cielo tenue); con M4 il cielo procedurale è la luce
-indiretta (ADR-0102), e il grigio uniforme diventa una luce ambiente neutra. La scena si
-costruisce con `..RenderScene::default()` e le impostazioni con `..RenderSettings::default()`,
-così il codice compila con entrambe le API.
+(irradianza 3,5) e segue la camera (dall'alto a sinistra, alle spalle di chi guarda), così ogni
+vista è illuminata allo stesso modo, con le ombre di M4 sul modello stesso; il cielo è un grigio
+uniforme e neutro (radianza 0,22), che senza HDRI né light probe viene cotto come ambiente ed è
+la luce indiretta (ADR-0102): un ambiente uniforme dà la stessa luce da ogni direzione, senza
+tinte. Nessuna luce locale. La scena nomina ogni campo di `RenderScene` (`environment: None`,
+`probes: None`, `lights` vuoto), così un campo nuovo del renderer è una scelta e non un default
+ereditato.
 
-**Wireframe.** M3 non ha una vista wireframe: gli spigoli del LOD0 si proiettano con la matrice
-della camera di tre quarti e si disegnano sulla CPU sopra quella immagine, solo quelli dei
-triangoli rivolti verso la camera e solo dove si vedono: uno z-buffer dei triangoli del LOD0 alla
-risoluzione della cella (con `1/w`, lineare sullo schermo) nasconde gli spigoli che stanno più
-dell'1% della distanza dietro la superficie più vicina, come l'interno del bordo di una botte. La
-vista `wireframe` di M4 lo può sostituire.
+**Look.** Lo stile predefinito del motore (`Style::default()`, cioè `RenderSettings::default()`:
+esposizione 0, AgX, luce indiretta 1, ombre e SSAO) **senza la catena di post**
+(`RenderSettings::without_post`: niente bloom, LUT, vignettatura e sharpening): il foglio mostra
+l'asset, non il look di un gioco; la vignettatura scurirebbe gli angoli di ogni cella e il bloom
+allargherebbe i riflessi. Lo stile del gioco si giudica nella scena di riferimento (`ferro shot`).
 
-**Albedo.** La debug view `albedo` della camera di tre quarti (texture per tinta, senza luce): è
-la vista con cui il design chiede di controllare il delighting.
+**Wireframe e albedo.** Le debug view `wireframe` (spigoli bianchi su superfici grigie, linee
+nascoste rimosse, ADR-0101) e `albedo` (texture per tinta, senza luce: la vista con cui il design
+chiede di controllare il delighting) della camera di tre quarti, sul fondo nero delle debug
+view.
+
+**Materiali.** Ogni materiale del GLB diventa un `MaterialDesc` con i suoi fattori (la scala
+della normal map e l'occlusione sono già nelle mappe, ADR-0033) e il modello dato dal glTF:
+`KHR_materials_unlit` → `Unlit`, `alphaMode` `MASK` → `Foliage` (con `alpha_cutoff` diviso per
+l'alpha del fattore, perché il renderer confronta l'alpha della sola texture), `BLEND` →
+`Transparent` (con `opacity` = alpha del fattore), altrimenti `StandardPbr`; l'emissione è
+`emissive_factor × emissive_strength`. La texture emissiva non ha uno slot nel materiale del
+renderer: compare solo fra le mappe.
 
 **Mappe.** Le KTX2 si decodificano sulla CPU (`ferro_assets::pipeline::decompress_level`, con i
 decoder di `block_compression`): il livello di mip più grande che sta nella cella (le mip della
@@ -87,9 +98,14 @@ lo scriva; senza adapter controllano l'avviso.
   mappe; un secondo PNG per loro è un file in più da aprire.
 - **Un PNG per vista**: il design chiede un contact sheet, cioè una sola lettura.
 - **Sole fisso nel mondo**: la vista `back` sarebbe in ombra.
-- **Wireframe con il solo back-face culling**: nelle parti concave gli spigoli nascosti
-  trasparivano (l'interno del bordo di una botte attraverso il fianco); lo z-buffer costa poche
-  decine di righe e pochi millisecondi per 5.000 triangoli.
+- **Wireframe disegnato sulla CPU sopra la vista illuminata** (la prima versione, con il renderer
+  di M3, che non aveva la vista `wireframe`): spigoli proiettati e uno z-buffer dei triangoli per
+  nascondere quelli coperti, circa 300 righe da mantenere accanto a una vista del renderer che fa
+  lo stesso.
+- **Lo stile del gioco** (`content/style/default.ron`) nell'anteprima: il foglio cambierebbe con
+  il look del gioco e la LUT andrebbe caricata; l'asset si controlla sotto una luce neutra.
+- **Il post completo dello stile predefinito**: vignettatura e bloom alterano il colore delle
+  celle senza dire nulla dell'asset.
 - **Inquadratura sugli 8 vertici del box**: da tre quarti il box proiettato è molto più largo di
   un modello tondo, che restava piccolo nella cella.
 - **Mappe disegnate dalla GPU su un quad**: lo slot albedo accetta solo texture sRGB e l'ORM non ha

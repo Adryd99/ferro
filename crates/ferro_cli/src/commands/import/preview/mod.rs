@@ -5,13 +5,12 @@
 mod camera;
 mod maps;
 mod sheet;
-mod wireframe;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use ferro_assets::pipeline::{PreviewRenderer, PreviewRequest, PreviewView, TextureRole};
-use ferro_assets::{AssetDb, ColorSpace, Material, Model, TextureData, TextureFormat};
+use ferro_assets::{AlphaMode, AssetDb, ColorSpace, Material, Model, TextureData, TextureFormat};
 use ferro_core::ContentRoot;
 use ferro_core::math::Mat4;
 use ferro_render::{
@@ -25,7 +24,8 @@ use self::sheet::Cell;
 
 /// Side of the square cells, in pixels.
 const CELL: u32 = 256;
-/// The neutral gray of the sky (linear radiance).
+/// The neutral gray of the sky (linear radiance): the background and, baked as the environment,
+/// the indirect light (ADR-0102).
 const SKY_GRAY: [f32; 3] = [0.22; 3];
 
 /// Renders the preview of `ferro import` on the GPU chosen by the environment (ADR-0023):
@@ -60,7 +60,7 @@ impl PreviewRenderer for GpuPreview {
         let renderer = Renderer::new(gpu).map_err(|error| error.to_string())?;
         let mut scene = GpuScene::new(renderer, &request.model.to_string(), &model, &textures)?;
         let sections = [
-            scene.views(&model, &request.views)?,
+            scene.views(&request.views)?,
             scene.lods(&model)?,
             map_cells(&textures)?,
         ];
@@ -128,21 +128,10 @@ impl GpuScene {
     }
 
     /// The cells of `views`, all of LOD0.
-    fn views(&mut self, model: &Model, views: &[PreviewView]) -> Result<Vec<Cell>, String> {
+    fn views(&mut self, views: &[PreviewView]) -> Result<Vec<Cell>, String> {
         let mut cells = Vec::with_capacity(views.len());
         for &view in views {
-            let image = match view {
-                PreviewView::Wireframe => {
-                    let mut image = self.capture(0, view, DebugView::Final)?;
-                    let camera = self.framing.camera(Framing::direction(view));
-                    if let Some(lod0) = model.meshes.first() {
-                        wireframe::draw_edges(&mut image, lod0, camera.view_projection(1.0));
-                    }
-                    image
-                }
-                PreviewView::Albedo => self.capture(0, view, DebugView::Albedo)?,
-                _ => self.capture(0, view, DebugView::Final)?,
-            };
+            let image = self.capture(0, view, debug_view(view))?;
             cells.push(Cell::new(view.name(), image));
         }
         Ok(cells)
@@ -198,19 +187,20 @@ impl GpuScene {
             .get(level)
             .cloned()
             .ok_or_else(|| format!("no mesh {level}"))?;
-        // The rest of the scene (the ambient light of the M3 renderer, the lights of M4) keeps
-        // its defaults, so this builds with both renderer versions (ADR-0133).
+        // Neutral light (ADR-0133): the white sun and the uniform gray sky, which without an HDRI
+        // or probes is also the indirect light; no local lights.
         let scene = RenderScene {
             camera,
             sun: camera::sun(&camera),
             sky: Sky::uniform(SKY_GRAY),
+            environment: None,
+            probes: None,
+            lights: Vec::new(),
             instances,
-            ..RenderScene::default()
         };
-        let settings = RenderSettings {
-            debug_view,
-            ..RenderSettings::default()
-        };
+        // The default style without the post chain (bloom, grading, vignette, sharpening): the
+        // asset, not the look of a game.
+        let settings = RenderSettings::with_view(debug_view).without_post();
         let capture = self
             .renderer
             .capture(&scene, &settings, CELL, CELL)
@@ -219,6 +209,18 @@ impl GpuScene {
         let (width, height) = (image.width(), image.height());
         RgbaImage::from_raw(width, height, image.pixels().to_vec())
             .ok_or_else(|| format!("a {width}x{height} capture has the wrong size"))
+    }
+}
+
+/// What the cell of `view` shows: the renderer's albedo and wireframe views (ADR-0101) for those
+/// two cells, the final image for the others.
+fn debug_view(view: PreviewView) -> DebugView {
+    match view {
+        PreviewView::Wireframe => DebugView::Wireframe,
+        PreviewView::Albedo => DebugView::Albedo,
+        PreviewView::Front | PreviewView::Side | PreviewView::Back | PreviewView::ThreeQuarter => {
+            DebugView::Final
+        }
     }
 }
 
@@ -231,15 +233,25 @@ struct Slots {
 }
 
 /// The renderer's material for a material of the processed GLB: its factors multiply the KTX2
-/// maps as in glTF (the normal scale and occlusion strength are in the maps, ADR-0033).
+/// maps as in glTF (the normal scale and occlusion strength are in the maps, ADR-0033), and its
+/// alpha mode picks the model (ADR-0101): `MASK` is `Foliage`, `BLEND` is `Transparent`.
 fn material_desc(material: &Material, slots: Slots) -> MaterialDesc {
-    let [r, g, b, _] = material.base_color_factor;
+    let [r, g, b, alpha] = material.base_color_factor;
+    let model = match (material.unlit, material.alpha_mode) {
+        (true, _) => MaterialModel::Unlit,
+        (false, AlphaMode::Opaque) => MaterialModel::StandardPbr,
+        (false, AlphaMode::Mask) => MaterialModel::Foliage,
+        (false, AlphaMode::Blend) => MaterialModel::Transparent,
+    };
+    // glTF compares the texture's alpha times the factor's with the cutoff; the renderer
+    // compares the texture's alone.
+    let alpha_cutoff = if alpha > 0.0 {
+        (material.alpha_cutoff / alpha).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
     MaterialDesc {
-        model: if material.unlit {
-            MaterialModel::Unlit
-        } else {
-            MaterialModel::StandardPbr
-        },
+        model,
         albedo: slots.albedo,
         albedo_tint: [r, g, b],
         normal: slots.normal,
@@ -249,6 +261,8 @@ fn material_desc(material: &Material, slots: Slots) -> MaterialDesc {
         emissive: material
             .emissive_factor
             .map(|channel| channel * material.emissive_strength),
+        alpha_cutoff,
+        opacity: alpha.clamp(0.0, 1.0),
         ..MaterialDesc::default()
     }
 }
@@ -367,13 +381,13 @@ mod tests {
         BcFormat, PreviewRenderer, PreviewRequest, PreviewView, TextureRole, compress_levels,
     };
     use ferro_assets::{
-        ColorSpace, Material, Mesh, Mips, Model, Node, Primitive, Rgba8Image, TextureData,
-        TextureFormat, write_content, write_glb, write_ktx2,
+        AlphaMode, ColorSpace, Material, Mesh, Mips, Model, Node, Primitive, Rgba8Image,
+        TextureData, TextureFormat, write_content, write_glb, write_ktx2,
     };
     use ferro_core::{AssetPath, ContentRoot};
-    use ferro_render::MaterialModel;
+    use ferro_render::{DebugView, MaterialModel};
 
-    use super::{GpuPreview, Map, Slots, decompressed, map_cells, material_desc};
+    use super::{GpuPreview, Map, Slots, debug_view, decompressed, map_cells, material_desc};
 
     fn asset(text: &str) -> AssetPath {
         AssetPath::parse(text).expect("valid path")
@@ -594,6 +608,62 @@ mod tests {
         assert_eq!(
             material_desc(&unlit, Slots::default()).model,
             MaterialModel::Unlit
+        );
+    }
+
+    #[test]
+    fn alpha_modes_pick_the_foliage_and_transparent_models() {
+        let mask = Material {
+            alpha_mode: AlphaMode::Mask,
+            alpha_cutoff: 0.4,
+            base_color_factor: [1.0, 1.0, 1.0, 0.8],
+            ..Material::default()
+        };
+        let desc = material_desc(&mask, Slots::default());
+        assert_eq!(desc.model, MaterialModel::Foliage);
+        // 0.8 times the texture's alpha below 0.4: the texture's alpha below 0.5.
+        assert!(
+            (desc.alpha_cutoff - 0.5).abs() < 1e-6,
+            "{}",
+            desc.alpha_cutoff
+        );
+        assert!(desc.validate().is_ok());
+        let invisible = Material {
+            base_color_factor: [1.0, 1.0, 1.0, 0.0],
+            ..mask.clone()
+        };
+        assert_eq!(
+            material_desc(&invisible, Slots::default()).alpha_cutoff,
+            1.0
+        );
+        let glass = Material {
+            alpha_mode: AlphaMode::Blend,
+            base_color_factor: [0.2, 0.4, 0.6, 0.25],
+            ..Material::default()
+        };
+        let desc = material_desc(&glass, Slots::default());
+        assert_eq!(desc.model, MaterialModel::Transparent);
+        assert_eq!(desc.opacity, 0.25);
+        assert_eq!(desc.albedo_tint, [0.2, 0.4, 0.6]);
+        assert_eq!(
+            material_desc(&Material::default(), Slots::default()).model,
+            MaterialModel::StandardPbr
+        );
+    }
+
+    #[test]
+    fn the_albedo_and_wireframe_cells_use_the_renderer_views() {
+        let views: Vec<DebugView> = PreviewView::ALL.into_iter().map(debug_view).collect();
+        assert_eq!(
+            views,
+            [
+                DebugView::Final,
+                DebugView::Final,
+                DebugView::Final,
+                DebugView::Final,
+                DebugView::Wireframe,
+                DebugView::Albedo,
+            ]
         );
     }
 }
