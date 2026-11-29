@@ -133,7 +133,8 @@ le richieste in attesa ricevono l'errore `-32004`.
   nessun tick la segue. Una pausa che arriva prima del primo frame (dal protocollo o dalla
   finestra, che perde il focus prima di disegnare) fa partire l'orologio della partita fermo.
   `step` funziona solo in pausa (altrimenti `-32003`): esegue subito N tick (al massimo 100 000)
-  come `advance` (pose dell'estrazione, file dell'esecuzione, limite di `--ticks`) con l'input
+  come `advance` (pose dell'estrazione, file dell'esecuzione, limite di `--ticks`; la riga del
+  frame che lo serve in `metrics.jsonl` conta i suoi tick e il loro tempo) con l'input
   accumulato, compreso il `FocusLost` di una pausa dello stesso frame (un batch `[pause, step]`
   rilascia i tasti prima del primo tick), e l'orologio della partita non si muove: alla ripresa
   si continua da lì. Un tick di `step` che ferma la simulazione (un sistema in panic, un file

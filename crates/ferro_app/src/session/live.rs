@@ -473,15 +473,17 @@ impl Session {
     }
 
     /// `step`: runs `ticks` ticks of a paused session right away (as `advance` would, with the
-    /// input accumulated, the release of the pause included); the game clock does not move. A
-    /// tick that stops the simulation ends the session as in `advance`: the call gets the
-    /// error, and so does the `advance` serving it.
+    /// input accumulated, the release of the pause included); the game clock does not move, and
+    /// the frame serving the step counts its ticks (`Advance`, the frame's line in
+    /// `metrics.jsonl`). A tick that stops the simulation ends the session as in `advance`: the
+    /// call gets the error, and so does the `advance` serving it.
     fn live_step(&mut self, ticks: u64) -> Result<Value, RpcError> {
         if !self.is_paused() {
             return Err(RpcError::refused(
                 "`step` runs the ticks of a paused session: call `pause` first",
             ));
         }
+        let started = Instant::now();
         // The focus loss of a pause served in this frame (a batch `[pause, step]`) releases
         // the keys before the first stepped tick, as it would before the next frame's.
         let held = self.timeline.take_open();
@@ -512,6 +514,12 @@ impl Session {
                 }
             }
         }
+        // Ticks of the frame that serves the step, as those due by the clock.
+        self.last.ticks = self
+            .last
+            .ticks
+            .saturating_add(u32::try_from(ran).unwrap_or(u32::MAX));
+        self.last.update += started.elapsed();
         self.watch_recording();
         if let Some((message, error)) = failure {
             self.quit = true;

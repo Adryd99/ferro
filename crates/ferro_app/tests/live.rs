@@ -767,7 +767,15 @@ fn a_pause_and_a_step_in_one_batch_release_the_keys_first() {
         {"jsonrpc": "2.0", "id": 2, "method": "step", "params": {"token": token, "ticks": 3}},
     ])
     .to_string();
-    let answers = live.serve(move || client.exchange(&batch).expect("the answers"));
+    let answers = thread::spawn(move || client.exchange(&batch));
+    live.wait_queued(2);
+    let now = live.now;
+    let frame = live.session().advance(now).expect("advance");
+    assert_eq!(
+        frame.ticks, 3,
+        "the frame that served the step counts its ticks (metrics.jsonl)"
+    );
+    let answers = answers.join().expect("the client").expect("the answers");
     assert_eq!(answers[1]["result"]["ran"], 3, "{answers}");
     assert_eq!(
         forward(&mut live),
