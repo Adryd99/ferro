@@ -156,79 +156,88 @@ fn the_gpu_simulation_matches_the_cpu_reference() {
     let Some(mut renderer) = renderer() else {
         return;
     };
-    let (effect, handle) = upload(&mut renderer, REFERENCE);
     let transform = Mat4::from_rotation_translation(
         Quat::from_rotation_y(0.6) * Quat::from_rotation_x(-0.3),
         Vec3::new(0.5, 1.0, -2.0),
     );
-    let mut scene = dark_scene(Vec3::new(0.0, 2.0, 6.0), Vec3::new(0.5, 0.5, -2.0));
-    scene.time = 12.3;
-    scene.particles = vec![ParticleInstance::new(handle, transform, 10.0).with_seed(7)];
-    let capture = capture(&mut renderer, &scene, &linear());
-    let slots = renderer.particle_system().slots().to_vec();
-    let found = particles(&renderer);
-    assert!(
-        slots.len() > 40,
-        "a looping emitter at 40 per second: {}",
-        slots.len()
-    );
-    assert_eq!(found.len(), slots.len());
-    assert_eq!(capture.info.metrics.live_particles as usize, slots.len());
-    let emitter = &effect.emitters[0];
-    let seed = emitter_seed(7, 3, 0);
-    for (slot, particle) in slots.iter().zip(&found) {
-        let expected = reference::evaluate(
-            emitter,
-            &transform,
-            seed,
-            slot.index,
-            slot.age,
-            slot.lifetime,
-        );
-        let position = Vec3::from_slice(&particle.position_size[..3]);
+    let cone = "Cone(axis: (0, 0, 1), half_angle_degrees: 35.0, radius: 0.2)";
+    // Every emission shape: births from the hash on the GPU and on the CPU agree.
+    for shape in [
+        cone,
+        "Point",
+        "Sphere(radius: 0.3)",
+        "Box(half_extents: (0.4, 0.1, 0.2), axis: (1, 1, 0), half_angle_degrees: 20.0)",
+    ] {
+        let (effect, handle) = upload(&mut renderer, &REFERENCE.replace(cone, shape));
+        let mut scene = dark_scene(Vec3::new(0.0, 2.0, 6.0), Vec3::new(0.5, 0.5, -2.0));
+        scene.time = 12.3;
+        scene.particles = vec![ParticleInstance::new(handle, transform, 10.0).with_seed(7)];
+        let capture = capture(&mut renderer, &scene, &linear());
+        let slots = renderer.particle_system().slots().to_vec();
+        let found = particles(&renderer);
         assert!(
-            position.abs_diff_eq(expected.position, 1e-4 * (1.0 + expected.position.length())),
-            "particle {}: GPU {position}, CPU {}",
-            slot.index,
-            expected.position
+            slots.len() > 40,
+            "{shape}: a looping emitter at 40 per second: {}",
+            slots.len()
         );
-        let close = |a: f32, b: f32| (a - b).abs() <= 1e-4 * (1.0 + b.abs());
-        assert!(
-            close(particle.position_size[3], expected.size),
-            "size {}",
-            slot.index
-        );
-        for channel in 0..3 {
-            assert!(
-                close(particle.color[channel], expected.color[channel] * 2.0),
-                "radiance {}: {:?} vs {:?}",
+        assert_eq!(found.len(), slots.len());
+        assert_eq!(capture.info.metrics.live_particles as usize, slots.len());
+        let emitter = &effect.emitters[0];
+        let seed = emitter_seed(7, 3, 0);
+        for (slot, particle) in slots.iter().zip(&found) {
+            let expected = reference::evaluate(
+                emitter,
+                &transform,
+                seed,
                 slot.index,
-                particle.color,
-                expected.color
+                slot.age,
+                slot.lifetime,
             );
+            let position = Vec3::from_slice(&particle.position_size[..3]);
+            assert!(
+                position.abs_diff_eq(expected.position, 1e-4 * (1.0 + expected.position.length())),
+                "{shape}, particle {}: GPU {position}, CPU {}",
+                slot.index,
+                expected.position
+            );
+            let close = |a: f32, b: f32| (a - b).abs() <= 1e-4 * (1.0 + b.abs());
+            assert!(
+                close(particle.position_size[3], expected.size),
+                "size {}",
+                slot.index
+            );
+            for channel in 0..3 {
+                assert!(
+                    close(particle.color[channel], expected.color[channel] * 2.0),
+                    "radiance {}: {:?} vs {:?}",
+                    slot.index,
+                    particle.color,
+                    expected.color
+                );
+            }
+            assert!(
+                close(particle.color[3], expected.opacity),
+                "opacity {}",
+                slot.index
+            );
+            assert!(
+                close(particle.axis_angle[3], expected.angle),
+                "angle {}",
+                slot.index
+            );
+            assert_eq!(particle.info[0], 0, "one emitter draw");
         }
-        assert!(
-            close(particle.color[3], expected.opacity),
-            "opacity {}",
-            slot.index
-        );
-        assert!(
-            close(particle.axis_angle[3], expected.angle),
-            "angle {}",
-            slot.index
-        );
-        assert_eq!(particle.info[0], 0, "one emitter draw");
+        // Some of them are on screen and add light.
+        let lit = capture
+            .image
+            .pixels()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[0] > 10)
+            .count();
+        assert!(lit > 20, "{shape}: {lit} lit pixels");
     }
-    // Some of them are on screen and add light.
-    let lit = capture
-        .image
-        .pixels()
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .filter(|p| p[0] > 10)
-        .count();
-    assert!(lit > 20, "{lit} lit pixels");
 }
 
 const RATE_AND_BURST: &str = "ParticleEffect(emitters: [(
@@ -746,7 +755,65 @@ fn atlas_frames_follow_the_life() {
             .all(|(&a, b): (&u8, u8)| a.abs_diff(b) < 40);
         assert!(close, "age {age}: {pixel:?}, expected {rgb:?}");
     }
+    // Fps(10): a frame every 0.1 s, in a loop over the four.
+    let looping = parse(
+        &FRAMES_EFFECT
+            .replace("ANIMATION", "Fps(10.0)")
+            .replace("COUNT", "1"),
+    );
+    let handle = renderer
+        .add_particle_effect("particles/fps.ron", &looping, &assets)
+        .expect("effect");
+    scene.particles = vec![ParticleInstance::new(handle, Mat4::IDENTITY, 0.0)];
+    for (age, frame) in [(0.05, 0), (0.15, 1), (0.35, 3), (0.45, 0), (0.75, 3)] {
+        scene.time = age;
+        capture(&mut renderer, &scene, &linear());
+        assert_eq!(particles(&renderer)[0].info[1], frame, "age {age}");
+    }
+    // Random: one of the four frames per particle, kept for its whole life.
+    let random = parse(
+        &FRAMES_EFFECT
+            .replace("ANIMATION", "Random")
+            .replace("COUNT", "32"),
+    );
+    let handle = renderer
+        .add_particle_effect("particles/random.ron", &random, &assets)
+        .expect("effect");
+    scene.particles = vec![ParticleInstance::new(handle, Mat4::IDENTITY, 0.0)];
+    let frames_at = |renderer: &mut Renderer, scene: &mut RenderScene, time: f64| {
+        scene.time = time;
+        capture(renderer, scene, &linear());
+        let mut frames: Vec<(u32, u32)> = renderer
+            .particle_system()
+            .slots()
+            .iter()
+            .zip(particles(renderer))
+            .map(|(slot, particle)| (slot.index, particle.info[1]))
+            .collect();
+        frames.sort_unstable();
+        frames
+    };
+    let early = frames_at(&mut renderer, &mut scene, 0.1);
+    let late = frames_at(&mut renderer, &mut scene, 0.8);
+    assert_eq!(early.len(), 32);
+    assert_eq!(early, late, "each particle keeps its frame");
+    let used: std::collections::BTreeSet<u32> = early.iter().map(|&(_, frame)| frame).collect();
+    assert_eq!(used.into_iter().collect::<Vec<_>>(), [0, 1, 2, 3]);
 }
+
+/// A burst of COUNT still particles living a second, textured with the 2 x 2 atlas animated by
+/// ANIMATION.
+const FRAMES_EFFECT: &str = "ParticleEffect(emitters: [(
+    max_particles: 32,
+    duration: 0.1,
+    spawn: (bursts: [(time: 0.0, count: COUNT)]),
+    lifetime: (1.0, 1.0),
+    speed: (0.0, 0.0),
+    shape: Box(half_extents: (1.0, 0.5, 0.0)),
+    size: [(0, 0.2)],
+    texture: \"textures/atlas.png\",
+    atlas: (columns: 2, rows: 2, animation: ANIMATION),
+)])";
 
 #[test]
 fn particles_show_only_in_the_final_and_overdraw_views() {
