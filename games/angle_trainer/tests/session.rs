@@ -22,7 +22,9 @@ use serde_json::json;
 const MAP: &str = "scenes/trainer_map.ron";
 
 /// Hash of the per-tick hashes of the whole session of [`the_whole_standard_session`] (7457
-/// ticks); Windows and Linux must agree.
+/// ticks); Windows and Linux must agree. It changes with the map, the standard session, the
+/// medium preset, the player's prefab or the trainer's systems: run the test on both systems,
+/// then update both constants.
 const SESSION_CHAIN: &str = "760fae99e39a93eb";
 
 /// State hash at the end of that session; Windows and Linux must agree.
@@ -233,9 +235,17 @@ fn each_peek_shows_what_it_should_of_the_bot() {
     for peek in Peek::ALL {
         let fed = Fed::default();
         let mut app = map(&fed);
+        // A jiggle at 4.5 m/s shows the head for about 18 ticks, less than a reaction of
+        // 300 ms (39 ticks); a wide peek that stays out half a second shows it for longer.
         tune(
             &mut app,
-            &[("peek_weights", only(peek)), ("accuracy", json!(0.0))],
+            &[
+                ("peek_weights", only(peek)),
+                ("accuracy", json!(0.0)),
+                ("reaction_ms", json!([300, 300])),
+                ("peek_speed", json!(4.5)),
+                ("peek_pause_ms", json!([500, 500])),
+            ],
         );
         let bot = entity(app.world(), "bot_1");
         let (mut farthest, mut distance, mut seen, mut shots) = (0.0_f32, None, false, 0);
