@@ -35,13 +35,15 @@ const RELEASE_TICK: u64 = 320;
 /// Ticks of [`walk_jump_wall`].
 const WALK_TICKS: u64 = 384;
 
-/// State hash after the walk; Windows and Linux must agree (measured on both). It was
-/// `d1d0548c84bca70a` before the `Environment` change and the eye's camera of ADR-0113.
-const WALK_HASH: &str = "df3d5f0b091cbdb2";
+/// State hash after the walk; Windows and Linux must agree (measured on both). M5's
+/// `d1d0548c84bca70a` became `df3d5f0b091cbdb2` with the `Environment` change and the eye's
+/// camera of ADR-0113, and `5987547d5db2eed9` when the player got its health and its rifle
+/// (ADR-0170); this is the hash with both.
+const WALK_HASH: &str = "3164ccbf80999039";
 
-/// Hash of the per-tick hashes of the walk, in order; Windows and Linux must agree. It was
-/// `d2f7211226497796` before the changes of ADR-0113.
-const WALK_CHAIN: &str = "eeff30ac845eb3f3";
+/// Hash of the per-tick hashes of the walk, in order; Windows and Linux must agree (M5's
+/// `d2f7211226497796`, `eeff30ac845eb3f3` after ADR-0113, `25502d90b72ee948` with the rifle).
+const WALK_CHAIN: &str = "023561c801c4345a";
 
 fn script() -> ScriptedInput {
     ScriptedInput::new(TickRate::DEFAULT, LookSettings::default())
@@ -527,18 +529,19 @@ fn a_shot_from_the_eye_hits_the_head_of_the_bot() {
     let bot_at = scene.entity("bot_1").expect("bot_1").world.translation;
     let target_yaw = (-bot_at.x).atan2(-bot_at.z).to_degrees();
     let counts = -target_yaw / LookSettings::default().sensitivity.degrees_per_count();
+    // The second click waits for the rifle's fire interval (13 ticks, ADR-0170).
     let session = script()
         .mouse(4, counts, 0.0)
         .fire(8, 0.5, 0.5)
         .mouse(12, -counts, 0.0)
-        .fire(16, 0.25, 0.5)
-        .length(20);
+        .fire(24, 0.25, 0.5)
+        .length(28);
     let mut app = course(recording(&session));
     let player = entity(&app, "player");
     let bot = entity(&app, "bot_1");
     let height = eye_height(&app);
     let mut shots = Vec::new();
-    for _ in 0..20 {
+    for _ in 0..28 {
         app.tick();
         shots.extend(app.world().events::<Shot>().iter().cloned());
     }

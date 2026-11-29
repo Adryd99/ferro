@@ -1,0 +1,20 @@
+// scenarios/preset_hard.ron: the hard preset applied (ADR-0172). scenes/drills/shoulder.ron
+// plays difficulty/hard.ron with three free values (only shoulder peeks, fixed pauses): the
+// other fields are the preset's, and the round of tick 64 gives them to the bot in ticks at
+// 128 Hz.
+Scenario(
+    scene: "scenes/drills/shoulder.ron",
+    seed: 3,
+    run_ticks: 65,
+    expect: [
+        // The preset with the free values of the scene, field by field.
+        At(tick: 0, entity: "session/difficulty", check: "Difficulty.accuracy == 0.5 && Difficulty.peek_speed == 5.5 && Difficulty.damage == 40 && Difficulty.fire_interval_ms == 160 && Difficulty.reaction_ms[0] == 220 && Difficulty.reaction_ms[1] == 320"),
+        At(tick: 0, entity: "session/difficulty", check: "Difficulty.peek_weights.shoulder == 1 && Difficulty.peek_weights.wide == 0 && Difficulty.cover_pause_ms[0] == 500"),
+        Event(kind: "RoundStarted", entity: "angle", within_ticks: (64, 64)),
+        // 160 ms between shots are 21 ticks (20.48 rounded up); a reaction of 220 to 320 ms is
+        // 29 to 41 ticks.
+        At(tick: 64, entity: "bot_1", check: "BotRound.active && BotRound.accuracy == 0.5 && BotRound.speed == 5.5 && BotRound.damage == 40 && BotRound.fire_interval_ticks == 21"),
+        At(tick: 64, entity: "bot_1", check: "BotRound.reaction_ticks >= 29 && BotRound.reaction_ticks <= 41 && BotBrain.reaction_ms >= 220 && BotBrain.reaction_ms <= 320"),
+        NoErrors,
+    ],
+)

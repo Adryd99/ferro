@@ -1,0 +1,12 @@
+// prefabs/blockout/box.ron: a box 2 m on each side (ADR-0172), taller than a bot's head (1.76 m),
+// so a bot hides behind it standing; its origin is on the floor at its middle. The collider is
+// the drawn box; the child `mesh` draws it.
+Prefab(
+    components: {
+        "Collider": (shape: Box(half_extents: (1, 1, 1)), offset: (translation: (0, 1, 0))),
+    },
+    children: [
+        (name: "mesh", transform: (pos: (0, 1, 0), scale: 2),
+         components: { "MeshRenderer": (primitive: Cube, material: "materials/blockout_box.ron") }),
+    ],
+)

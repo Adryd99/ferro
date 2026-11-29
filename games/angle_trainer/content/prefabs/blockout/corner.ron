@@ -1,0 +1,12 @@
+// prefabs/blockout/corner.ron: a corner column 0.4 x 0.4 m and 3 m high (ADR-0172), for the
+// outer corner where two walls meet at a right angle; its origin is on the floor at its middle.
+// The collider is the drawn box; the child `mesh` draws it.
+Prefab(
+    components: {
+        "Collider": (shape: Box(half_extents: (0.2, 1.5, 0.2)), offset: (translation: (0, 1.5, 0))),
+    },
+    children: [
+        (name: "mesh", transform: (pos: (0, 1.5, 0), scale: (0.4, 3, 0.4)),
+         components: { "MeshRenderer": (primitive: Cube, material: "materials/blockout_trim.ron") }),
+    ],
+)

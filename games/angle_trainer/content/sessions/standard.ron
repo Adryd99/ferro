@@ -1,0 +1,22 @@
+// sessions/standard.ron: the standard session of the training map (ADR-0172): ten rounds over
+// every angle of the scene, each angle once per pass in an order drawn from the seed, 1.5 s
+// between rounds, 8 s to clear an angle, against the medium bot. A scene plays it with an
+// entity `(name: "session", prefab: "sessions/standard.ron")`; the round state is on that
+// entity (`SessionState`). Free values go into the child's overrides and change single fields
+// of the preset, e.g. `overrides: { "Difficulty": (accuracy: 0.5) }`.
+Prefab(
+    components: {
+        "SessionPlan": (
+            bot: "bot_1",
+            player: "player",
+            length: Rounds(10),
+            angles: [],
+            order: Shuffled,
+            round_delay_ms: 1500,
+            round_timeout_ms: 8000,
+        ),
+    },
+    children: [
+        (name: "difficulty", prefab: "difficulty/medium.ron"),
+    ],
+)

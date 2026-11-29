@@ -4,6 +4,7 @@
 - Data: 2026-11-28
 - Milestone: M6
 - Precisata da: [ADR-0121](0121-controller-fps-da-file-di-scena.md) (collegamento in ogni app di gioco, occhio del controller FPS, hitbox dei bot del trainer)
+- Precisata da: [ADR-0170](0170-arma-danni-e-uccisioni-del-trainer.md) (cadenza, munizioni e danni del trainer: il grilletto toglie dal frame le pressioni che l'arma non può sparare)
 
 ## Contesto
 

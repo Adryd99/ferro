@@ -1,0 +1,33 @@
+// scenarios/fire_interval_and_reload.ron: the rifle's trigger (ADR-0170) on the course. The rifle
+// fires once every 13 ticks: the press of tick 4 fires, the one of tick 10 does not (the next
+// shot can fire from tick 17), the one of tick 17 does. R at tick 30 starts a reload of 320
+// ticks: the press of tick 40 does not fire, and at the start of tick 350 the magazine is full
+// again (25 rounds, the reserve is infinite) and the press of that tick fires.
+Scenario(
+    scene: "scenes/fps_course.ron",
+    seed: 7,
+    input: Script([
+        (tick: 4, action: Fire),
+        (tick: 10, action: Fire),
+        (tick: 17, action: Fire),
+        (tick: 30, action: Reload),
+        (tick: 40, action: Fire),
+        (tick: 350, action: Fire),
+    ]),
+    run_ticks: 360,
+    expect: [
+        At(tick: 3, entity: "player/weapon", check: "WeaponState.ammo == 25 && WeaponState.reserve == null"),
+        Event(kind: "Shot", by: "player", within_ticks: (4, 4)),
+        At(tick: 4, entity: "player/weapon", check: "WeaponState.ammo == 24 && WeaponState.next_fire == 17"),
+        At(tick: 10, entity: "player/weapon", check: "WeaponState.ammo == 24"),
+        Event(kind: "Shot", by: "player", within_ticks: (17, 17)),
+        At(tick: 17, entity: "player/weapon", check: "WeaponState.ammo == 23"),
+        Event(kind: "ReloadStarted", by: "player", entity: "player/weapon", within_ticks: (30, 30)),
+        At(tick: 30, entity: "player/weapon", check: "WeaponState.reload_until == 350"),
+        At(tick: 40, entity: "player/weapon", check: "WeaponState.ammo == 23"),
+        At(tick: 349, entity: "player/weapon", check: "WeaponState.ammo == 23 && WeaponState.reload_until == 350"),
+        Event(kind: "Shot", by: "player", within_ticks: (350, 350)),
+        At(tick: 350, entity: "player/weapon", check: "WeaponState.ammo == 24 && WeaponState.reload_until == null"),
+        NoErrors,
+    ],
+)

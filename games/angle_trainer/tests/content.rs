@@ -59,43 +59,84 @@ fn every_content_file_is_valid() {
             );
         }
     }
+    // The trainer's game files are prefabs (weapons, difficulties, sessions; ADR-0170).
     assert_eq!(
         checked,
         [
+            "prefab:difficulty/easy.ron",
+            "prefab:difficulty/hard.ron",
+            "prefab:difficulty/medium.ron",
+            "prefab:difficulty/pro.ron",
             "bindings:input/bindings.ron",
+            "material:materials/blockout_box.ron",
+            "material:materials/blockout_cover.ron",
+            "material:materials/blockout_floor.ron",
+            "material:materials/blockout_trim.ron",
+            "material:materials/blockout_wall.ron",
             "material:materials/bot_red.ron",
             "material:materials/concrete_floor.ron",
             "material:materials/concrete_wall.ron",
             "material:materials/rifle_black.ron",
             "prefab:prefabs/block.ron",
+            "prefab:prefabs/blockout/box.ron",
+            "prefab:prefabs/blockout/corner.ron",
+            "prefab:prefabs/blockout/cover_2.ron",
+            "prefab:prefabs/blockout/floor.ron",
+            "prefab:prefabs/blockout/wall_1.ron",
+            "prefab:prefabs/blockout/wall_2.ron",
+            "prefab:prefabs/blockout/wall_4.ron",
             "prefab:prefabs/bot.ron",
             "prefab:prefabs/floor_tile.ron",
             "prefab:prefabs/player.ron",
             "prefab:prefabs/rifle.ron",
             "recording:recordings/course_session.input.ron",
+            "scene:scenes/drills/duel.ron",
+            "scene:scenes/drills/hold.ron",
+            "scene:scenes/drills/jiggle.ron",
+            "scene:scenes/drills/shoulder.ron",
+            "scene:scenes/drills/wide.ron",
             "scene:scenes/fps_course.ron",
-            "scene:scenes/range_a.ron"
+            "scene:scenes/range_a.ron",
+            "scene:scenes/trainer_map.ron",
+            "prefab:sessions/standard.ron",
+            "prefab:settings.ron",
+            "prefab:weapons/rifle.ron"
         ]
     );
+    // The player's settings pass the checks of their values too (ADR-0174).
+    angle_trainer::settings::load(&root)
+        .unwrap_or_else(|problems| panic!("settings.ron:\n{}", listing(&problems)));
 }
 
 #[test]
 fn every_content_file_is_used() {
     let root = GAME.content_root();
     let mut used = BTreeSet::new();
-    for scene in ["scenes/fps_course.ron", "scenes/range_a.ron"] {
+    for scene in [
+        "scenes/drills/duel.ron",
+        "scenes/drills/hold.ron",
+        "scenes/drills/jiggle.ron",
+        "scenes/drills/shoulder.ron",
+        "scenes/drills/wide.ron",
+        "scenes/fps_course.ron",
+        "scenes/range_a.ron",
+        "scenes/trainer_map.ron",
+    ] {
         let data = GAME
             .load_scene(&root, &AssetPath::parse(scene).expect("path"))
             .unwrap_or_else(|error| panic!("{}", listing(&error.diagnostics)));
         used.extend(data.dependencies.keys().map(ToString::to_string));
     }
     // The bindings of every app of the game (ADR-0140), the session of M6 with the hashes of
-    // its replay on Windows (ADR-0122) and the screens of the window runner (ADR-0112).
+    // its replay on Windows (ADR-0122), the screens of the window runner (ADR-0112) and the
+    // player's settings, which the game in a window reads outside any scene (ADR-0174). Every
+    // difficulty preset is used by a drill.
     used.extend(
         [
             "input/bindings.ron",
             "recordings/course_session.hashes.jsonl",
             "recordings/course_session.input.ron",
+            "settings.ron",
             "ui/hud.ron",
             "ui/pause.ron",
             "ui/settings.ron",
@@ -136,6 +177,7 @@ fn fps_course_has_the_player_a_floor_a_wall_a_ledge_a_bot_and_a_camera() {
             "bot_1/weapon",
             "player",
             "player/eye",
+            "player/weapon",
             "cam_overview"
         ]
     );
@@ -146,9 +188,13 @@ fn fps_course_has_the_player_a_floor_a_wall_a_ledge_a_bot_and_a_camera() {
         "InputControlled",
         "ViewAngles",
         "Hitscan",
+        "Health",
     ] {
         assert!(player.components.contains_key(component), "{component}");
     }
+    // The rifle of the weapon file is the child `weapon` (ADR-0170).
+    let weapon = scene.entity("player/weapon").expect("weapon");
+    assert_eq!(weapon.components["Weapon"]["fire_interval_ticks"], 13);
     assert!(
         !player.components.contains_key("Collider"),
         "the character controller is the capsule (ADR-0042)"
@@ -336,16 +382,19 @@ fn the_broken_examples_give_the_expected_diagnostics() {
              prefabs/loop_b.ron -> prefabs/loop_a.ron (field `children[0].prefab`, expected a \
              prefab that does not contain itself, found prefabs/loop_a.ron -> \
              prefabs/loop_b.ron -> prefabs/loop_a.ron)",
-            // The trainer's components and those of the engine's subsystems (ADR-0140),
-            // gameplay (ADR-0121) and content (ADR-0110, ADR-0113, ADR-0154, ADR-0155).
+            // The trainer's components (ADR-0170..0174) and those of the engine's subsystems
+            // (ADR-0140, with the collision files of ADR-0130), gameplay (ADR-0121) and content
+            // (ADR-0110, ADR-0113, ADR-0154, ADR-0155).
             "scenes/broken.ron:5:24: error: unknown component `BotBrian`; did you mean \
-             `BotBrain`? (field `entities[0].components.BotBrian`, expected one of \
-             `AudioEmitter`, `AudioListener`, `BodyVelocity`, `BotBrain`, `Camera`, \
+             `BotBrain`? (field `entities[0].components.BotBrian`, expected one of `Angle`, \
+             `AudioEmitter`, `AudioListener`, `BodyVelocity`, `BotBrain`, `BotRound`, `Camera`, \
              `CharacterController`, `Collider`, `CollisionFile`, `CollisionLayers`, `Decal`, \
-             `Eye`, `Health`, `Highlight`, `Hitboxes`, `Hitscan`, `InputControlled`, \
-             `MeshRenderer`, `MoveIntent`, `MoveState`, `MovementParams`, `ParticleEmitter`, \
-             `PeekMotion`, `PointLight`, `PoseHistory`, `RigidBody`, `ShotEffects`, \
-             `SpawnPoint`, `SpotLight`, `TickStartView`, `ViewAngles`, found `BotBrian`)",
+             `Difficulty`, `Eye`, `Health`, `Highlight`, `Hitboxes`, `Hitscan`, \
+             `InputControlled`, `MeshRenderer`, `MoveIntent`, `MoveState`, `MovementParams`, \
+             `ParticleEmitter`, `PeekMotion`, `PointLight`, `PoseHistory`, `RigidBody`, \
+             `SessionPlan`, `SessionState`, `SessionStats`, `Settings`, `ShotEffects`, \
+             `SpawnPoint`, `SpotLight`, `TickStartView`, `ViewAngles`, `Weapon`, `WeaponState`, \
+             found `BotBrian`)",
             "scenes/broken.ron:6:54: error: `BotBrain` has no field `peak`; available: \
              `peek`, `reaction_ms`; did you mean `peek`? (field \
              `entities[0].overrides.BotBrain.peak`, expected one of `peek`, `reaction_ms`, \
@@ -359,5 +408,40 @@ fn the_broken_examples_give_the_expected_diagnostics() {
         ],
         "{}",
         lines.join("\n")
+    );
+}
+
+#[test]
+fn a_weapon_without_rounds_does_not_load_and_says_where() {
+    // A weapon file with an empty magazine and no interval, as `ferro validate` and every
+    // command read it (ADR-0170): the loader names the file, the line and the field.
+    let dir = tempfile::tempdir().expect("a folder");
+    let write = |path: &str, text: &str| {
+        let file = dir.path().join(path);
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("folders");
+        std::fs::write(file, text).expect("written");
+    };
+    write(
+        "weapons/broken.ron",
+        "Prefab(\n    components: {\n        \"Weapon\": (\n            damage: 40,\n            \
+         fire_interval_ticks: 13,\n            magazine: 0,\n            reload_ticks: 320,\n        \
+         ),\n    },\n)\n",
+    );
+    write(
+        "scenes/s.ron",
+        "Scene(\n    entities: [\n        (name: \"rifle\", prefab: \"weapons/broken.ron\"),\n    ],\n)\n",
+    );
+    let root = ContentRoot::new(dir.path());
+    let error = GAME
+        .load_scene(&root, &AssetPath::parse("scenes/s.ron").expect("path"))
+        .expect_err("an empty magazine");
+    let lines: Vec<String> = error.diagnostics.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        lines,
+        [
+            "weapons/broken.ron:6:23: error: Expected a nonzero u32 but found the unsigned \
+             integer `0` instead (field `components.Weapon.magazine`, expected a nonzero u32, \
+             found the unsigned integer `0`)"
+        ]
     );
 }

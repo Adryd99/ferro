@@ -1,0 +1,119 @@
+// scenes/trainer_map.ron: the training map (design §12, ADR-0172). Four lanes side by side,
+// 8 m wide and 16 m deep (x from -16 to 16, z from 2 to -14), each a drill with its player
+// start 2 m from its back wall, looking along -Z:
+//
+// - lane 1 (x = -12), tight angle: a cover wall juts out from the left 4 m ahead; the bot
+//   hides right behind it and steps out to its left, a few meters from the player;
+// - lane 2 (x = -4), wide angle: a cover wall far on the right, 11 m ahead; the bot steps out
+//   into the open lane;
+// - lane 3 (x = 4), double angle: a wall across the lane 7 m ahead with a door 1.6 m wide; the
+//   bot comes out from behind either side of the door;
+// - lane 4 (x = 12), box: a box 2 m high in the middle 6 m ahead; the bot comes out from behind
+//   its right side.
+//
+// Every angle's cover is 0.5 m behind the edge as seen from its start (the bot's head center
+// hidden by 0.5 m), so the default distances of `Angle` hold: a shoulder shows, a jiggle shows
+// the head, hold and wide the body (tests/map.rs checks the line of sight of each). The pieces
+// are the modular prefabs of prefabs/blockout/, placed without scale; the session of
+// sessions/standard.ron plays every angle with the medium bot.
+Scene(
+    seed: 9,
+    style: "style/default.ron",
+    environment: Environment(
+        sun: Sun(direction: (-0.35, -1.0, -0.45), color: (1.0, 0.96, 0.9), intensity: 6.0),
+    ),
+    entities: [
+        // The floor: eight slabs of 8 x 8 m, their top at y = 0.
+        (name: "floor_1", prefab: "prefabs/blockout/floor.ron", transform: (pos: (-12, 0, -2))),
+        (name: "floor_2", prefab: "prefabs/blockout/floor.ron", transform: (pos: (-4, 0, -2))),
+        (name: "floor_3", prefab: "prefabs/blockout/floor.ron", transform: (pos: (4, 0, -2))),
+        (name: "floor_4", prefab: "prefabs/blockout/floor.ron", transform: (pos: (12, 0, -2))),
+        (name: "floor_5", prefab: "prefabs/blockout/floor.ron", transform: (pos: (-12, 0, -10))),
+        (name: "floor_6", prefab: "prefabs/blockout/floor.ron", transform: (pos: (-4, 0, -10))),
+        (name: "floor_7", prefab: "prefabs/blockout/floor.ron", transform: (pos: (4, 0, -10))),
+        (name: "floor_8", prefab: "prefabs/blockout/floor.ron", transform: (pos: (12, 0, -10))),
+
+        // The walls between and around the lanes, along Z from z = 2 to -14: side_<n>_<m> is
+        // the m-th segment from the back of the n-th wall from the left (x = -16, -8, 0, 8, 16).
+        (name: "side_1_1", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (-16, 0, 0), yaw_deg: 90)),
+        (name: "side_1_2", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (-16, 0, -4), yaw_deg: 90)),
+        (name: "side_1_3", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (-16, 0, -8), yaw_deg: 90)),
+        (name: "side_1_4", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (-16, 0, -12), yaw_deg: 90)),
+        (name: "side_2_1", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (-8, 0, 0), yaw_deg: 90)),
+        (name: "side_2_2", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (-8, 0, -4), yaw_deg: 90)),
+        (name: "side_2_3", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (-8, 0, -8), yaw_deg: 90)),
+        (name: "side_2_4", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (-8, 0, -12), yaw_deg: 90)),
+        (name: "side_3_1", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (0, 0, 0), yaw_deg: 90)),
+        (name: "side_3_2", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (0, 0, -4), yaw_deg: 90)),
+        (name: "side_3_3", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (0, 0, -8), yaw_deg: 90)),
+        (name: "side_3_4", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (0, 0, -12), yaw_deg: 90)),
+        (name: "side_4_1", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (8, 0, 0), yaw_deg: 90)),
+        (name: "side_4_2", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (8, 0, -4), yaw_deg: 90)),
+        (name: "side_4_3", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (8, 0, -8), yaw_deg: 90)),
+        (name: "side_4_4", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (8, 0, -12), yaw_deg: 90)),
+        (name: "side_5_1", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (16, 0, 0), yaw_deg: 90)),
+        (name: "side_5_2", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (16, 0, -4), yaw_deg: 90)),
+        (name: "side_5_3", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (16, 0, -8), yaw_deg: 90)),
+        (name: "side_5_4", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (16, 0, -12), yaw_deg: 90)),
+
+        // The back and far walls, along X.
+        (name: "wall_back_1", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (-14, 0, 2))),
+        (name: "wall_back_2", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (-10, 0, 2))),
+        (name: "wall_back_3", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (-6, 0, 2))),
+        (name: "wall_back_4", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (-2, 0, 2))),
+        (name: "wall_back_5", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (2, 0, 2))),
+        (name: "wall_back_6", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (6, 0, 2))),
+        (name: "wall_back_7", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (10, 0, 2))),
+        (name: "wall_back_8", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (14, 0, 2))),
+        (name: "wall_far_1", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (-14, 0, -14))),
+        (name: "wall_far_2", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (-10, 0, -14))),
+        (name: "wall_far_3", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (-6, 0, -14))),
+        (name: "wall_far_4", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (-2, 0, -14))),
+        (name: "wall_far_5", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (2, 0, -14))),
+        (name: "wall_far_6", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (6, 0, -14))),
+        (name: "wall_far_7", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (10, 0, -14))),
+        (name: "wall_far_8", prefab: "prefabs/blockout/wall_4.ron", transform: (pos: (14, 0, -14))),
+        (name: "corner_back_left", prefab: "prefabs/blockout/corner.ron", transform: (pos: (-16, 0, 2))),
+        (name: "corner_back_right", prefab: "prefabs/blockout/corner.ron", transform: (pos: (16, 0, 2))),
+        (name: "corner_far_left", prefab: "prefabs/blockout/corner.ron", transform: (pos: (-16, 0, -14))),
+        (name: "corner_far_right", prefab: "prefabs/blockout/corner.ron", transform: (pos: (16, 0, -14))),
+
+        // Lane 1, tight angle: cover from the left wall (x = -15.8) to its edge at x = -13.8,
+        // 0.4 m thick around z = -4.
+        (name: "cover_tight", prefab: "prefabs/blockout/cover_2.ron", transform: (pos: (-14.8, 0, -4))),
+        (name: "start_tight", components: { "SpawnPoint": () }, transform: (pos: (-12, 0, 0))),
+        (name: "angle_tight", components: { "Angle": (start: "start_tight", side: Left) },
+         transform: (pos: (-14.75, 0, -5.2), yaw_deg: 180)),
+
+        // Lane 2, wide angle: cover from the right wall (x = -0.2) to its edge at x = -2.2,
+        // around z = -11.
+        (name: "cover_wide", prefab: "prefabs/blockout/cover_2.ron", transform: (pos: (-1.2, 0, -11))),
+        (name: "start_wide", components: { "SpawnPoint": () }, transform: (pos: (-4, 0, 0))),
+        (name: "angle_wide", components: { "Angle": (start: "start_wide", side: Right) },
+         transform: (pos: (-1.5, 0, -12.4), yaw_deg: 180)),
+
+        // Lane 3, double angle: a wall across the lane around z = -7, with the door from
+        // x = 3.2 to 4.8.
+        (name: "door_left_a", prefab: "prefabs/blockout/wall_2.ron", transform: (pos: (1.2, 0, -7))),
+        (name: "door_left_b", prefab: "prefabs/blockout/wall_1.ron", transform: (pos: (2.7, 0, -7))),
+        (name: "door_right_b", prefab: "prefabs/blockout/wall_1.ron", transform: (pos: (5.3, 0, -7))),
+        (name: "door_right_a", prefab: "prefabs/blockout/wall_2.ron", transform: (pos: (6.8, 0, -7))),
+        (name: "start_double", components: { "SpawnPoint": () }, transform: (pos: (4, 0, 0))),
+        (name: "angle_double_left", components: { "Angle": (start: "start_double", side: Left) },
+         transform: (pos: (2.54, 0, -8.6), yaw_deg: 180)),
+        (name: "angle_double_right", components: { "Angle": (start: "start_double", side: Right) },
+         transform: (pos: (5.46, 0, -8.6), yaw_deg: 180)),
+
+        // Lane 4, box: a box 2 m on each side from x = 11 to 13 and z = -6 to -8.
+        (name: "box", prefab: "prefabs/blockout/box.ron", transform: (pos: (12, 0, -7))),
+        (name: "start_box", components: { "SpawnPoint": () }, transform: (pos: (12, 0, 0))),
+        (name: "angle_box", components: { "Angle": (start: "start_box", side: Left) },
+         transform: (pos: (13, 0, -9), yaw_deg: 180)),
+
+        // The player starts in lane 1; the bot waits behind its cover until the session moves
+        // them for every round.
+        (name: "player", prefab: "prefabs/player.ron", transform: (pos: (-12, 0, 0))),
+        (name: "bot_1", prefab: "prefabs/bot.ron", transform: (pos: (-14.75, 0, -5.2), yaw_deg: 180)),
+        (name: "session", prefab: "sessions/standard.ron"),
+    ],
+)

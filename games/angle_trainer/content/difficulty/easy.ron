@@ -1,0 +1,17 @@
+// difficulty/easy.ron: the easy bot (design §12, ADR-0172). Slow to react and to move, it
+// mostly holds or swings wide and stays out long; it rarely hits and hits softly. A session
+// uses it as its child `difficulty`; `ferro schema Difficulty` describes every field.
+Prefab(
+    components: {
+        "Difficulty": (
+            reaction_ms: (450, 650),
+            accuracy: 0.15,
+            peek_speed: 3.0,
+            peek_weights: (wide: 1, jiggle: 0, shoulder: 1, hold: 3),
+            peek_pause_ms: (700, 1200),
+            cover_pause_ms: (900, 1600),
+            fire_interval_ms: 400,
+            damage: 20,
+        ),
+    },
+)

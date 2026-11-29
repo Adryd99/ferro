@@ -12,13 +12,16 @@ use common::{
 };
 use serde_json::Value;
 
+/// Bindings with the actions the trainer's scenarios press (its rifle reloads, ADR-0170).
 const BINDINGS: &str = r#"Bindings(
     actions: [
         (name: "Fire", kind: Button),
+        (name: "Reload", kind: Button),
         (name: "Look", kind: Axis2),
     ],
     bindings: [
         (action: "Fire", input: MouseButton(Left)),
+        (action: "Reload", input: Key("KeyR")),
         (action: "Look", input: MouseMotion),
     ],
 )
@@ -94,7 +97,7 @@ fn the_trainer_content_is_valid() {
     // Scenes, prefabs and materials, and the example scenarios (ADR-0160).
     assert_eq!(
         (data["validated"].as_u64(), data["not_validated"].as_u64()),
-        (Some(19), Some(1))
+        (Some(59), Some(1))
     );
     assert!(
         formats(&data).contains(&("scenarios/bot_peeks_wide.ron".to_owned(), "scenario".into()))
@@ -118,8 +121,8 @@ fn the_trainer_content_is_valid() {
     assert!(
         text.lines()
             .last()
-            .is_some_and(|l| l.starts_with("checked 20 files in ")
-                && l.ends_with(": 19 validated, 1 not validated; no errors, 1 warning")),
+            .is_some_and(|l| l.starts_with("checked 60 files in ")
+                && l.ends_with(": 59 validated, 1 not validated; no errors, 1 warning")),
         "{text}"
     );
 }
@@ -151,7 +154,7 @@ fn every_format_is_validated() {
     }
     assert_eq!(format_of("style/default.ron"), Value::Null);
     assert_eq!(
-        data["validated"], 23,
+        data["validated"], 63,
         "the example scenarios and the trainer's three UI screens included"
     );
 }
@@ -174,17 +177,19 @@ fn the_broken_examples_of_the_trainer_give_every_problem_at_its_position() {
              prefabs/loop_b.ron -> prefabs/loop_a.ron (field `children[0].prefab`, expected a \
              prefab that does not contain itself, found prefabs/loop_a.ron -> \
              prefabs/loop_b.ron -> prefabs/loop_a.ron)",
-            // The trainer's components and those of the engine's subsystems (ADR-0140, with the
-            // collision files of ADR-0130), gameplay (ADR-0121) and content (ADR-0110, ADR-0113,
-            // ADR-0154, ADR-0155).
+            // The trainer's components (ADR-0170..0174) and those of the engine's subsystems
+            // (ADR-0140, with the collision files of ADR-0130), gameplay (ADR-0121) and content
+            // (ADR-0110, ADR-0113, ADR-0154, ADR-0155).
             "scenes/broken.ron:5:24: error: unknown component `BotBrian`; did you mean \
-             `BotBrain`? (field `entities[0].components.BotBrian`, expected one of \
-             `AudioEmitter`, `AudioListener`, `BodyVelocity`, `BotBrain`, `Camera`, \
+             `BotBrain`? (field `entities[0].components.BotBrian`, expected one of `Angle`, \
+             `AudioEmitter`, `AudioListener`, `BodyVelocity`, `BotBrain`, `BotRound`, `Camera`, \
              `CharacterController`, `Collider`, `CollisionFile`, `CollisionLayers`, `Decal`, \
-             `Eye`, `Health`, `Highlight`, `Hitboxes`, `Hitscan`, `InputControlled`, \
-             `MeshRenderer`, `MoveIntent`, `MoveState`, `MovementParams`, `ParticleEmitter`, \
-             `PeekMotion`, `PointLight`, `PoseHistory`, `RigidBody`, `ShotEffects`, \
-             `SpawnPoint`, `SpotLight`, `TickStartView`, `ViewAngles`, found `BotBrian`)",
+             `Difficulty`, `Eye`, `Health`, `Highlight`, `Hitboxes`, `Hitscan`, \
+             `InputControlled`, `MeshRenderer`, `MoveIntent`, `MoveState`, `MovementParams`, \
+             `ParticleEmitter`, `PeekMotion`, `PointLight`, `PoseHistory`, `RigidBody`, \
+             `SessionPlan`, `SessionState`, `SessionStats`, `Settings`, `ShotEffects`, \
+             `SpawnPoint`, `SpotLight`, `TickStartView`, `ViewAngles`, `Weapon`, `WeaponState`, \
+             found `BotBrian`)",
             "scenes/broken.ron:6:54: error: `BotBrain` has no field `peak`; available: \
              `peek`, `reaction_ms`; did you mean `peek`? (field \
              `entities[0].overrides.BotBrain.peak`, expected one of `peek`, `reaction_ms`, \
@@ -273,7 +278,7 @@ fn problems_of_every_format_point_into_their_files() {
     };
     let bindings = one("input/bindings.ron:");
     assert!(
-        bindings.starts_with("input/bindings.ron:8:33: error: "),
+        bindings.starts_with("input/bindings.ron:10:33: error: "),
         "{bindings}"
     );
     assert!(bindings.contains("MouseMotoin"), "{bindings}");
@@ -395,6 +400,13 @@ fn given_paths_files_and_folders_are_checked_alone() {
         checked,
         [
             "prefabs/block.ron",
+            "prefabs/blockout/box.ron",
+            "prefabs/blockout/corner.ron",
+            "prefabs/blockout/cover_2.ron",
+            "prefabs/blockout/floor.ron",
+            "prefabs/blockout/wall_1.ron",
+            "prefabs/blockout/wall_2.ron",
+            "prefabs/blockout/wall_4.ron",
             "prefabs/bot.ron",
             "prefabs/floor_tile.ron",
             "prefabs/player.ron",
@@ -405,7 +417,7 @@ fn given_paths_files_and_folders_are_checked_alone() {
     );
     assert_eq!(
         (data["validated"].as_u64(), data["not_validated"].as_u64()),
-        (Some(6), Some(1))
+        (Some(13), Some(1))
     );
     let lines = diagnostic_lines(&data["diagnostics"]);
     assert_eq!(lines.len(), 1, "{lines:?}");
@@ -507,12 +519,25 @@ fn folder_arguments_may_end_with_a_separator_or_be_the_content_folder() {
         checked,
         [
             "prefabs/block.ron",
+            "prefabs/blockout/box.ron",
+            "prefabs/blockout/corner.ron",
+            "prefabs/blockout/cover_2.ron",
+            "prefabs/blockout/floor.ron",
+            "prefabs/blockout/wall_1.ron",
+            "prefabs/blockout/wall_2.ron",
+            "prefabs/blockout/wall_4.ron",
             "prefabs/bot.ron",
             "prefabs/floor_tile.ron",
             "prefabs/player.ron",
             "prefabs/rifle.ron",
+            "scenes/drills/duel.ron",
+            "scenes/drills/hold.ron",
+            "scenes/drills/jiggle.ron",
+            "scenes/drills/shoulder.ron",
+            "scenes/drills/wide.ron",
             "scenes/fps_course.ron",
-            "scenes/range_a.ron"
+            "scenes/range_a.ron",
+            "scenes/trainer_map.ron"
         ]
     );
     // The content folder itself, as a path or as `.` inside it, is every file.
@@ -520,7 +545,7 @@ fn folder_arguments_may_end_with_a_separator_or_be_the_content_folder() {
     let itself = data_of(&["validate", "--content", arg(&dir), arg(&dir)]);
     assert_eq!(formats(&itself), formats(&all));
     assert_eq!(
-        itself["validated"], 19,
+        itself["validated"], 59,
         "with the example scenarios and the three UI screens"
     );
     let out = Command::new(env!("CARGO_BIN_EXE_ferro"))

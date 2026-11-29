@@ -1,0 +1,16 @@
+// difficulty/hard.ron: the hard bot (design §12, ADR-0172): a good player's reaction, fast
+// peeks with jiggles and shoulders as bait, short pauses, every other shot a hit.
+Prefab(
+    components: {
+        "Difficulty": (
+            reaction_ms: (220, 320),
+            accuracy: 0.5,
+            peek_speed: 5.5,
+            peek_weights: (wide: 3, jiggle: 2, shoulder: 2, hold: 1),
+            peek_pause_ms: (300, 600),
+            cover_pause_ms: (400, 900),
+            fire_interval_ms: 160,
+            damage: 40,
+        ),
+    },
+)

@@ -1,0 +1,18 @@
+// weapons/rifle.ron: the trainer's rifle (ADR-0170), the Vandal of Valorant at 128 ticks per
+// second: 40 damage on the body, the head times 4 (160: one shot kills a bot with 150 hit
+// points), the legs times 0.85 (34), a shot every 13 ticks (9.85 per second), 25 rounds, a
+// reload of 320 ticks (2.5 s), an infinite reserve. The player's prefab holds it as its child
+// `weapon`; `ferro schema Weapon` describes every field.
+Prefab(
+    components: {
+        "Weapon": (
+            damage: 40,
+            multipliers: { "head": 4.0, "body": 1.0, "legs": 0.85 },
+            fire_interval_ticks: 13,
+            magazine: 25,
+            reload_ticks: 320,
+            reserve: Infinite,
+            reload_action: "Reload",
+        ),
+    },
+)
