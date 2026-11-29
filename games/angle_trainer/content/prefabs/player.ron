@@ -12,6 +12,10 @@
 //   ADR-0120), if the rifle of the child `weapon` can fire it: the trainer's trigger keeps one
 //   shot per fire interval, while a round is in the magazine and not during a reload (R reloads).
 //   Shots on a bot's hitboxes deal the rifle's damage (ADR-0170).
+// - Every shot shows and sounds through ShotEffects (presentation only, ADR-0155): a muzzle
+//   flash where a first-person rifle's muzzle would be (right of, below and in front of the
+//   eye), a tracer to the point hit at the speed of particles/tracer.ron, sparks, dust and a
+//   bullet hole that fades after 45 s on the level, blood on a bot, and the gunshot from the eye.
 // - The player has 100 hit points, as in Valorant without armor, and dies to the bots' hits.
 // - The eye is the child `eye` at the weapon's eye height (1.62 m, the bots' head height): where
 //   shots start and where the camera sits; the eye takes the pitch of the view (Eye, ADR-0121).
@@ -43,6 +47,16 @@ Prefab(
         "InputControlled": (),
         "ViewAngles": (yaw: 0.0, pitch: 0.0),
         "Hitscan": (range_m: 200.0, fire_action: "Fire", eye_height: 1.62),
+        "ShotEffects": (
+            muzzle: ["particles/muzzle_flash.ron"],
+            muzzle_offset: (0.12, -0.1, -0.6),
+            tracer: "particles/tracer.ron",
+            tracer_speed: 250.0,
+            impact: ["particles/impact_sparks.ron", "particles/dust.ron"],
+            blood: ["particles/blood.ron"],
+            hole: (size: 0.07, roughness: 0.95, fade: (lifetime: 45.0, fade_out: 15.0)),
+            sound: "sounds/gunshot.ron",
+        ),
         "Health": (max: 100),
     },
     children: [

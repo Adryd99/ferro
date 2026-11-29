@@ -1,17 +1,21 @@
 //! The trainer's content is valid (what `ferro validate` checks for scenes, prefabs, materials,
-//! bindings and recordings), every file of it is used, its scenes hold what their tests use, the
-//! bots' hitboxes are the volumes drawn for them, and its broken examples give the expected
-//! diagnostics.
+//! bindings, recordings, particle effects and sounds), every file of it is used, its scenes hold
+//! what their tests use, the bots' hitboxes are the volumes drawn for them, the player's shot
+//! effects agree with their files, the gunshot is the generated sound, and its broken examples
+//! give the expected diagnostics.
+
+mod gunshot;
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
 use angle_trainer::GAME;
-use ferro_app::{Replay, engine};
+use ferro_app::render::check_particle_effect;
+use ferro_app::{AudioOutput, Replay, engine};
 use ferro_core::math::{Quat, Vec3};
 use ferro_core::{AssetPath, ContentRoot, Diagnostic};
 use ferro_physics::{Hitboxes, HitscanTarget, Pose, PrimitiveShape, Ray, hitscan};
-use ferro_scene::ContentKind;
+use ferro_scene::{ContentKind, ShotEffects};
 
 fn listing(diagnostics: &[Diagnostic]) -> String {
     diagnostics
@@ -31,6 +35,9 @@ fn every_content_file_is_valid() {
     assert!(listing_of.skipped.is_empty(), "{:?}", listing_of.skipped);
     // The game's bindings file, read as every app of the game reads it (ADR-0140).
     let bindings = engine::game_bindings(&root).unwrap_or_else(|error| panic!("{error}"));
+    // Every sound definition and the audio files it plays, read and decoded as every app of the
+    // game loads them at startup (ADR-0060, ADR-0140).
+    engine::load_audio(&root, AudioOutput::Null).unwrap_or_else(|error| panic!("{error}"));
     let mut checked = Vec::new();
     for file in &listing_of.files {
         let text = root.read_to_string(file).expect("UTF-8 text");
@@ -47,6 +54,15 @@ fn every_content_file_is_valid() {
             let problems = replay.check(&bindings);
             assert!(problems.is_empty(), "{file}:\n{}", listing(&problems));
             checked.push(format!("recording:{file}"));
+        } else if file.path().starts_with("particles/") {
+            // The rules of `ferro validate` (ADR-0154): the renderer's format and every texture
+            // and mesh it names.
+            check_particle_effect(&root, file, &text)
+                .unwrap_or_else(|problems| panic!("{file}:\n{}", listing(&problems)));
+            checked.push(format!("particles:{file}"));
+        } else if file.path().starts_with("sounds/") {
+            // Loaded with the others above.
+            checked.push(format!("sound:{file}"));
         } else {
             // UI screens and scenarios have their own formats, which `ferro validate` checks
             // (`crates/ferro_cli/tests/validate.rs`); scenarios are run by the CLI's tests (ADR-0160).
@@ -54,8 +70,8 @@ fn every_content_file_is_valid() {
                 ["style/", "ui/", "scenarios/"]
                     .iter()
                     .any(|folder| file.path().starts_with(folder)),
-                "{file} is neither a scene, a prefab, a material, input, a style file, a UI \
-                 screen nor a scenario"
+                "{file} is neither a scene, a prefab, a material, input, a particle effect, a \
+                 sound, a style file, a UI screen nor a scenario"
             );
         }
     }
@@ -77,6 +93,12 @@ fn every_content_file_is_valid() {
             "material:materials/concrete_floor.ron",
             "material:materials/concrete_wall.ron",
             "material:materials/rifle_black.ron",
+            "particles:particles/blood.ron",
+            "particles:particles/dust.ron",
+            "particles:particles/impact_sparks.ron",
+            "particles:particles/muzzle_flash.ron",
+            "particles:particles/smoke.ron",
+            "particles:particles/tracer.ron",
             "prefab:prefabs/block.ron",
             "prefab:prefabs/blockout/box.ron",
             "prefab:prefabs/blockout/corner.ron",
@@ -100,6 +122,7 @@ fn every_content_file_is_valid() {
             "scene:scenes/trainer_map.ron",
             "prefab:sessions/standard.ron",
             "prefab:settings.ron",
+            "sound:sounds/gunshot.ron",
             "prefab:weapons/rifle.ron"
         ]
     );
@@ -130,13 +153,18 @@ fn every_content_file_is_used() {
     // The bindings of every app of the game (ADR-0140), the session of M6 with the hashes of
     // its replay on Windows (ADR-0122), the screens of the window runner (ADR-0112) and the
     // player's settings, which the game in a window reads outside any scene (ADR-0174). Every
-    // difficulty preset is used by a drill.
+    // difficulty preset is used by a drill. The scenes name the particle effects and the sound
+    // of the shots (ADR-0154, ADR-0155); the decal atlas is read by the extract at its fixed
+    // paths (ADR-0154) and the gunshot's audio file by its definition, `sounds/gunshot.ron`.
     used.extend(
         [
             "input/bindings.ron",
             "recordings/course_session.hashes.jsonl",
             "recordings/course_session.input.ron",
             "settings.ron",
+            "sounds/gunshot.wav",
+            "textures/decal_atlas.png",
+            "textures/decal_atlas_normal.png",
             "ui/hud.ron",
             "ui/pause.ron",
             "ui/settings.ron",
@@ -178,7 +206,9 @@ fn fps_course_has_the_player_a_floor_a_wall_a_ledge_a_bot_and_a_camera() {
             "player",
             "player/eye",
             "player/weapon",
-            "cam_overview"
+            "cam_overview",
+            "floor_arrow",
+            "smoke"
         ]
     );
     let player = scene.entity("player").expect("player");
@@ -188,6 +218,7 @@ fn fps_course_has_the_player_a_floor_a_wall_a_ledge_a_bot_and_a_camera() {
         "InputControlled",
         "ViewAngles",
         "Hitscan",
+        "ShotEffects",
         "Health",
     ] {
         assert!(player.components.contains_key(component), "{component}");
@@ -210,6 +241,111 @@ fn fps_course_has_the_player_a_floor_a_wall_a_ledge_a_bot_and_a_camera() {
     assert_eq!(eye.local.translation, Vec3::new(0.0, height, 0.0));
     let bot = scene.entity("bot_1").expect("bot");
     assert!(bot.components.contains_key("Hitboxes"), "a target");
+    // The scene effects of M8 (ADR-0154): a static decal and a smoke column.
+    let arrow = scene.entity("floor_arrow").expect("the floor's arrow");
+    assert_eq!(arrow.components["Decal"]["image"]["Cell"], "Arrow");
+    let smoke = scene.entity("smoke").expect("the smoke column");
+    assert_eq!(
+        smoke.components["ParticleEmitter"]["effect"],
+        "particles/smoke.ron"
+    );
+}
+
+/// The player's shot effects as the course loads them.
+fn player_shot_effects() -> ShotEffects {
+    let root = GAME.content_root();
+    let scene = GAME
+        .load_scene(
+            &root,
+            &AssetPath::parse("scenes/fps_course.ron").expect("path"),
+        )
+        .unwrap_or_else(|error| panic!("{}", listing(&error.diagnostics)));
+    let player = scene.entity("player").expect("player");
+    serde_json::from_value(player.components["ShotEffects"].clone()).expect("shot effects")
+}
+
+#[test]
+fn the_player_shot_effects_agree_with_their_files() {
+    let root = GAME.content_root();
+    let effects = player_shot_effects();
+    assert!(effects.issues().is_empty(), "{:?}", effects.issues());
+    // Every effect of a shot ends: the engine drops its instance after `end_time` (ADR-0155).
+    for (field, file) in effects.effect_files() {
+        let text = root.read_to_string(file).expect("an effect file");
+        let effect = check_particle_effect(&root, file, &text)
+            .unwrap_or_else(|problems| panic!("{field}: {file}:\n{}", listing(&problems)));
+        let end = effect.end_time();
+        assert!(
+            end.is_some_and(|end| end > 0.0 && end < 2.0),
+            "{field}: {file} ends after {end:?} s"
+        );
+    }
+    // The impacts start when the round arrives at the tracer's speed (ADR-0155): the field is
+    // the speed of the tracer file's streak.
+    let tracer = effects.tracer.as_ref().expect("a tracer");
+    let text = root.read_to_string(tracer).expect("the tracer file");
+    let effect = check_particle_effect(&root, tracer, &text).expect("a valid tracer");
+    let streak = &effect.emitters[0].speed;
+    assert_eq!(
+        (streak.min, streak.max),
+        (effects.tracer_speed, effects.tracer_speed),
+        "the tracer's speed"
+    );
+    // The gunshot plays from the eye of every shot; the holes fade within a minute.
+    assert_eq!(
+        effects.sound.as_ref().map(AssetPath::path),
+        Some("sounds/gunshot.ron")
+    );
+    let hole = effects.hole.expect("bullet holes");
+    assert_eq!(hole.fade.lifetime, Some(45.0));
+}
+
+#[test]
+fn characters_receive_no_decals_and_the_course_does() {
+    let root = GAME.content_root();
+    let scene = GAME
+        .load_scene(
+            &root,
+            &AssetPath::parse("scenes/fps_course.ron").expect("path"),
+        )
+        .unwrap_or_else(|error| panic!("{}", listing(&error.diagnostics)));
+    let receives = |file: &str| {
+        scene
+            .materials
+            .get(&AssetPath::parse(file).expect("path"))
+            .unwrap_or_else(|| panic!("{file} is used by the course"))
+            .receive_decals
+    };
+    // A bullet hole on the wall behind a bot never lands on the bot or its rifle (ADR-0153).
+    assert!(!receives("materials/bot_red.ron"));
+    assert!(!receives("materials/rifle_black.ron"));
+    assert!(receives("materials/concrete_floor.ron"));
+    assert!(receives("materials/concrete_wall.ron"));
+}
+
+#[test]
+fn the_gunshot_is_the_generated_sound() {
+    let file = Path::new(GAME.content_dir).join("sounds/gunshot.wav");
+    let generated = gunshot::wav();
+    if std::env::var_os("FERRO_SOUND_BLESS").is_some() {
+        std::fs::write(&file, &generated).expect("the gunshot is written");
+    }
+    let saved = std::fs::read(&file).expect("sounds/gunshot.wav");
+    assert!(
+        saved == generated,
+        "sounds/gunshot.wav is not the sound of tests/gunshot/mod.rs: run \
+         `FERRO_SOUND_BLESS=1 cargo test -p angle_trainer --test content` after changing it"
+    );
+    // 0.6 s of 16-bit mono at 48 kHz, loud at the start and silent at the end.
+    assert_eq!(saved.len(), 44 + 2 * gunshot::LENGTH);
+    let samples = gunshot::samples();
+    let peak = samples
+        .iter()
+        .map(|sample| sample.unsigned_abs())
+        .max()
+        .unwrap_or(0);
+    assert!(peak > 20_000, "peak {peak}");
+    assert_eq!(samples.last(), Some(&0));
 }
 
 /// The corners `(min, max)` of the axis-aligned box `center ± half`.

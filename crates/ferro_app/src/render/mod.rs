@@ -20,6 +20,8 @@
 //!   `ferro sheet`.
 //! - The GPU behind the extract is a [`RenderBackend`], so caching and invalidation are tested
 //!   without one.
+//! - [`check_particle_effect`] reads a particle effect file with the rules of `ferro validate`
+//!   and of the games' content tests (ADR-0154).
 //!
 //! The extract reads the world between ticks and never writes it: what is drawn is never
 //! simulated state (ADR-0007).
@@ -36,6 +38,7 @@ mod lights;
 mod look;
 mod offscreen;
 mod overlay;
+mod particles;
 mod poses;
 mod view;
 
@@ -51,4 +54,5 @@ pub use offscreen::{
     shot_stem,
 };
 pub use overlay::UiOverlay;
+pub use particles::check_particle_effect;
 pub use view::{UnknownView, View};
