@@ -40,7 +40,8 @@ fn without_a_type_every_format_and_registered_type_is_listed() {
             "asset_meta",
             "collision",
             "import_config",
-            "snapshot"
+            "snapshot",
+            "probes"
         ]
     );
     for (name, kind) in [

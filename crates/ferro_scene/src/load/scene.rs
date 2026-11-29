@@ -10,6 +10,9 @@ use crate::environment::Environment;
 use crate::format::SceneFile;
 use crate::scene_data::{Dependency, EntityData, SceneData};
 
+/// The field of the environment that names the baked light probes (ADR-0191).
+const PROBES_FIELD: &str = "probes";
+
 impl Loader<'_> {
     /// Loads the scene file `path`; the result is only meaningful if no error was reported.
     pub(super) fn scene(&mut self, path: &AssetPath) -> Option<SceneData> {
@@ -96,6 +99,13 @@ impl Loader<'_> {
         match references {
             Ok(references) => {
                 for (field, file) in references {
+                    if field == PROBES_FIELD {
+                        // The output of `ferro bake` (ADR-0192): the bake writes it, so a scene
+                        // may name it before it exists; `ferro validate` reports it missing.
+                        // A dependency either way: hot reload sees it appear.
+                        self.depend(&file, Dependency::Asset);
+                        continue;
+                    }
                     self.reference(&written, &field, &file, Dependency::Asset);
                 }
             }

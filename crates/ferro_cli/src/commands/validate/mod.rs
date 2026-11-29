@@ -1,13 +1,15 @@
 //! `ferro validate [paths...]`: checks every RON file of the content folder, or the given files
 //! and folders, with the validator of its format, and reports every problem with file, line,
 //! column and field (design §5, §9, ADR-0002, ADR-0099); import manifests, collision files and
-//! budgets follow ADR-0131.
+//! budgets follow ADR-0131, baked light probes (`*.probes`) ADR-0191 and ADR-0192.
 
 mod assets;
 mod files;
+mod probes;
 pub mod scenario;
 
 use clap::Args;
+use ferro_app::Game;
 use ferro_core::{AssetPath, ContentRoot, Diagnostic};
 use ferro_ecs::Registry;
 use serde::Serialize;
@@ -57,7 +59,7 @@ pub fn run(args: &ValidateArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
     let root = project.content()?;
     let registry = project.game.registry();
     let selection = Selection::of(&project, root, &args.paths)?;
-    let checked = check(root, &registry, &selection);
+    let checked = check(&project.game, root, &registry, &selection);
     let errors = checked.diagnostics.iter().filter(|d| d.is_error()).count();
     let warnings = checked.diagnostics.len() - errors;
     let validated = checked.formats.iter().filter(|(_, f)| f.is_some()).count();
@@ -160,13 +162,23 @@ struct Checked {
     diagnostics: Vec<Diagnostic>,
 }
 
-/// Checks every file of `selection`.
-fn check(root: &ContentRoot, registry: &Registry, selection: &Selection) -> Checked {
+/// Checks every file of `selection`, then the scenes against their baked probes (the game's
+/// apps make their bake input, ADR-0192).
+fn check(game: &Game, root: &ContentRoot, registry: &Registry, selection: &Selection) -> Checked {
     let mut diagnostics = selection.diagnostics.clone();
     let mut formats = Vec::new();
     let mut sounds = Vec::new();
+    let mut scenes = Vec::new();
+    let mut probe_files = Vec::new();
     let mut asset_checks = AssetChecks::new(root);
     for file in &selection.files {
+        if probes::is_probe_file(file) {
+            // Binary: read as bytes.
+            diagnostics.extend(probes::check_file(root, file));
+            formats.push((file.to_string(), Some(Format::Probes)));
+            probe_files.push(file.clone());
+            continue;
+        }
         let text = match root.read_to_string(file) {
             Ok(text) => text,
             Err(error) => {
@@ -176,6 +188,9 @@ fn check(root: &ContentRoot, registry: &Registry, selection: &Selection) -> Chec
             }
         };
         let format = Format::detect(file, &text);
+        if format == Some(Format::Scene) {
+            scenes.push(file.clone());
+        }
         match format {
             Some(Format::Sound) => sounds.push(file.clone()),
             Some(format) if AssetChecks::handles(format) => {
@@ -192,6 +207,13 @@ fn check(root: &ContentRoot, registry: &Registry, selection: &Selection) -> Chec
     if !sounds.is_empty() {
         diagnostics.extend(files::check_sounds(root, &sounds, selection.everything));
     }
+    diagnostics.extend(probes::check_scenes(
+        game,
+        root,
+        registry,
+        selection.everything,
+        (&scenes, &probe_files),
+    ));
     formats.extend(selection.others.iter().map(|name| (name.clone(), None)));
     formats.sort();
     Checked {
@@ -225,12 +247,14 @@ fn check_file(
             .map(|error| error.diagnostics)
             .unwrap_or_default(),
         Format::Scenario => scenario::check(root, registry, file, text),
-        // Checked together (sounds) or by `AssetChecks`; snapshots are not content.
+        // Checked together (sounds), by `AssetChecks` or as bytes (probes); snapshots are not
+        // content.
         Format::Sound
         | Format::Snapshot
         | Format::AssetMeta
         | Format::Collision
-        | Format::ImportConfig => Vec::new(),
+        | Format::ImportConfig
+        | Format::Probes => Vec::new(),
     }
 }
 

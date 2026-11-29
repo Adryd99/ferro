@@ -36,12 +36,14 @@ const RELEASE_TICK: u64 = 320;
 const WALK_TICKS: u64 = 384;
 
 /// State hash after the walk; Windows and Linux must agree (measured on both). It was
-/// `d1d0548c84bca70a` before the `Environment` change and the eye's camera of ADR-0113.
-const WALK_HASH: &str = "df3d5f0b091cbdb2";
+/// `d1d0548c84bca70a` before the `Environment` change and the eye's camera of ADR-0113, and
+/// `df3d5f0b091cbdb2` before the course had its light probes (ADR-0192).
+const WALK_HASH: &str = "d64fd30a7335a93d";
 
 /// Hash of the per-tick hashes of the walk, in order; Windows and Linux must agree. It was
-/// `d2f7211226497796` before the changes of ADR-0113.
-const WALK_CHAIN: &str = "eeff30ac845eb3f3";
+/// `d2f7211226497796` before the changes of ADR-0113, `eeff30ac845eb3f3` before the light
+/// probes of ADR-0192.
+const WALK_CHAIN: &str = "79d4fc6399b631fe";
 
 fn script() -> ScriptedInput {
     ScriptedInput::new(TickRate::DEFAULT, LookSettings::default())

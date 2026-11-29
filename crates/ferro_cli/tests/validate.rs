@@ -86,11 +86,13 @@ fn the_trainer_content_is_valid() {
     let data = success("validate", &[]);
     assert_eq!(data["errors"], 0);
     assert_eq!(data["warnings"], 1, "{data}");
-    // Scenes, prefabs and materials, and the example scenarios (ADR-0160).
+    // Scenes, prefabs and materials, the example scenarios (ADR-0160) and the baked probes of
+    // the course (ADR-0192).
     assert_eq!(
         (data["validated"].as_u64(), data["not_validated"].as_u64()),
-        (Some(19), Some(1))
+        (Some(20), Some(1))
     );
+    assert!(formats(&data).contains(&("baked/fps_course.probes".to_owned(), "probes".into())));
     assert!(
         formats(&data).contains(&("scenarios/bot_peeks_wide.ron".to_owned(), "scenario".into()))
     );
@@ -113,8 +115,8 @@ fn the_trainer_content_is_valid() {
     assert!(
         text.lines()
             .last()
-            .is_some_and(|l| l.starts_with("checked 20 files in ")
-                && l.ends_with(": 19 validated, 1 not validated; no errors, 1 warning")),
+            .is_some_and(|l| l.starts_with("checked 21 files in ")
+                && l.ends_with(": 20 validated, 1 not validated; no errors, 1 warning")),
         "{text}"
     );
 }
@@ -145,8 +147,8 @@ fn every_format_is_validated() {
     }
     assert_eq!(format_of("style/default.ron"), Value::Null);
     assert_eq!(
-        data["validated"], 22,
-        "the example scenarios and the trainer's three UI screens included"
+        data["validated"], 23,
+        "the example scenarios, the trainer's three UI screens and its probes included"
     );
 }
 
@@ -490,8 +492,8 @@ fn folder_arguments_may_end_with_a_separator_or_be_the_content_folder() {
     let itself = data_of(&["validate", "--content", arg(&dir), arg(&dir)]);
     assert_eq!(formats(&itself), formats(&all));
     assert_eq!(
-        itself["validated"], 19,
-        "with the example scenarios and the three UI screens"
+        itself["validated"], 20,
+        "with the example scenarios, the three UI screens and the probes"
     );
     let out = Command::new(env!("CARGO_BIN_EXE_ferro"))
         .args(common::with_game(&[

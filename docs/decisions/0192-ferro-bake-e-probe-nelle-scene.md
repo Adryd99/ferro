@@ -106,8 +106,12 @@ environment: Environment(
 
 - Formato `probes` (i file `*.probes`, binari): `ProbeFile::parse` con la sua diagnostica (errore).
   `ferro schema probes` dà lo schema dell'intestazione RON (`ProbeHeader`).
-- Per ogni scena con `environment.probes` (un file mancante lo segnala già il caricatore della
-  scena, alla riga del riferimento), con un file che si legge:
+- Il file dei probe è un'uscita del bake: il caricatore della scena non chiede che esista (così
+  `ferro bake` cuoce anche una scena che lo nomina prima del primo bake, e `ferro sim` non ne ha
+  bisogno), ma lo registra fra le dipendenze (la ricarica a caldo lo vede apparire). Un file
+  mancante, o con altre maiuscole, è un errore di `ferro validate` alla riga del riferimento, con
+  il "did you mean" della `ContentRoot`.
+- Per ogni scena con `environment.probes` e un file che si legge:
   - avviso se la scena non ha `probe_volume` (`ferro bake` non può rifarlo);
   - avviso se `min`, `max` o i conteggi del file non sono quelli del volume (cotto con un altro
     volume, o con `--counts` o `--spacing`): "esegui `ferro bake <scena>`";
