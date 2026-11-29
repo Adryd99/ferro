@@ -26,6 +26,10 @@ use crate::render::{
     UiOverlay, View, shot_stem,
 };
 
+/// Request lines served in one frame at most: a client that floods the game cannot stop its
+/// frames (the rest waits for the next frame).
+const MAX_JOBS_PER_FRAME: usize = 64;
+
 /// The frame just presented, for the screenshots of the frame on screen
 /// ([`Session::capture_live`]).
 #[derive(Debug, Clone, Copy)]
@@ -126,12 +130,15 @@ impl Session {
     /// (ADR-0210). [`Session::advance`] calls it first; screenshots wait for
     /// [`Session::capture_live`].
     pub(super) fn serve_live(&mut self, now: Duration) {
-        while let Some(job) = self
-            .live
-            .as_ref()
-            .and_then(|live| live.server.as_ref())
-            .and_then(LiveServer::try_job)
-        {
+        for _ in 0..MAX_JOBS_PER_FRAME {
+            let Some(job) = self
+                .live
+                .as_ref()
+                .and_then(|live| live.server.as_ref())
+                .and_then(LiveServer::try_job)
+            else {
+                return;
+            };
             for call in job.calls {
                 self.live_call(now, call);
             }

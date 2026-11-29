@@ -52,7 +52,8 @@ chiamate valide in una coda verso la sessione. I thread di rete **non toccano ma
 solo `version` (costanti) risponde dal thread di rete, così dice se il server è vivo anche
 quando la sessione non serve. La sessione svuota la coda all'inizio di ogni frame
 (`Session::advance`, prima dei tick dovuti), cioè **fra due tick**: le letture vedono lo stato
-al tick N (dopo l'ultimo tick completato, ADR-0072) e le scritture valgono dal tick N + 1. Una
+al tick N (dopo l'ultimo tick completato, ADR-0072) e le scritture valgono dal tick N + 1; al
+massimo 64 righe per frame, così un client che inonda la partita non ne ferma i frame. Una
 richiesta aspetta la sua risposta quanto serve (il client ha il suo timeout); alla chiusura della
 sessione le richieste in attesa ricevono l'errore `-32004`.
 

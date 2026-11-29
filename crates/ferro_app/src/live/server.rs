@@ -354,7 +354,7 @@ enum Line {
     Text(String),
     /// A line whose bytes are not UTF-8.
     NotUtf8,
-    /// More than [`MAX_LINE`] bytes without a newline.
+    /// A line of more than [`MAX_LINE`] bytes.
     TooLong,
     /// The client closed the connection, or the server stops.
     End,
@@ -378,6 +378,9 @@ impl Lines {
     fn next(&mut self, stop: &AtomicBool) -> io::Result<Line> {
         loop {
             if let Some(end) = self.buffer.iter().position(|&byte| byte == b'\n') {
+                if end > MAX_LINE {
+                    return Ok(Line::TooLong);
+                }
                 let mut line: Vec<u8> = self.buffer.drain(..=end).collect();
                 line.pop();
                 if line.last() == Some(&b'\r') {
@@ -490,4 +493,141 @@ fn run(entries: Vec<Entry>, jobs: &Sender<Job>) -> Vec<Option<Value>> {
             )),
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead as _, BufReader, Write as _};
+    use std::net::{Shutdown, TcpStream};
+    use std::thread;
+    use std::time::Duration;
+
+    use serde_json::{Value, json};
+
+    use super::{LiveServer, MAX_LINE};
+    use crate::live::info::LiveInfo;
+    use crate::live::protocol::{Call, code};
+
+    const TIMEOUT: Duration = Duration::from_secs(20);
+
+    fn server() -> (tempfile::TempDir, LiveServer) {
+        let dir = tempfile::tempdir().expect("folder");
+        let server = LiveServer::start(0, dir.path(), "demo", "scenes/a.ron").expect("start");
+        (dir, server)
+    }
+
+    /// A raw connection and a reader of its answer lines.
+    fn connect(server: &LiveServer) -> (TcpStream, BufReader<TcpStream>) {
+        let address = server.info().address.parse().expect("an address");
+        let stream = TcpStream::connect_timeout(&address, TIMEOUT).expect("connect");
+        stream.set_read_timeout(Some(TIMEOUT)).expect("timeout");
+        let reader = BufReader::new(stream.try_clone().expect("clone"));
+        (stream, reader)
+    }
+
+    fn answer(reader: &mut BufReader<TcpStream>) -> Value {
+        let mut line = String::new();
+        reader.read_line(&mut line).expect("an answer");
+        serde_json::from_str(&line).expect("JSON")
+    }
+
+    fn version(token: &str) -> String {
+        json!({"jsonrpc": "2.0", "id": 1, "method": "version", "params": {"token": token}})
+            .to_string()
+    }
+
+    #[test]
+    fn lines_end_with_lf_or_crlf_and_the_last_one_may_lack_it() {
+        let (_dir, server) = server();
+        let token = server.info().token.clone();
+        let (mut stream, mut reader) = connect(&server);
+        write!(stream, "{}\r\n\n", version(&token)).expect("write");
+        assert_eq!(answer(&mut reader)["result"]["protocol"], 1);
+        write!(stream, "{}", version(&token)).expect("write");
+        stream.shutdown(Shutdown::Write).expect("half close");
+        assert_eq!(
+            answer(&mut reader)["id"],
+            1,
+            "a last line without its newline"
+        );
+    }
+
+    #[test]
+    fn lines_that_are_not_utf8_or_too_long_are_answered() {
+        let (_dir, server) = server();
+        let (mut stream, mut reader) = connect(&server);
+        stream.write_all(b"\xff\xfe\n").expect("write");
+        assert_eq!(answer(&mut reader)["error"]["code"], code::PARSE_ERROR);
+        // One byte more than a line may hold: the server reads all of it before it answers and
+        // closes, so no unread byte turns the close into a reset that loses the answer.
+        let long = vec![b'a'; MAX_LINE + 1];
+        stream.write_all(&long).expect("write");
+        let too_long = answer(&mut reader);
+        assert_eq!(too_long["error"]["code"], code::INVALID_REQUEST);
+        let mut rest = String::new();
+        assert_eq!(
+            reader.read_line(&mut rest).expect("closed"),
+            0,
+            "then it closes"
+        );
+    }
+
+    #[test]
+    fn calls_wait_for_the_session_and_are_answered_as_ended_without_it() {
+        let (dir, server) = server();
+        let token = server.info().token.clone();
+        let (mut stream, mut reader) = connect(&server);
+        let client = thread::spawn(move || {
+            let call = |stream: &mut TcpStream, reader: &mut BufReader<TcpStream>| {
+                let line = json!({"jsonrpc": "2.0", "id": 7, "method": "handshake",
+                                  "params": {"token": token}});
+                writeln!(stream, "{line}").expect("write");
+                answer(reader)
+            };
+            (
+                call(&mut stream, &mut reader),
+                call(&mut stream, &mut reader),
+            )
+        });
+        let mut served = 0;
+        while served < 2 {
+            let Some(job) = server.try_job() else {
+                thread::sleep(Duration::from_millis(1));
+                continue;
+            };
+            for call in job.calls {
+                assert_eq!(call.call, Call::Handshake);
+                assert!(call.reply.expects_answer());
+                if served == 0 {
+                    call.reply.send(Ok(json!({"served": true})));
+                }
+                // The second reply is dropped: the session is gone.
+                served += 1;
+            }
+        }
+        let (first, second) = client.join().expect("the client");
+        assert_eq!(
+            first,
+            json!({"jsonrpc": "2.0", "id": 7, "result": {"served": true}})
+        );
+        assert_eq!(second["error"]["code"], code::SESSION_ENDED);
+        assert!(LiveInfo::path(dir.path()).exists());
+        server.shutdown();
+        assert!(
+            !LiveInfo::path(dir.path()).exists(),
+            "removed by the shutdown"
+        );
+    }
+
+    #[test]
+    fn a_port_in_use_cannot_be_listened_on() {
+        let (dir, server) = server();
+        let error = LiveServer::start(server.info().port, dir.path(), "demo", "scenes/a.ron")
+            .expect_err("the port is taken");
+        assert!(error.to_string().contains("leave --port out"), "{error}");
+        assert!(
+            LiveInfo::path(dir.path()).exists(),
+            "the first server's file stays"
+        );
+    }
 }
