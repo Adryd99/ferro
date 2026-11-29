@@ -4,6 +4,7 @@
 - Data: 2026-11-28
 - Milestone: test kit (onda 3; precisa ADR-0072)
 - Precisata da: [ADR-0162](0162-input-degli-scenari.md) (input degli scenari, sessione registrata)
+- Precisata da: [ADR-0200](0200-screenshot-degli-scenari.md) (screenshot con la cattura offscreen e loro golden)
 
 ## Contesto
 

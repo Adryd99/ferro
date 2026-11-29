@@ -110,9 +110,10 @@ nel prefab del trainer il figlio `eye` ha entrambi i componenti, quindi gli hash
 - `ferro_testkit` dipende da `ferro_render` (strato 4, sotto il test kit: ADR-0005) per la
   richiesta dell'adapter e l'identità del gate (`AdapterIdentity::of`).
 - `Scenario` ha `shot_camera` e `shot_size`; `ShotStatus` ha `failed`; `ShotReport` ha `golden`;
-  `RunRecord` ha `shot_goldens`; `ScenarioRun` ha `goldens`; `runner::SHOTS_UNAVAILABLE` diventa
-  `runner::SHOTS_NOT_REQUESTED`; `runner::scenario_name` è la regola del nome di ADR-0160, usata
-  anche dalla CLI.
+  `RunRecord` ha `failed_shots` e `shot_goldens`; `ScenarioRun` ha `goldens`;
+  `runner::SHOTS_UNAVAILABLE` diventa `runner::SHOTS_NOT_REQUESTED`; `runner::scenario_name` è la
+  regola del nome di ADR-0160, usata anche dalla CLI. Il riepilogo di `ferro scenario` ha
+  `shots_taken`, `shots_failed` e `goldens` accanto a `shots_skipped`.
 - Test: il formato e i suoi controlli, la valutazione con golden passate e fallite, il runner
   senza cattura, l'occhio dal figlio con `Camera`; con un GPU (saltati senza adapter, salvo
   `FERRO_GPU_REQUIRE=1`): screenshot presi con PNG e JSON, il confronto con un riferimento della

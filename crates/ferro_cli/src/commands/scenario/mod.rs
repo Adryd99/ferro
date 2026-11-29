@@ -80,11 +80,11 @@ pub fn run(args: &ScenarioArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
         parsed.push((selected, scenario));
     }
     // One renderer for every scenario with screenshots (ADR-0200); none without them.
-    let mut camera = if parsed
+    let mut capture = if parsed
         .iter()
         .any(|(_, scenario)| !scenario.shots.is_empty())
     {
-        Some(Camera::open(&root)?)
+        Some(Capture::open(&root)?)
     } else {
         None
     };
@@ -98,8 +98,8 @@ pub fn run(args: &ScenarioArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
             command: command.clone(),
         };
         tracing::info!(scenario = %selected.file, "running scenario");
-        let mut shots = match camera.as_mut() {
-            Some(camera) => camera.shots(),
+        let mut shots = match capture.as_mut() {
+            Some(capture) => capture.shots(),
             None => Shots::not_requested(),
         };
         let ran = runner::run_with_shots(&project.game, &root, scenario, &options, &mut shots);
@@ -197,7 +197,7 @@ fn not_run(selected: &Selected, error: RunnerError) -> Result<Entry, Failure> {
 
 /// How `ferro scenario` takes screenshots (ADR-0200): a renderer on the adapter of the
 /// environment with the golden context of the game's content, or why there is none.
-enum Camera {
+enum Capture {
     /// A usable adapter.
     Ready {
         /// The renderer.
@@ -209,7 +209,7 @@ enum Camera {
     Unavailable(String),
 }
 
-impl Camera {
+impl Capture {
     /// Opens the GPU chosen by the environment (ADR-0023) for `root`; a GPU that cannot be
     /// opened skips the screenshots with the reason instead of failing the scenarios.
     fn open(root: &ContentRoot) -> Result<Self, Failure> {

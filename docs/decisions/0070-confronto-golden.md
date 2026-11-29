@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: test kit (onda 1; vale da M3)
+- Precisata da: [ADR-0201](0201-comando-ferro-golden.md) (`ferro golden`, manifest e riferimenti orfani)
 
 ## Contesto
 

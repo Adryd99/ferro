@@ -5,6 +5,7 @@
 - Milestone: test kit (onda 1; il runner arriva con `ferro_app`)
 - Precisata da: ADR-0160 (runner, esecuzioni fermate, screenshot saltati, `ferro scenario`),
   ADR-0162 (input: registrazioni, script, `look_at`, stessa azione tenuta da due passi)
+- Precisata da: [ADR-0200](0200-screenshot-degli-scenari.md) (`shot_camera`, `shot_size`, screenshot presi e loro golden)
 
 ## Contesto
 

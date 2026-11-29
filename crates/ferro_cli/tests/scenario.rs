@@ -854,6 +854,37 @@ fn screenshots_are_taken_with_a_gpu_and_skipped_with_the_reason_without() {
 }
 
 #[test]
+fn the_camera_of_the_screenshots_must_be_a_camera_of_the_scene() {
+    let wrong = SPAWNS.replace(
+        "run_ticks: 10,",
+        "run_ticks: 10,\n    shots: [5],\n    shot_camera: \"cam_overveiw\",",
+    );
+    let content = content_with("shot_camera", &[("scenarios/wrong.ron", &wrong)]);
+    let out = out_dir("shot_camera");
+    let args = [
+        "scenario",
+        "scenarios/wrong.ron",
+        "--content",
+        arg(&content),
+        "--out",
+        arg(&out),
+    ];
+    let doc = envelope(1, &args);
+    let lines = diagnostic_lines(&doc["error"]["diagnostics"]);
+    assert_eq!(
+        lines,
+        [
+            "scenarios/wrong.ron:6:18: error: no camera `cam_overveiw` in the scene \
+             `scenes/range_a.ron`; did you mean `cam_overview`? (field `shot_camera`, expected \
+             a camera entity of the scene: cam_player_start, cam_overview, found \
+             `cam_overveiw`)"
+        ]
+    );
+    assert_eq!(doc["error"]["diagnostics"][0]["field"], "shot_camera");
+    assert!(!out.exists(), "nothing ran");
+}
+
+#[test]
 fn all_runs_every_scenario_in_path_order() {
     let content = content_with(
         "order",

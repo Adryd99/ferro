@@ -196,7 +196,10 @@ fn the_generated_textures_and_sky_are_the_codes() {
                     "{name}: mip {level} differs from the code by {difference:e} (relative)"
                 );
             } else {
-                assert!(close_bytes(a, b), "{name}: mip {level} differs from the code");
+                assert!(
+                    close_bytes(a, b),
+                    "{name}: mip {level} differs from the code"
+                );
             }
         }
     }

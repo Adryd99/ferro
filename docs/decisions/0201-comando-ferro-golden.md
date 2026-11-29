@@ -82,7 +82,8 @@ Golden(
   conta mai come superato. **`--json`**: `data` ha `content`, `manifest`, `adapter` (nome,
   backend, driver, oppure `null`), `gate`, `output_root`, `goldens` (per golden: `id`, `scene`,
   `camera`, `tick`, `source` (la scena o lo scenario), `view`, `status`, `message`,
-  `comparison`, `reference`, `actual`, `diff`, `compare`, `report`), `blessed` e `summary`.
+  `comparison`, `reference`, `actual`, `diff`, `compare`, `report`), `blessed`, `summary` e
+  `diagnostics` (gli avvisi dei controlli).
 - **Codici di uscita** (ADR-0002): 1 `validation` per manifest, riferimenti o contenuti di una
   voce (scena, camera, input o scenario che non si caricano, problema di contenuto trovato
   dall'estrazione) con tutte le diagnostiche, prima di rendere qualsiasi cosa quando è possibile;

@@ -48,14 +48,15 @@ fn every_content_file_is_valid() {
             assert!(problems.is_empty(), "{file}:\n{}", listing(&problems));
             checked.push(format!("recording:{file}"));
         } else {
-            // UI screens and scenarios have their own formats, which `ferro validate` checks
-            // (`crates/ferro_cli/tests/validate.rs`); scenarios are run by the CLI's tests (ADR-0160).
+            // UI screens, scenarios and the golden manifest have their own formats, which
+            // `ferro validate` checks (`crates/ferro_cli/tests/validate.rs`); scenarios are run by
+            // the CLI's tests (ADR-0160), goldens by `ferro golden` (ADR-0201).
             assert!(
-                ["style/", "ui/", "scenarios/"]
+                ["style/", "ui/", "scenarios/", "golden/"]
                     .iter()
                     .any(|folder| file.path().starts_with(folder)),
                 "{file} is neither a scene, a prefab, a material, input, a style file, a UI \
-                 screen nor a scenario"
+                 screen, a scenario nor the golden manifest"
             );
         }
     }
@@ -67,6 +68,17 @@ fn every_content_file_is_valid() {
             "material:materials/concrete_floor.ron",
             "material:materials/concrete_wall.ron",
             "material:materials/rifle_black.ron",
+            "material:materials/style_reference/barrel.ron",
+            "material:materials/style_reference/concrete.ron",
+            "material:materials/style_reference/crate.ron",
+            "material:materials/style_reference/enemy.ron",
+            "material:materials/style_reference/floor.ron",
+            "material:materials/style_reference/lamp_spot.ron",
+            "material:materials/style_reference/lamp_warm.ron",
+            "material:materials/style_reference/letter.ron",
+            "material:materials/style_reference/metal.ron",
+            "material:materials/style_reference/sign.ron",
+            "material:materials/style_reference/wall.ron",
             "prefab:prefabs/block.ron",
             "prefab:prefabs/bot.ron",
             "prefab:prefabs/floor_tile.ron",
@@ -74,7 +86,8 @@ fn every_content_file_is_valid() {
             "prefab:prefabs/rifle.ron",
             "recording:recordings/course_session.input.ron",
             "scene:scenes/fps_course.ron",
-            "scene:scenes/range_a.ron"
+            "scene:scenes/range_a.ron",
+            "scene:scenes/style_reference.ron"
         ]
     );
 }
@@ -83,7 +96,12 @@ fn every_content_file_is_valid() {
 fn every_content_file_is_used() {
     let root = GAME.content_root();
     let mut used = BTreeSet::new();
-    for scene in ["scenes/fps_course.ron", "scenes/range_a.ron"] {
+    // The style reference scene (ADR-0202) uses its materials and the generated files.
+    for scene in [
+        "scenes/fps_course.ron",
+        "scenes/range_a.ron",
+        "scenes/style_reference.ron",
+    ] {
         let data = GAME
             .load_scene(&root, &AssetPath::parse(scene).expect("path"))
             .unwrap_or_else(|error| panic!("{}", listing(&error.diagnostics)));
@@ -102,14 +120,15 @@ fn every_content_file_is_used() {
         ]
         .map(str::to_owned),
     );
-    // The example scenarios use the scenes; nothing uses them (ADR-0160).
+    // The example scenarios use the scenes; nothing uses them (ADR-0160). The golden manifest
+    // and its references are used by `ferro golden` (ADR-0201).
     let all: BTreeSet<String> = root
         .list(None, None)
         .expect("listing")
         .files
         .iter()
         .map(ToString::to_string)
-        .filter(|file| !file.starts_with("scenarios/"))
+        .filter(|file| !file.starts_with("scenarios/") && !file.starts_with("golden/"))
         .collect();
     assert_eq!(used, all);
 }
