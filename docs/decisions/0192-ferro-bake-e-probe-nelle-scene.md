@@ -178,7 +178,9 @@ cubo ruotato, uguali sulle due piattaforme.
 - `scenes/fps_course.ron` del trainer ha probe e volume (`baked/fps_course.probes`, in Git LFS):
   cambia lo stato della scena, quindi gli hash fissati nei test e `course_session.hashes.jsonl`
   (rigenerati come dice M6.md). La mappa del trainer (`scenes/trainer_map.ron`, traccia
-  `w4/trainer`) si cuoce quando entra in `main`.
+  `w4/trainer`) si cuoce quando entra in `main`. Integrazione del 2026-11-30: la mappa è in
+  `main`, ma la traccia del trainer (`w5/trainer`) la sta modificando, quindi probe e volume si
+  aggiungono dopo che quel lavoro è entrato in `main` (M10.md).
 - Con una griglia di 1 m i muri spessi quanto una cella lasciano passare un po' di luce indiretta
   da una parte all'altra (il riempimento dai vicini mescola i due lati, ADR-0190): si vede solo
   nella luce indiretta e si riduce con `spacing` più piccolo.

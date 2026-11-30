@@ -15,12 +15,14 @@ use ferro_testkit::runner::{self, RunnerOptions, ScenarioRun, run_file};
 /// Every hash changed when the trainer met M3's runtime: the scene's `Environment` and the eye's
 /// camera are in the state (ADR-0113); and again with the player's shot effects of M8, a
 /// registered component whose gunshot request takes an event number at every shot (ADR-0156).
+/// The scenarios on `scenes/fps_course.ron` changed again with the course's light probes, its
+/// `Environment` gaining `probes` and `probe_volume` (ADR-0192).
 const FINAL_HASHES: &[(&str, &str)] = &[
-    ("body_shot_does_not_kill", "e80c4a6b5daa37ef"),
-    ("bot_dies_to_headshot", "bd85a0b66d1bc33b"),
+    ("body_shot_does_not_kill", "81c38cd53073cf0f"),
+    ("bot_dies_to_headshot", "54313d86941f1f49"),
     ("bot_kills_passive_player", "222c6ab5a50206f6"),
-    ("fire_interval_and_reload", "bfab955cc323ef70"),
-    ("m8_shot_effects", "cafc841add254690"),
+    ("fire_interval_and_reload", "bb210858c53aea3d"),
+    ("m8_shot_effects", "702df372273f2be9"),
     ("peek_hold", "3a4d3a5db84698ad"),
     ("peek_jiggle", "f41e454a3b950d96"),
     ("peek_shoulder", "3b1fb13be58d256f"),

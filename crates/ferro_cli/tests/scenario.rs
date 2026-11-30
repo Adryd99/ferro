@@ -23,7 +23,7 @@ use serde_json::{Value, json};
 /// baked light probes, ADR-0192). `headshot_on_course` is driven by a script.
 const EXAMPLES: [(&str, &str); 3] = [
     ("bot_peeks_wide", "96216a766005cdc8"),
-    ("headshot_on_course", "6662a2d4fb9a1e47"),
+    ("headshot_on_course", "f49718e79843c2b8"),
     ("range_spawns", "6fed315333455d27"),
 ];
 

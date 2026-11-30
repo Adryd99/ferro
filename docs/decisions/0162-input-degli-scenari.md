@@ -154,7 +154,10 @@ per `Event` come gli eventi del mondo.
   solo `headshot_on_course`): `bot_peeks_wide` `96216a766005cdc8`, `headshot_on_course`
   `1f8ea2cd7652a307`, `range_spawns` `6fed315333455d27`. Su Windows e su
   Linux (WSL, 2026-11-29) `report.json`, `events.jsonl`, `hashes.jsonl`, gli snapshot e
-  `session.input.ron` dei tre esempi sono identici byte per byte.
+  `session.input.ron` dei tre esempi sono identici byte per byte. Poi gli effetti dello sparo di
+  M8 (ADR-0156) e i light probe del percorso di M10 (ADR-0192) hanno cambiato ancora solo
+  `headshot_on_course`: `6662a2d4fb9a1e47`, poi `f49718e79843c2b8` (2026-11-30, uguale su
+  Windows e su Linux).
 - Test del runner in `crates/ferro_testkit/tests/runner_input.rs`: entità, figli, hitbox e
   bersagli in movimento, uno sparo che colpisce il bersaglio in movimento dove `look_at` ha
   girato la visuale, azioni tenute e rilasciate, campione della pressione, sessione rigiocata

@@ -41,13 +41,13 @@ const WALK_TICKS: u64 = 384;
 /// (ADR-0170), `3164ccbf80999039` with both, `71128d8197934d5f` with the player's shot effects
 /// and the course's floor decal and smoke column of M8 (ADR-0156), and this with the course's
 /// light probes (ADR-0192).
-const WALK_HASH: &str = "71128d8197934d5f";
+const WALK_HASH: &str = "c7c8e1eaecfa61c4";
 
 /// Hash of the per-tick hashes of the walk, in order; Windows and Linux must agree (M5's
 /// `d2f7211226497796`, `eeff30ac845eb3f3` after ADR-0113, `25502d90b72ee948` with the rifle,
 /// `023561c801c4345a` with both, `e4220d502d0efc72` with the effects of M8, then the light
 /// probes of ADR-0192).
-const WALK_CHAIN: &str = "e4220d502d0efc72";
+const WALK_CHAIN: &str = "ae86d875fdb7c8d9";
 
 fn script() -> ScriptedInput {
     ScriptedInput::new(TickRate::DEFAULT, LookSettings::default())
