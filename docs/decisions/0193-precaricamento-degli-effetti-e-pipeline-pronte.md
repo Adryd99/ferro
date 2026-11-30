@@ -139,3 +139,10 @@ frame non vede si creano al primo frame che lo vede (ADR-0028).
   particelle, non ne crea nessuna; nella sessione con finestra (orologio finto, frame offscreen) il
   frame del primo sparo non compila pipeline e non è un valore anomalo nelle righe dei frame di
   `metrics.jsonl`.
+
+- Su WARP, il rasterizzatore software DX12 di Windows (i runner Windows di GitHub non hanno una
+  GPU), il test di `session_gpu` controlla solo che il frame del primo sparo non compili
+  pipeline: WARP traduce uno shader in codice per la CPU al suo primo uso, non quando la
+  pipeline viene creata, quindi quel frame resta lento anche con tutto precaricato (24,5 s
+  contro 60 ms nella prima CI del 2026-11-30). Su lavapipe e sulle GPU vere resta anche il
+  controllo dei tempi.

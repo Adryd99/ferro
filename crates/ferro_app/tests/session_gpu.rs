@@ -15,7 +15,7 @@ use ferro_app::session::{FrameTimings, Session, SessionInput, SessionOptions};
 use ferro_app::{Game, MetricsEntry};
 use ferro_core::{AssetPath, ContentRoot};
 use ferro_input::{Key, MouseButton, RawInput};
-use ferro_render::{AdapterRequest, Image};
+use ferro_render::{AdapterRequest, GpuBackend, Image};
 use ferro_ui::ScreenSize;
 
 const GAME: Game = Game {
@@ -356,6 +356,19 @@ fn the_first_shot_frame_compiles_nothing_and_is_no_outlier() {
         typical as f64 / 1e6,
         times[0] as f64 / 1e6
     );
+    // WARP, the DX12 software rasterizer of Windows (the GitHub Windows runners have no GPU),
+    // translates a shader to CPU code the first time a draw uses it, not when the pipeline is
+    // created: a first use costs seconds there even with every pipeline created in advance, so
+    // only the pipeline count above says anything on WARP (ADR-0193). lavapipe compiles at
+    // pipeline creation and keeps the timing check.
+    let adapter = offscreen.adapter();
+    if adapter.is_software() && adapter.backend == GpuBackend::Dx12 {
+        eprintln!(
+            "timing check skipped on {} (WARP compiles shaders at their first use)",
+            adapter.name
+        );
+        return;
+    }
     // A pipeline compiled in that frame costs tens of milliseconds on a GPU and seconds on
     // lavapipe; the bound leaves room for a busy machine.
     let bound = typical * 4 + 30_000_000;
