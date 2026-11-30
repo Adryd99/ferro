@@ -43,7 +43,10 @@ fn the_trainer_hud_and_menus_work_in_a_session() {
     assert!(hud.missing_values.is_empty(), "{:?}", hud.missing_values);
     let text = |id: &str| -> Vec<String> { hud.texts_of(id).map(|t| t.text.clone()).collect() };
     for id in ["round", "health", "ammo", "magazine"] {
-        assert!(text(id).is_empty(), "no `{id}` without a session and a player");
+        assert!(
+            text(id).is_empty(),
+            "no `{id}` without a session and a player"
+        );
     }
     assert!(hud.quads_of("health_panel").next().is_none());
     assert!(text("hint")[0].starts_with("ESC"), "{:?}", text("hint"));
