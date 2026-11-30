@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 
 use super::settings::{
     CROSSHAIR_COLOR, CROSSHAIR_DOT, CROSSHAIR_GAP, CROSSHAIR_LENGTH, CROSSHAIR_OUTLINE,
-    CROSSHAIR_THICKNESS, FOV, FOV_HORIZONTAL, FRAME_CAP, INVERT_Y, PlayerSettings, SENSITIVITY,
-    SENSITIVITY_CS2, VOLUME, VSYNC,
+    CROSSHAIR_THICKNESS, FOV, FOV_HORIZONTAL, FOV_RANGE, FRAME_CAP, INVERT_Y, PlayerSettings,
+    SENSITIVITY, SENSITIVITY_CS2, VOLUME, VSYNC,
 };
 
 /// The first line of a file the session writes.
@@ -129,12 +129,16 @@ impl UserSettings {
             );
         }
         if let Some(fov) = self.fov
-            && !(1.0..=179.0).contains(&fov)
+            && !FOV_RANGE.contains(&fov)
         {
             problem(
                 "fov",
                 "the field of view is out of range".to_owned(),
-                "a vertical field of view from 1 to 179 degrees",
+                &format!(
+                    "a vertical field of view from {} to {} degrees",
+                    FOV_RANGE.start(),
+                    FOV_RANGE.end()
+                ),
                 fov.to_string(),
             );
         }

@@ -12,6 +12,7 @@
 
 use std::fmt;
 use std::fs;
+use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -146,7 +147,8 @@ pub enum GameFileError {
 }
 
 /// Writes `files` under `out_dir` as `<folder>/<stamp>.<extension>`, with `-2`, `-3`, ... after
-/// the stamp when the name is taken (never overwriting); returns the paths written, in order.
+/// the stamp when the name is taken (never overwriting, not even a file another runner creates
+/// at the same moment); returns the paths written, in order.
 ///
 /// # Errors
 ///
@@ -174,24 +176,38 @@ pub fn write_game_files(
             path: folder.clone(),
             source,
         })?;
-        let path = (1_u64..)
-            .map(|number| {
-                let name = if number == 1 {
-                    format!("{stamp}.{}", file.extension)
-                } else {
-                    format!("{stamp}-{number}.{}", file.extension)
-                };
-                folder.join(name)
-            })
-            .find(|path| !path.exists())
-            .expect("an unbounded range always has a free name");
-        fs::write(&path, &file.bytes).map_err(|source| GameFileError::Write {
-            path: path.clone(),
-            source,
-        })?;
-        written.push(path);
+        written.push(write_new(&folder, stamp, file)?);
     }
     Ok(written)
+}
+
+/// Writes `file` in `folder` as `<stamp>.<extension>`, or `<stamp>-N.<extension>` with the first
+/// `N` from 2 whose name is free. The file is created only if it does not exist (`create_new`),
+/// so two runners writing in the same folder in the same second never overwrite each other.
+fn write_new(folder: &Path, stamp: &str, file: &GameFile) -> Result<PathBuf, GameFileError> {
+    let mut number = 1_u64;
+    loop {
+        let name = if number == 1 {
+            format!("{stamp}.{}", file.extension)
+        } else {
+            format!("{stamp}-{number}.{}", file.extension)
+        };
+        let path = folder.join(name);
+        let created = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path);
+        match created {
+            Ok(mut handle) => {
+                return match handle.write_all(&file.bytes) {
+                    Ok(()) => Ok(path),
+                    Err(source) => Err(GameFileError::Write { path, source }),
+                };
+            }
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => number += 1,
+            Err(source) => return Err(GameFileError::Write { path, source }),
+        }
+    }
 }
 
 /// A folder of a [`GameFile`]: empty, or relative parts without `..` and without empty parts.
@@ -302,6 +318,36 @@ mod tests {
         );
         assert_eq!(fs::read_to_string(&first[0]).expect("read"), "{}\n", "kept");
         assert_eq!(fs::read_to_string(&again[1]).expect("read"), "top");
+    }
+
+    #[test]
+    fn runners_writing_the_same_name_at_once_never_overwrite_each_other() {
+        let dir = tempfile::tempdir().expect("folder");
+        let stamp = "2026-11-30_12-00-00";
+        let mut paths: Vec<_> = std::thread::scope(|scope| {
+            let writers: Vec<_> = (0..8)
+                .map(|runner| {
+                    let out = dir.path();
+                    scope.spawn(move || {
+                        let text = format!("runner {runner}\n");
+                        let written =
+                            write_game_files(out, stamp, &[file("sessions", "json", &text)])
+                                .expect("written");
+                        (written[0].clone(), text)
+                    })
+                })
+                .collect();
+            writers
+                .into_iter()
+                .map(|writer| writer.join().expect("no panic"))
+                .collect()
+        });
+        for (path, text) in &paths {
+            assert_eq!(&fs::read_to_string(path).expect("read"), text, "intact");
+        }
+        paths.sort();
+        paths.dedup_by(|a, b| a.0 == b.0);
+        assert_eq!(paths.len(), 8, "eight names: {paths:?}");
     }
 
     #[test]

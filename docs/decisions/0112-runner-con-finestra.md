@@ -7,8 +7,8 @@
   `set_shown` con l'`alpha` del frame estratto; la camera dell'occhio del giocatore)
 - Precisata da: [ADR-0176](0176-agganci-dei-giochi-per-il-gioco-in-finestra.md) (menu di avvio e dei risultati, ritorno
   all'avvio, sensibilità dalla partita dopo, mirino del giocatore, chiavi `settings.*`, `run.saved*` e
-  `start.*`), [ADR-0177](0177-file-delle-impostazioni-del-giocatore.md) (impostazioni salvate nel file
-  del giocatore)
+  `start.*`, avvisi sopra i menu in un pannello in basso), [ADR-0177](0177-file-delle-impostazioni-del-giocatore.md)
+  (impostazioni salvate nel file del giocatore)
 
 ## Contesto
 

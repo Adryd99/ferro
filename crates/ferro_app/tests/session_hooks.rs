@@ -1,21 +1,30 @@
 //! The game's hooks in the window session without a window (ADR-0176, ADR-0177): live settings
 //! under the player's file and the command line, the game's HUD values between the runner's and
-//! the world's, the start menu with its scene and choices, the results screen with the files the
-//! game writes, the way back to the start, the player's settings file and the crosshair. A fake
-//! clock drives the session; no test opens a window or touches the user's real settings file.
+//! the world's, the start menu with its scene and choices (and hot reload of the files they
+//! name), the results screen with the files the game writes (kept through hot reload, not
+//! skipped by a press of the last moment), the way back to the start, the player's settings file
+//! and the crosshair. A fake clock drives the session; no test opens a window or touches the
+//! user's real settings file.
 
 use std::fs;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use ferro_app::render::RenderBackend;
 use ferro_app::session::{
-    PlayerSettings, Session, SessionInput, SessionOptions, SettingsOverrides, UserSettings,
+    PlayerSettings, RESULTS_GRACE, Session, SessionInput, SessionOptions, SettingsOverrides,
+    UserSettings,
 };
 use ferro_app::{AppBuilder, Game, GameFile, GameHooks, LiveSettings, OutputReason, Phase};
+use ferro_assets::{MeshData, TextureData};
 use ferro_core::{AssetPath, ContentRoot, Diagnostic, SimTime, Tick};
 use ferro_ecs::{Event, Name, World};
-use ferro_input::{Key, LookSettings, RawInput, Sensitivity, SensitivitySetting};
-use ferro_ui::{Color, CrosshairStyle, DrawList, ScreenSize, Value, Values};
+use ferro_input::{Key, LookSettings, MouseButton, RawInput, Sensitivity, SensitivitySetting};
+use ferro_render::{
+    EnvironmentHandle, Lut3d, LutHandle, MaterialDesc, MaterialHandle, MeshHandle, ParticleAssets,
+    ParticleEffect, ParticleEffectHandle, RenderError, TextureHandle,
+};
+use ferro_ui::{Color, CrosshairStyle, DrawItem, DrawList, ScreenSize, Value, Values};
 use schemars::JsonSchema;
 use serde::Serialize;
 
@@ -67,15 +76,28 @@ fn output(world: &World, reason: OutputReason) -> Result<Vec<GameFile>, String> 
     }])
 }
 
-fn launch(world: &mut World, _root: &ContentRoot, choices: &Values) -> Result<(), String> {
-    match choices.get("start.difficulty") {
-        Some(Value::Text(text)) if text == "broken" => Err("the broken preset".to_owned()),
-        Some(Value::Text(text)) if !text.is_empty() => world
-            .spawn(Name::new(format!("launched_{text}")))
-            .map(drop)
-            .map_err(|error| error.to_string()),
-        _ => Ok(()),
-    }
+/// The test game's launch: `broken` fails, a preset file (`presets/*.ron`) is read and spawns
+/// `launched_<its text>` (its text `broken` fails), any other text spawns `launched_<text>`.
+fn launch(world: &mut World, root: &ContentRoot, choices: &Values) -> Result<(), String> {
+    let name = match choices.get("start.difficulty") {
+        Some(Value::Text(text)) if text == "broken" => return Err("the broken preset".to_owned()),
+        Some(Value::Text(text)) if text.ends_with(".ron") => {
+            let file = AssetPath::parse(text).map_err(|error| error.to_string())?;
+            let read = root
+                .read_to_string(&file)
+                .map_err(|error| error.to_string())?;
+            match read.trim() {
+                "broken" => return Err(format!("{text} is broken")),
+                preset => preset.to_owned(),
+            }
+        }
+        Some(Value::Text(text)) if !text.is_empty() => text.clone(),
+        _ => return Ok(()),
+    };
+    world
+        .spawn(Name::new(format!("launched_{name}")))
+        .map(drop)
+        .map_err(|error| error.to_string())
 }
 
 fn setup(builder: &mut AppBuilder) {
@@ -148,6 +170,7 @@ const START: &str = r#"Screen(menu: (items: [
     Choice(id: "difficulty", label: "DIFFICULTY", key: "start.difficulty", options: [
         (label: "THE SCENE'S", value: Text("")),
         (label: "HARD", value: Text("hard")),
+        (label: "FAST", value: Text("presets/fast.ron")),
         (label: "BROKEN", value: Text("broken")),
     ]),
     Button(id: "play", label: "PLAY", action: Play),
@@ -180,7 +203,7 @@ fn write(root: &Path, file: &str, text: &str) {
 }
 
 /// The content folder of the test game: two scenes, a HUD, the start menu, the results, the
-/// pause menu.
+/// pause menu, a preset file of the start menu.
 fn content() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("folder");
     for (file, text) in [
@@ -191,10 +214,84 @@ fn content() -> tempfile::TempDir {
         ("ui/start.ron", START),
         ("ui/results.ron", RESULTS),
         ("ui/pause.ron", PAUSE),
+        ("presets/fast.ron", "fast1"),
     ] {
         write(dir.path(), file, text);
     }
     dir
+}
+
+/// A GPU that takes every upload (hot reload needs one).
+struct NoGpu;
+
+/// A handle with index 0 (handles serialize as plain integers, ADR-0020).
+fn handle<T: serde::de::DeserializeOwned>() -> T {
+    serde_json::from_value(serde_json::json!(0)).expect("handles are integers")
+}
+
+impl RenderBackend for NoGpu {
+    fn add_mesh(&mut self, _label: &str, _mesh: &MeshData) -> Result<MeshHandle, RenderError> {
+        Ok(handle())
+    }
+
+    fn add_texture(
+        &mut self,
+        _label: &str,
+        _texture: &TextureData,
+    ) -> Result<TextureHandle, RenderError> {
+        Ok(handle())
+    }
+
+    fn add_material(
+        &mut self,
+        _label: &str,
+        _desc: &MaterialDesc,
+    ) -> Result<MaterialHandle, RenderError> {
+        Ok(handle())
+    }
+
+    fn update_material(
+        &mut self,
+        _handle: MaterialHandle,
+        _desc: &MaterialDesc,
+    ) -> Result<(), RenderError> {
+        Ok(())
+    }
+
+    fn add_environment(
+        &mut self,
+        _label: &str,
+        _image: &TextureData,
+    ) -> Result<EnvironmentHandle, RenderError> {
+        Ok(handle())
+    }
+
+    fn add_lut(&mut self, _label: &str, _lut: &Lut3d) -> Result<LutHandle, RenderError> {
+        Ok(handle())
+    }
+
+    fn add_particle_effect(
+        &mut self,
+        _label: &str,
+        _effect: &ParticleEffect,
+        _assets: &ParticleAssets,
+    ) -> Result<ParticleEffectHandle, RenderError> {
+        Ok(handle())
+    }
+
+    fn update_particle_effect(
+        &mut self,
+        _handle: ParticleEffectHandle,
+        _effect: &ParticleEffect,
+        _assets: &ParticleAssets,
+    ) -> Result<(), RenderError> {
+        Ok(())
+    }
+}
+
+/// The clock time, in milliseconds, at which the results opened at `opened` take presses.
+fn after_grace(opened: u64) -> u64 {
+    opened + u64::try_from(RESULTS_GRACE.as_millis()).expect("short")
 }
 
 fn path(text: &str) -> AssetPath {
@@ -236,6 +333,28 @@ fn press(session: &mut Session, from: u64, keys: &[Key]) {
 
 fn texts_of(draw: &DrawList, id: &str) -> Vec<String> {
     draw.texts_of(id).map(|text| text.text.clone()).collect()
+}
+
+/// Where the last item drawn by the node `id` is in the paint order of `draw`.
+fn last_index_of(draw: &DrawList, id: &str) -> Option<usize> {
+    draw.items.iter().rposition(|item| {
+        let item_id = match item {
+            DrawItem::Quad(quad) => quad.id.as_deref(),
+            DrawItem::Text(text) => text.id.as_deref(),
+        };
+        item_id == Some(id)
+    })
+}
+
+/// Where the first item drawn by the node `id` is in the paint order of `draw`.
+fn first_index_of(draw: &DrawList, id: &str) -> Option<usize> {
+    draw.items.iter().position(|item| {
+        let item_id = match item {
+            DrawItem::Quad(quad) => quad.id.as_deref(),
+            DrawItem::Text(text) => text.id.as_deref(),
+        };
+        item_id == Some(id)
+    })
 }
 
 #[test]
@@ -459,10 +578,10 @@ fn the_results_open_at_the_session_end_and_the_game_files_get_unique_names() {
         session.game_files()[2],
         dir.path().join("out/sessions/2026-11-29_12-00-01-2.txt")
     );
-    // QUIT, then the end of the run: one more file.
+    // QUIT once the results take presses, then the end of the run: one more file.
     press(
         &mut session,
-        1_100,
+        after_grace(1_090),
         &[Key::ArrowDown, Key::ArrowDown, Key::Enter],
     );
     assert!(session.should_quit());
@@ -539,7 +658,8 @@ fn a_recorded_session_has_no_start_menu_and_plays_one_world() {
     session.advance(ms(0)).expect("advance");
     session.advance(ms(100)).expect("the session ends");
     assert_eq!(session.menus().current(), Some("results"));
-    press(&mut session, 101, &[Key::Enter]);
+    let at = after_grace(100);
+    press(&mut session, at, &[Key::Enter]);
     assert_eq!(
         session.menus().current(),
         Some("results"),
@@ -551,7 +671,15 @@ fn a_recorded_session_has_no_start_menu_and_plays_one_world() {
             .text()
             .contains("a recorded session plays one world")
     );
-    press(&mut session, 102, &[Key::ArrowDown, Key::Enter]);
+    // The notice is painted over the results, not under them (ADR-0176).
+    let draw = session.overlay(ScreenSize::new(1920, 1080));
+    let notice = first_index_of(&draw, "notice_panel").expect("the notice");
+    assert!(
+        last_index_of(&draw, "quit").is_some_and(|row| row < notice),
+        "{:?}",
+        draw.items
+    );
+    press(&mut session, at + 1, &[Key::ArrowDown, Key::Enter]);
     assert_eq!(
         session.menus().current(),
         Some("results"),
@@ -677,4 +805,158 @@ fn the_players_crosshair_replaces_the_huds() {
             .map(|style| style.color),
         Some(magenta)
     );
+}
+
+#[test]
+fn a_change_of_the_chosen_file_rebuilds_the_world_and_launches_it_again() {
+    let dir = content();
+    let mut session = start(dir.path(), options(dir.path()));
+    let mut gpu = NoGpu;
+    session.advance(ms(0)).expect("advance");
+    // Before PLAY the preset is not the world's: a change is only read by PLAY.
+    write(dir.path(), "presets/fast.ron", "fast0");
+    session.apply_changes(ms(1), &[path("presets/fast.ron")], &mut gpu);
+    assert_eq!(session.menus().current(), Some("start"));
+    // FAST (two to the right of THE SCENE'S), then PLAY.
+    press(
+        &mut session,
+        2,
+        &[
+            Key::ArrowDown,
+            Key::ArrowRight,
+            Key::ArrowRight,
+            Key::ArrowDown,
+            Key::Enter,
+        ],
+    );
+    assert!(!session.is_paused());
+    assert!(session.world().find_by_name("launched_fast0").is_some());
+    session.advance(ms(30)).expect("two ticks");
+    assert!(session.app().current_tick() > Tick(0));
+
+    // The preset changes while playing: a new world, launched again with it.
+    write(dir.path(), "presets/fast.ron", "fast2");
+    session.apply_changes(ms(31), &[path("presets/fast.ron")], &mut gpu);
+    assert_eq!(session.app().current_tick(), Tick(0), "rebuilt");
+    assert!(session.world().find_by_name("launched_fast2").is_some());
+    assert!(session.world().find_by_name("launched_fast0").is_none());
+    assert!(!session.is_paused(), "the game goes on");
+
+    // A preset that no longer works: the world without it and a notice; still watched, so the
+    // fix launches again and clears the notice.
+    write(dir.path(), "presets/fast.ron", "broken");
+    session.apply_changes(ms(40), &[path("presets/fast.ron")], &mut gpu);
+    assert!(session.notices().contains("launch"));
+    assert!(
+        session
+            .notices()
+            .text()
+            .contains("presets/fast.ron is broken"),
+        "{}",
+        session.notices().text()
+    );
+    write(dir.path(), "presets/fast.ron", "fast3");
+    session.apply_changes(ms(50), &[path("presets/fast.ron")], &mut gpu);
+    assert!(!session.notices().contains("launch"), "solved");
+    assert!(session.world().find_by_name("launched_fast3").is_some());
+}
+
+#[test]
+fn play_again_keeps_the_choices_of_the_start_menu() {
+    let dir = content();
+    let mut session = start(dir.path(), options(dir.path()));
+    session.advance(ms(0)).expect("advance");
+    // HARD, then PLAY; the session ends in tick 4 and the results open.
+    press(
+        &mut session,
+        1,
+        &[Key::ArrowDown, Key::ArrowRight, Key::ArrowDown, Key::Enter],
+    );
+    session.advance(ms(100)).expect("the session ends");
+    assert_eq!(session.menus().current(), Some("results"));
+    press(&mut session, after_grace(100), &[Key::Enter]);
+    assert!(!session.is_paused(), "AGAIN");
+    assert_eq!(session.app().current_tick(), Tick(0), "a new world");
+    assert!(
+        session.world().find_by_name("launched_hard").is_some(),
+        "launched again with HARD"
+    );
+}
+
+#[test]
+fn the_results_keep_the_finished_world_through_a_hot_reload() {
+    let dir = content();
+    let mut session = start(dir.path(), options(dir.path()));
+    let mut gpu = NoGpu;
+    session.advance(ms(0)).expect("advance");
+    press(
+        &mut session,
+        1,
+        &[Key::ArrowDown, Key::ArrowDown, Key::Enter],
+    );
+    session.advance(ms(100)).expect("the session ends");
+    assert_eq!(session.menus().current(), Some("results"));
+    let size = ScreenSize::new(1920, 1080);
+    let before = session.overlay(size);
+
+    // The scene changes while the results are open: the summary stays the finished session's.
+    write(
+        dir.path(),
+        "scenes/range.ron",
+        &RANGE.replace("\"floor\"", "\"new_floor\""),
+    );
+    session.apply_changes(ms(200), &[path("scenes/range.ron")], &mut gpu);
+    assert_eq!(session.menus().current(), Some("results"));
+    assert_eq!(session.app().current_tick(), Tick(LAST_TICK + 1));
+    assert!(session.world().find_by_name("floor").is_some());
+    assert_eq!(session.game_files().len(), 1, "no world ended");
+    let after = session.overlay(size);
+    for id in ["saved", "game_tick", "tick"] {
+        assert_eq!(texts_of(&after, id), texts_of(&before, id), "{id}");
+    }
+
+    // AGAIN builds the world from the scene as it is now.
+    press(&mut session, after_grace(100), &[Key::Enter]);
+    assert!(!session.is_paused());
+    assert!(session.world().find_by_name("new_floor").is_some());
+}
+
+#[test]
+fn a_press_right_after_the_session_ended_does_not_skip_the_results() {
+    let dir = content();
+    let mut session = start(dir.path(), options(dir.path()));
+    session.advance(ms(0)).expect("advance");
+    press(
+        &mut session,
+        1,
+        &[Key::ArrowDown, Key::ArrowDown, Key::Enter],
+    );
+    session.advance(ms(100)).expect("the session ends");
+    assert_eq!(session.menus().current(), Some("results"));
+    let size = ScreenSize::new(1920, 1080);
+    session.overlay(size);
+    let results = ferro_ui::parse_screen(RESULTS, "ui/results.ron").expect("valid");
+    let again = results.menu.as_ref().expect("a menu").geometry(size).rows[0];
+    let (x, y) = (
+        (again.x0 + again.x1) as f32 / 2.0,
+        (again.y0 + again.y1) as f32 / 2.0,
+    );
+
+    // The jump and the shot of the last moment, on AGAIN: the results stay.
+    press(&mut session, 101, &[Key::Space, Key::Enter]);
+    session.input(ms(103), SessionInput::Pointer { x, y });
+    session.input(
+        ms(104),
+        SessionInput::Raw(RawInput::mouse_down(MouseButton::Left)),
+    );
+    assert_eq!(session.menus().current(), Some("results"));
+    assert_eq!(session.app().current_tick(), Tick(LAST_TICK + 1));
+
+    // Then a click on AGAIN plays again.
+    session.input(
+        ms(after_grace(100)),
+        SessionInput::Raw(RawInput::mouse_down(MouseButton::Left)),
+    );
+    assert!(!session.is_paused(), "AGAIN");
+    assert_eq!(session.app().current_tick(), Tick(0));
 }

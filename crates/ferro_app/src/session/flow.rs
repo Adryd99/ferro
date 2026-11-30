@@ -5,10 +5,24 @@
 use std::time::Duration;
 
 use ferro_input::{LookSettings, RawInput};
-use ferro_ui::Value;
+use ferro_scene::Dependency;
+use ferro_ui::{MenuInput, Value};
 
 use super::{Notice, RESULTS, START, Session, screen_notice};
 use crate::hooks::{OutputReason, utc_stamp, write_game_files};
+
+/// How long after the results open on their own a confirm (Enter, Space) or a click does not
+/// press their buttons (ADR-0176): the player was still playing, and a jump or a shot of the
+/// last moment must not skip the summary.
+pub const RESULTS_GRACE: Duration = Duration::from_millis(500);
+
+/// The notice of a `launch` that failed: the game's reason on a line of its own.
+pub(super) fn launch_notice(message: String) -> Notice {
+    Notice {
+        title: "the choices of the start menu cannot be applied".to_owned(),
+        lines: vec![message],
+    }
+}
 
 impl Session {
     /// Applies a choice of the start menu (`start.*`).
@@ -73,13 +87,7 @@ impl Session {
             return;
         }
         if let Err(message) = self.apply_launch() {
-            self.notices.set(
-                "launch",
-                Notice {
-                    title: format!("the choices of the start menu cannot be applied: {message}"),
-                    lines: Vec::new(),
-                },
-            );
+            self.notices.set("launch", launch_notice(message));
             return;
         }
         self.notices.clear("launch");
@@ -87,13 +95,27 @@ impl Session {
         self.resume(now);
     }
 
-    /// Runs the game's `launch` hook on the current world with the start menu's choices.
+    /// Runs the game's `launch` hook on the current world with the start menu's choices. The
+    /// files the choices name become dependencies of the world, as if the scene read them, even
+    /// when the launch fails: a change to one of them (the chosen preset) rebuilds the world and
+    /// launches it again (ADR-0176).
     pub(super) fn apply_launch(&mut self) -> Result<(), String> {
         self.launched = true;
+        for file in self.launch.files(&self.root) {
+            self.dependencies.entry(file).or_insert(Dependency::Prefab);
+        }
         let Some(hook) = self.app.hooks().launch else {
             return Ok(());
         };
         hook(self.app.world_mut(), &self.root, self.launch.values())
+    }
+
+    /// Whether `input` on the menu `name` at the clock time `now` is a press the results ignore
+    /// because they opened on their own less than [`RESULTS_GRACE`] ago.
+    pub(super) fn in_results_grace(&self, name: &str, now: Duration, input: MenuInput) -> bool {
+        name == RESULTS
+            && matches!(input, MenuInput::Confirm | MenuInput::PointerPress { .. })
+            && self.results_grace.is_some_and(|until| now < until)
     }
 
     /// `Custom("start")` (ADR-0176): back to the game's start menu; the world stays as it is
@@ -119,7 +141,7 @@ impl Session {
 
     /// One of the game's sessions ended in the tick just run (ADR-0176): its files are
     /// written and the game's results screen opens, if it has one (no tick runs while it is
-    /// open).
+    /// open); for [`RESULTS_GRACE`] a confirm or a click does not press its buttons.
     pub(super) fn session_ended(&mut self, now: Duration) {
         tracing::info!(
             tick = self.app.current_tick().0,
@@ -137,6 +159,7 @@ impl Session {
         self.timeline.pause(now);
         self.menus.close_all();
         self.menus.open(RESULTS);
+        self.results_grace = Some(now + RESULTS_GRACE);
     }
 
     /// Asks the game for its files and writes them in the run's output folder with the names

@@ -14,7 +14,9 @@ use std::time::SystemTime;
 use clap::Args;
 use ferro_app::BUILTIN_PREFIX;
 use ferro_app::render::CameraChoice;
-use ferro_app::session::{PlayerSettings, SessionOptions, SettingsOverrides, user_settings_file};
+use ferro_app::session::{
+    FOV_RANGE, PlayerSettings, SessionOptions, SettingsOverrides, user_settings_file,
+};
 use ferro_core::AssetPath;
 use ferro_input::SensitivitySetting;
 
@@ -113,8 +115,8 @@ pub struct PlayArgs {
     #[arg(long, value_name = "SENS")]
     pub sensitivity: Option<f64>,
 
-    /// Vertical field of view in degrees (default: the player's settings, else the game's,
-    /// else the camera's).
+    /// Vertical field of view in degrees, 1 to 179 (default: the player's settings, else the
+    /// game's, else the camera's).
     #[arg(long, value_name = "DEGREES")]
     pub fov: Option<f32>,
 
@@ -174,9 +176,11 @@ fn overrides(args: &PlayArgs) -> Result<SettingsOverrides, Failure> {
         overrides.sensitivity = Some(setting);
     }
     if let Some(fov) = args.fov {
-        if !(fov > 0.0 && fov < 180.0) {
+        if !FOV_RANGE.contains(&fov) {
             return Err(Failure::usage(format!(
-                "--fov {fov}: expected degrees between 0 and 180 (exclusive)"
+                "--fov {fov}: expected vertical degrees from {} to {}",
+                FOV_RANGE.start(),
+                FOV_RANGE.end()
             )));
         }
         overrides.fov = Some(fov);
@@ -676,7 +680,130 @@ mod windowed {
 
 #[cfg(test)]
 mod tests {
-    use super::WindowSize;
+    use std::path::PathBuf;
+
+    use clap::Parser;
+    use ferro_app::session::{SessionOptions, SettingsOverrides, user_settings_file};
+    use ferro_input::SensitivitySetting;
+
+    use super::{WindowSize, session_options};
+    use crate::cli::{Cli, Command};
+    use crate::games::Project;
+
+    /// The options `ferro <args>` would open its window with (the trainer's content); nothing
+    /// is opened, read or written besides the game's content.
+    fn options_of(args: &[&str]) -> SessionOptions {
+        let cli = Cli::try_parse_from(args).expect("a valid command line");
+        let project = Project::select(&cli.global).expect("the trainer");
+        let options = match &cli.command {
+            Some(Command::Run(run)) => {
+                session_options(&project, &run.play, &run.out, run.record.clone())
+            }
+            Some(Command::Record(record)) => {
+                let file = record.out.clone().expect("these tests name the recording");
+                session_options(&project, &record.play, &record.run_out, Some(file))
+            }
+            other => panic!("not a window command: {other:?}"),
+        };
+        options.unwrap_or_else(|failure| panic!("{}", failure.message))
+    }
+
+    #[test]
+    fn run_opens_the_start_menu_with_the_players_file_and_no_overrides() {
+        let run = options_of(&["ferro", "run", "scenes/range_a.ron"]);
+        assert_eq!(run.scene.to_string(), "scenes/range_a.ron");
+        assert!(run.start_menu, "the game's start menu");
+        assert_eq!(
+            run.settings_file,
+            user_settings_file("angle_trainer"),
+            "the player's file in the user's folder (ADR-0177)"
+        );
+        assert_eq!(
+            run.overrides,
+            SettingsOverrides::default(),
+            "nothing over the player's file"
+        );
+        assert_eq!(run.out_dir, Some(PathBuf::from("out")));
+        assert!(run.record.is_none() && run.hot_reload);
+        assert!(
+            run.started_at.is_some(),
+            "the game's files are named by date"
+        );
+    }
+
+    #[test]
+    fn the_command_line_overrides_only_what_it_names() {
+        let run = options_of(&[
+            "ferro",
+            "run",
+            "scenes/range_a.ron",
+            "--no-start-menu",
+            "--settings",
+            "me.ron",
+            "--no-vsync",
+            "--fov",
+            "90",
+            "--sensitivity",
+            "0.35",
+            "--no-reload",
+        ]);
+        assert!(!run.start_menu);
+        assert_eq!(run.settings_file, Some(PathBuf::from("me.ron")));
+        assert_eq!(
+            run.overrides,
+            SettingsOverrides {
+                sensitivity: Some(SensitivitySetting::Valorant(0.35)),
+                fov: Some(90.0),
+                vsync: Some(false),
+                ..SettingsOverrides::default()
+            },
+            "--frame-cap and --volume left out: the player's file decides them"
+        );
+        assert!(!run.hot_reload);
+        let capped = options_of(&[
+            "ferro",
+            "run",
+            "scenes/range_a.ron",
+            "--frame-cap",
+            "240",
+            "--volume",
+            "40",
+        ]);
+        assert_eq!(
+            (capped.overrides.frame_cap, capped.overrides.volume),
+            (Some(240), Some(40.0))
+        );
+        assert_eq!(capped.overrides.vsync, None, "vsync stays the player's");
+    }
+
+    #[test]
+    fn recorded_sessions_never_open_the_start_menu() {
+        let run = options_of(&[
+            "ferro",
+            "run",
+            "scenes/range_a.ron",
+            "--record",
+            "x.input.ron",
+        ]);
+        assert!(
+            !run.start_menu,
+            "a recording plays the scene of the command line"
+        );
+        assert_eq!(run.record, Some(PathBuf::from("x.input.ron")));
+        let record = options_of(&[
+            "ferro",
+            "record",
+            "scenes/range_a.ron",
+            "--out",
+            "a.input.ron",
+            "--run-out",
+            "runs",
+        ]);
+        assert!(!record.start_menu);
+        assert_eq!(record.record, Some(PathBuf::from("a.input.ron")));
+        assert_eq!(record.out_dir, Some(PathBuf::from("runs")));
+        assert_eq!(record.settings_file, user_settings_file("angle_trainer"));
+    }
 
     #[test]
     fn window_sizes_parse() {

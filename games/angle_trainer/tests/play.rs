@@ -1,8 +1,11 @@
 //! The trainer in a window session, without a window (ADR-0176, ADR-0178, ADR-0179): its
 //! settings as the base of the player's, the start menu with a drill and a preset, the HUD bound
 //! to the trainer's keys, the results with the JSON history of the session, the sounds of the
-//! events in `events.jsonl`, and the settings saved in the player's file. A fake clock drives the
-//! session; no test opens a window or touches the user's real settings file.
+//! events in `events.jsonl`, the settings saved in the player's file, and the runner's notices
+//! over the trainer's opaque screens. A fake clock drives the session; no test opens a window or
+//! touches the user's real settings file.
+
+mod content_copy;
 
 use std::fs;
 use std::path::Path;
@@ -11,10 +14,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use angle_trainer::play::load_preset;
 use angle_trainer::{Difficulty, GAME, PeekWeights, SessionSummary, sounds};
 use ferro_app::EventLine;
-use ferro_app::session::{PlayerSettings, Session, SessionInput, SessionOptions, UserSettings};
-use ferro_core::{AssetPath, Tick};
+use ferro_app::session::{
+    PlayerSettings, RESULTS_GRACE, Session, SessionInput, SessionOptions, UserSettings,
+};
+use ferro_core::{AssetPath, ContentRoot, Tick};
 use ferro_input::{Key, RawInput, SensitivitySetting};
-use ferro_ui::{DrawList, MenuItem, Node, Screen, ScreenSize, TextSource};
+use ferro_ui::{DrawItem, DrawList, MenuItem, Node, PixelRect, Screen, ScreenSize, TextSource};
 
 /// One frame of eight ticks at 128 Hz (the catch-up limit), in nanoseconds.
 const FRAME_NS: u64 = 8 * 7_812_500;
@@ -78,6 +83,47 @@ fn text_of(draw: &DrawList, id: &str) -> Vec<String> {
     let mut texts: Vec<String> = draw.texts_of(id).map(|text| text.text.clone()).collect();
     texts.dedup();
     texts
+}
+
+/// Where the first item the node `id` draws is in the paint order of `draw`.
+fn first_index_of(draw: &DrawList, id: &str) -> Option<usize> {
+    draw.items.iter().position(|item| {
+        let item_id = match item {
+            DrawItem::Quad(quad) => quad.id.as_deref(),
+            DrawItem::Text(text) => text.id.as_deref(),
+        };
+        item_id == Some(id)
+    })
+}
+
+/// The rows of the menu of the trainer's screen `ui/<name>.ron` on a target of `size`.
+fn menu_rows(name: &str, size: ScreenSize) -> Vec<PixelRect> {
+    let file = format!("ui/{name}.ron");
+    let text = GAME
+        .content_root()
+        .read_to_string(&AssetPath::parse(&file).expect("a path"))
+        .expect("the screen");
+    let screen = ferro_ui::parse_screen(&text, &file).expect("a valid screen");
+    screen.menu.expect("a menu").geometry(size).rows
+}
+
+/// The runner's notice in `draw` is painted after (over) the node `backdrop` of the screen and
+/// its panel leaves every row of the menu of `ui/<screen>.ron` free (ADR-0176).
+fn assert_notice_over(draw: &DrawList, backdrop: &str, screen: &str) {
+    let under = first_index_of(draw, backdrop).expect("the screen's backdrop");
+    let notice = first_index_of(draw, "notice_text").expect("the notice");
+    assert!(under < notice, "the notice is painted under `{backdrop}`");
+    let panel = draw
+        .quads_of("notice_panel")
+        .next()
+        .expect("the notice's panel")
+        .rect;
+    for row in menu_rows(screen, draw.size) {
+        assert!(
+            panel.intersect(row).is_empty(),
+            "the notice {panel:?} hides a row {row:?} of {screen}"
+        );
+    }
 }
 
 /// From the start menu: the drill of the duel (the last scene), the preset `presses` steps to
@@ -279,9 +325,10 @@ fn the_hud_shows_the_round_then_the_results_and_the_history_of_the_session() {
         saved[0].ends_with("sessions/2026-11-29_12-00-01.json"),
         "{saved:?}"
     );
-    // ESCI: the run ends without another file (the session is over).
-    let millis = u64::try_from(now.as_millis()).expect("short");
-    press(&mut session, millis + 1, &[Key::ArrowUp, Key::Enter]);
+    // ESCI once the results take presses: the run ends without another file (the session is
+    // over).
+    let millis = u64::try_from((now + RESULTS_GRACE).as_millis()).expect("short");
+    press(&mut session, millis, &[Key::ArrowUp, Key::Enter]);
     assert!(session.should_quit());
     let report = session.finish().expect("finish");
     assert_eq!(report.game_files, [history]);
@@ -378,4 +425,65 @@ fn the_settings_menu_imports_the_sensitivity_and_saves_it_for_the_next_session()
         ..options(out.path())
     });
     assert_eq!(again.settings().sensitivity, SensitivitySetting::Cs2(1.29));
+}
+
+#[test]
+fn a_preset_that_cannot_be_played_is_shown_over_the_start_menu() {
+    let content = content_copy::content_copy();
+    content_copy::break_file(
+        content.path(),
+        "difficulty/hard.ron",
+        "accuracy: 0.5",
+        "acuracy: 0.5",
+    );
+    let out = tempfile::tempdir().expect("folder");
+    let mut session = Session::start(GAME, ContentRoot::new(content.path()), options(out.path()))
+        .unwrap_or_else(|error| panic!("{error}"));
+    session.advance(Duration::ZERO).expect("advance");
+    // Difficile (three to the right of the scene's own), then GIOCA: the menu stays.
+    press(
+        &mut session,
+        1,
+        &[
+            Key::ArrowDown,
+            Key::ArrowRight,
+            Key::ArrowRight,
+            Key::ArrowRight,
+            Key::ArrowDown,
+            Key::Enter,
+        ],
+    );
+    assert_eq!(session.menus().current(), Some("start"), "not played");
+    let draw = session.overlay(ScreenSize::new(1920, 1080));
+    let notice = text_of(&draw, "notice_text");
+    assert!(
+        notice[0].contains("difficulty/hard.ron") && notice[0].contains("acuracy"),
+        "{notice:?}"
+    );
+    assert_notice_over(&draw, "backdrop", "start");
+}
+
+#[test]
+fn a_refused_play_again_of_a_recorded_session_is_shown_over_the_results() {
+    let out = tempfile::tempdir().expect("folder");
+    let mut session = start(SessionOptions {
+        scene: AssetPath::parse("scenes/drills/duel.ron").expect("a path"),
+        record: Some(out.path().join("duel.input.ron")),
+        ..options(out.path())
+    });
+    assert!(!session.is_paused(), "a recorded session plays at once");
+    session.advance(Duration::ZERO).expect("advance");
+    // The duel's bot kills the passive player: the results open.
+    let now = play(&mut session, Duration::ZERO, 40, Session::is_paused);
+    assert_eq!(session.menus().current(), Some("results"));
+    // GIOCA ANCORA once the results take presses: refused, and said over the results.
+    let millis = u64::try_from((now + RESULTS_GRACE).as_millis()).expect("short");
+    press(&mut session, millis, &[Key::Enter]);
+    assert_eq!(session.menus().current(), Some("results"));
+    let draw = session.overlay(ScreenSize::new(2560, 1440));
+    assert_eq!(
+        text_of(&draw, "notice_text"),
+        ["a recorded session plays one world: quit to save the recording"]
+    );
+    assert_notice_over(&draw, "summary_backdrop", "results");
 }

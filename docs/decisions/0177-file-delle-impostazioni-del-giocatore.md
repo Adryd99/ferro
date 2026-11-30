@@ -58,7 +58,9 @@ gioco o dell'engine).
 **Lettura**, all'avvio della sessione: campi sconosciuti, tipi e varianti sbagliati sono errori con
 file, riga, colonna e campo (il dialetto RON dei contenuti, `implicit_some`); valori fuori dai
 limiti (sensibilità non positiva, FOV fuori da 1°–179°, volume fuori da 0–100, mirino secondo
-`CrosshairStyle::validate`) sono errori del loro campo. Un file che non si legge **non ferma la
+`CrosshairStyle::validate`) sono errori del loro campo. I limiti del FOV sono uno solo
+(`session::FOV_RANGE`) per il file, il menu (che rifiuta un FOV orizzontale il cui verticale ne
+esce) e `--fov`: ciò che il menu salva, il file lo rilegge. Un file che non si legge **non ferma la
 partita**: le sue diagnostiche restano a schermo come avviso e vanno nel log, la partita usa le
 impostazioni del gioco, e il file non si riscrive finché il giocatore non lo corregge (una sua
 modifica a mano non si perde). Un file che non esiste è il caso normale.

@@ -16,7 +16,7 @@
 //! 1. [`Session::input`] for every event since the last frame (stamped with the clock);
 //! 2. [`Session::poll_content`] (hot reload) and [`Session::advance`] (the ticks due);
 //! 3. [`Session::extract`] (the scene to draw, with [`Session::request`]) and
-//!    [`Session::overlay`] (HUD, notices and menus as one draw list);
+//!    [`Session::overlay`] (HUD, menus and notices over both, as one draw list);
 //! 4. after presenting, [`Session::presented`] (`set_shown`, frame metrics) or
 //!    [`Session::skipped`].
 //!
@@ -52,16 +52,18 @@ use ferro_ui::{
 };
 use thiserror::Error;
 
+pub use self::flow::RESULTS_GRACE;
 pub use self::launch::{LaunchChoices, PREFIX as START_PREFIX, SCENE as START_SCENE};
-pub use self::notice::{MAX_LINES, Notice, Notices};
+pub use self::notice::{MAX_LINES, Notice, Notices, WRAP_COLUMNS};
 pub use self::pace::{FrameLimiter, FrameStats, IDLE_FRAME_WAIT};
+use self::screens::fit_notice;
 pub use self::screens::{
     NOTICE_SCREEN, PAUSE, RESULTS, START, ScreenProblem, ScreenSource, Screens, menu_input,
     screen_path,
 };
 pub use self::settings::{
     CROSSHAIR_COLOR, CROSSHAIR_DOT, CROSSHAIR_GAP, CROSSHAIR_LENGTH, CROSSHAIR_OUTLINE,
-    CROSSHAIR_THICKNESS, FOV, FOV_HORIZONTAL, FRAME_CAP, INVERT_Y, KEYS, PlayerSettings,
+    CROSSHAIR_THICKNESS, FOV, FOV_HORIZONTAL, FOV_RANGE, FRAME_CAP, INVERT_Y, KEYS, PlayerSettings,
     SENSITIVITY, SENSITIVITY_CS2, SettingChange, SettingsOverrides, VOLUME, VSYNC, horizontal_fov,
     vertical_fov,
 };
@@ -354,6 +356,9 @@ pub struct Session {
     launch: LaunchChoices,
     /// The game's `launch` hook ran on the current world (or tried to): `Play` rebuilds it.
     launched: bool,
+    /// The clock time until which the results, opened on their own, ignore a confirm or a
+    /// click (`RESULTS_GRACE`).
+    results_grace: Option<Duration>,
     /// The wall clock at the start of the session, for the names of the game's files.
     started_at: Option<SystemTime>,
     /// The clock time of the last call that gave one.
@@ -508,6 +513,7 @@ impl Session {
             settings_file_broken,
             launch,
             launched: false,
+            results_grace: None,
             started_at: options.started_at,
             last_now: Duration::ZERO,
             game_files: Vec::new(),
@@ -706,6 +712,10 @@ impl Session {
         let Some(name) = self.menus.current().map(str::to_owned) else {
             return;
         };
+        if self.in_results_grace(&name, now, input) {
+            tracing::debug!("a press right after the session ended does not leave the results");
+            return;
+        }
         let runner = self.runner_values();
         let game = self.app.hooks().hud_values(self.app.world());
         let event = {
@@ -734,14 +744,18 @@ impl Session {
         }
     }
 
+    /// The screen at the bottom of the open menus (`start`, `results` or `pause`), if any.
+    fn menu_root(&self) -> Option<&str> {
+        self.menus
+            .entries()
+            .first()
+            .map(|root| root.screen.as_str())
+    }
+
     /// What a menu event does.
     fn menu_event(&mut self, now: Duration, event: MenuEvent) {
         // The start menu and the results are roots that only their buttons leave (ADR-0176).
-        let at_start_or_results = self
-            .menus
-            .entries()
-            .first()
-            .is_some_and(|root| root.screen == START || root.screen == RESULTS);
+        let at_start_or_results = matches!(self.menu_root(), Some(START | RESULTS));
         match self.menus.apply(event) {
             None => {
                 if !self.menus.is_open() {
@@ -1029,9 +1043,10 @@ impl Session {
         );
     }
 
-    /// The HUD, the notices and the open menu laid out for a target of `size` as one draw list
-    /// (drawn over the frame by one `UiRenderer::render`). Values without a key are logged
-    /// once.
+    /// The HUD, the open menu and the notices laid out for a target of `size` as one draw list
+    /// (drawn over the frame by one `UiRenderer::render`), in that order: the notice panel goes
+    /// over everything, even an opaque menu, at the bottom of the screen and as tall as its
+    /// lines (ADR-0176). Values without a key are logged once.
     pub fn overlay(&mut self, size: ScreenSize) -> DrawList {
         self.screen_size = size;
         let runner = self.runner_values();
@@ -1043,16 +1058,17 @@ impl Session {
         };
         let empty = Screen::default();
         let mut draw = ferro_ui::layout(self.screens.hud().unwrap_or(&empty), size, &values, None);
-        if !self.notices.is_empty() {
-            let notice = ferro_ui::layout(self.screens.notice(), size, &values, None);
-            // Same size, so the lists always append.
-            let _ = draw.append(notice);
-        }
         if let Some(name) = self.menus.current()
             && let Ok(screen) = self.screens.menu(name)
         {
             let menu = ferro_ui::layout(screen, size, &values, self.menus.state());
+            // Same size, so the lists always append.
             let _ = draw.append(menu);
+        }
+        if !self.notices.is_empty() {
+            let mut notice = ferro_ui::layout(self.screens.notice(), size, &values, None);
+            fit_notice(&mut notice, self.notices.text().lines().count());
+            let _ = draw.append(notice);
         }
         let mut unseen = Vec::new();
         for key in draw.missing_values.iter().chain(&draw.wrong_type_values) {
@@ -1188,10 +1204,13 @@ impl Session {
 
     /// Applies the files changed in the content folder (ADR-0098, ADR-0112): materials,
     /// textures and meshes reloaded by the renderer and UI screens read again (a file that does
-    /// not load keeps its last good version and is shown with its diagnostics); a changed scene
-    /// or prefab rebuilds the world at tick 0 with the run files, unless the session is
-    /// recorded: then the world is never rebuilt, not even after its recorder stopped, because
-    /// the recording lives in the world and describes the world played.
+    /// not load keeps its last good version and is shown with its diagnostics); a changed scene,
+    /// prefab or file of the start menu's choices rebuilds the world at tick 0 with the run
+    /// files and launches it again with the same choices (ADR-0176). Two exceptions: a recorded
+    /// session never rebuilds its world, not even after its recorder stopped, because the
+    /// recording lives in the world and describes the world played; and while the results are
+    /// open the world of the session that ended stays, since the next `Play` builds a new one
+    /// from the files as they are then.
     pub fn apply_changes(
         &mut self,
         now: Duration,
@@ -1277,24 +1296,29 @@ impl Session {
                 );
                 return;
             }
+            if self.menu_root() == Some(RESULTS) {
+                tracing::info!(
+                    files = %files,
+                    "content changed while the results are open: the next game is built with it"
+                );
+                return;
+            }
             // A world played with the start menu's choices gets them again.
             let relaunch = self.launched;
             let scene = self.scene.clone();
             match self.rebuild(now, &scene) {
                 Ok(()) => {
-                    self.failed_load = false;
                     self.reloads.world += 1;
                     self.notices.clear("scene");
-                    if relaunch && let Err(message) = self.apply_launch() {
-                        self.notices.set(
-                            "launch",
-                            Notice {
-                                title: format!(
-                                    "the choices of the start menu cannot be applied: {message}"
-                                ),
-                                lines: Vec::new(),
-                            },
-                        );
+                    if relaunch {
+                        match self.apply_launch() {
+                            Ok(()) => {
+                                self.notices.clear("launch");
+                            }
+                            Err(message) => {
+                                self.notices.set("launch", flow::launch_notice(message));
+                            }
+                        }
                     }
                 }
                 Err(lines) => {
@@ -1351,6 +1375,7 @@ impl Session {
             }
         }
         self.dependencies = dependencies;
+        self.failed_load = false;
         self.extract.world_rebuilt(self.app.world());
         self.timeline.restart(now);
         tracing::info!(

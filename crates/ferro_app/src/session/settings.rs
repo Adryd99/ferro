@@ -2,6 +2,8 @@
 //! changes through the `settings.*` keys, on top of the game's live settings, the player's file
 //! (ADR-0177) and the command line.
 
+use std::ops::RangeInclusive;
+
 use ferro_core::{ContentRoot, Diagnostic};
 use ferro_input::{LookSettings, Sensitivity, SensitivitySetting};
 use ferro_ui::{Color, CrosshairOutline, CrosshairStyle, Value};
@@ -55,6 +57,10 @@ pub const KEYS: [&str; 14] = [
     CROSSHAIR_DOT,
     CROSSHAIR_OUTLINE,
 ];
+
+/// The vertical fields of view a player may choose, in degrees: the settings menu, the player's
+/// file (ADR-0177) and `--fov` accept the same range.
+pub const FOV_RANGE: RangeInclusive<f32> = 1.0..=179.0;
 
 /// The aspect ratio a horizontal field of view is given at: 16:9.
 const REFERENCE_ASPECT: f64 = 16.0 / 9.0;
@@ -287,18 +293,25 @@ impl PlayerSettings {
             }
             FOV | FOV_HORIZONTAL => {
                 let degrees = number()?;
-                if !(degrees > 0.0 && degrees < 180.0) {
-                    return Err(format!(
-                        "setting `{key}` expects degrees between 0 and 180 (exclusive), found \
-                         {degrees}"
-                    ));
-                }
+                // A horizontal angle converts only below a half turn; the vertical one is what
+                // the player's file keeps, so it is the one checked against `FOV_RANGE`.
                 let vertical = if key == FOV {
                     degrees
-                } else {
+                } else if degrees > 0.0 && degrees < 180.0 {
                     vertical_fov(degrees)
+                } else {
+                    f64::NAN
                 };
-                self.fov = Some(vertical as f32);
+                let vertical = vertical as f32;
+                if !FOV_RANGE.contains(&vertical) {
+                    return Err(format!(
+                        "setting `{key}` expects a field of view whose vertical angle is from {} \
+                         to {} degrees, found {degrees}",
+                        FOV_RANGE.start(),
+                        FOV_RANGE.end()
+                    ));
+                }
+                self.fov = Some(vertical);
                 Ok(SettingChange::Fov)
             }
             VOLUME => {
@@ -542,7 +555,10 @@ mod tests {
             (SENSITIVITY, Value::Number(0.0)),
             (SENSITIVITY_CS2, Value::Number(-1.0)),
             (FOV, Value::Number(180.0)),
+            (FOV, Value::Number(0.5)),
             (FOV_HORIZONTAL, Value::Number(0.0)),
+            // 0.56 degrees vertical: the player's file would refuse it (ADR-0177).
+            (FOV_HORIZONTAL, Value::Number(1.0)),
             (VOLUME, Value::Number(120.0)),
             (FRAME_CAP, Value::Number(14.5)),
             (VSYNC, Value::Text("yes".into())),
@@ -557,6 +573,14 @@ mod tests {
             .apply("settings.gamma", &Value::Number(1.0), &hud())
             .expect_err("unknown");
         assert!(unknown.contains("settings.sensitivity"), "{unknown}");
+        // The ends of the range are the player's file's: what the menu saves, the file reads.
+        for (key, degrees) in [(FOV, 1.0), (FOV, 179.0), (FOV_HORIZONTAL, 179.0)] {
+            settings
+                .apply(key, &Value::Number(degrees), &hud())
+                .expect("in range");
+            let vertical = settings.fov.expect("set");
+            assert!(super::FOV_RANGE.contains(&vertical), "{key} {degrees}");
+        }
     }
 
     #[test]

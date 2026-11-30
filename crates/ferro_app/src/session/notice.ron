@@ -1,13 +1,16 @@
-// The runner's notice panel (ADR-0112): problems the player must see while they last, such as a
-// content file that no longer loads after a hot reload. Drawn over the HUD and under the menus;
-// `notice.text` holds the lines and `notice.visible` is true while there is a problem.
+// The runner's notice panel (ADR-0112, ADR-0176): problems the player must see while they last,
+// such as a content file that no longer loads after a hot reload or a start-menu choice that
+// cannot be played. Painted over everything else, the HUD and the open menu (even an opaque one),
+// in a strip along the bottom of the screen, below the menus' rows. Laid out here for one line:
+// the runner grows the panel and its bar upward by one line height for every further line of
+// `notice.text`, which holds the lines; `notice.visible` is true while there is a problem.
 Screen(
     nodes: [
-        Rect(id: "notice_panel", anchor: TopLeft, offset: (24, 160), size: (1320, 340), color: "#140A0AD9",
+        Rect(id: "notice_panel", anchor: BottomLeft, offset: (24, -24), size: (1872, 48), color: "#140A0AEB",
              visible: "notice.visible"),
-        Rect(id: "notice_bar", anchor: TopLeft, offset: (24, 160), size: (6, 340), color: "#FF4655",
+        Rect(id: "notice_bar", anchor: BottomLeft, offset: (24, -24), size: (6, 48), color: "#FF4655",
              visible: "notice.visible"),
-        Text(id: "notice_text", anchor: TopLeft, offset: (46, 174), text: Bind(key: "notice.text", format: "{}"),
+        Text(id: "notice_text", anchor: BottomLeft, offset: (46, -36), text: Bind(key: "notice.text", format: "{}"),
              font_size: 20, color: "#FFE08A", shadow: "#000000B3", visible: "notice.visible"),
     ],
 )

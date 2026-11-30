@@ -148,13 +148,28 @@ fn broken_game_settings_are_a_validation_error_before_the_window_opens() {
     copy_dir(&trainer_content(), &dir);
     let settings = dir.join("settings.ron");
     let text = std::fs::read_to_string(&settings).expect("the trainer's settings");
-    std::fs::write(
-        &settings,
-        text.replace("sensitivity: Valorant(0.4)", "sensitivity: Valorant(0)"),
-    )
-    .expect("write");
-    for command in ["run", "record"] {
-        let error = failure(1, &["--content", arg(&dir), command, "scenes/range_a.ron"]);
+    let broken = text.replace("sensitivity: Valorant(0.4)", "sensitivity: Valorant(0)");
+    // Without the change `ferro run` would open a real window: stop here instead.
+    assert_ne!(
+        broken, text,
+        "content/settings.ron no longer holds `sensitivity: Valorant(0.4)`: update this test"
+    );
+    std::fs::write(&settings, broken).expect("write");
+    // Never the user's real settings file, and no further than one tick if a window opened.
+    let player = temp_dir("ferro_cli_run", "broken_game_settings_player").join("settings.ron");
+    let out = temp_dir("ferro_cli_run", "broken_game_settings_out");
+    let recording = out.join("broken.input.ron");
+    for (command, files) in [
+        ("run", vec!["--out", arg(&out)]),
+        (
+            "record",
+            vec!["--out", arg(&recording), "--run-out", arg(&out)],
+        ),
+    ] {
+        let mut args = vec!["--content", arg(&dir), command, "scenes/range_a.ron"];
+        args.extend(files);
+        args.extend(["--settings", arg(&player), "--frames", "1", "--ticks", "1"]);
+        let error = failure(1, &args);
         assert_eq!(error["kind"], "validation", "{command}: {error}");
         assert_eq!(
             error["message"],

@@ -1,14 +1,16 @@
 //! The trainer's screens drawn offscreen over its map (ADR-0112, ADR-0178), through the path a
 //! window session takes to the screen (`Offscreen::capture_with_ui` with the session's extract
 //! and overlay): the start menu, a live round, the round's panel after the player died, the
-//! pause and settings menus, the results of a drill, and a kill: the hit marker, the kill banner
-//! and the bot falling, then lying on the floor (ADR-0180). The images go to
-//! `target/tmp/angle_trainer_screens/` (1920 x 1080, the HUD's reference size) to look at them;
-//! pixel probes check the player's crosshair and the backdrops of the menus. Without a usable
-//! adapter the test writes `skipped ...` on stderr and passes; with `FERRO_GPU_REQUIRE=1` it
-//! fails instead (ADR-0023). No window is opened, and the player's settings file is not touched.
+//! pause and settings menus, the results of a drill, a kill: the hit marker, the kill banner
+//! and the bot falling, then lying on the floor (ADR-0180), and the runner's notice over the
+//! opaque start menu (ADR-0176). The images go to `target/tmp/angle_trainer_screens/`
+//! (1920 x 1080, the HUD's reference size) to look at them; pixel probes check the player's
+//! crosshair, the backdrops of the menus and the notice's bar. Without a usable adapter the test
+//! writes `skipped ...` on stderr and passes; with `FERRO_GPU_REQUIRE=1` it fails instead
+//! (ADR-0023). No window is opened, and the player's settings file is not touched.
 
 mod aim;
+mod content_copy;
 
 use std::fs;
 use std::io::Write as _;
@@ -299,5 +301,57 @@ fn a_kill_shows_its_feedback_and_the_bot_falls_over_the_map() {
     frames(&mut session, now, 5);
     assert!(flag(&session, "round.kill"));
     shot(&mut session, &mut offscreen, "kill_down");
+    session.finish().expect("finish");
+}
+
+#[test]
+fn a_notice_shows_over_the_opaque_start_menu() {
+    let content = content_copy::content_copy();
+    content_copy::break_file(
+        content.path(),
+        "difficulty/hard.ron",
+        "accuracy: 0.5",
+        "acuracy: 0.5",
+    );
+    let root = ContentRoot::new(content.path());
+    let Some(mut offscreen) = offscreen(&root) else {
+        return;
+    };
+    let out = tempfile::tempdir().expect("folder");
+    let mut session = Session::start(
+        GAME,
+        root.clone(),
+        SessionOptions {
+            settings: PlayerSettings::for_game(&GAME, &root).expect("the trainer's settings"),
+            start_menu: true,
+            out_dir: Some(out.path().to_path_buf()),
+            started_at: Some(noon()),
+            ..SessionOptions::new(AssetPath::parse("scenes/trainer_map.ron").expect("a path"))
+        },
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    session.advance(Duration::ZERO).expect("advance");
+    // Difficile (three to the right of the scene's own), then GIOCA: the preset does not load.
+    press(
+        &mut session,
+        Duration::from_millis(1),
+        &[
+            Key::ArrowDown,
+            Key::ArrowRight,
+            Key::ArrowRight,
+            Key::ArrowRight,
+            Key::ArrowDown,
+            Key::Enter,
+        ],
+    );
+    assert_eq!(session.menus().current(), Some("start"));
+    assert!(session.notices().contains("launch"));
+    let image = shot(&mut session, &mut offscreen, "start_notice");
+    // The notice's red bar (24..30 at the bottom-left) over the start menu's dark backdrop.
+    let bar = image.pixel(27, 1040);
+    assert!(
+        bar[0] > 200 && bar[1] < 120 && bar[2] < 140,
+        "the notice's bar over the backdrop: {bar:?}"
+    );
     session.finish().expect("finish");
 }

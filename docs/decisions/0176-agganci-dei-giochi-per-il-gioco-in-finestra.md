@@ -63,8 +63,9 @@ OutputReason::RunEnded)`, per ciò che è ancora aperto. Il gioco restituisce il
 (`GameFile { folder, extension, bytes }`), il runner li scrive in
 `<out>/<folder>/<AAAA-MM-GG_hh-mm-ss>.<estensione>`, con data e ora UTC dell'orologio di parete
 (`SessionOptions::started_at` più il tempo della sessione; senza, `tick-<N>`), aggiungendo `-2`,
-`-3`, ... se il nome è preso: non sovrascrive mai. Cartelle con `..` o assolute ed estensioni vuote
-sono errori. Senza cartella di output (`out_dir: None`) non scrive nulla. I file scritti vanno nel
+`-3`, ... se il nome è preso: non sovrascrive mai, nemmeno il file che un altro runner crea nello
+stesso istante nella stessa cartella (il file si crea solo se non esiste, `create_new`, e un nome
+preso passa al numero dopo). Cartelle con `..` o assolute ed estensioni vuote sono errori. Senza cartella di output (`out_dir: None`) non scrive nulla. I file scritti vanno nel
 log, fra i `files` del `run.json` del mondo in cui sono scritti (dopo i file dell'esecuzione,
 ADR-0014), in `SessionReport::game_files`, nel JSON di `ferro run` e nelle chiavi del runner
 `run.saved_file` (il percorso dell'ultimo file, testo) e `run.saved` (booleano, sempre presente).
@@ -82,7 +83,14 @@ ricevuto un avvio ed è della scena scelta lo tiene, altrimenti lo ricostruisce 
 (stesso seed e `--set`, file di output da capo); poi chiama `launch(world, root, scelte start.*)` e
 riprende. Una scena che non si carica o un `launch` che fallisce lasciano il menu di avvio aperto
 con l'avviso. `MenuAction::Custom("start")` (dalla pausa o dai risultati) torna al menu di avvio;
-il mondo resta fermo finché il `Play` successivo non lo ricostruisce. Una sessione registrata non
+il mondo resta fermo finché il `Play` successivo non lo ricostruisce.
+
+I file nominati dalle scelte del gioco (ogni testo `start.*` diverso da `start.scene` che è il
+percorso di un file dei contenuti, come `difficulty/hard.ron`) diventano dipendenze del mondo
+quando la partita parte, anche se `launch` fallisce, come se li avesse letti la scena: con la
+ricarica a caldo (ADR-0098) una loro modifica ricostruisce il mondo e lo riavvia con le stesse
+scelte, e un `launch` che torna a funzionare toglie il suo avviso. Prima del `Play` non sono
+dipendenze: il `Play` li legge come sono in quel momento. Una sessione registrata non
 apre mai il menu di avvio e rifiuta `Play` e `Custom("start")` con un avviso: una registrazione è
 di un solo mondo (ADR-0112), e quel mondo è la scena della riga di comando, quindi
 `ferro replay <registrazione> --scene <scena>` la riproduce.
@@ -91,7 +99,25 @@ di un solo mondo (ADR-0112), e quel mondo è la scena della riga di comando, qui
 `ui/results.ron` la sessione lo apre come menu radice: niente tick, Esc non fa nulla (come
 sull'avvio), `Play` gioca di nuovo con le stesse scelte, `Custom("start")` torna all'avvio, `Quit`
 esce. Il mondo resta quello della sessione finita: la schermata legge le statistiche dal gioco
-(`hud_values`) e il file scritto (`run.saved_file`).
+(`hud_values`) e il file scritto (`run.saved_file`). Per questo, mentre i risultati sono la radice
+dei menu, la ricarica a caldo non ricostruisce il mondo (materiali, texture e schermate si
+ricaricano come sempre): lo fa il `Play` dopo, con i file di quel momento. I risultati si aprono da
+soli mentre il giocatore sta ancora giocando: per `RESULTS_GRACE` (500 ms di orologio) dopo
+l'apertura una conferma (Invio, Spazio) o un clic non premono i loro pulsanti, le frecce sì, così
+un salto o uno sparo dell'ultimo istante non salta il riepilogo.
+
+**Avvisi sopra tutto.** Gli avvisi del runner (ADR-0112) si disegnano dopo l'HUD e dopo il menu
+aperto, quindi sopra anche le schermate opache del gioco (avvio, impostazioni, risultati): sono
+loro a spiegare una scelta dell'avvio che non si gioca, il `Play` rifiutato di una sessione
+registrata, un file delle impostazioni del giocatore rotto o che non si salva, i file del gioco
+che non si scrivono. Il pannello sta in basso, largo quanto lo schermo di riferimento meno i
+margini, alto quanto il suo testo: impaginato per una riga, il runner lo allunga verso l'alto di
+un'altezza di riga per ogni riga in più. Una riga più lunga di `WRAP_COLUMNS` (150) caratteri va a
+capo all'ultimo spazio, rientrata, perché il testo non esca dallo schermo (un percorso lungo, una
+diagnostica con l'elenco dei campi attesi); il motivo di un `launch` che fallisce sta su una riga
+sua sotto il titolo, come le diagnostiche degli altri avvisi. Con le poche righe di questi avvisi
+il pannello non copre le righe dei menu, che stanno al centro; un avviso lungo (una scena rotta con
+molte diagnostiche) le può coprire, e resta comunque nel log.
 
 **Pausa.** Esc apre `pause` come prima; `Back` sulla radice della pausa riprende, sulla radice
 dell'avvio o dei risultati non fa nulla.
@@ -143,6 +169,15 @@ usato (`Valorant(0.35)`, `Cs2(1.1)`): il file del giocatore resta leggibile.
   della riga di comando.
 - **Sensibilità applicata subito fuori dalle registrazioni**: due regole diverse a seconda di come
   è partita la partita; quella di ADR-0174 è una sola.
+- **Avvisi sotto i menu**, com'erano in ADR-0112: sotto gli sfondi opachi dell'avvio, delle
+  impostazioni e dei risultati non si vedevano proprio gli avvisi di quei flussi; **in alto**:
+  coprirebbero il contatore degli fps e i pannelli della sessione mentre si gioca.
+- **L'aggancio `launch` che restituisce i file letti**: più esplicito, ma un `launch` che fallisce
+  non ne restituirebbe nessuno, e la correzione del preset rotto non si vedrebbe più; le scelte
+  sono già nel runner.
+- **Risultati senza riga a fuoco** invece del tempo di grazia: il `MenuState` di `ferro_ui` ha
+  sempre una riga a fuoco, e un clic del mouse catturato (su Windows `Confined`) cadrebbe comunque
+  su un pulsante.
 
 ## Conseguenze
 
@@ -160,5 +195,9 @@ usato (`Valorant(0.35)`, `Cs2(1.1)`): il file del giocatore resta leggibile.
 - Test senza finestra (`crates/ferro_app/tests/session.rs`, `session_hooks.rs` e unitari): agganci
   registrati e letti senza app, impostazioni del gioco sotto il file e la riga di comando, ordine
   delle chiavi, menu di avvio (scena e scelte, `Play` con e senza ricostruzione, avvio che fallisce,
-  sessione registrata), risultati e file scritti con nomi unici, ritorno all'avvio, sensibilità che
-  vale dal mondo dopo, mirino del giocatore sull'HUD.
+  sessione registrata), risultati e file scritti con nomi unici (anche da più runner insieme),
+  ritorno all'avvio, sensibilità che vale dal mondo dopo, mirino del giocatore sull'HUD; il file
+  della scelta che si ricarica e riavvia il mondo (anche dopo un errore), `GIOCA ANCORA` con le
+  stesse scelte, i risultati che tengono il mondo finito durante la ricarica e non si chiudono con
+  un tasto o un clic entro `RESULTS_GRACE`, gli avvisi dipinti dopo i menu (anche sopra le schermate
+  opache del trainer, `games/angle_trainer/tests/play.rs`).

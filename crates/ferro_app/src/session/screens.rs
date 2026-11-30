@@ -6,10 +6,18 @@ use std::collections::BTreeMap;
 
 use ferro_core::{AssetPath, ContentError, ContentRoot, Diagnostic};
 use ferro_input::Key;
-use ferro_ui::{CrosshairStyle, MenuInput, Node, Screen, parse_screen};
+use ferro_ui::render::LINE_HEIGHT;
+use ferro_ui::{CrosshairStyle, DrawItem, DrawList, MenuInput, Node, Screen, parse_screen};
 
-/// The runner's notice panel (a `notice.text` binding shown while `notice.visible`).
+/// The runner's notice panel (a `notice.text` binding shown while `notice.visible`), drawn over
+/// everything else at the bottom of the screen; the session grows it to the lines of the text.
 pub const NOTICE_SCREEN: &str = include_str!("notice.ron");
+
+/// The quads of the notice panel that grow upward with its lines.
+const NOTICE_QUADS: [&str; 2] = ["notice_panel", "notice_bar"];
+
+/// The text of the notice panel.
+const NOTICE_TEXT: &str = "notice_text";
 
 /// Name of the pause menu, opened with Esc.
 pub const PAUSE: &str = "pause";
@@ -38,6 +46,28 @@ pub fn menu_input(key: Key) -> Option<MenuInput> {
         Key::Enter | Key::NumpadEnter | Key::Space => Some(MenuInput::Confirm),
         Key::Escape | Key::Backspace => Some(MenuInput::Back),
         _ => None,
+    }
+}
+
+/// Fits the notice panel laid out in `draw` (for one line of text, at the bottom of the screen)
+/// to a text of `lines` lines: its quads grow upward by one line height of the text
+/// (`font_size × LINE_HEIGHT`) for every line after the first. Without the panel's text (no
+/// notice shown) nothing changes.
+pub(crate) fn fit_notice(draw: &mut DrawList, lines: usize) {
+    let Some(font_size) = draw.texts_of(NOTICE_TEXT).next().map(|text| text.font_size) else {
+        return;
+    };
+    let extra = lines.saturating_sub(1) as f32 * font_size * LINE_HEIGHT;
+    let extra = extra.round() as i32;
+    for item in &mut draw.items {
+        if let DrawItem::Quad(quad) = item
+            && quad
+                .id
+                .as_deref()
+                .is_some_and(|id| NOTICE_QUADS.contains(&id))
+        {
+            quad.rect.y0 = quad.rect.y0.saturating_sub(extra);
+        }
     }
 }
 
@@ -284,9 +314,9 @@ mod tests {
 
     use ferro_core::{AssetPath, ContentRoot};
     use ferro_input::Key;
-    use ferro_ui::{CrosshairStyle, MenuInput, Node};
+    use ferro_ui::{CrosshairStyle, DrawList, MenuInput, Node, ScreenSize, Values};
 
-    use super::{NOTICE_SCREEN, PAUSE, START, ScreenSource, Screens, menu_input};
+    use super::{NOTICE_SCREEN, PAUSE, START, ScreenSource, Screens, fit_notice, menu_input};
 
     #[test]
     fn the_players_crosshair_replaces_the_huds_and_survives_a_reload() {
@@ -347,6 +377,43 @@ mod tests {
     fn the_notice_screen_is_valid() {
         let screen = ferro_ui::parse_screen(NOTICE_SCREEN, "notice.ron").expect("valid");
         assert!(screen.menu.is_none());
+    }
+
+    #[test]
+    fn the_notice_panel_sits_at_the_bottom_and_grows_up_to_its_lines() {
+        let screen = ferro_ui::parse_screen(NOTICE_SCREEN, "notice.ron").expect("valid");
+        let size = ScreenSize::new(2560, 1440);
+        let values = |text: &str| {
+            Values::new()
+                .with("notice.visible", true)
+                .with("notice.text", text)
+        };
+        let panel = |draw: &DrawList| draw.quads_of("notice_panel").next().expect("a panel").rect;
+        let mut one = ferro_ui::layout(&screen, size, &values("one line"), None);
+        fit_notice(&mut one, 1);
+        let rect = panel(&one);
+        // 24 reference pixels from the bottom, one line of 20-pixel text with its padding; the
+        // scale of 2560x1440 is 4/3.
+        assert_eq!((rect.y1, rect.height()), (1440 - 32, 64), "{rect:?}");
+        let text = one.texts_of("notice_text").last().expect("a text");
+        assert_eq!(
+            text.pivot,
+            [0.0, 1.0],
+            "the text grows upward from the bottom"
+        );
+
+        let mut three = ferro_ui::layout(&screen, size, &values("a\nb\nc"), None);
+        fit_notice(&mut three, 3);
+        let grown = panel(&three);
+        let line = 20.0 * 4.0 / 3.0 * ferro_ui::render::LINE_HEIGHT;
+        assert_eq!(grown.y1, rect.y1, "the bottom stays");
+        assert_eq!(grown.y0, rect.y0 - (2.0 * line).round() as i32);
+        let bar = three.quads_of("notice_bar").next().expect("the bar").rect;
+        assert_eq!((bar.y0, bar.y1), (grown.y0, grown.y1));
+
+        let mut hidden = ferro_ui::layout(&screen, size, &Values::new(), None);
+        fit_notice(&mut hidden, 3);
+        assert!(hidden.items.is_empty(), "no notice, nothing drawn");
     }
 
     #[test]

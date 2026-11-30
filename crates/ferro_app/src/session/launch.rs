@@ -1,7 +1,7 @@
 //! The choices of the start menu (ADR-0176): the runner's `start.*` keys. `start.scene` is the
 //! scene the next `Play` builds; the others are the game's, given to its `launch` hook.
 
-use ferro_core::AssetPath;
+use ferro_core::{AssetPath, ContentRoot};
 use ferro_ui::{MenuItem, Screen, Value, Values};
 
 /// The prefix of the start menu's keys.
@@ -82,11 +82,28 @@ impl LaunchChoices {
     pub fn values(&self) -> &Values {
         &self.values
     }
+
+    /// The content files the game's choices name: every `start.*` text other than
+    /// `start.scene` that is the content path of a file under `root` (`difficulty/pro.ron`), in
+    /// the order of the keys. The game's `launch` hook reads them, so hot reload watches them
+    /// like the files of the scene (ADR-0176).
+    pub fn files(&self, root: &ContentRoot) -> Vec<AssetPath> {
+        self.values
+            .0
+            .iter()
+            .filter(|(key, _)| key.as_str() != SCENE)
+            .filter_map(|(_, value)| match value {
+                Value::Text(text) => AssetPath::parse(text).ok(),
+                Value::Number(_) | Value::Bool(_) => None,
+            })
+            .filter(|path| root.exists(path))
+            .collect()
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use ferro_core::AssetPath;
+    use ferro_core::{AssetPath, ContentRoot};
     use ferro_ui::{Value, parse_screen};
 
     use super::{LaunchChoices, SCENE};
@@ -151,6 +168,33 @@ mod tests {
         assert_eq!(
             choices.values().get("start.difficulty"),
             Some(&Value::Text("difficulty/pro.ron".into()))
+        );
+    }
+
+    #[test]
+    fn the_files_of_the_choices_are_the_existing_content_paths_but_the_scene() {
+        let dir = tempfile::tempdir().expect("folder");
+        for file in ["difficulty/pro.ron", "scenes/drills/wide.ron"] {
+            let path = dir.path().join(file);
+            std::fs::create_dir_all(path.parent().expect("a folder")).expect("folders");
+            std::fs::write(path, "Prefab()").expect("write");
+        }
+        let root = ContentRoot::new(dir.path());
+        let mut choices =
+            LaunchChoices::new(&AssetPath::parse("scenes/drills/wide.ron").expect("path"));
+        assert!(choices.files(&root).is_empty(), "the scene is not a choice");
+        for (key, value) in [
+            ("start.difficulty", Value::Text("difficulty/pro.ron".into())),
+            ("start.map", Value::Text("maps/missing.ron".into())),
+            ("start.mode", Value::Text(String::new())),
+            ("start.rounds", Value::Number(10.0)),
+        ] {
+            choices.set(key, &value).expect("a game choice");
+        }
+        assert_eq!(
+            choices.files(&root),
+            [AssetPath::parse("difficulty/pro.ron").expect("path")],
+            "only existing files"
         );
     }
 }
