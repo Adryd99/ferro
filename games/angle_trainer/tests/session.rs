@@ -506,7 +506,8 @@ fn a_session_restored_right_after_a_round_is_placed_continues_the_same() {
 
 /// The scenario of design §9 as a content file (`scenarios/bot_dies_to_headshot.ron`, written as
 /// in the design with the trainer's names), run by the scenario runner: the rifle's headshot
-/// kills `bot_1` in the tick of the shot, and the design's screenshot is reported as skipped.
+/// kills `bot_1` in the tick of the shot, and the design's screenshot is reported as skipped
+/// (`run_file` takes none; `ferro scenario` does, ADR-0200).
 #[test]
 fn the_design_example_kills_the_bot_with_a_headshot() {
     let run = ferro_testkit::runner::run_file(&GAME, "scenarios/bot_dies_to_headshot.ron")

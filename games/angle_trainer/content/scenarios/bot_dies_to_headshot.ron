@@ -2,8 +2,8 @@
 // trainer's names (ADR-0170). The design's scene has no player, so it runs on the course of the
 // FPS controller, where bot_1 holds still 10 m ahead and 3 m to the left: the player turns to
 // its head at tick 0 and fires at tick 10; the rifle's headshot (160 damage) kills the bot with
-// its 150 hit points in that tick. The screenshot is reported as skipped until the runner can
-// capture (ADR-0160).
+// its 150 hit points in that tick. `ferro scenario` takes the screenshot through the player's
+// eye (ADR-0200).
 Scenario(
     scene: "scenes/fps_course.ron",
     seed: 7,
