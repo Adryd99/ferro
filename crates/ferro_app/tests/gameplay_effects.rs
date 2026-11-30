@@ -1,14 +1,15 @@
 //! The shot effects in a game's app (ADR-0155): a scripted shot at a wall and one at a bot give
 //! their records, the hole on the wall and the sound requests in the tick of each shot; the
 //! event log has the `Shot`, `PlaySound` and `SoundPlayed` lines; two runs give the same
-//! records, holes and hashes; and the presentation state is in no snapshot and no state hash.
+//! records, holes and hashes; the presentation state is in no snapshot and no state hash; and a
+//! restore, to an earlier or a later snapshot, forgets it.
 
 use std::fs;
 use std::num::NonZeroU64;
 use std::path::Path;
 
-use ferro_app::engine::default_bindings;
-use ferro_app::gameplay::{HitKind, ShotEffectsState, ShotRecord};
+use ferro_app::engine::{PHYSICS_REBUILD, default_bindings};
+use ferro_app::gameplay::{HitKind, SHOT_EFFECTS_RESET, ShotEffectsState, ShotRecord};
 use ferro_app::{
     App, EngineInput, EngineOptions, EventLine, Game, HeadlessRun, Replay, RunOptions, RunReport,
 };
@@ -345,4 +346,84 @@ fn the_presentation_state_is_in_no_snapshot_and_no_hash() {
         next_seq(&read(silent_dir.path(), "out", "snapshot.json")) + 2,
         "two sound requests (ADR-0155)"
     );
+}
+
+/// Runs the tick `app` is at, with the view [`run`] gives the player before the shot ticks.
+fn step(app: &mut App) {
+    let pitch = match app.current_tick().0 {
+        WALL_TICK => Some(2.0),
+        BOT_TICK => Some(0.0),
+        _ => None,
+    };
+    if let Some(pitch) = pitch {
+        let player = app.world().find_by_name("player").expect("the player");
+        *app.world_mut()
+            .get_mut::<ViewAngles>(player)
+            .expect("a view") = ViewAngles::new(0.0, pitch);
+    }
+    app.tick();
+}
+
+/// Runs `app` until tick `end` (excluded).
+fn run_until(app: &mut App, end: u64) {
+    while app.current_tick().0 < end {
+        step(app);
+    }
+}
+
+/// The ticks of the shots `app` shows and the number of its holes.
+fn shown(app: &App) -> (Vec<Tick>, usize) {
+    app.world()
+        .get_resource::<ShotEffectsState>()
+        .map_or((Vec::new(), 0), |state| {
+            let ticks = state.shots().map(|record| record.tick).collect();
+            (ticks, state.holes().len())
+        })
+}
+
+#[test]
+fn a_restore_forgets_the_shots_of_the_other_timeline() {
+    let dir = content(&range(&effects(true)));
+    let mut original = app(dir.path());
+    assert_eq!(
+        original.restore_hooks(),
+        [SHOT_EFFECTS_RESET, PHYSICS_REBUILD]
+    );
+    run_until(&mut original, WALL_TICK + 10);
+    assert_eq!(shown(&original), (vec![Tick(WALL_TICK)], 1));
+    let after_wall = original.world().snapshot().expect("snapshot");
+    let after_wall_hash = original.world().state_hash().expect("hash");
+    run_until(&mut original, TICKS);
+    assert_eq!(shown(&original), (vec![Tick(WALL_TICK), Tick(BOT_TICK)], 1));
+    let at_end = original.world().snapshot().expect("snapshot");
+    let at_end_hash = original.world().state_hash().expect("hash");
+
+    // Back to the earlier snapshot: the shot at the bot is of another timeline now, and the
+    // hook leaves the simulated state as restored (`App::restore` checks it too).
+    original.restore(&after_wall).expect("restore");
+    assert_eq!(shown(&original), (Vec::new(), 0));
+    assert_eq!(
+        original.world().state_hash().expect("hash"),
+        after_wall_hash
+    );
+    // The same simulation goes on; the shot at the bot shows again, counted from 0.
+    run_until(&mut original, TICKS);
+    assert_eq!(shown(&original), (vec![Tick(BOT_TICK)], 0));
+    let number = original
+        .world()
+        .resource::<ShotEffectsState>()
+        .shots()
+        .next()
+        .map(|record| record.number);
+    assert_eq!(number, Some(0));
+    assert_eq!(original.world().state_hash().expect("hash"), at_end_hash);
+
+    // On to the later snapshot from an app that has shot only at the wall: its shot does not
+    // show in a timeline it is not part of.
+    let mut behind = app(dir.path());
+    run_until(&mut behind, WALL_TICK + 10);
+    assert_eq!(shown(&behind), (vec![Tick(WALL_TICK)], 1));
+    behind.restore(&at_end).expect("restore");
+    assert_eq!(shown(&behind), (Vec::new(), 0));
+    assert_eq!(behind.world().state_hash().expect("hash"), at_end_hash);
 }

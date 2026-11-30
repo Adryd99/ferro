@@ -85,8 +85,10 @@ impl ParticleEmitter {
             return (age <= end).then_some((start, self.seed));
         }
         let run = (age / end).floor();
-        // A run index beyond u32 wraps the seed; the start stays exact enough for an image.
-        let seed = self.seed.wrapping_add(run as u32);
+        // The seed goes up by one per run, wrapping: the run index modulo 2^32 (a cast alone
+        // would saturate, giving every run after the 2^32nd the same seed). The start stays
+        // exact enough for an image.
+        let seed = self.seed.wrapping_add((run % 4_294_967_296.0) as u32);
         Some((start + run * end, seed))
     }
 }
@@ -158,6 +160,11 @@ mod tests {
         assert_eq!(repeated.run_at(3.0, Some(1.0)), Some((3.0, 8)), "a new run");
         assert_eq!(repeated.run_at(5.75, Some(1.0)), Some((5.0, 10)));
         assert_eq!(repeated.run_at(1.0, Some(1.0)), None);
+        // Run 2^32 + 3 has the seed of run 3: the seed wraps instead of sticking at u32::MAX.
+        assert_eq!(
+            repeated.run_at(4_294_967_301.5, Some(1.0)),
+            Some((4_294_967_301.0, 10))
+        );
         let off = ParticleEmitter {
             autoplay: false,
             ..repeated

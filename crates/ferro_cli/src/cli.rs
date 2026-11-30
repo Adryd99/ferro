@@ -54,7 +54,8 @@ pub struct Cli {
 /// The commands of `ferro` (design §9); later milestones add more.
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Check every content file (scenes, prefabs, materials, input, sounds, UI, scenarios).
+    /// Check every content file (scenes, prefabs, materials, particle effects, input, sounds,
+    /// UI, scenarios, asset manifests, collision shapes, baked light probes).
     Validate(ValidateArgs),
     /// List the content formats and registered types, or print the JSON Schema of one.
     Schema(SchemaArgs),

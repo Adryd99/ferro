@@ -8,7 +8,9 @@ use std::fs;
 use std::path::Path;
 
 use ferro_app::engine::{self, BINDINGS_FILE, INPUT_BRIDGE, PHYSICS_REBUILD, default_bindings};
-use ferro_app::gameplay::{EYE_PITCH, FIRE_HITSCAN, RECORD_POSES, SHOT_EFFECTS};
+use ferro_app::gameplay::{
+    EYE_PITCH, FIRE_HITSCAN, RECORD_POSES, SHOT_EFFECTS, SHOT_EFFECTS_RESET,
+};
 use ferro_app::{
     App, AudioOutput, EngineError, EngineInput, EngineOptions, EventLine, Game,
     PROPAGATE_TRANSFORMS, Phase, Replay, RestoreError, RunOptions, SceneAppError, run_headless,
@@ -268,7 +270,11 @@ fn a_restore_while_the_crate_falls_continues_with_the_same_hashes() {
         "scenes/drop.ron",
         EngineOptions::default(),
     );
-    assert_eq!(original.restore_hooks(), [PHYSICS_REBUILD]);
+    assert_eq!(
+        original.restore_hooks(),
+        [SHOT_EFFECTS_RESET, PHYSICS_REBUILD],
+        "the gameplay's, then the engine's subsystems'"
+    );
     hashes(&mut original, 100);
     assert!(
         transform(&original, "crate").translation.y > 1.5,

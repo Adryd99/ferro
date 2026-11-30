@@ -1,13 +1,14 @@
 //! The trainer's content is valid (what `ferro validate` checks for scenes, prefabs, materials,
 //! bindings, recordings, particle effects and sounds), every file of it is used, its scenes hold
 //! what their tests use, the bots' hitboxes are the volumes drawn for them, the player's shot
-//! effects agree with their files, the gunshot is the generated sound, and its broken examples
-//! give the expected diagnostics.
+//! effects agree with their files, the decal atlas keeps the layout of its cells, the effects
+//! and the atlas are the engine's copies, the gunshot is the generated sound, and its broken
+//! examples give the expected diagnostics.
 
 mod gunshot;
 
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use angle_trainer::GAME;
 use ferro_app::render::check_particle_effect;
@@ -16,6 +17,7 @@ use ferro_core::math::{Quat, Vec3};
 use ferro_core::{AssetPath, ContentRoot, Diagnostic};
 use ferro_physics::{Hitboxes, HitscanTarget, Pose, PrimitiveShape, Ray, hitscan};
 use ferro_scene::{ContentKind, ShotEffects};
+use ferro_testkit::image_io::load_rgba;
 
 fn listing(diagnostics: &[Diagnostic]) -> String {
     diagnostics
@@ -321,6 +323,75 @@ fn characters_receive_no_decals_and_the_course_does() {
     assert!(!receives("materials/rifle_black.ron"));
     assert!(receives("materials/concrete_floor.ron"));
     assert!(receives("materials/concrete_wall.ron"));
+}
+
+/// The engine's content folder, with the reference effects and the decal atlas the trainer
+/// copies (ADR-0152, ADR-0154).
+fn engine_content() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/ferro_render/content")
+}
+
+#[test]
+fn the_decal_atlas_keeps_the_layout_of_the_cells() {
+    // The extract reads the two images at their fixed paths (ADR-0154): a color image and a
+    // normal map of the same square size, holding the 2 × 2 cells of `DecalCell`. Decoded
+    // here, without a GPU, so that a broken or resized image fails before the end-to-end test.
+    let content = Path::new(GAME.content_dir);
+    let sizes: Vec<(u32, u32)> = [
+        "textures/decal_atlas.png",
+        "textures/decal_atlas_normal.png",
+    ]
+    .iter()
+    .map(|file| {
+        let image = load_rgba(&content.join(file)).unwrap_or_else(|error| panic!("{error}"));
+        image.dimensions()
+    })
+    .collect();
+    let (width, height) = sizes[0];
+    assert_eq!(sizes, [(width, height); 2], "the same size");
+    assert!(
+        width == height && width % 2 == 0 && width >= 2,
+        "a square of 2 × 2 cells: {width} × {height}"
+    );
+}
+
+#[test]
+fn the_effects_and_the_atlas_are_the_engine_copies() {
+    // ADR-0156: the six reference effects and the two atlas images, byte for byte, so the
+    // engine's tests of them (the effect goldens, the atlas generated with 256-pixel cells) hold
+    // for the game's copies. A game that retouches one changes this test with it.
+    let content = Path::new(GAME.content_dir);
+    let engine = engine_content();
+    let particles = AssetPath::parse("particles").expect("a folder");
+    let effects_of = |root: &ContentRoot| -> Vec<String> {
+        root.list(Some(&particles), Some("ron"))
+            .expect("a particles folder")
+            .files
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    };
+    let effects = effects_of(&GAME.content_root());
+    assert_eq!(
+        effects,
+        effects_of(&ContentRoot::new(engine.clone())),
+        "the six reference effects"
+    );
+    assert_eq!(effects.len(), 6);
+    let images = [
+        "textures/decal_atlas.png",
+        "textures/decal_atlas_normal.png",
+    ];
+    for file in effects.iter().map(String::as_str).chain(images) {
+        let read = |folder: &Path| {
+            std::fs::read(folder.join(file))
+                .unwrap_or_else(|error| panic!("{}: {error}", folder.join(file).display()))
+        };
+        assert!(
+            read(content) == read(&engine),
+            "{file} differs from crates/ferro_render/content/{file}"
+        );
+    }
 }
 
 #[test]

@@ -17,10 +17,6 @@ use crate::render::convert;
 use crate::render::error::ExtractIssue;
 use crate::render::poses::Poses;
 
-/// Smallest volume of a decal box: below it the box projects nothing and the renderer refuses
-/// it (ADR-0153).
-const MIN_DECAL_VOLUME: f32 = 1e-12;
-
 /// The scene time in seconds of a frame of `world` blended by `alpha` (ADR-0154): `(N + alpha)
 /// / rate` for `N` the last tick run (`SimTime.tick - 1`), `alpha` limited to [0, 1] (NaN counts
 /// as 1); 0 before the first tick (the loaded state) and without `SimTime`. An event of tick `T`
@@ -346,8 +342,8 @@ fn decals(
             continue;
         }
         let desc = convert::decal(&decal, &poses.pose(entity, &transform, alpha));
-        let volume = desc.transform.determinant();
-        if !(desc.transform.is_finite() && volume.is_finite() && volume.abs() > MIN_DECAL_VOLUME) {
+        if !convert::has_volume(&desc.transform) {
+            let volume = desc.transform.determinant();
             issues.push(ExtractIssue::entity_error(
                 &display_name(world, entity),
                 "Transform",

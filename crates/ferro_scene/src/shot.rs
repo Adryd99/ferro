@@ -16,6 +16,18 @@ pub const MAX_SHOT_EFFECT_FILES: usize = 8;
 /// (`particles/tracer.ron`, ADR-0152).
 pub const DEFAULT_TRACER_SPEED: f32 = 250.0;
 
+/// Slowest round in m/s: at 1 m/s or more a round crosses any finite distance in a finite time,
+/// so every round arrives at a time the renderer accepts (ADR-0155).
+pub const MIN_TRACER_SPEED: f32 = 1.0;
+
+/// Smallest edge of a bullet hole's box in meters (1 mm): a box the renderer can project, whose
+/// volume stays well above its minimum (ADR-0153, ADR-0155).
+pub const MIN_HOLE_SIZE: f32 = 0.001;
+
+/// Largest edge of a bullet hole's box in meters: the mark of one shot (a scorch included) is
+/// at most a meter wide; above it the value is a mistake (centimeters written as meters).
+pub const MAX_HOLE_SIZE: f32 = 1.0;
+
 /// The effects and the sound of every shot of the entity (the shooter, next to its `Hitscan`;
 /// ADR-0155): particle effects at the muzzle and from the muzzle to the hit, on the surface hit
 /// (world geometry or a character's hitbox), a bullet hole on world geometry, and a sound event.
@@ -47,9 +59,9 @@ pub struct ShotEffects {
     /// Effect of the round, from the muzzle towards the point hit (-Z along its way), removed
     /// when the round arrives.
     pub tracer: Option<AssetPath>,
-    /// Speed of the round in m/s (finite, > 0): the round arrives `distance / tracer_speed`
-    /// seconds after the shot, when the tracer goes and the impact, the blood and the hole
-    /// appear. The default is the speed of the reference tracer.
+    /// Speed of the round in m/s (finite, at least 1): the round arrives `distance /
+    /// tracer_speed` seconds after the shot, when the tracer goes and the impact, the blood and
+    /// the hole appear. The default is the speed of the reference tracer.
     pub tracer_speed: f32,
     /// Effects where a shot hits world geometry, their +Y along the surface normal (sparks,
     /// dust).
@@ -88,7 +100,7 @@ impl Default for ShotEffects {
 pub struct BulletHole {
     /// The part of the atlas it shows (the atlas's bullet hole by default).
     pub image: DecalImage,
-    /// Edge of the box in meters (finite, > 0).
+    /// Edge of the box in meters, from 0.001 (1 mm) to 1.
     pub size: f32,
     /// Linear RGB multiplier of the atlas color (finite, >= 0).
     pub color: [f32; 3],
@@ -144,8 +156,8 @@ impl BulletHole {
         image_issue(checks, HOLE_FIELDS.image, self.image);
         checks.require(
             "hole.size",
-            self.size.is_finite() && self.size > 0.0,
-            "a finite size > 0 in meters",
+            (MIN_HOLE_SIZE..=MAX_HOLE_SIZE).contains(&self.size),
+            "a size in meters from 0.001 (1 mm) to 1",
             self.size,
         );
         look_issues(
@@ -166,19 +178,7 @@ impl ShotEffects {
     /// Every field outside its valid range, in field order.
     pub fn issues(&self) -> Vec<FieldIssue> {
         let mut checks = Checks::default();
-        let lists = [
-            ("muzzle", &self.muzzle),
-            ("impact", &self.impact),
-            ("blood", &self.blood),
-        ];
-        for (field, list) in lists {
-            checks.require(
-                field,
-                list.len() <= MAX_SHOT_EFFECT_FILES,
-                "at most 8 effect files",
-                format_args!("{} files", list.len()),
-            );
-        }
+        effect_list(&mut checks, "muzzle", &self.muzzle);
         let offset = self.muzzle_offset;
         checks.require(
             "muzzle_offset",
@@ -188,14 +188,26 @@ impl ShotEffects {
         );
         checks.require(
             "tracer_speed",
-            self.tracer_speed.is_finite() && self.tracer_speed > 0.0,
-            "a finite speed > 0 in m/s",
+            is_round_speed(self.tracer_speed),
+            "a finite speed of at least 1 m/s",
             self.tracer_speed,
         );
+        effect_list(&mut checks, "impact", &self.impact);
+        effect_list(&mut checks, "blood", &self.blood);
         if let Some(hole) = &self.hole {
             hole.check(&mut checks);
         }
         checks.finish()
+    }
+
+    /// The speed of the rounds in m/s: `tracer_speed` within its limits, otherwise
+    /// [`DEFAULT_TRACER_SPEED`], the safe value the shots fall back to (ADR-0155).
+    pub fn round_speed(&self) -> f32 {
+        if is_round_speed(self.tracer_speed) {
+            self.tracer_speed
+        } else {
+            DEFAULT_TRACER_SPEED
+        }
     }
 
     /// Whether the shots have anything to show or play.
@@ -227,11 +239,29 @@ impl ShotEffects {
     }
 }
 
+/// Whether `speed` is a valid `tracer_speed`: finite and at least [`MIN_TRACER_SPEED`].
+fn is_round_speed(speed: f32) -> bool {
+    speed.is_finite() && speed >= MIN_TRACER_SPEED
+}
+
+/// Records the issue of the list of effect files `field`, if it is too long.
+fn effect_list(checks: &mut Checks, field: &'static str, list: &[AssetPath]) {
+    checks.require(
+        field,
+        list.len() <= MAX_SHOT_EFFECT_FILES,
+        "at most 8 effect files",
+        format_args!("{} files", list.len()),
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use ferro_core::RonSlice;
 
-    use super::{BulletHole, DEFAULT_TRACER_SPEED, ShotEffects};
+    use super::{
+        BulletHole, DEFAULT_TRACER_SPEED, MAX_HOLE_SIZE, MIN_HOLE_SIZE, MIN_TRACER_SPEED,
+        ShotEffects,
+    };
     use crate::decal::{DecalCell, DecalFade, DecalImage};
 
     /// The example of the type's documentation.
@@ -301,12 +331,13 @@ mod tests {
         assert_eq!(
             fields,
             [
-                "impact",
                 "muzzle_offset",
                 "tracer_speed",
+                "impact",
                 "hole.size",
                 "hole.opacity"
-            ]
+            ],
+            "in the order of the fields"
         );
         let typo = RonSlice::document("p.ron", "(hole: (sise: 0.1))")
             .parse::<ShotEffects>()
@@ -316,5 +347,52 @@ mod tests {
             "{}",
             typo.message
         );
+    }
+
+    /// The fields of the issues of `effects`.
+    fn issue_fields(effects: &ShotEffects) -> Vec<&'static str> {
+        effects.issues().iter().map(|issue| issue.field).collect()
+    }
+
+    #[test]
+    fn every_accepted_hole_and_speed_can_be_drawn() {
+        // Holes too small to project (a box volume below the renderer's 1e-12) or too large
+        // for a mark of one shot are out of range, and so are rounds so slow that their flight
+        // overflows to an infinite time (ADR-0155).
+        let with_hole = |size: f32| ShotEffects {
+            hole: Some(BulletHole {
+                size,
+                ..BulletHole::default()
+            }),
+            ..ShotEffects::default()
+        };
+        for size in [1e-4, 0.0, 1.5, f32::INFINITY, f32::NAN] {
+            assert_eq!(issue_fields(&with_hole(size)), ["hole.size"], "size {size}");
+        }
+        for size in [MIN_HOLE_SIZE, 0.07, MAX_HOLE_SIZE] {
+            assert!(issue_fields(&with_hole(size)).is_empty(), "size {size}");
+        }
+        let issue = &with_hole(1e-4).issues()[0];
+        assert_eq!(issue.expected, "a size in meters from 0.001 (1 mm) to 1");
+        assert_eq!(issue.found, "0.0001");
+
+        let with_speed = |tracer_speed: f32| ShotEffects {
+            tracer_speed,
+            ..ShotEffects::default()
+        };
+        for speed in [1e-40, 0.5, -250.0, f32::INFINITY, f32::NAN] {
+            let effects = with_speed(speed);
+            assert_eq!(issue_fields(&effects), ["tracer_speed"], "speed {speed}");
+            assert_eq!(
+                effects.round_speed(),
+                DEFAULT_TRACER_SPEED,
+                "the safe value"
+            );
+        }
+        for speed in [MIN_TRACER_SPEED, 900.0, f32::MAX] {
+            let effects = with_speed(speed);
+            assert!(issue_fields(&effects).is_empty(), "speed {speed}");
+            assert_eq!(effects.round_speed(), speed);
+        }
     }
 }

@@ -181,16 +181,29 @@ pub(crate) fn decal(decal: &Decal, transform: &Transform) -> DecalDesc {
     }
 }
 
+/// Smallest volume (determinant) of a decal box: below it the box projects nothing and the
+/// renderer refuses the whole frame (ADR-0153).
+pub(crate) const MIN_DECAL_VOLUME: f32 = 1e-12;
+
+/// Whether the renderer accepts `transform` as the box of a decal: a finite matrix with a
+/// finite volume above [`MIN_DECAL_VOLUME`].
+pub(crate) fn has_volume(transform: &Mat4) -> bool {
+    let volume = transform.determinant();
+    transform.is_finite() && volume.is_finite() && volume.abs() > MIN_DECAL_VOLUME
+}
+
 /// The renderer's decal of a bullet hole on the surface at `point` facing `normal`, made at
-/// scene time `start_time` and turned by `spin_degrees` around the normal (ADR-0155).
+/// scene time `start_time` and turned by `spin_degrees` around the normal (ADR-0155); `None`
+/// when the renderer would refuse it: a box without volume ([`has_volume`]: a point that is not
+/// finite, a size out of its limits) or a start that is not a finite time.
 pub(crate) fn bullet_hole(
     hole: &BulletHole,
     point: Vec3,
     normal: Vec3,
     start_time: f64,
     spin_degrees: f32,
-) -> DecalDesc {
-    DecalDesc {
+) -> Option<DecalDesc> {
+    let desc = DecalDesc {
         rect: decal_rect(&hole.image),
         color: hole.color,
         opacity: hole.opacity,
@@ -199,7 +212,8 @@ pub(crate) fn bullet_hole(
         start_time,
         fade: decal_fade(&hole.fade),
         ..DecalDesc::on_surface(point, normal, Vec3::splat(hole.size), spin_degrees)
-    }
+    };
+    (has_volume(&desc.transform) && start_time.is_finite()).then_some(desc)
 }
 
 #[cfg(test)]
@@ -399,7 +413,7 @@ mod decal_tests {
     use ferro_render::decals::AtlasDecal;
     use ferro_scene::{BulletHole, Decal, DecalCell, DecalImage};
 
-    use super::{atlas_cell, bullet_hole, decal, decal_rect};
+    use super::{atlas_cell, bullet_hole, decal, decal_rect, has_volume};
 
     #[test]
     fn cells_are_the_engine_atlas_cells() {
@@ -448,12 +462,32 @@ mod decal_tests {
             ..BulletHole::default()
         };
         let point = Vec3::new(0.0, 1.0, -5.0);
-        let desc = bullet_hole(&hole, point, Vec3::Z, 2.5, 30.0);
+        let desc = bullet_hole(&hole, point, Vec3::Z, 2.5, 30.0).expect("a hole");
         let placed = DecalDesc::on_surface(point, Vec3::Z, Vec3::splat(0.07), 30.0);
         assert_eq!(desc.transform, placed.transform);
         assert_eq!(desc.rect, AtlasDecal::BulletHole.rect());
         assert_eq!((desc.start_time, desc.roughness), (2.5, Some(0.95)));
         assert_eq!(desc.opacity_at(2.4), 0.0, "before the round arrives");
         assert_eq!(desc.opacity_at(2.5), 1.0);
+    }
+
+    #[test]
+    fn a_bullet_hole_the_renderer_would_refuse_is_not_made() {
+        let point = Vec3::new(0.0, 1.0, -5.0);
+        let sized = |size: f32| BulletHole {
+            size,
+            ..BulletHole::default()
+        };
+        // 1 mm, the smallest size of the limits: a volume of 1e-9, drawn.
+        let smallest = bullet_hole(&sized(0.001), point, Vec3::Z, 2.5, 0.0).expect("a hole");
+        assert!(has_volume(&smallest.transform));
+        // 0.1 mm has a volume of 1e-12 (rounded below it): the renderer would refuse it.
+        assert_eq!(bullet_hole(&sized(1e-4), point, Vec3::Z, 2.5, 0.0), None);
+        assert_eq!(bullet_hole(&sized(1e13), point, Vec3::Z, 2.5, 0.0), None);
+        let hole = BulletHole::default();
+        assert_eq!(bullet_hole(&hole, point, Vec3::Z, f64::INFINITY, 0.0), None);
+        assert_eq!(bullet_hole(&hole, Vec3::NAN, Vec3::Z, 2.5, 0.0), None);
+        assert!(!has_volume(&Mat4::from_scale(Vec3::new(1.0, 0.0, 1.0))));
+        assert!(has_volume(&Mat4::IDENTITY));
     }
 }
