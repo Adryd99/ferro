@@ -158,7 +158,11 @@ per `Event` come gli eventi del mondo.
   `session.input.ron` dei tre esempi sono identici byte per byte. Poi gli effetti dello sparo di
   M8 (ADR-0156) e i light probe del percorso di M10 (ADR-0192) hanno cambiato ancora solo
   `headshot_on_course`: `6662a2d4fb9a1e47`, poi `f49718e79843c2b8` (2026-11-30, uguale su
-  Windows e su Linux).
+  Windows e su Linux). Il trainer giocabile di M9 (l'`AudioListener` dell'occhio, ADR-0179,
+  l'evidenziazione e la caduta dei bot, ADR-0180) li ha cambiati tutti e tre: dopo la sua
+  integrazione in `main` (2026-11-30, con i probe del percorso) `bot_peeks_wide`
+  `51c1b1f022de0a4f`, `headshot_on_course` `5c0f29269e2fef5e`, `range_spawns`
+  `1f8a5cf4b7983577`, uguali su Windows e su Linux.
 - Test del runner in `crates/ferro_testkit/tests/runner_input.rs`: entità, figli, hitbox e
   bersagli in movimento, uno sparo che colpisce il bersaglio in movimento dove `look_at` ha
   girato la visuale, azioni tenute e rilasciate, campione della pressione, sessione rigiocata

@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 /// driven by a script.
 const EXAMPLES: [(&str, &str); 3] = [
     ("bot_peeks_wide", "51c1b1f022de0a4f"),
-    ("headshot_on_course", "d465a875fea99020"),
+    ("headshot_on_course", "5c0f29269e2fef5e"),
     ("range_spawns", "1f8a5cf4b7983577"),
 ];
 

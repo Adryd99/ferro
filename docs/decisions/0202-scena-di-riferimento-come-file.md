@@ -57,6 +57,19 @@ coincidano.
   sia ancora `Style::default()`. Così un cambio del renderer che muove i pixel si benedice in
   entrambe le cartelle nello stesso commit, e un cambio del look del trainer richiede una
   decisione esplicita (aggiornare il test e questo ADR).
+- **Aggiornamento (2026-11-30, integrazione del trainer giocabile di M9)**: il passaggio di look
+  del trainer porta `exposure_ev` di `style/default.ron` a −0,8 EV, e il resto dello stile resta
+  `Style::default()`. Decisione: la scena tiene il look del gioco, come vuole la regola dello
+  stile qui sopra. I riferimenti che l'esposizione cambia (l'immagine finale delle quattro
+  camere e la vista `lighting`: il tonemap applica l'esposizione alla vista finale e alle viste
+  della luce, non alle altre viste diagnostiche, ADR-0024) sono benedetti di nuovo con `ferro
+  golden --update` su lavapipe in WSL, dopo aver aperto le immagini, e non sono più quelli del
+  renderer; `ao`, `shadow_cascades` e `light_clusters` restano uguali ai golden del renderer.
+  Il test di uguaglianza ora verifica che lo stile del trainer differisca da `Style::default()`
+  solo nell'esposizione e confronta con i golden del renderer queste tre viste; le altre cinque
+  le confronta `ferro golden` con i loro riferimenti. Un cambio del renderer che muove i pixel
+  si benedice ancora in entrambe le cartelle; un altro campo dello stile del trainer che cambia
+  richiede di nuovo una decisione (il test lo segnala).
 - **File generati**: li scrive il test ignorato `write_style_reference_files` di
   `crates/ferro_cli/tests/style_reference.rs`, eseguito in WSL: il codice generatore usa
   funzioni trascendenti della libreria standard (`sin`, `powf`, `acos`), che possono differire

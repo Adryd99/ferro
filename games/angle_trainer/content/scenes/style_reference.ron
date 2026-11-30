@@ -1,6 +1,7 @@
 // scenes/style_reference.ron: the scene that fixes the look (design §2, ADR-0106, ADR-0202),
-// transcribed from `ferro_render::reference::build`, whose goldens it must match: every change
-// of the renderer is compared with its golden images (content/golden/style_reference/).
+// transcribed from `ferro_render::reference::build`, with the game's look: every change of the
+// renderer is compared with its golden images (content/golden/style_reference/), and those the
+// exposure of `style/default.ron` does not change must match the renderer's goldens.
 //
 // A 24 x 24 m courtyard in calm, desaturated colors: a tiled floor, two-tone painted walls with
 // inner corners (shadows and ambient occlusion), an inner wall to clear, a low cover block,

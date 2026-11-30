@@ -21,13 +21,13 @@ use ferro_testkit::runner::{self, RunnerOptions, ScenarioRun, run_file};
 /// changed with the course's light probes, its `Environment` gaining `probes` and
 /// `probe_volume` (ADR-0192).
 const FINAL_HASHES: &[(&str, &str)] = &[
-    ("body_shot_does_not_kill", "dd019e5f0e05aad7"),
-    ("bot_dies_to_headshot", "57e2e0f097c89af8"),
+    ("body_shot_does_not_kill", "2531e4ca394d14be"),
+    ("bot_dies_to_headshot", "605971f80213dc6e"),
     ("bot_kills_passive_player", "314ba219b4b0c926"),
     ("dead_bot_falls", "06c4d2ab0ab10545"),
     ("dead_player_stays", "06a05f7deb983bed"),
-    ("fire_interval_and_reload", "497affb4038895b9"),
-    ("m8_shot_effects", "fc758193e0316cca"),
+    ("fire_interval_and_reload", "cf2b1a2e6e195e73"),
+    ("m8_shot_effects", "12be3869bedd90a3"),
     ("peek_hold", "a9093c8b6b9431e4"),
     ("peek_jiggle", "de58bcf52373a22e"),
     ("peek_shoulder", "0e8e346bc75beb8a"),

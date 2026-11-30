@@ -5,7 +5,9 @@
 Golden(
     scenes: [
         // The style reference scene (design §2, ADR-0202) from its four cameras, and the
-        // diagnostic views of its overview: the same images as the renderer's own goldens.
+        // diagnostic views of its overview, with the game's look (`style/default.ron`): the
+        // views its exposure does not change (`ao`, `shadow_cascades`, `light_clusters`) are the
+        // same images as the renderer's own goldens.
         (
             scene: "scenes/style_reference.ron",
             cameras: ["cam_overview", "cam_corner", "cam_enemy", "cam_sign"],
