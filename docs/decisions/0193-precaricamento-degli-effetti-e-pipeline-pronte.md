@@ -120,9 +120,13 @@ frame non vede si creano al primo frame che lo vede (ADR-0028).
 - Le immagini non cambiano (le pipeline sono le stesse, create prima): le golden restano uguali.
 - Misure (2026-11-30, RX 9070 XT, Vulkan, build release, 2560 × 1440, nessun gioco sulla GPU;
   `ferro render scenes/trainer_map.ron --input recordings/window_session.input.ron --seed 9`,
-  tempi dei sidecar): il frame del primo sparo (tick 343, uccisione con fiammata, tracciante e
-  sangue) passa da 2,24 ms di estrazione e 169,4 ms di cattura a 0,04 e 14,2 ms; gli altri frame
-  stanno fra 11,9 e 17,6 ms di cattura (GPU 1,1–1,5 ms) prima e dopo. Sul percorso
+  tempi dei sidecar): prima, il frame del primo sparo (tick 343, uccisione con fiammata,
+  tracciante e sangue) aveva 2,24 ms di estrazione e 169,4 ms di cattura alla prima esecuzione di
+  una build (cache delle pipeline del driver fredda) e 7,1 ms e 23,6 ms alle esecuzioni dopo
+  (cache calda); dopo, 0,03–0,04 ms e 12,7–14,2 ms, come gli altri frame (11,7–17,6 ms di cattura,
+  GPU 1,1–1,5 ms) prima e dopo. Il precaricamento (5 effetti, atlas, pipeline) costa 12,5 ms con la
+  cache del driver calda; con la cache fredda la compilazione delle pipeline delle particelle
+  (circa 150 ms) cade lì, cioè nel primo frame del mondo, non nel primo sparo. Sul percorso
   (`course_session`, che ha già un emettitore di fumo e quindi le pipeline delle particelle dal
   primo frame) l'estrazione del primo sparo passa da 0,60 a 0,04 ms e quella del primo colpo sul
   muro (scintille e polvere) da 6,21 a 0,03 ms. Nella sessione con finestra (test con orologio
