@@ -7,13 +7,15 @@
 //! with the same files and report. Both record through [`RunRecorder`].
 
 use std::num::NonZeroU64;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use ferro_core::{Hash64, Tick, TickRate};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::app::App;
+use crate::hooks::{GameOutputError, OutputReason, write_game_files};
+pub use crate::issue::{IssueKind, RunIssue};
 use crate::output::{OutputError, TickHash};
 use crate::phase::Phase;
 use crate::recorder::RunRecorder;
@@ -32,40 +34,6 @@ pub struct RunOptions {
     pub command: Vec<String>,
     /// The scene, for `run.json` (`builtin:arena`).
     pub scene: String,
-}
-
-/// What went wrong during a run (`errors` in `run.json`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum IssueKind {
-    /// A command could not be applied; the run continues.
-    Command,
-    /// A system panicked; the run stops.
-    Panic,
-    /// The events of a tick could not be serialized; the run stops.
-    EventLog,
-    /// The state could not be hashed; the run stops.
-    Hash,
-    /// The caller finished a [`HeadlessRun`] before every requested tick ran, or stopped it
-    /// with its own reason ([`HeadlessRun::stop_with`]: a replay that differs from its
-    /// reference, ADR-0211).
-    Unfinished,
-}
-
-/// One error of a run.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct RunIssue {
-    /// Tick it happened in (none for the hash of the initial state).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub tick: Option<Tick>,
-    /// What kind of error.
-    pub kind: IssueKind,
-    /// The system involved, when known.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub system: Option<String>,
-    /// What happened.
-    pub message: String,
 }
 
 /// Real time of one system over the run (metrics only).
@@ -165,6 +133,8 @@ pub fn run_headless(app: &mut App, options: &RunOptions) -> Result<RunReport, Ou
 pub struct HeadlessRun<'a> {
     app: &'a mut App,
     recorder: RunRecorder,
+    /// Where the run files go, and the game's files (ADR-0194).
+    out_dir: Option<PathBuf>,
 }
 
 impl<'a> HeadlessRun<'a> {
@@ -172,7 +142,53 @@ impl<'a> HeadlessRun<'a> {
     /// `options.out_dir` is set.
     pub fn new(app: &'a mut App, options: &RunOptions) -> Result<Self, OutputError> {
         let recorder = RunRecorder::new(app, options)?;
-        Ok(Self { app, recorder })
+        Ok(Self {
+            app,
+            recorder,
+            out_dir: options.out_dir.clone(),
+        })
+    }
+
+    /// Whether one of the game's sessions ended in the tick just run (the game's
+    /// `GameHooks::session_ended`, ADR-0176); false for a game without the hook.
+    pub fn game_session_ended(&self) -> bool {
+        self.app.hooks().session_ended(self.app.world())
+    }
+
+    /// Asks the game for its files (`GameHooks::output` with `reason`, ADR-0176) and writes
+    /// them in the run's output folder as `<folder>/tick-<N>.<extension>`, `N` the ticks run so
+    /// far, never overwriting a file (`-2`, `-3`, ... after the stamp, as
+    /// `hooks::write_game_files` does for the window session); `run.json` lists them
+    /// (ADR-0194). Nothing without an output folder, a hook or files. Returns the files
+    /// written, relative to the output folder with `/` between their parts.
+    ///
+    /// # Errors
+    ///
+    /// The game's reason when it cannot give its files, or why they cannot be written (a
+    /// folder or an extension that cannot be used, the first file that cannot be written).
+    pub fn write_game_files(
+        &mut self,
+        reason: OutputReason,
+    ) -> Result<Vec<String>, GameOutputError> {
+        let Some(out) = self.out_dir.clone() else {
+            return Ok(Vec::new());
+        };
+        let files = self
+            .app
+            .hooks()
+            .output(self.app.world(), reason)
+            .map_err(GameOutputError::Game)?;
+        if files.is_empty() {
+            return Ok(Vec::new());
+        }
+        let stamp = format!("tick-{}", self.app.current_tick().0);
+        let written = write_game_files(&out, &stamp, &files)?;
+        let listed: Vec<String> = written.iter().map(|path| relative_to(&out, path)).collect();
+        for file in &listed {
+            tracing::info!(%file, "the game wrote a file");
+            self.recorder.add_file(file.clone());
+        }
+        Ok(listed)
     }
 
     /// The app, between ticks.
@@ -236,8 +252,17 @@ impl std::fmt::Debug for HeadlessRun<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("HeadlessRun")
             .field("recorder", &self.recorder)
+            .field("out_dir", &self.out_dir)
             .finish_non_exhaustive()
     }
+}
+
+/// `path` relative to `out`, with `/` between its parts (as `run.json` lists files).
+fn relative_to(out: &Path, path: &Path) -> String {
+    path.strip_prefix(out)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
 }
 
 #[cfg(test)]

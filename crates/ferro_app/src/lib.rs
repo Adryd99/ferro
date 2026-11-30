@@ -72,6 +72,7 @@ mod game;
 pub mod gameplay;
 mod headless;
 pub mod hooks;
+mod issue;
 pub mod live;
 pub mod output;
 mod phase;
@@ -92,7 +93,7 @@ pub use game::{Game, PROPAGATE_TRANSFORMS, SceneApp, SceneAppError, SceneId, add
 pub use headless::{
     HeadlessRun, IssueKind, RunIssue, RunOptions, RunReport, SystemSummary, run_headless,
 };
-pub use hooks::{GameFile, GameHooks, LiveSettings, OutputReason};
+pub use hooks::{GameFile, GameHooks, GameOutputError, LiveSettings, OutputReason};
 pub use output::{EventLine, FrameLine, MetricsEntry, MetricsLine, OutputError, TickHash};
 pub use phase::{Phase, UnknownPhase};
 pub use recorder::RunRecorder;

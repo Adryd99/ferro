@@ -146,6 +146,18 @@ pub enum GameFileError {
     },
 }
 
+/// Why a headless run did not write the game's files (`HeadlessRun::write_game_files`,
+/// ADR-0194).
+#[derive(Debug, Error)]
+pub enum GameOutputError {
+    /// The game's `output` hook gave its reason.
+    #[error("the game cannot give its files: {0}")]
+    Game(String),
+    /// The files cannot be written.
+    #[error(transparent)]
+    File(#[from] GameFileError),
+}
+
 /// Writes `files` under `out_dir` as `<folder>/<stamp>.<extension>`, with `-2`, `-3`, ... after
 /// the stamp when the name is taken (never overwriting, not even a file another runner creates
 /// at the same moment); returns the paths written, in order.

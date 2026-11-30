@@ -9,6 +9,7 @@
   [ADR-0174](0174-impostazioni-del-giocatore.md) (le impostazioni del gioco come base di quelle
   del giocatore) e, all'integrazione in `main`, [ADR-0210](0210-modalita-live.md) (le
   impostazioni, `resume` e `step` del protocollo live seguono il menu, l'avvio e i risultati)
+- Precisata da: [ADR-0194](0194-divergenza-tipizzata-arresto-degli-scenari-e-file-del-gioco-headless.md) (i file del gioco scritti da `ferro sim` e dagli scenari, `tick-<N>`)
 
 ## Contesto
 

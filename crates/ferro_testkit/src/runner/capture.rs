@@ -56,6 +56,10 @@ pub(crate) fn run_error(issue: &RunIssue) -> RunError {
         },
         IssueKind::EventLog => format!("the event log failed: {}", issue.message),
         IssueKind::Hash => format!("the state hash failed: {}", issue.message),
+        // `ferro replay`'s message names the reference and both hashes (ADR-0194).
+        IssueKind::Diverged { .. } => {
+            format!("the state diverged from its reference: {}", issue.message)
+        }
     };
     RunError {
         tick: issue.tick.map(|tick| tick.0),
@@ -156,6 +160,18 @@ mod tests {
         assert_eq!(
             run_error(&issue(IssueKind::Hash, None)).message,
             "the state hash failed: boom"
+        );
+        let diverged = IssueKind::Diverged {
+            expected: ferro_core::Hash64(1),
+            found: ferro_core::Hash64(2),
+        };
+        let error = run_error(&issue(diverged, None));
+        assert_eq!(error.tick, Some(3));
+        assert_eq!(error.message, "the state diverged from its reference: boom");
+        assert_eq!(
+            run_error(&issue(IssueKind::Unfinished, None)).message,
+            "boom",
+            "the caller's own reason"
         );
     }
 }

@@ -4,6 +4,7 @@
 - Data: 2026-11-28
 - Milestone: M6
 - Precisata da: [ADR-0211](0211-arresto-con-motivo-e-file-di-collisione.md) (la divergenza ferma il replay con `HeadlessRun::stop_with`, senza riscrivere i file dopo `finish`)
+- Precisata da: [ADR-0194](0194-divergenza-tipizzata-arresto-degli-scenari-e-file-del-gioco-headless.md) (`run.json` con il tipo `diverged` e le due impronte)
 
 ## Contesto
 

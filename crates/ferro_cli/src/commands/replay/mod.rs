@@ -165,14 +165,18 @@ pub fn run(args: &ReplayArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
     Ok(Exit::Ok)
 }
 
-/// Why a replay that differs from `reference` stops (ADR-0122, ADR-0211), for
-/// `HeadlessRun::stop_with`: the tick that differs and a message with both hashes, as the last
-/// error of `run.json` (`unfinished`: the replay ended before the end of the recording, after
-/// `ran` of `ticks` ticks). `HeadlessRun` ends `hashes.jsonl` with the hash of that tick.
+/// Why a replay that differs from `reference` stops (ADR-0122, ADR-0211, ADR-0194), for
+/// `HeadlessRun::stop_with`: the tick that differs, its two hashes and a message with both, as
+/// the last error of `run.json` (`diverged`, with `expected` and `found`; the replay ended
+/// before the end of the recording, after `ran` of `ticks` ticks). `HeadlessRun` ends
+/// `hashes.jsonl` with the hash of that tick.
 fn divergence_issue(reference: &str, divergence: Divergence, (ran, ticks): (u64, u64)) -> RunIssue {
     RunIssue {
         tick: Some(divergence.tick),
-        kind: IssueKind::Unfinished,
+        kind: IssueKind::Diverged {
+            expected: divergence.expected,
+            found: divergence.found,
+        },
         system: None,
         message: format!(
             "the replay differs from `{reference}` at tick {}: expected hash {}, found {}; it \
