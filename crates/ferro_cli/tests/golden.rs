@@ -306,12 +306,12 @@ fn render_reference(dir: &Path, scene: &str) -> bool {
     true
 }
 
-/// The only golden of a `ferro golden` document.
+/// The only golden of a `ferro golden` document (its `data` also on failure: the envelope
+/// carries a failed check's result next to `error`).
 fn only(doc: &Value) -> &Value {
     let goldens = doc["goldens"]
         .as_array()
         .or_else(|| doc["data"]["goldens"].as_array())
-        .or_else(|| doc["error"]["data"]["goldens"].as_array())
         .expect("goldens");
     assert_eq!(goldens.len(), 1, "{goldens:?}");
     &goldens[0]
@@ -413,7 +413,7 @@ fn the_screenshots_of_listed_scenarios_are_goldens() {
     let force = [("FERRO_GOLDEN_FORCE", "1")];
     let first = ferro_in(&dir, &["golden", "--out", arg(&out)], &force);
     let doc = json_stdout(&first);
-    if doc["error"]["data"]["adapter"].is_null() && doc["data"]["adapter"].is_null() {
+    if doc["data"]["adapter"].is_null() {
         skip("no usable GPU adapter for `ferro golden`");
         return;
     }
@@ -483,7 +483,7 @@ fn a_filter_takes_only_the_selected_screenshots_of_a_scenario() {
         &[("FERRO_GOLDEN_FORCE", "1")],
     );
     let doc = json_stdout(&run);
-    if doc["error"]["data"]["adapter"].is_null() && doc["data"]["adapter"].is_null() {
+    if doc["data"]["adapter"].is_null() {
         skip("no usable GPU adapter for `ferro golden`");
         return;
     }
@@ -493,7 +493,7 @@ fn a_filter_takes_only_the_selected_screenshots_of_a_scenario() {
     assert_eq!(golden["id"], "scenario-filtered/cam@1");
     assert_eq!(golden["status"], "missing", "{golden}");
     let outputs = PathBuf::from(
-        doc["error"]["data"]["output_root"]
+        doc["data"]["output_root"]
             .as_str()
             .expect("the output root"),
     )
@@ -532,11 +532,7 @@ fn golden_update_with_a_filter_blesses_only_the_selected_screenshot() {
         &env,
     );
     let doc = json_stdout(&update);
-    let data = if doc["ok"] == true {
-        &doc["data"]
-    } else {
-        &doc["error"]["data"]
-    };
+    let data = &doc["data"];
     if data["gate"]["decision"] != "run" {
         let required = matches!(
             std::env::var("FERRO_GOLDEN_REQUIRE")
@@ -566,7 +562,7 @@ fn golden_update_with_a_filter_blesses_only_the_selected_screenshot() {
     // Without the filter: the blessed one passes, the other one is still missing.
     let all = ferro_in(&dir, &["golden", "--out", arg(&out)], &env);
     let doc = envelope(&all, 2);
-    let statuses: Vec<(&str, &str)> = doc["error"]["data"]["goldens"]
+    let statuses: Vec<(&str, &str)> = doc["data"]["goldens"]
         .as_array()
         .expect("goldens")
         .iter()
@@ -595,11 +591,8 @@ fn golden_trainer_goldens_match_their_references() {
         .output()
         .expect("the ferro binary should start");
     let doc = json_stdout(&run);
-    let data = if doc["ok"] == true {
-        &doc["data"]
-    } else {
-        &doc["error"]["data"]
-    };
+    // `data` is there on success and on a failed golden (exit 2).
+    let data = &doc["data"];
     assert_eq!(
         code(&run),
         Some(0),
