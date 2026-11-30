@@ -9,8 +9,9 @@
 //! - The other tests check, without a GPU, that the files still are the code's (within a
 //!   tolerance far below anything visible: ±1 on 8-bit channels, 1e-5 on meshes, 1 % on the
 //!   HDR sky, whose sun disc edge amplifies the last bit of `acos`), that the scene has the
-//!   code's cameras, lights, sun and sky, and that the trainer's goldens of the scene match the
-//!   renderer's own goldens within the tolerance of ADR-0070.
+//!   code's cameras, lights, sun and sky, and that the trainer's goldens of the scene that the
+//!   exposure of the game's look leaves alone (the `ao`, `shadow_cascades` and
+//!   `light_clusters` views) match the renderer's own goldens within the tolerance of ADR-0070.
 
 mod common;
 
@@ -376,16 +377,35 @@ fn renderer_golden(file: &str) -> PathBuf {
         .join(name)
 }
 
+/// The trainer's goldens of the scene that the exposure of the style changes: the final image of
+/// the four cameras and the `lighting` view (the tonemap pass applies the exposure to the final
+/// view and the light views, and none to the other diagnostic views, ADR-0024).
+fn exposed(file: &str) -> bool {
+    !file.contains('-') || file.ends_with("-lighting_0.png")
+}
+
 #[test]
 fn the_trainer_goldens_of_the_scene_match_the_renderers() {
     let style = fs::read_to_string(content().join("style/default.ron")).expect("the style");
     let style = ferro_render::Style::parse(&style, "style/default.ron").expect("a style");
+    // The scene shows the game's look (ADR-0202). Since the look pass of M9 (2026-11-30) the
+    // trainer's style is the engine's default look of the renderer's goldens but for the
+    // exposure, -0.8 EV: the views the exposure changes have the trainer's own references,
+    // compared by `ferro golden`; the others still are the renderer's images.
+    let default = ferro_render::Style::default();
     assert_eq!(
-        style,
-        ferro_render::Style::default(),
-        "the trainer's look is no longer the engine's default look of the renderer's goldens: \
-         decide whether the style reference keeps the game's look (then re-bless and update \
-         this test and ADR-0202) or the engine's"
+        ferro_render::Style {
+            exposure_ev: default.exposure_ev,
+            ..style.clone()
+        },
+        default,
+        "the trainer's look differs from the engine's default look of the renderer's goldens in \
+         more than the exposure: decide again which views of the style reference stay the \
+         renderer's (this test and ADR-0202)"
+    );
+    assert_eq!(
+        style.exposure_ev, -0.8,
+        "the exposure of the look pass of M9"
     );
     let dir = content().join("golden").join(reference::SCENE);
     let mut files: Vec<String> = fs::read_dir(&dir)
@@ -395,7 +415,17 @@ fn the_trainer_goldens_of_the_scene_match_the_renderers() {
         .collect();
     files.sort();
     assert_eq!(files.len(), 8, "four cameras and four views: {files:?}");
-    for file in &files {
+    let unexposed: Vec<&String> = files.iter().filter(|file| !exposed(file)).collect();
+    assert_eq!(
+        unexposed,
+        [
+            "cam_overview-ao_0.png",
+            "cam_overview-light_clusters_0.png",
+            "cam_overview-shadow_cascades_0.png"
+        ],
+        "the views without exposure"
+    );
+    for file in unexposed {
         let ours = ferro_testkit::image_io::load_rgba(&dir.join(file)).expect("a golden");
         let theirs =
             ferro_testkit::image_io::load_rgba(&renderer_golden(file)).expect("the renderer's");
