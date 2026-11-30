@@ -4,6 +4,7 @@
 - Data: 2026-11-29
 - Milestone: M9
 - Precisata da: [ADR-0173](0173-statistiche-del-trainer.md) (statistiche dei round e della sessione, `SessionStats`, `SessionPlan.fov`), [ADR-0175](0175-drill-e-scenari-del-trainer.md) (drill di un angolo per gli scenari)
+- Precisata da: [ADR-0180](0180-bot-e-giocatore-morti.md) (il round rimette in piedi il bot caduto, con hitbox ed evidenziazione)
 
 ## Contesto
 

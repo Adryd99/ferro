@@ -22,7 +22,9 @@
 //!   [`Feedback`] for the HUD, the screens of `content/ui/` (HUD, start, pause, settings,
 //!   results);
 //! - the sounds of hits, kills, reloads, the bots' shots and the rounds, asked for inside the
-//!   simulation ([`sounds`], ADR-0179).
+//!   simulation ([`sounds`], ADR-0179);
+//! - dead bots that fall over and lose their hitboxes until the next round, and dead players
+//!   who stand still until then ([`Fallen`], [`fall`], [`dead_player`], ADR-0180).
 //!
 //! `content/` holds the training map (`scenes/trainer_map.ron`, built from the modular pieces
 //! of `prefabs/blockout/`), the drills of one angle each (`scenes/drills/`), the first range
@@ -37,14 +39,15 @@
 //!
 //! | Phase | Systems |
 //! |-------|---------|
-//! | `PreUpdate` | [`SESSION`], [`TRIGGER`] |
-//! | `Gameplay` | [`DAMAGE`], [`BOT_PEEK`], [`BOT_SIGHT`], [`BOT_FIRE`], [`STATS`], [`ROUND_END`], [`FEEDBACK`], [`SOUNDS`] |
+//! | `PreUpdate` | [`SESSION`], [`TRIGGER`], [`DEAD_PLAYER`] |
+//! | `Gameplay` | [`DAMAGE`], [`BOT_PEEK`], [`BOT_SIGHT`], [`BOT_FIRE`], [`STATS`], [`ROUND_END`], [`FALL`], [`FEEDBACK`], [`SOUNDS`] |
 //! | `Physics` | [`ROUND_START`] |
 
 mod angle;
 mod bot;
 mod components;
 mod damage;
+mod death;
 mod difficulty;
 mod feedback;
 pub mod hud;
@@ -72,6 +75,9 @@ pub use bot::{
 };
 pub use components::{BotBrain, Health, Peek, PeekMotion, PeekPhase, SpawnPoint};
 pub use damage::{DAMAGE, Damage, Kill, damage, hurt};
+pub use death::{
+    DEAD_PLAYER, FALL, FALL_MS, FALL_PIVOT_M, Fallen, dead_player, fall, fall_direction, stand_up,
+};
 pub use difficulty::{Difficulty, PeekWeights, draw_ms};
 pub use feedback::{FEEDBACK, Feedback, HIT_MARKER_MS, HURT_FLASH_MS, KILL_BANNER_MS, feedback};
 pub use peek::{BOT_PEEK, bot_peek, step_program};
@@ -120,6 +126,7 @@ pub fn setup(builder: &mut AppBuilder) {
         .register::<SessionState>()
         .register::<SessionStats>()
         .register::<Feedback>()
+        .register::<Fallen>()
         .register::<Settings>()
         .register_event::<Damage>()
         .register_event::<Kill>()
@@ -130,12 +137,14 @@ pub fn setup(builder: &mut AppBuilder) {
         .register_event::<SessionEnded>()
         .add_system(Phase::PreUpdate, SESSION, session)
         .add_system(Phase::PreUpdate, TRIGGER, trigger)
+        .add_system(Phase::PreUpdate, DEAD_PLAYER, dead_player)
         .add_system(Phase::Gameplay, DAMAGE, damage)
         .add_system(Phase::Gameplay, BOT_PEEK, bot_peek)
         .add_system(Phase::Gameplay, BOT_SIGHT, bot_sight)
         .add_system(Phase::Gameplay, BOT_FIRE, bot_fire)
         .add_system(Phase::Gameplay, STATS, stats)
         .add_system(Phase::Gameplay, ROUND_END, round_end)
+        .add_system(Phase::Gameplay, FALL, fall)
         .add_system(Phase::Gameplay, FEEDBACK, feedback)
         .add_system(Phase::Gameplay, SOUNDS, sounds)
         .add_system(Phase::Physics, ROUND_START, round_start);

@@ -23,11 +23,19 @@ Scenario(
     run_ticks: 6361,
     expect: [
         Event(kind: "Kill", by: "player", entity: "bot_1", within_ticks: (350, 350)),
+        // The dead bot lies on the floor without its hitboxes until round 2 is placed at the end
+        // of tick 542, 192 ticks after the kill (ADR-0180).
+        At(tick: 350, entity: "bot_1", check: "Fallen.tick == 350 && Fallen.hitboxes != null"),
+        At(tick: 541, entity: "bot_1", check: "Fallen.tick == 350 && Health.current == 0"),
+        At(tick: 542, entity: "bot_1", check: "Hitboxes.parts[0].name == 'head' && Highlight.outline_px > 0 && Health.current == null"),
         Event(kind: "Kill", by: "player", entity: "bot_1", within_ticks: (695, 695)),
         Event(kind: "Kill", by: "player", entity: "bot_1", within_ticks: (2215, 2215)),
         Event(kind: "Kill", by: "player", entity: "bot_1", within_ticks: (2533, 2533)),
         Event(kind: "Kill", by: "player", entity: "bot_1", within_ticks: (4084, 4084)),
         Event(kind: "Kill", by: "bot_1", entity: "player", within_ticks: (6006, 6006)),
+        // The dead player stays dead until round 10 is placed at the end of tick 6198.
+        At(tick: 6197, entity: "player", check: "Health.current == 0"),
+        At(tick: 6198, entity: "player", check: "Health.current == null"),
         Event(kind: "Kill", by: "player", entity: "bot_1", within_ticks: (6360, 6360)),
         Event(kind: "SessionEnded", entity: "session", within_ticks: (6360, 6360)),
         At(tick: 6360, entity: "session", check: "SessionState.phase == 'Finished' && SessionState.round == 10 && SessionState.kills == 6 && SessionState.deaths == 1 && SessionState.timeouts == 3"),

@@ -15,6 +15,7 @@ use super::{
 use crate::angle::Angle;
 use crate::bot::BotRound;
 use crate::components::{BotBrain, Health, Peek, PeekMotion, PeekPhase};
+use crate::death::stand_up;
 use crate::difficulty::{Difficulty, draw_ms};
 use crate::problem::Problem;
 use crate::stats::{RoundStats, SessionStats, StatsSummary};
@@ -433,8 +434,10 @@ fn begin_round(world: &mut World, session: Entity, rate: TickRate, first: Tick) 
     }
 }
 
-/// Puts the bot behind its angle's cover with full health, the round's brain and program.
+/// Puts the bot behind its angle's cover, standing (with the hitboxes and highlight it lost when
+/// it fell, ADR-0180), with full health, the round's brain and program.
 fn place_bot(world: &mut World, bot: Entity, cover: &Transform, round: BotRound, draws: &Draws) {
+    stand_up(world, bot);
     if let Some(transform) = world.get_mut::<Transform>(bot) {
         transform.translation = cover.translation;
         transform.rotation = cover.rotation;
