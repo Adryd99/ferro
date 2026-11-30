@@ -115,6 +115,9 @@ pub struct Renderer {
     identity_lut: GpuLut,
     /// Particle effects and the frame's particles (ADR-0150, ADR-0151).
     particles: ParticleSystem,
+    /// A warmed-up effect reads the depth: frames create the depth prepass pipelines of their
+    /// opaque batches even when the prepass does not draw (ADR-0193).
+    warm_depth: bool,
     /// Reused between frames; taken out while a frame is being recorded.
     instance_buffer: Option<wgpu::Buffer>,
     /// Reused between captures of the same size; taken out while a capture is in flight.
@@ -213,6 +216,7 @@ impl Renderer {
                 luts: Vec::new(),
                 identity_lut,
                 particles,
+                warm_depth: false,
                 instance_buffer: None,
                 capture_target: None,
                 window_targets: None,
@@ -619,7 +623,10 @@ impl Renderer {
             0
         };
         let device = self.gpu.device().clone();
-        for key in passes::required_pipelines(&plan, view, prepass) {
+        // Effects warmed up that read the depth will need the prepass: its pipelines are made
+        // ready before the frame of their first particles (ADR-0193).
+        let prepass_ready = prepass || (self.warm_depth && view == DebugView::Final);
+        for key in passes::required_pipelines(&plan, view, prepass_ready) {
             self.pipelines.ensure(&device, &self.layouts, key)?;
         }
         self.particles

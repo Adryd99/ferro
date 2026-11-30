@@ -107,8 +107,10 @@ impl<'s, 'a> Shooter<'s, 'a> {
         let Some(dir) = dir else {
             return Some(Err(SHOTS_NEED_A_FOLDER.to_owned()));
         };
-        // The extract may still hold the resources of an earlier scenario's world.
+        // The extract may still hold the resources of an earlier scenario's world; the effects
+        // of this one and their pipelines are ready before the first screenshot (ADR-0193).
         capture.offscreen.extract_mut().world_rebuilt(world);
+        capture.offscreen.preload(world);
         let (width, height) = scenario.shot_size();
         Some(Ok(Self {
             capture,

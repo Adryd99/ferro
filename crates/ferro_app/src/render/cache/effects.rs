@@ -55,7 +55,8 @@ pub(crate) enum AtlasSlot {
     Engine(Result<DecalAtlas, Failure>),
 }
 
-fn atlas_path(path: &str) -> AssetPath {
+/// The content path of an atlas image ([`ATLAS_ALBEDO`], [`ATLAS_NORMAL`]).
+pub(crate) fn atlas_path(path: &str) -> AssetPath {
     AssetPath::parse(path).expect("the decal atlas paths are valid asset paths")
 }
 

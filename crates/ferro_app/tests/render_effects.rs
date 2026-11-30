@@ -28,7 +28,7 @@ fn handle<T: serde::de::DeserializeOwned>(index: usize) -> T {
     serde_json::from_value(serde_json::json!(index)).expect("handles are integers")
 }
 
-/// Records every upload of textures and particle effects.
+/// Records every upload of textures and particle effects, and the pipelines asked for.
 #[derive(Debug, Default)]
 struct Recorder {
     textures: Vec<(String, TextureFormat)>,
@@ -36,6 +36,10 @@ struct Recorder {
     effects: Vec<(String, usize, Vec<String>)>,
     /// In-place updates: the handle and the emitters of the new version.
     updates: Vec<(ParticleEffectHandle, usize)>,
+    /// The effects of every pipeline warm-up (ADR-0193).
+    warm_ups: Vec<Vec<ParticleEffectHandle>>,
+    /// Warm-ups fail, as a GPU that cannot create a pipeline.
+    refuse_warm_up: bool,
 }
 
 impl RenderBackend for Recorder {
@@ -108,6 +112,17 @@ impl RenderBackend for Recorder {
         _grid: &ProbeGrid,
     ) -> Result<ProbeGridHandle, RenderError> {
         Ok(handle(0))
+    }
+
+    fn warm_up(&mut self, effects: &[ParticleEffectHandle]) -> Result<(), RenderError> {
+        self.warm_ups.push(effects.to_vec());
+        if self.refuse_warm_up {
+            return Err(RenderError::Gpu {
+                operation: "preparing the particle pipelines",
+                message: "out of memory".to_owned(),
+            });
+        }
+        Ok(())
     }
 }
 
@@ -275,10 +290,15 @@ fn emitters_play_their_runs_at_their_poses() {
     );
     assert_eq!(
         gpu.effect_labels(),
-        ["particles/burst.ron", "particles/smoke.ron"],
-        "each file uploaded once, in the order first used (also before its start)"
+        [
+            "particles/burst.ron",
+            "particles/smoke.ron",
+            "particles/sparks.ron"
+        ],
+        "each file uploaded once, by the preload of the first frame in path order: also the \
+         effect of the emitter that is off, which a game may turn on (ADR-0193)"
     );
-    assert_eq!(extract.cached_effects(), 2);
+    assert_eq!(extract.cached_effects(), 3);
 }
 
 #[test]
@@ -371,15 +391,19 @@ fn broken_effects_name_the_entity_and_the_rest_is_drawn() {
     );
     assert_eq!(
         gpu.effects,
-        [(
-            "particles/textured.ron".to_owned(),
-            1,
-            vec!["textures/puff.png".to_owned()]
-        )]
+        [
+            ("particles/burst.ron".to_owned(), 1, Vec::new()),
+            (
+                "particles/textured.ron".to_owned(),
+                1,
+                vec!["textures/puff.png".to_owned()]
+            )
+        ],
+        "the preload loads the effect of the emitter out of range too: it is the world's"
     );
     let again = frame(&mut extract, &world, &mut gpu);
     assert_eq!(again.issues, drawn.issues, "failures stay in the cache");
-    assert_eq!(gpu.effects.len(), 1, "nothing read or uploaded twice");
+    assert_eq!(gpu.effects.len(), 2, "nothing read or uploaded twice");
 }
 
 fn decal(world: &mut World, name: &str, decal: Decal, transform: Transform) -> Entity {
@@ -665,10 +689,12 @@ fn a_shot_shows_its_effects_until_they_end_and_leaves_a_hole() {
     assert_eq!(
         gpu.effect_labels(),
         [
+            "particles/blood.ron",
             "particles/flash.ron",
-            "particles/tracer.ron",
-            "particles/sparks.ron"
-        ]
+            "particles/sparks.ron",
+            "particles/tracer.ron"
+        ],
+        "every effect of the shooter, preloaded with the first frame (ADR-0193)"
     );
 }
 
@@ -907,8 +933,183 @@ fn a_rebuilt_world_keeps_the_effects_it_uses() {
     let drawn = frame(&mut extract, &rebuilt, &mut gpu);
     assert_eq!(drawn.scene.particles.len(), 1);
     assert_eq!(
-        gpu.effects.len(),
-        2,
-        "the smoke was kept, not uploaded again"
+        gpu.effect_labels(),
+        [
+            "particles/burst.ron",
+            "particles/smoke.ron",
+            "particles/blood.ron",
+            "particles/flash.ron",
+            "particles/sparks.ron",
+            "particles/tracer.ron"
+        ],
+        "the smoke was kept, not uploaded again; the new world's shot effects are preloaded \
+         with its first frame (ADR-0193)"
     );
+    assert_eq!(gpu.warm_ups.len(), 2, "one warm-up per world");
+    assert_eq!(
+        gpu.warm_ups[1].len(),
+        5,
+        "the smoke and the four shot effects"
+    );
+}
+
+/// The handles of the effect files `labels`, by the order the recorder uploaded them.
+fn handles_of(gpu: &Recorder, labels: &[&str]) -> Vec<ParticleEffectHandle> {
+    labels
+        .iter()
+        .map(|label| {
+            let index = gpu
+                .effects
+                .iter()
+                .position(|(uploaded, _, _)| uploaded == label)
+                .unwrap_or_else(|| panic!("{label} was not uploaded"));
+            handle(index)
+        })
+        .collect()
+}
+
+#[test]
+fn the_first_frame_preloads_every_effect_so_the_first_shot_uploads_nothing() {
+    let dir = content();
+    let mut world = world();
+    let player = shooter(&mut world);
+    let off = ParticleEmitter {
+        autoplay: false,
+        ..ParticleEmitter::new(asset("particles/burst.ron"))
+    };
+    emitter(&mut world, "off", off, Vec3::ZERO);
+    let mut gpu = Recorder::default();
+    let mut extract = RenderExtract::new(ContentRoot::new(dir.path()));
+    let loaded = frame(&mut extract, &world, &mut gpu);
+    assert!(loaded.issues.is_empty(), "{:?}", loaded.issues);
+    assert!(loaded.scene.particles.is_empty(), "nothing fired yet");
+    let all = [
+        "particles/blood.ron",
+        "particles/burst.ron",
+        "particles/flash.ron",
+        "particles/sparks.ron",
+        "particles/tracer.ron",
+    ];
+    assert_eq!(gpu.effect_labels(), all, "every effect, in path order");
+    assert_eq!(extract.cached_effects(), 5);
+    assert_eq!(
+        gpu.warm_ups,
+        [handles_of(&gpu, &all)],
+        "the pipelines of all of them, asked once"
+    );
+    assert_eq!(
+        gpu.texture_labels(),
+        ["engine decal atlas", "engine decal atlas normal"],
+        "the shots leave holes: the atlas is ready"
+    );
+
+    // The frame of the first shot, and the one of its impact, upload and ask for nothing.
+    let impact = wall_hit(&mut world);
+    fire(&mut world, player, (40, 0.25), Some(impact));
+    let fired = frame(&mut extract, &world, &mut gpu);
+    assert_eq!(
+        effects_of(&fired, &gpu),
+        ["particles/flash.ron", "particles/tracer.ron"]
+    );
+    after(&mut world, 60);
+    let hit = frame(&mut extract, &world, &mut gpu);
+    assert_eq!(effects_of(&hit, &gpu), ["particles/sparks.ron"]);
+    assert_eq!(gpu.effects.len(), 5, "no effect uploaded by a shot");
+    assert_eq!(gpu.textures.len(), 2, "no texture either");
+    assert_eq!(gpu.warm_ups.len(), 1, "no pipeline asked for again");
+}
+
+#[test]
+fn an_explicit_preload_reports_what_is_ready_and_the_first_frame_does_not_repeat_it() {
+    let dir = content();
+    let mut world = world();
+    let effects = ShotEffects {
+        muzzle: vec![asset("particles/flash.ron")],
+        impact: vec![asset("particles/missing.ron")],
+        ..ShotEffects::default()
+    };
+    world
+        .spawn((Name::new("player"), Transform::IDENTITY, effects))
+        .expect("shooter");
+    let mut gpu = Recorder::default();
+    let mut extract = RenderExtract::new(ContentRoot::new(dir.path()));
+    let report = extract.preload(&world, &mut gpu);
+    assert_eq!(report.effects, [asset("particles/flash.ron")]);
+    assert_eq!(report.failed.len(), 1);
+    let failure = &report.failed[0];
+    assert_eq!(failure.file, asset("particles/missing.ron"));
+    assert!(
+        failure.message.contains("missing.ron"),
+        "{}",
+        failure.message
+    );
+    assert!(!report.atlas, "no holes, no decals: no atlas");
+    assert_eq!(report.warm_up, None);
+    assert!(!report.is_ok(), "a file failed");
+    assert_eq!(gpu.warm_ups.len(), 1);
+
+    let first = frame(&mut extract, &world, &mut gpu);
+    assert!(
+        first.issues.is_empty(),
+        "an effect nothing draws yet is not a problem of the frame: {:?}",
+        first.issues
+    );
+    assert_eq!(gpu.warm_ups.len(), 1, "the world is already preloaded");
+    assert_eq!(gpu.effects.len(), 1);
+
+    // A GPU that cannot create the pipelines: the report says why, the frames still draw.
+    let mut refusing = Recorder {
+        refuse_warm_up: true,
+        ..Recorder::default()
+    };
+    let mut other = RenderExtract::new(ContentRoot::new(dir.path()));
+    let report = other.preload(&world, &mut refusing);
+    let reason = report.warm_up.expect("the warm-up failed");
+    assert!(reason.contains("out of memory"), "{reason}");
+    assert_eq!(report.effects, [asset("particles/flash.ron")]);
+    frame(&mut other, &world, &mut refusing);
+}
+
+#[test]
+fn a_preloaded_effect_reloads_in_place_before_and_after_its_first_use() {
+    let dir = content();
+    let mut world = world();
+    let player = shooter(&mut world);
+    let mut gpu = Recorder::default();
+    let mut extract = RenderExtract::new(ContentRoot::new(dir.path()));
+    frame(&mut extract, &world, &mut gpu);
+    let flash = handles_of(&gpu, &["particles/flash.ron"])[0];
+
+    // Saved before the first shot: the preloaded effect is updated in place.
+    write(
+        dir.path(),
+        "particles/flash.ron",
+        "ParticleEffect(emitters: [(duration: 0.01, spawn: (bursts: [(time: 0.0, count: 2)]), \
+         lifetime: (0.05, 0.05)), (duration: 0.01, spawn: (bursts: [(time: 0.0, count: 1)]), \
+         lifetime: (0.05, 0.05))])\n",
+    );
+    let report = extract.reload(&[asset("particles/flash.ron")], &mut gpu);
+    assert_eq!(report.reloaded, [asset("particles/flash.ron")]);
+    assert_eq!(gpu.updates, [(flash, 2)], "same handle, two emitters now");
+    let impact = wall_hit(&mut world);
+    fire(&mut world, player, (8, 0.0), Some(impact));
+    let fired = frame(&mut extract, &world, &mut gpu);
+    assert_eq!(fired.scene.particles[0].effect, flash);
+    assert_eq!(gpu.effects.len(), 4, "nothing uploaded again");
+
+    // Saved after it: the same, and a broken save keeps the last good version.
+    write(dir.path(), "particles/flash.ron", burst(0.01, 0.05, 5));
+    let report = extract.reload(&[asset("particles/flash.ron")], &mut gpu);
+    assert_eq!(report.reloaded, [asset("particles/flash.ron")]);
+    assert_eq!(gpu.updates.last(), Some(&(flash, 1)));
+    write(
+        dir.path(),
+        "particles/flash.ron",
+        "ParticleEffect(emiters: [])\n",
+    );
+    let report = extract.reload(&[asset("particles/flash.ron")], &mut gpu);
+    assert_eq!(report.failed.len(), 1);
+    let again = frame(&mut extract, &world, &mut gpu);
+    assert!(again.issues.is_empty(), "{:?}", again.issues);
+    assert_eq!(again.scene.particles[0].effect, flash);
 }

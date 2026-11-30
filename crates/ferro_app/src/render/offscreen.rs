@@ -17,6 +17,7 @@ use crate::render::camera::CameraChoice;
 use crate::render::error::{ExtractError, ExtractIssue};
 use crate::render::extract::{FrameRequest, RenderExtract};
 use crate::render::overlay::UiOverlay;
+use crate::render::preload::Preload;
 use crate::render::view::View;
 
 /// Default image size of `ferro render` and `ferro shot`: the size of the golden images.
@@ -128,6 +129,14 @@ impl Offscreen {
     /// The renderer, to upload what another extract needs (a window session's, ADR-0112).
     pub fn renderer_mut(&mut self) -> &mut Renderer {
         &mut self.renderer
+    }
+
+    /// Loads what `world` can draw with and creates the pipelines of its effects
+    /// ([`RenderExtract::preload`], ADR-0193): an offscreen command calls it once the app is
+    /// built (or after [`RenderExtract::world_rebuilt`]), before its first capture, so that no
+    /// capture pays for it. Problems are logged; the frames that use a broken file report it.
+    pub fn preload(&mut self, world: &World) -> Preload {
+        self.extract.preload(world, &mut self.renderer)
     }
 
     /// Renders `scene`, extracted by the caller, at `width` x `height` with `list` drawn over it

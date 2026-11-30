@@ -1,6 +1,6 @@
-//! The GPU side of the extract (ADR-0110, ADR-0113, ADR-0154, ADR-0192): the resource uploads it
-//! needs, implemented by the renderer, by the CPU backend of the bake input and, in tests, by a
-//! recorder without a GPU.
+//! The GPU side of the extract (ADR-0110, ADR-0113, ADR-0154, ADR-0192, ADR-0193): the resource
+//! uploads it needs and the pipelines it asks for ahead of the first frame, implemented by the
+//! renderer, by the CPU backend of the bake input and, in tests, by a recorder without a GPU.
 
 use ferro_assets::{MeshData, TextureData};
 use ferro_render::{
@@ -64,6 +64,13 @@ pub trait RenderBackend {
         label: &str,
         grid: &ProbeGrid,
     ) -> Result<ProbeGridHandle, RenderError>;
+    /// Creates now the GPU pipelines that drawing the particle effects `effects` needs
+    /// (ADR-0193), so that the first frame with their particles compiles none. A backend
+    /// without pipelines (the bake input, the fakes of the tests) has nothing to do.
+    fn warm_up(&mut self, effects: &[ParticleEffectHandle]) -> Result<(), RenderError> {
+        let _ = effects;
+        Ok(())
+    }
 }
 
 impl RenderBackend for Renderer {
@@ -131,5 +138,9 @@ impl RenderBackend for Renderer {
         grid: &ProbeGrid,
     ) -> Result<ProbeGridHandle, RenderError> {
         Renderer::add_probe_grid(self, label, grid)
+    }
+
+    fn warm_up(&mut self, effects: &[ParticleEffectHandle]) -> Result<(), RenderError> {
+        Renderer::warm_up(self, effects).map(drop)
     }
 }

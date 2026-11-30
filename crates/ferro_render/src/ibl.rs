@@ -431,6 +431,11 @@ impl Baker {
         &self.steps[&step].layout
     }
 
+    /// Number of bake pipelines created so far (ADR-0193).
+    pub(crate) fn pipeline_count(&self) -> usize {
+        self.steps.len()
+    }
+
     /// Records `dispatches` in one compute pass and submits them.
     fn run(
         &self,

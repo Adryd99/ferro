@@ -18,7 +18,7 @@ use ferro_render::{
 };
 use ferro_scene::{Material, Primitive};
 
-pub(crate) use self::effects::{ATLAS_ALBEDO, EffectUse};
+pub(crate) use self::effects::{ATLAS_ALBEDO, EffectUse, atlas_path};
 use self::effects::{AtlasSlot, EffectSlot};
 use self::look::StyleSlot;
 use crate::render::backend::RenderBackend;

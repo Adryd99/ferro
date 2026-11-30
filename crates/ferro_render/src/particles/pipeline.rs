@@ -1,6 +1,7 @@
 //! Bind group layouts and pipelines of the particles (ADR-0151): the simulation and sort compute
 //! pipelines and one draw pipeline per mode (sprite or mesh) and view (final or overdraw), all
-//! created on first use (ADR-0028: every pipeline is an LLVM compilation on lavapipe).
+//! created on first use (ADR-0028: every pipeline is an LLVM compilation on lavapipe) or ahead of
+//! it by the warm-up of the effects a world can draw (ADR-0193).
 
 use std::collections::BTreeMap;
 use std::num::NonZeroU64;
@@ -264,6 +265,11 @@ impl ParticlePipelines {
         })?;
         self.draws.insert(key, pipeline);
         Ok(())
+    }
+
+    /// Number of pipelines created so far (ADR-0193).
+    pub(crate) fn count(&self) -> usize {
+        usize::from(self.simulate.is_some()) + usize::from(self.sort.is_some()) + self.draws.len()
     }
 
     /// The simulation pipeline.

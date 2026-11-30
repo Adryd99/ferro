@@ -1102,6 +1102,93 @@ fn hot_reload_replaces_an_effect_in_place() {
     );
 }
 
+/// A renderer with a gray wall, an `Alpha` sprite with a soft fade, an `Additive` sprite and
+/// mesh particles; returns the scene of the wall (no particles yet) and the three effects.
+fn warm_up_scene(renderer: &mut Renderer) -> (RenderScene, [ParticleEffectHandle; 3]) {
+    let (_, soft) = upload(renderer, &still("Alpha", "soft_fade: 0.5,"));
+    let (_, glow) = upload(renderer, &still("Additive", ""));
+    let cube = renderer
+        .add_mesh("meshes/chunk", &procedural::cube(1.0))
+        .expect("mesh");
+    let mut assets = ParticleAssets::default();
+    assets.meshes.insert(
+        ferro_core::AssetPath::parse("meshes/chunk.glb").expect("path"),
+        cube,
+    );
+    let chunks = parse(&still("Alpha", "render: Mesh(\"meshes/chunk.glb\"),"));
+    let chunks = renderer
+        .add_particle_effect("particles/chunks.ron", &chunks, &assets)
+        .expect("effect");
+    let gray = unlit(renderer, [0.5; 3]);
+    let mut scene = dark_scene(Vec3::new(0.0, 0.0, 3.0), Vec3::ZERO);
+    scene.instances = vec![wall(renderer, gray, -1.0)];
+    scene.time = 1.0;
+    (scene, [soft, glow, chunks])
+}
+
+/// The three effects of [`warm_up_scene`] side by side in front of the wall.
+fn with_particles(scene: &RenderScene, effects: [ParticleEffectHandle; 3]) -> RenderScene {
+    let at = |x: f32| Mat4::from_translation(Vec3::new(x, 0.0, 0.0));
+    RenderScene {
+        particles: effects
+            .iter()
+            .zip([-0.8, 0.0, 0.8])
+            .map(|(effect, x)| ParticleInstance::new(*effect, at(x), 0.0))
+            .collect(),
+        ..scene.clone()
+    }
+}
+
+#[test]
+fn warmed_up_effects_compile_nothing_in_their_first_frame() {
+    let Some(mut cold) = renderer() else {
+        return;
+    };
+    // Without the warm-up the first frame with the particles creates their pipelines (and the
+    // prepass ones: without SSAO only the soft fade makes it draw).
+    let (scene, effects) = warm_up_scene(&mut cold);
+    capture_only(&mut cold, &scene);
+    let before = cold.pipeline_count();
+    let particles = with_particles(&scene, effects);
+    capture_only(&mut cold, &particles);
+    let compiled = cold.pipeline_count() - before;
+    assert!(
+        compiled >= 5,
+        "simulation, sort, sprite and mesh draws and a prepass pipeline: {compiled}"
+    );
+    drop(cold);
+
+    let Some(mut warm) = renderer() else {
+        return;
+    };
+    let (scene, effects) = warm_up_scene(&mut warm);
+    capture_only(&mut warm, &scene);
+    let created = warm.warm_up(&effects).expect("warm-up");
+    assert_eq!(
+        created, 4,
+        "simulation, sort (an `Alpha` emitter), sprite and mesh draws"
+    );
+    assert_eq!(warm.warm_up(&effects).expect("again"), 0, "kept");
+    // The next frame without particles creates the prepass pipelines the soft fade will need.
+    capture_only(&mut warm, &scene);
+    let ready = warm.pipeline_count();
+    let capture = capture(&mut warm, &with_particles(&scene, effects), &linear());
+    assert_eq!(
+        warm.pipeline_count(),
+        ready,
+        "the first frame with the particles compiles nothing"
+    );
+    assert_eq!(capture.info.metrics.live_particles, 3);
+    assert_eq!(capture.info.metrics.particle_draw_calls, 3);
+
+    let unknown = warm.warm_up(&[ParticleEffectHandle::new(9)]);
+    assert!(
+        matches!(unknown, Err(RenderError::UnknownHandle { index: 9, .. })),
+        "{unknown:?}"
+    );
+    assert_eq!(warm.warm_up(&[]).expect("nothing to do"), 0);
+}
+
 #[test]
 fn the_reference_sparks_and_chips_land_on_the_floor_of_the_effects_scene() {
     let Some(mut renderer) = renderer() else {
