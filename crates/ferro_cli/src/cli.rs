@@ -7,6 +7,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use tracing_subscriber::filter::LevelFilter;
 
 use crate::commands::assets::AssetsArgs;
+use crate::commands::bake::BakeArgs;
 use crate::commands::diff::DiffArgs;
 use crate::commands::import::ImportArgs;
 use crate::commands::inspect::InspectArgs;
@@ -84,6 +85,8 @@ pub enum Command {
     Run(RunArgs),
     /// Play a scene in a window and record the input (recordings/<scene>-NNN.input.ron).
     Record(RecordArgs),
+    /// Bake the light probes of a scene's probe volume into its .probes file.
+    Bake(BakeArgs),
 }
 
 impl Command {
@@ -106,6 +109,7 @@ impl Command {
             Self::Sheet(_) => "sheet",
             Self::Run(_) => "run",
             Self::Record(_) => "record",
+            Self::Bake(_) => "bake",
         }
     }
 }
@@ -380,6 +384,53 @@ mod tests {
             "sizes start at 1"
         );
         assert!(Cli::try_parse_from(["ferro", "sheet", "s.ron", "--views", "lit,shiny"]).is_err());
+    }
+
+    #[test]
+    fn the_bake_command_parses_with_its_defaults() {
+        let cli = Cli::try_parse_from(["ferro", "bake", "scenes/fps_course.ron"])
+            .expect("valid command line");
+        let Some(Command::Bake(args)) = cli.command else {
+            panic!("expected bake");
+        };
+        assert_eq!(args.scene, "scenes/fps_course.ron");
+        assert_eq!(
+            (args.samples, args.bounces, args.seed, args.threads),
+            (1024, 3, 0, 0),
+            "the defaults of ADR-0190"
+        );
+        assert_eq!((args.counts, args.spacing, args.out), (None, None, None));
+        let cli = Cli::try_parse_from([
+            "ferro",
+            "bake",
+            "s.ron",
+            "--counts",
+            "4,2,4",
+            "--samples",
+            "64",
+            "--out",
+            "trial.probes",
+        ])
+        .expect("valid command line");
+        let Some(Command::Bake(args)) = cli.command else {
+            panic!("expected bake");
+        };
+        assert_eq!(args.counts, Some([4, 2, 4]));
+        assert_eq!(args.out, Some(PathBuf::from("trial.probes")));
+        let refused = |line: &[&str]| {
+            let mut full = vec!["ferro", "bake", "s.ron"];
+            full.extend_from_slice(line);
+            Cli::try_parse_from(full).is_err()
+        };
+        assert!(
+            refused(&["--counts", "4,2,4", "--spacing", "0.5"]),
+            "one or the other"
+        );
+        assert!(refused(&["--counts", "4,2"]));
+        assert!(refused(&["--spacing", "0"]));
+        assert!(refused(&["--samples", "0"]));
+        assert!(refused(&["--bounces", "17"]));
+        assert!(refused(&["--threads", "257"]));
     }
 
     #[test]

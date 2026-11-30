@@ -1,7 +1,9 @@
-//! The file formats the CLI knows (ADR-0099, ADR-0131, ADR-0154): what `ferro validate` checks
-//! and `ferro schema` describes, besides the components, resources and events of the game.
+//! The file formats the CLI knows (ADR-0099, ADR-0131, ADR-0154, ADR-0192): what `ferro
+//! validate` checks and `ferro schema` describes, besides the components, resources and events
+//! of the game.
 
 use ferro_core::{AssetPath, COLLISION_SUFFIX};
+use ferro_render::bake::PROBE_FILE_EXTENSION;
 use ferro_scene::ContentKind;
 use schemars::Schema;
 
@@ -35,11 +37,14 @@ pub enum Format {
     ImportConfig,
     /// A state snapshot (`ferro inspect --out`, `snapshot.json` of a run); not content.
     Snapshot,
+    /// `*.probes`, baked light probes (`ferro_render::bake`, ADR-0191): binary with a RON
+    /// header.
+    Probes,
 }
 
 impl Format {
     /// Every format, in the order `ferro schema` lists them.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Scene,
         Self::Prefab,
         Self::Material,
@@ -53,6 +58,7 @@ impl Format {
         Self::Collision,
         Self::ImportConfig,
         Self::Snapshot,
+        Self::Probes,
     ];
 
     /// The name on the command line (`ferro schema input_recording`) and in JSON output.
@@ -71,6 +77,7 @@ impl Format {
             Self::Collision => "collision",
             Self::ImportConfig => "import_config",
             Self::Snapshot => "snapshot",
+            Self::Probes => "probes",
         }
     }
 
@@ -90,6 +97,7 @@ impl Format {
             Self::Collision => "collision shapes of an imported model: *.collision.ron",
             Self::ImportConfig => "import budgets and settings: import.ron at the content root",
             Self::Snapshot => "state snapshot: ferro inspect --out, snapshot.json of a run",
+            Self::Probes => "baked light probes: baked/<scene>.probes (ferro bake), the RON header",
         }
     }
 
@@ -114,16 +122,20 @@ impl Format {
             Self::Collision => schemars::schema_for!(ferro_core::CollisionAsset),
             Self::ImportConfig => schemars::schema_for!(ferro_assets::pipeline::ImportConfig),
             Self::Snapshot => schemars::schema_for!(ferro_ecs::Snapshot),
+            Self::Probes => schemars::schema_for!(ferro_render::bake::ProbeHeader),
         }
     }
 
     /// The format of the content file `path` whose text is `text`, if `ferro validate` knows
-    /// it: by name `*.meta.ron`, `*.collision.ron`, `import.ron` (at the root),
-    /// `input/bindings.ron` and `*.input.ron`, a scene, prefab or material
-    /// ([`ContentKind::detect`]: the struct name, otherwise the folder, even when the file
-    /// names another struct or has no value), then by folder: `particles/`, `sounds/`, `ui/`,
+    /// it: by name `*.probes` (binary: `text` is not used), `*.meta.ron`, `*.collision.ron`,
+    /// `import.ron` (at the root), `input/bindings.ron` and `*.input.ron`, a scene, prefab or
+    /// material ([`ContentKind::detect`]: the struct name, otherwise the folder, even when the
+    /// file names another struct or has no value), then by folder: `particles/`, `sounds/`, `ui/`,
     /// `scenarios/`.
     pub fn detect(path: &AssetPath, text: &str) -> Option<Self> {
+        if path.extension().as_deref() == Some(PROBE_FILE_EXTENSION) {
+            return Some(Self::Probes);
+        }
         let path_text = path.path();
         if path_text.ends_with(ferro_assets::meta::MANIFEST_SUFFIX) {
             return Some(Self::AssetMeta);
@@ -216,6 +228,8 @@ mod tests {
         );
         assert_eq!(detect("import.ron", "()"), Some(Format::ImportConfig));
         assert_eq!(detect("props/import.ron", "()"), None, "only at the root");
+        assert_eq!(detect("baked/range_a.probes", ""), Some(Format::Probes));
+        assert_eq!(detect("scenes/x.PROBES", ""), Some(Format::Probes));
         // A mistyped struct name or an empty file in scenes/, prefabs/ or materials/ is
         // validated (and fails), not skipped.
         assert_eq!(detect("scenes/typo.ron", "Scen()"), Some(Format::Scene));

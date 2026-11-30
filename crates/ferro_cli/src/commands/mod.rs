@@ -2,6 +2,7 @@
 //! `Result<Exit, Failure>` and prints its result only through `crate::output`.
 
 pub mod assets;
+pub mod bake;
 pub mod diff;
 pub mod import;
 pub mod inspect;
@@ -40,5 +41,6 @@ pub fn run(command: &Command, global: &GlobalArgs) -> Result<Exit, Failure> {
         Command::Sheet(args) => sheet::run(args, global),
         Command::Run(args) => run::run(args, global),
         Command::Record(args) => record::run(args, global),
+        Command::Bake(args) => bake::run(args, global),
     }
 }

@@ -2,15 +2,17 @@
 
 use ferro_audio::{AudioEngine, AudioError, AudioSettings, SoundLibrary};
 use ferro_core::{AssetPath, ContentError, ContentRoot, Diagnostic};
+use ferro_render::bake::PROBE_FILE_EXTENSION;
 
+use super::probes::is_probe_file;
 use crate::games::{ContentArg, Project};
 use crate::output::Failure;
 
-/// The files to check: the RON files of the selection, sorted and without duplicates, plus the
-/// problems found while selecting them.
+/// The files to check: the RON and probe files of the selection, sorted and without
+/// duplicates, plus the problems found while selecting them.
 #[derive(Debug, Clone, Default)]
 pub struct Selection {
-    /// RON files to check.
+    /// RON files and baked light probes (`*.probes`) to check.
     pub files: Vec<AssetPath>,
     /// Other files of the selection, which are not validated: files without the `.ron`
     /// extension given on the command line and names that cannot be content paths.
@@ -39,8 +41,10 @@ impl Selection {
                 ContentArg::Path(path) => path,
             };
             match root.resolve(&path) {
-                Ok(_) if is_ron(&path) => selection.files.push(path),
-                Ok(_) => selection.other(path.path(), "only RON files are validated"),
+                Ok(_) if is_ron(&path) || is_probe_file(&path) => selection.files.push(path),
+                Ok(_) => {
+                    selection.other(path.path(), "only RON files and baked probes are validated")
+                }
                 Err(ContentError::NotAFile { .. }) => selection.add_folder(root, Some(&path))?,
                 Err(error) => selection.diagnostics.push(error.to_diagnostic()),
             }
@@ -60,26 +64,28 @@ impl Selection {
         }
     }
 
-    /// Adds every RON file under `folder` (the whole content folder for `None`, which also
-    /// makes the selection [`Selection::everything`]).
+    /// Adds every RON and probe file under `folder` (the whole content folder for `None`, which
+    /// also makes the selection [`Selection::everything`]).
     fn add_folder(
         &mut self,
         root: &ContentRoot,
         folder: Option<&AssetPath>,
     ) -> Result<(), Failure> {
         self.everything |= folder.is_none();
-        let listing = root.list(folder, Some("ron")).map_err(|error| {
-            Failure::io(format!(
-                "cannot list the content folder `{}`: {error}",
-                root.path().display()
-            ))
-        })?;
-        self.files.extend(listing.files);
-        for name in listing.skipped {
-            self.other(
-                &name,
-                "its name cannot be a content path (not UTF-8, or with `#` or `\\`)",
-            );
+        for extension in ["ron", PROBE_FILE_EXTENSION] {
+            let listing = root.list(folder, Some(extension)).map_err(|error| {
+                Failure::io(format!(
+                    "cannot list the content folder `{}`: {error}",
+                    root.path().display()
+                ))
+            })?;
+            self.files.extend(listing.files);
+            for name in listing.skipped {
+                self.other(
+                    &name,
+                    "its name cannot be a content path (not UTF-8, or with `#` or `\\`)",
+                );
+            }
         }
         Ok(())
     }
@@ -95,7 +101,7 @@ pub fn not_validated(file: &str, why: &str) -> Diagnostic {
     Diagnostic::warning(format!(
         "not validated: {why} (validated: scenes, prefabs and materials, particles/, \
          input/bindings.ron, *.input.ron, sounds/, ui/, scenarios/, *.meta.ron, \
-         *.collision.ron, import.ron)"
+         *.collision.ron, import.ron, *.probes)"
     ))
     .in_file(file)
 }

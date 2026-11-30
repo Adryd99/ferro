@@ -1,10 +1,12 @@
-//! The GPU side of the extract (ADR-0110, ADR-0113, ADR-0154): the resource uploads it needs,
-//! implemented by the renderer and, in tests, by a recorder without a GPU.
+//! The GPU side of the extract (ADR-0110, ADR-0113, ADR-0154, ADR-0192): the resource uploads it
+//! needs, implemented by the renderer, by the CPU backend of the bake input and, in tests, by a
+//! recorder without a GPU.
 
 use ferro_assets::{MeshData, TextureData};
 use ferro_render::{
     EnvironmentHandle, Lut3d, LutHandle, MaterialDesc, MaterialHandle, MeshHandle, ParticleAssets,
-    ParticleEffect, ParticleEffectHandle, RenderError, Renderer, TextureHandle,
+    ParticleEffect, ParticleEffectHandle, ProbeGrid, ProbeGridHandle, RenderError, Renderer,
+    TextureHandle,
 };
 
 /// Uploads and updates of GPU resources, by handle (ADR-0020). [`Renderer`] implements it; the
@@ -55,6 +57,13 @@ pub trait RenderBackend {
         effect: &ParticleEffect,
         assets: &ParticleAssets,
     ) -> Result<(), RenderError>;
+    /// Uploads a baked light probe grid (the environment's `.probes` file, ADR-0102,
+    /// ADR-0192).
+    fn add_probe_grid(
+        &mut self,
+        label: &str,
+        grid: &ProbeGrid,
+    ) -> Result<ProbeGridHandle, RenderError>;
 }
 
 impl RenderBackend for Renderer {
@@ -114,5 +123,13 @@ impl RenderBackend for Renderer {
         assets: &ParticleAssets,
     ) -> Result<(), RenderError> {
         Renderer::update_particle_effect(self, handle, effect, assets)
+    }
+
+    fn add_probe_grid(
+        &mut self,
+        label: &str,
+        grid: &ProbeGrid,
+    ) -> Result<ProbeGridHandle, RenderError> {
+        Renderer::add_probe_grid(self, label, grid)
     }
 }

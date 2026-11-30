@@ -3,6 +3,9 @@
 - Stato: Accettata
 - Data: 2026-11-29
 - Milestone: M10
+- Precisata da: [ADR-0192](0192-ferro-bake-e-probe-nelle-scene.md) (volume dei probe nell'ambiente
+  della scena, file scritto da `ferro bake`, controlli di volume e di bake vecchio in
+  `ferro validate`)
 
 ## Contesto
 

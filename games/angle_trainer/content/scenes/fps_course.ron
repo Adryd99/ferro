@@ -11,6 +11,12 @@ Scene(
     style: "style/default.ron",
     environment: Environment(
         sun: Sun(direction: (-0.4, -1.0, -0.3), color: (1.0, 0.96, 0.9), intensity: 6.0),
+        // The light bounced by the floor, the wall and the ledge, baked by `ferro bake
+        // scenes/fps_course.ron` (ADR-0192) one probe per meter over the whole floor: the lowest
+        // layer 25 cm inside the floor, the rows halfway between the faces of the wall and of the
+        // ledge, so that no probe sits on a surface (ADR-0190).
+        probes: "baked/fps_course.probes",
+        probe_volume: ProbeVolume(min: (-19.5, -0.25, -19.5), max: (19.5, 3.5, 19.5)),
     ),
     entities: [
         // 40 x 40 m, its top at y = 0.

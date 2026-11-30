@@ -11,10 +11,11 @@ use ferro_assets::{Mesh, MeshData, Model, Node, Primitive as GltfPrimitive, Text
 use ferro_core::math::{Quat, Vec3};
 use ferro_core::{AssetPath, ContentRoot, Severity, Transform};
 use ferro_ecs::{Entity, Name, World};
+use ferro_render::bake::ProbeFile;
 use ferro_render::{
     EnvironmentHandle, Light, Lut3d, LutHandle, MAX_LIGHTS, MaterialDesc, MaterialHandle,
-    MeshHandle, ParticleAssets, ParticleEffect, ParticleEffectHandle, RenderError, TextureHandle,
-    Tonemapper, procedural,
+    MeshHandle, ParticleAssets, ParticleEffect, ParticleEffectHandle, ProbeGrid, ProbeGridHandle,
+    RenderError, TextureHandle, Tonemapper, procedural,
 };
 use ferro_scene::{
     Attachment, Camera, Environment, Highlight, MeshRenderer, PointLight, Primitive, Sky,
@@ -40,6 +41,8 @@ struct Recorder {
     luts: Vec<(String, u32)>,
     /// Particle effects: label and number of emitters.
     effects: Vec<(String, usize)>,
+    /// Light probe grids: label, counts and the first coefficient of the first probe (red).
+    probe_grids: Vec<(String, [u32; 3], f32)>,
 }
 
 impl RenderBackend for Recorder {
@@ -118,6 +121,30 @@ impl RenderBackend for Recorder {
     ) -> Result<(), RenderError> {
         Ok(())
     }
+
+    fn add_probe_grid(
+        &mut self,
+        label: &str,
+        grid: &ProbeGrid,
+    ) -> Result<ProbeGridHandle, RenderError> {
+        let red = grid.coefficients.first().map_or(0.0, |probe| probe[0][0]);
+        self.probe_grids.push((label.to_owned(), grid.counts, red));
+        Ok(handle(self.probe_grids.len() - 1))
+    }
+}
+
+/// Writes a probe file (ADR-0191) of 3 x 2 x 2 probes that all see the uniform radiance `red`
+/// (in red), as `ferro bake` would.
+fn probes(root: &Path, file: &str, red: f32) {
+    let grid = ProbeGrid::filled(
+        [-1.0, 0.0, -1.0],
+        [1.0, 2.0, 1.0],
+        [3, 2, 2],
+        ferro_render::sh::uniform([red, 0.5, 0.25]),
+    );
+    ProbeFile::new(grid)
+        .write(&root.join(file))
+        .expect("write the probe file");
 }
 
 /// An IEEE half float as `f32` (finite, normal values: the test images).
@@ -708,6 +735,7 @@ fn frames_blend_the_last_two_ticks() {
 fn environment_sky_image_lights_style_and_probes_reach_the_renderer() {
     let fixture = Fixture::new();
     hdr(fixture.root(), "hdri/noon.hdr", (16, 8), [2.0, 1.0, 0.5]);
+    probes(fixture.root(), "baked/range.probes", 0.75);
     write(fixture.root(), "luts/warm.cube", IDENTITY_CUBE);
     write(
         fixture.root(),
@@ -731,6 +759,7 @@ fn environment_sky_image_lights_style_and_probes_reach_the_renderer() {
             intensity: 3.0,
         },
         probes: Some(asset("baked/range.probes")),
+        probe_volume: None,
     });
     world.insert_resource(Style {
         file: asset("style/look.ron"),
@@ -792,7 +821,13 @@ fn environment_sky_image_lights_style_and_probes_reach_the_renderer() {
         (environment.intensity, environment.rotation_degrees),
         (0.75, 90.0)
     );
-    assert_eq!(frame.scene.probes, None, "no reader of probe files yet");
+    // The baked probes, read from their file and uploaded once (ADR-0192).
+    assert_eq!(frame.scene.probes, Some(handle(0)));
+    let red = ferro_render::sh::uniform([0.75, 0.5, 0.25])[0][0];
+    assert_eq!(
+        gpu.probe_grids,
+        [("baked/range.probes".to_owned(), [3, 2, 2], red)]
+    );
 
     assert_eq!(
         frame.scene.lights.len(),
@@ -836,12 +871,126 @@ fn environment_sky_image_lights_style_and_probes_reach_the_renderer() {
         [
             ("wide:SpotLight.outer_angle_degrees", Severity::Error),
             ("dark:PointLight.intensity", Severity::Error),
-            ("Environment.probes", Severity::Warning),
         ]
     );
     let again = self::frame(&mut extract, &world, &mut gpu);
     assert_eq!(again.scene, frame.scene);
-    assert_eq!((gpu.skies.len(), gpu.luts.len()), (1, 1), "cached");
+    assert_eq!(
+        (gpu.skies.len(), gpu.luts.len(), gpu.probe_grids.len()),
+        (1, 1, 1),
+        "cached"
+    );
+}
+
+#[test]
+fn probe_files_that_cannot_be_used_are_errors_and_the_sky_lights_the_scene() {
+    let fixture = Fixture::new();
+    probes(fixture.root(), "baked/good.probes", 1.0);
+    let mut damaged = fs::read(fixture.root().join("baked/good.probes")).expect("read");
+    let last = damaged.len() - 1;
+    damaged[last] ^= 0x10;
+    write(fixture.root(), "baked/damaged.probes", damaged);
+    write(
+        fixture.root(),
+        "baked/pointer.probes",
+        "version https://git-lfs.github.com/spec/v1\noid sha256:00\nsize 1400\n",
+    );
+    let mut world = world();
+    spawn_camera(&mut world, "cam", Vec3::Z);
+    let mut gpu = Recorder::default();
+    let mut extract = fixture.extract();
+    for (file, field, expected) in [
+        ("baked/damaged.probes", Some("payload_hash"), "damaged"),
+        ("baked/pointer.probes", None, "git lfs pull"),
+        ("baked/Good.probes", None, "letter case"),
+        (
+            "baked/goood.probes",
+            None,
+            "did you mean `baked/good.probes`?",
+        ),
+    ] {
+        world.insert_resource(Environment {
+            probes: Some(asset(file)),
+            ..Environment::default()
+        });
+        let frame = frame(&mut extract, &world, &mut gpu);
+        assert_eq!(frame.scene.probes, None, "{file}: the sky lights the scene");
+        let issue = frame.errors().next().expect("an error");
+        assert_eq!(issue.target, "Environment.probes");
+        assert!(issue.message.contains(file), "{issue}");
+        let diagnostic = &issue.diagnostics[0];
+        assert_eq!(diagnostic.field.as_deref(), field, "{diagnostic}");
+        let text = format!("{issue} {diagnostic}");
+        assert!(text.contains(expected), "{file}: {text}");
+        // A failure is not read again every frame.
+        let again = self::frame(&mut extract, &world, &mut gpu);
+        assert_eq!(again.issues, frame.issues);
+    }
+    assert!(gpu.probe_grids.is_empty(), "nothing reached the renderer");
+}
+
+#[test]
+fn probe_files_reload_and_keep_the_last_good_grid() {
+    let fixture = Fixture::new();
+    probes(fixture.root(), "baked/range.probes", 1.0);
+    let mut world = world();
+    world.insert_resource(Environment {
+        probes: Some(asset("baked/range.probes")),
+        ..Environment::default()
+    });
+    spawn_camera(&mut world, "cam", Vec3::Z);
+    let mut gpu = Recorder::default();
+    let mut extract = fixture.extract();
+    let first = frame(&mut extract, &world, &mut gpu);
+    assert_eq!(first.scene.probes, Some(handle(0)));
+
+    // A new bake: uploaded again, the next frame has the new grid.
+    probes(fixture.root(), "baked/range.probes", 2.0);
+    let report = extract.reload(&[asset("baked/range.probes")], &mut gpu);
+    assert_eq!(report.reloaded, [asset("baked/range.probes")]);
+    let red = ferro_render::sh::uniform([2.0, 0.5, 0.25])[0][0];
+    assert_eq!(gpu.probe_grids.len(), 2);
+    assert_eq!(gpu.probe_grids[1].2, red, "the new grid");
+    let rebaked = frame(&mut extract, &world, &mut gpu);
+    assert_eq!(rebaked.scene.probes, Some(handle(1)));
+
+    // A broken file keeps the last good grid, with the diagnostics of the file.
+    write(fixture.root(), "baked/range.probes", "FERRO-PROBES 2\n");
+    let report = extract.reload(&[asset("baked/range.probes")], &mut gpu);
+    assert!(report.reloaded.is_empty());
+    assert_eq!(report.failed.len(), 1);
+    assert_eq!(report.failed[0].file, asset("baked/range.probes"));
+    assert_eq!(
+        report.failed[0].diagnostics[0].message,
+        "unsupported probe file version"
+    );
+    let kept = frame(&mut extract, &world, &mut gpu);
+    assert!(kept.issues.is_empty(), "{:?}", kept.issues);
+    assert_eq!(kept.scene.probes, Some(handle(1)), "the last good grid");
+
+    // A probe file that appears after a failed first read is picked up by the reload.
+    world.insert_resource(Environment {
+        probes: Some(asset("baked/later.probes")),
+        ..Environment::default()
+    });
+    let missing = frame(&mut extract, &world, &mut gpu);
+    assert_eq!(missing.scene.probes, None);
+    probes(fixture.root(), "baked/later.probes", 3.0);
+    let report = extract.reload(&[asset("baked/later.probes")], &mut gpu);
+    assert_eq!(report.reloaded, [asset("baked/later.probes")]);
+    let found = frame(&mut extract, &world, &mut gpu);
+    assert_eq!(found.scene.probes, Some(handle(2)));
+    assert!(found.issues.is_empty(), "{:?}", found.issues);
+
+    // A rebuilt world without probes drops them: using them again reads the file again.
+    world.insert_resource(Environment::default());
+    extract.world_rebuilt(&world);
+    world.insert_resource(Environment {
+        probes: Some(asset("baked/later.probes")),
+        ..Environment::default()
+    });
+    frame(&mut extract, &world, &mut gpu);
+    assert_eq!(gpu.probe_grids.len(), 4);
 }
 
 #[test]

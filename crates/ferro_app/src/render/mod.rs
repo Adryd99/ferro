@@ -22,11 +22,16 @@
 //!   without one.
 //! - [`check_particle_effect`] reads a particle effect file with the rules of `ferro validate`
 //!   and of the games' content tests (ADR-0154).
+//! - [`bake_input`] is what `ferro bake` bakes (ADR-0192): the extract of the scene right after
+//!   loading on a backend that keeps the CPU data of every upload, as a
+//!   [`ferro_render::bake::BakeScene`], without the entities that move ([`BakeInput`]). The
+//!   frame's [`ferro_render::RenderScene::probes`] is the grid of `Environment.probes`.
 //!
 //! The extract reads the world between ticks and never writes it: what is drawn is never
 //! simulated state (ADR-0007).
 
 mod backend;
+mod bake;
 mod cache;
 mod camera;
 pub(crate) mod convert;
@@ -43,6 +48,7 @@ mod poses;
 mod view;
 
 pub use backend::RenderBackend;
+pub use bake::{BakeInput, LeftOut, bake_input};
 pub use cache::{ReloadFailure, ReloadReport};
 pub use camera::{CameraChoice, camera_entities, camera_names, select_camera};
 pub use effects::scene_time;

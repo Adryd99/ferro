@@ -16,7 +16,8 @@ use ferro_input::Aim;
 use ferro_render::decals::AtlasDecal;
 use ferro_render::{
     EnvironmentHandle, Lut3d, LutHandle, MaterialDesc, MaterialHandle, MeshHandle, ParticleAssets,
-    ParticleEffect, ParticleEffectHandle, ParticleInstance, RenderError, TextureHandle,
+    ParticleEffect, ParticleEffectHandle, ParticleInstance, ProbeGrid, ProbeGridHandle,
+    RenderError, TextureHandle,
 };
 use ferro_scene::{
     BulletHole, Camera, Decal, DecalCell, DecalImage, Environment, ParticleEmitter, ShotEffects,
@@ -99,6 +100,14 @@ impl RenderBackend for Recorder {
     ) -> Result<(), RenderError> {
         self.updates.push((handle, effect.emitters.len()));
         Ok(())
+    }
+
+    fn add_probe_grid(
+        &mut self,
+        _label: &str,
+        _grid: &ProbeGrid,
+    ) -> Result<ProbeGridHandle, RenderError> {
+        Ok(handle(0))
     }
 }
 

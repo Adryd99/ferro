@@ -56,7 +56,7 @@ pub struct Shot {
     pub camera: String,
     /// What the frame showed.
     pub view: View,
-    /// Warnings of the extract (things this build does not draw yet, such as light probes).
+    /// Warnings of the extract (things this build does not draw as written).
     pub warnings: Vec<ExtractIssue>,
     /// Real time of the extract, in milliseconds.
     pub extract_ms: f64,

@@ -56,7 +56,9 @@ use crate::probes::ProbeGrid;
 use tracer::{ProbeResult, Tracer};
 
 pub use error::BakeError;
-pub use file::{BakeRecord, PROBE_FILE_EXTENSION, PROBE_FILE_MAGIC, ProbeFile, probe_path};
+pub use file::{
+    BakeRecord, PROBE_FILE_EXTENSION, PROBE_FILE_MAGIC, ProbeFile, ProbeHeader, probe_path,
+};
 pub use fill::BACKFACE_THRESHOLD;
 pub use hash::input_hash;
 pub use scene::{BakeEnvironment, BakeMaterial, BakeScene, BakeTriangle, EquirectImage};

@@ -3,6 +3,8 @@
 - Stato: Accettata
 - Data: 2026-11-29
 - Milestone: M10
+- Precisata da: [ADR-0192](0192-ferro-bake-e-probe-nelle-scene.md) (`ferro bake <scena>`: ingresso
+  dall'estrazione, entità che si muovono, file scritto passando da uno temporaneo)
 
 ## Contesto
 

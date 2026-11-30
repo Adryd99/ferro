@@ -371,10 +371,25 @@ fn a_bad_environment_does_not_hide_the_other_problems() {
 
     let none = load("scenes/no_environment.ron").expect("`None` is no environment");
     assert_eq!(none.environment, Environment::default());
-    let some = load("scenes/some.ron").expect_err("missing probes");
-    assert_eq!(some.diagnostics.len(), 1, "{}", listing(&some.diagnostics));
-    let probes = at(&some.diagnostics, "scenes/some.ron", 2, 43);
-    assert_eq!(probes.field.as_deref(), Some("environment.probes"));
+    // The probes are the output of `ferro bake` (ADR-0192): a scene may name them before they
+    // exist (`ferro validate` reports them missing), and they are a dependency either way.
+    let some = load("scenes/some.ron").unwrap_or_else(|error| {
+        panic!(
+            "a missing probe file does not stop the load: {}",
+            listing(&error.diagnostics)
+        )
+    });
+    assert_eq!(
+        some.environment
+            .probes
+            .map(|path| path.to_string())
+            .as_deref(),
+        Some("baked/none.probes")
+    );
+    assert_eq!(
+        some.dependencies.get(&asset("baked/none.probes")),
+        Some(&ferro_scene::Dependency::Asset)
+    );
     // Without the engine's registrations a written environment is an unknown resource.
     let bare = ferro_ecs::World::new();
     let unregistered = load_scene(&content.root(), bare.registry(), &asset("scenes/some.ron"))

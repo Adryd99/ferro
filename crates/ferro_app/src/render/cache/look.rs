@@ -157,7 +157,7 @@ impl GpuCache {
 
 /// Puts the result of uploading `path` again into `entry`: a new handle replaces the old one, a
 /// failure keeps the last good handle (and replaces an older failure).
-fn replace<T>(
+pub(super) fn replace<T>(
     entry: &mut Result<T, Failure>,
     result: Result<T, Failure>,
     path: &AssetPath,
