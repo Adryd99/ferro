@@ -341,7 +341,7 @@ fn the_settings_menu_imports_the_sensitivity_and_saves_it_for_the_next_session()
         "0.40",
         "Sensibilità (CS2)",
         "1.27",
-        "Campo visivo (orizzontale 16:9)",
+        "Campo visivo (16:9)",
         "103°",
         "< Ciano >",
         "< No >",

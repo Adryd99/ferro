@@ -81,7 +81,7 @@ fn the_trainer_hud_and_menus_work_in_a_session() {
         "0.40",
         "Sensibilità (CS2)",
         "1.27",
-        "Campo visivo (orizzontale 16:9)",
+        "Campo visivo (16:9)",
         "102°",
         "100%",
         "< Nessuno >",

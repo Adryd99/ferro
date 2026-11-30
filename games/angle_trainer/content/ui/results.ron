@@ -5,7 +5,7 @@
 // same choices again; Esc does nothing here.
 Screen(
     nodes: [
-        Rect(id: "summary_backdrop", color: "#0B0F14F0"),
+        Rect(id: "summary_backdrop", color: "#0B0F14FF"),
         Text(id: "summary_title", anchor: Center, offset: (0, -380), text: Literal("SESSIONE FINITA"), font_size: 64,
              bold: true, shadow: "#000000B3"),
 
