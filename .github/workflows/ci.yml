@@ -1,8 +1,10 @@
 # CI for Ferro (design §10, ADR-0001, ADR-0003, ADR-0008).
 #
-# * linux / windows: fmt, clippy -D warnings, build and non-graphical tests, for both variants
-#   (window = default features, headless = --no-default-features); the linux jobs also run
-#   every scenario of the trainer (`ferro scenario --all`, ADR-0160, ADR-0200).
+# * linux: fmt, clippy -D warnings, build and tests (the GPU tests on the runner's lavapipe), for
+#   both variants (window = default features, headless = --no-default-features), and every
+#   scenario of the trainer (`ferro scenario --all`, ADR-0160, ADR-0200).
+# * windows: build and the non-graphical tests for both variants; the runners have no GPU, so
+#   the GPU tests report `skipped` there (ADR-0235).
 # * golden: GPU golden-image tests on Mesa lavapipe with everything pinned (container digest +
 #   Ubuntu archive snapshot), so runner-image updates cannot change rendered pixels.
 #   Golden tests are #[ignore] by default and have "golden" in their name; this job runs them
@@ -184,6 +186,14 @@ jobs:
         run: cargo build --workspace --all-targets --locked ${{ matrix.features }}
 
       - name: test (non-graphical)
+        # The runners have no GPU and wgpu would pick WARP, the DX12 software rasterizer: there the
+        # GPU tests take most of the hour (the headless job hit the time limit) and two particle
+        # tests read other pixel values (ADR-0235). Metal does not exist on Windows, so with it as
+        # the only backend no adapter is found at all and every GPU test reports `skipped` (an
+        # adapter name that matches nothing would be a broken setup instead). The GPU tests run on
+        # lavapipe in the linux jobs and on a real GPU in the local checks before every merge.
+        env:
+          WGPU_BACKEND: metal
         run: cargo test --workspace --locked ${{ matrix.features }}
 
       - name: gamepad feature (ferro_input)
@@ -197,14 +207,15 @@ jobs:
 
   # Golden images on Mesa lavapipe (ADR-0008). Reproduce or bless locally with the same
   # image: docker run --rm -it -v "$PWD:/src" -w /src ubuntu:24.04@sha256:<digest below>, then
-  # the commands of the first step; or in WSL with the same Mesa version and the same
+  # the commands of the two package steps; or in WSL with the same Mesa version and the same
   # GALLIUM_OVERRIDE_CPU_CAPS / LP_NATIVE_VECTOR_WIDTH values.
   # Bump: update digest + APT_SNAPSHOT (+ MESA_VERSION) together, keep APT_SNAPSHOT >= the image
   # date, run workflow_dispatch with bless=true, look at the images, commit.
   golden:
     name: linux / golden images (pinned lavapipe)
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    # A first download from snapshot.ubuntu.com takes 16-39 minutes (see the apt cache below).
+    timeout-minutes: 90
     container:
       # ubuntu:24.04 multi-arch index digest on Docker Hub (tag updated 2026-11-23)
       image: ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b
@@ -229,18 +240,37 @@ jobs:
       # A misdetected environment must fail the job, not skip every golden (ADR-0070).
       FERRO_GOLDEN_REQUIRE: "1"
     steps:
-      - name: Pinned system packages (Ubuntu snapshot)
+      - name: Base packages
         run: |
           set -euxo pipefail
           echo 'Acquire::Retries "5";' > /etc/apt/apt.conf.d/80retries
-          # snapshot.ubuntu.com is HTTPS-only and the base image has no CA bundle.
+          # Keep the downloaded packages for the apt cache (the image deletes them after an install).
+          rm -f /etc/apt/apt.conf.d/docker-clean
           apt-get update
-          apt-get install -y --no-install-recommends ca-certificates
+          # snapshot.ubuntu.com is HTTPS-only and the base image has no CA bundle. zstd comes before
+          # the apt cache: the cache's format depends on whether zstd is there, so restore and
+          # save must both see it.
+          apt-get install -y --no-install-recommends ca-certificates zstd
+
+      # snapshot.ubuntu.com is slow from the runners (16-39 minutes for 155 MB) and answered 503 on
+      # 2026-11-30 (ADR-0235): the downloaded packages are kept per snapshot and Mesa version.
+      - name: Restore apt packages
+        id: apt-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /var/cache/apt/archives/*.deb
+          key: apt-golden-${{ env.APT_SNAPSHOT }}-${{ env.MESA_VERSION }}
+
+      - name: Pinned system packages (Ubuntu snapshot)
+        run: |
+          set -euxo pipefail
           # From here on every apt operation resolves against the snapshot.
           echo "APT::Snapshot \"${APT_SNAPSHOT}\";" > /etc/apt/apt.conf.d/50snapshot
-          apt-get update
+          # The snapshot service can answer 503 for minutes: two more tries after a pause.
+          retry() { "$@" || { sleep 120; "$@"; } || { sleep 300; "$@"; }; }
+          retry apt-get update
           # git must exist before actions/checkout (otherwise no .git and no LFS).
-          apt-get install -y --no-install-recommends \
+          retry apt-get install -y --no-install-recommends \
             git git-lfs curl zstd build-essential pkg-config \
             libasound2-dev libudev-dev \
             libvulkan1 "mesa-vulkan-drivers=${MESA_VERSION}" vulkan-tools fonts-dejavu-core
@@ -248,6 +278,13 @@ jobs:
           test -f "$VK_DRIVER_FILES"
           # Steps run as root on a runner-owned workspace (actions/checkout#1169).
           git config --system --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Save apt packages
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /var/cache/apt/archives/*.deb
+          key: apt-golden-${{ env.APT_SNAPSHOT }}-${{ env.MESA_VERSION }}
 
       - name: Checkout (LFS pointers only)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

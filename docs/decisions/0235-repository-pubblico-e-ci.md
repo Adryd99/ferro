@@ -34,21 +34,42 @@ pubblicare `main` quando serve.
 - **CI**: il workflow `.github/workflows/ci.yml` (design §10) gira a ogni push su `main`.
   - Su Linux: fmt, clippy, build e test nelle due varianti, scenari del trainer, e le golden su
     lavapipe con tutto bloccato.
-  - Su Windows: gli stessi controlli, senza golden. I runner non hanno una GPU, quindi i test
-    che chiedono un adapter girano su WARP, il rasterizzatore software DX12 di Windows.
+  - Su Windows: build e test non grafici nelle due varianti. I runner non hanno una GPU: wgpu
+    sceglierebbe WARP, il rasterizzatore software DX12 di Windows, ma lì i test grafici non
+    stanno nell'ora del job (seconda CI: 14 minuti solo per i test della libreria di
+    `ferro_render`, il job headless fermato dal limite dei 60 minuti) e due test delle particelle
+    leggono altri valori dei pixel. Il passo dei test imposta quindi `WGPU_BACKEND=metal`.
+    Metal non esiste su Windows, quindi nessun adapter è disponibile, e ogni test grafico scrive
+    `skipped` e passa (ADR-0023). Un `WGPU_ADAPTER_NAME` che non corrisponde a nessun adapter
+    non va bene: per i test di `ferro_ui` è una configurazione rotta e li fa fallire. I test
+    grafici girano su lavapipe nei job Linux e sulla GPU vera nei controlli locali prima di ogni
+    merge.
+  - Golden: il job scarica i pacchetti bloccati da `snapshot.ubuntu.com`, lento dai runner (16 e
+    39 minuti per 155 MB). Nella seconda CI il servizio ha risposto 503. I pacchetti scaricati
+    restano quindi in una cache per snapshot e versione di Mesa (`actions/cache/restore` e
+    `save`, con `zstd` installato prima, così salvataggio e ripristino usano lo stesso formato).
+    Ogni comando apt verso lo snapshot riprova altre due volte dopo una pausa, e il limite del
+    job sale a 90 minuti.
 - **Regola di integrazione**: non cambia. Restano i cinque controlli in locale su Windows e WSL
   prima di ogni merge in `main` (ADR-0006). La CI è un controllo in più dopo la pubblicazione, e
   un suo fallimento si corregge su `main` con un commit nuovo.
 - **WARP** (prima CI, 2026-11-30): WARP traduce uno shader in codice per la CPU al suo primo uso
   in un draw, non quando la pipeline viene creata. I controlli dei tempi che presuppongono
   pipeline già pronte si saltano quindi su WARP. Restano su lavapipe e sulle GPU vere
-  ([ADR-0193](0193-precaricamento-degli-effetti-e-pipeline-pronte.md)).
+  ([ADR-0193](0193-precaricamento-degli-effetti-e-pipeline-pronte.md)). Dalla seconda CI WARP
+  non gira più in CI (sopra); resta utile in locale con `WGPU_BACKEND=dx12
+  WGPU_ADAPTER_NAME="Microsoft Basic Render Driver"`.
 
 ## Alternative considerate
 
 - **Riscrivere la storia locale** con l'indirizzo noreply: cambia gli hash di tutti i commit e
   rompe i branch e i worktree degli agenti in corso.
 - **Repository privato**: l'utente ha scelto il pubblico.
+- **Test grafici su WARP con più tempo**: il job headless superava l'ora e i due test delle
+  particelle fallivano, senza dire nulla che lavapipe e la GPU vera non dicano già.
+- **Pacchetti delle golden dall'archivio normale, solo Mesa dallo snapshot**: più veloce, ma
+  le dipendenze di Mesa (LLVM per primo) arriverebbero in versioni più nuove dello snapshot, e
+  i pixel delle golden dipendono da loro (ADR-0008).
 
 ## Conseguenze
 
@@ -57,3 +78,8 @@ pubblicare `main` quando serve.
 - Ogni pubblicazione riscrive di nuovo tutta la storia: circa 6 minuti per 350 commit su
   Windows. Il risultato è identico per i commit già pubblicati.
 - Il repository pubblico rende pubblici anche i report delle milestone e gli ADR.
+- Su Windows la CI non prova il renderer. Lo provano i job Linux, la golden su lavapipe e i
+  controlli locali sulla GPU vera.
+- Problema aperto: su WARP `particles::tests::alpha_particles_are_sorted_far_to_near_on_the_gpu`
+  e `particles::tests::lit_particles_take_the_ambient_and_the_sun` (`ferro_render`) leggono
+  altri valori dei pixel. Su lavapipe e sulla RX 9070 XT passano.
