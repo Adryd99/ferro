@@ -120,7 +120,10 @@ pub enum BenchError {
 /// Runs `options.warmup + options.frames` ticks of `app` (fresh from its scene) with its run
 /// files in `options.out_dir`, rendering one frame with `offscreen` after every tick, and writes
 /// `bench.json` and the image of the last frame (`shots/<camera>_<tick>.png` with its sidecar).
-/// A frame that cannot be rendered ends the run, whose files are still written.
+/// A frame that cannot be rendered ends the run, whose files are still written. The
+/// `bench.json` of an earlier run is removed first, so a bench that does not complete leaves
+/// no report that looks like its own (the images of `shots/` stay: `out/` is also the folder of
+/// `ferro render`, and `run.json` lists the files of this run).
 pub fn run(
     app: &mut App,
     offscreen: &mut Offscreen,
@@ -136,6 +139,7 @@ pub fn run(
             warmup: options.warmup,
             frames: options.frames,
         })?;
+    remove_stale_report(&options.out_dir.join(BENCH_JSON))?;
     let run_options = RunOptions {
         ticks: total,
         hash_every: None,
@@ -326,6 +330,17 @@ fn read_ticks(path: &Path, measured: &BTreeSet<u64>) -> Result<Vec<MetricsLine>,
     Ok(ticks)
 }
 
+/// Removes the report `path` of an earlier run, if there is one.
+fn remove_stale_report(path: &Path) -> Result<(), BenchError> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(BenchError::Write {
+            path: path.to_path_buf(),
+            message: format!("cannot remove the report of an earlier run: {error}"),
+        }),
+        _ => Ok(()),
+    }
+}
+
 /// Writes `bytes` to `path`, creating its folder.
 fn write(path: &Path, bytes: &[u8]) -> Result<(), BenchError> {
     let failed = |error: std::io::Error| BenchError::Write {
@@ -342,7 +357,23 @@ fn write(path: &Path, bytes: &[u8]) -> Result<(), BenchError> {
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::{BenchError, read_ticks};
+    use super::{BenchError, read_ticks, remove_stale_report};
+
+    #[test]
+    fn the_report_of_an_earlier_run_is_removed() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let report = dir.path().join("bench.json");
+        std::fs::write(&report, "{}").expect("write");
+        remove_stale_report(&report).expect("removed");
+        assert!(!report.exists());
+        remove_stale_report(&report).expect("nothing to remove is fine");
+        let folder = dir.path().join("bench.json.d");
+        std::fs::create_dir_all(&folder).expect("a folder");
+        assert!(
+            matches!(remove_stale_report(&folder), Err(BenchError::Write { .. })),
+            "a folder in the way is an error"
+        );
+    }
 
     #[test]
     fn the_measured_ticks_are_read_back_from_the_metrics_file() {

@@ -1,7 +1,8 @@
 //! What `ferro golden` will check (ADR-0201): the manifest `golden/golden.ron` read and checked
-//! with the game's content (scenes load, cameras are entities with `Camera`, recordings and
-//! scenarios exist, scenarios have screenshots), every golden it produces, and the references
-//! on disk that nothing produces. `ferro validate` runs the same checks on the manifest.
+//! with the game's content (scenes load, cameras are entities with `Camera`, recordings exist,
+//! scenarios pass the checks of `ferro validate` and have screenshots), every golden it
+//! produces, and the references on disk that nothing produces. `ferro validate` runs the same
+//! checks on the manifest.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,6 +15,8 @@ use ferro_testkit::golden::{
 };
 use ferro_testkit::runner::scenario_name;
 use ferro_testkit::scenario::Scenario;
+
+use crate::commands::validate::scenario::check_text;
 
 /// Where a golden comes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +59,9 @@ pub struct ScenarioCase {
     pub name: String,
     /// The scenario.
     pub scenario: Scenario,
+    /// The camera of its screenshots, which names its goldens: `shot_camera`, or the scene's
+    /// default camera when the plan was made (the run takes the screenshots from it).
+    pub camera: String,
 }
 
 /// The manifest with every golden it produces, in manifest order.
@@ -138,10 +144,11 @@ pub fn read(root: &ContentRoot, registry: &Registry) -> (Option<Plan>, Vec<Diagn
     for (index, file) in plan.manifest.scenarios.iter().enumerate() {
         let field = format!("scenarios[{index}]");
         match scenario_case(root, registry, &mut scenes, file) {
-            Ok((case, camera)) => {
+            Ok(case) => {
                 let folder = scenario_scene(&case.name);
+                let camera = &case.camera;
                 for tick in case.scenario.shot_ticks() {
-                    match GoldenId::for_shot(&folder, &camera, None, tick) {
+                    match GoldenId::for_shot(&folder, camera, None, tick) {
                         Ok(id) => plan.goldens.push(Planned {
                             id,
                             source: Source::Scenario { case: index, tick },
@@ -158,7 +165,10 @@ pub fn read(root: &ContentRoot, registry: &Registry) -> (Option<Plan>, Vec<Diagn
                 }
                 plan.scenarios.insert(index, case);
             }
-            Err(problem) => diagnostics.push(document.place(problem, &field)),
+            Err(unusable) => {
+                diagnostics.push(document.place(unusable.problem, &field));
+                diagnostics.extend(unusable.errors);
+            }
         }
     }
     diagnostics.extend(produced_twice(&plan));
@@ -292,19 +302,54 @@ fn recording_problem(root: &ContentRoot, input: &AssetPath) -> Option<Diagnostic
         })
 }
 
-/// The scenario `file` read, parsed and with screenshots, with the camera of its screenshots;
-/// or why it cannot be a golden source.
+/// Why a scenario of the manifest cannot be a golden source: the problem placed at its entry in
+/// the manifest, and the errors of the scenario file itself (placed in that file).
+struct Unusable {
+    /// The problem, without a position: the caller places it at `scenarios[i]`.
+    problem: Diagnostic,
+    /// The errors that `ferro validate` reports in the scenario file.
+    errors: Vec<Diagnostic>,
+}
+
+impl From<Diagnostic> for Unusable {
+    fn from(problem: Diagnostic) -> Self {
+        Self {
+            problem,
+            errors: Vec::new(),
+        }
+    }
+}
+
+/// The scenario `file` read, checked as `ferro validate` and `ferro scenario` check it (the
+/// format, its input, its scene, the entities it names, `shot_camera`) and with screenshots,
+/// with the camera of its screenshots; or why it cannot be a golden source. A mistake in the
+/// scenario is a validation error before anything renders (ADR-0201), not a failed golden.
 fn scenario_case(
     root: &ContentRoot,
     registry: &Registry,
     scenes: &mut SceneCache,
     file: &AssetPath,
-) -> Result<(ScenarioCase, String), Diagnostic> {
+) -> Result<ScenarioCase, Unusable> {
     let text = root.read_to_string(file).map_err(|error| {
         let mut diagnostic = error.to_diagnostic();
         diagnostic.file = None;
         diagnostic.expected("a scenario file of the content folder")
     })?;
+    let errors: Vec<Diagnostic> = check_text(root, registry, file.path(), &text)
+        .into_iter()
+        .filter(Diagnostic::is_error)
+        .collect();
+    if let Some(first) = errors.first() {
+        let count = errors.len();
+        let problem = Diagnostic::error(format!(
+            "the scenario `{file}` is invalid ({count} error{}; `ferro validate {file}` lists \
+             them)",
+            if count == 1 { "" } else { "s" }
+        ))
+        .expected("a scenario that `ferro validate` accepts")
+        .found(first.to_string());
+        return Err(Unusable { problem, errors });
+    }
     let scenario = Scenario::parse(&text, file.path()).map_err(|problem| {
         Diagnostic::error(format!(
             "the scenario `{file}` does not parse (`ferro validate {file}` lists the problems)"
@@ -317,7 +362,8 @@ fn scenario_case(
             "the scenario `{file}` takes no screenshots: it has no golden to compare"
         ))
         .expected("a scenario with `shots`")
-        .found("shots: []"));
+        .found("shots: []")
+        .into());
     }
     let camera = match &scenario.shot_camera {
         Some(camera) => camera.clone(),
@@ -328,7 +374,8 @@ fn scenario_case(
                     scenario.scene
                 ))
                 .expected("a scenario whose scene loads")
-                .found(scenes.problem(&scenario.scene).message));
+                .found(scenes.problem(&scenario.scene).message)
+                .into());
             };
             default_camera(scene)
                 .ok_or_else(|| {
@@ -343,12 +390,12 @@ fn scenario_case(
                 .to_owned()
         }
     };
-    let case = ScenarioCase {
+    Ok(ScenarioCase {
         file: file.clone(),
         name: scenario_name(file.path()),
         scenario,
-    };
-    Ok((case, camera))
+        camera,
+    })
 }
 
 /// An error for every golden that two entries produce (a scene case and a scenario, or two

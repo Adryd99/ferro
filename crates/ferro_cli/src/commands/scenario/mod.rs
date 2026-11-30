@@ -210,8 +210,9 @@ enum Capture {
 }
 
 impl Capture {
-    /// Opens the GPU chosen by the environment (ADR-0023) for `root`; a GPU that cannot be
-    /// opened skips the screenshots with the reason instead of failing the scenarios.
+    /// Opens the GPU chosen by the environment (ADR-0023) for `root`; without a usable adapter
+    /// the screenshots are skipped with the reason instead of failing the scenarios, while a
+    /// GPU that exists but cannot be opened is an `internal` failure (exit 3).
     fn open(root: &ContentRoot) -> Result<Self, Failure> {
         let settings =
             GoldenSettings::from_env().map_err(|error| Failure::usage(format!("{error}")))?;
@@ -225,11 +226,14 @@ impl Capture {
                     golden,
                 })
             }
-            Err(error) => {
+            Err(error) if error.is_no_adapter() => {
                 let reason = format!("no usable GPU adapter for the screenshot: {error}");
                 tracing::warn!("{reason}");
                 Ok(Self::Unavailable(reason))
             }
+            Err(error) => Err(Failure::internal(format!(
+                "cannot open the GPU for the screenshots: {error}"
+            ))),
         }
     }
 

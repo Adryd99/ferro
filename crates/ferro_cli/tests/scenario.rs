@@ -6,6 +6,7 @@
 mod common;
 
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use common::{
@@ -804,7 +805,12 @@ fn screenshots_are_taken_with_a_gpu_and_skipped_with_the_reason_without() {
         let reason = shots[0]["reason"].as_str().expect("a reason");
         assert!(reason.starts_with("no usable GPU adapter"), "{reason}");
         assert!(shots[0].get("path").is_none(), "{shots}");
-        eprintln!("skipped the screenshot part of the test: {reason}");
+        let test = std::thread::current()
+            .name()
+            .unwrap_or("a GPU test")
+            .to_owned();
+        // The process stderr, past libtest's capture; a failed write has nowhere else to go.
+        let _ = writeln!(std::io::stderr(), "skipped {test}: {reason}");
         return;
     }
     // Taken with the scene's primary camera, at the size of the scenario (ADR-0200).

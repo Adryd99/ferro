@@ -41,9 +41,11 @@ anche la camera come occhio di `look_at`, ora che il componente `Camera` è in `
   cartella di output (`RunnerOptions::out_dir`) restano `skipped` con il motivo.
 - `ferro scenario` apre il GPU una volta (`AdapterRequest::from_env`, ADR-0023) solo se uno degli
   scenari scelti ha `shots`, e riusa lo stesso renderer per tutti (la cache dell'estrazione si
-  pota a ogni scenario con `world_rebuilt`). Senza un adapter utilizzabile ogni screenshot è
-  `skipped` con il motivo dell'adapter, e lo scenario passa o fallisce per le sue aspettative:
-  uno skip non è mai un successo né un fallimento (ADR-0070).
+  pota a ogni scenario con `world_rebuilt`). Senza un adapter utilizzabile
+  (`RenderError::is_no_adapter`) ogni screenshot è `skipped` con il motivo dell'adapter, e lo
+  scenario passa o fallisce per le sue aspettative: uno skip non è mai un successo né un
+  fallimento (ADR-0070). Un GPU che c'è ma non si apre (il dispositivo) è un errore `internal`
+  del comando (codice 3), come in `ferro render`: non è l'assenza di un adapter.
 - **File**: `<cartella dello scenario>/shots/<camera>_<tick>.png` con accanto il JSON di
   ADR-0111 (`ShotSidecar`: scena, tick, camera, vista, dimensioni, hash dello stato, adapter,
   tempi, avvisi, `CaptureInfo`), nomi di `shot_stem` (`/` dei nomi gerarchici sostituito da `-`).
@@ -116,7 +118,9 @@ nel prefab del trainer il figlio `eye` ha entrambi i componenti, quindi gli hash
   `shots_taken`, `shots_failed` e `goldens` accanto a `shots_skipped`.
 - Test: il formato e i suoi controlli, la valutazione con golden passate e fallite, il runner
   senza cattura, l'occhio dal figlio con `Camera`; con un GPU (saltati senza adapter, salvo
-  `FERRO_GPU_REQUIRE=1`): screenshot presi con PNG e JSON, il confronto con un riferimento della
-  stessa macchina (`FERRO_GOLDEN_FORCE`), lo screenshot `failed` di una camera che sparisce, e
-  `ferro scenario` con uno scenario con `shots` (provati anche su lavapipe in WSL).
+  `FERRO_GPU_REQUIRE=1`): screenshot presi con PNG e JSON, la stessa corsa senza screenshot con
+  gli stessi hash a ogni tick, gli stessi eventi e lo stesso esito, il confronto con un
+  riferimento della stessa macchina (`FERRO_GOLDEN_FORCE`), lo screenshot `failed` di una camera
+  che sparisce, e `ferro scenario` con uno scenario con `shots` (provati anche su lavapipe in
+  WSL).
 - ADR-0072, ADR-0160 e ADR-0162 ricevono la riga "Precisata da: ADR-0200".

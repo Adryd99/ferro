@@ -295,6 +295,36 @@ fn a_bench_writes_its_report_and_compares_it_with_baselines() {
     assert_eq!(status, Some(0), "{doc:?}");
     let default = content_dir.join("bench").join(format!("box.{key}.json"));
     assert!(default.is_file(), "{}", default.display());
+
+    // A build of another profile does not replace it before measuring (ADR-0203): a debug
+    // `cargo ferro bench --save-baseline` would overwrite the release baseline of the adapter.
+    let saved = fs::read_to_string(&default).expect("the default baseline");
+    let mut other: Value = serde_json::from_str(&saved).expect("JSON");
+    let profile = other["build"]["profile"].as_str().expect("a profile");
+    let flipped = if profile == "release" {
+        "debug"
+    } else {
+        "release"
+    };
+    other["build"]["profile"] = Value::from(flipped);
+    let other = serde_json::to_string_pretty(&other).expect("JSON");
+    fs::write(&default, &other).expect("write");
+    let (status, doc) = bench_json(&dir, &["--save-baseline"]);
+    let doc = doc.expect("the GPU is still there");
+    assert_eq!(status, Some(1), "{doc}");
+    assert_eq!(doc["error"]["kind"], "usage");
+    assert!(
+        doc["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains(&format!("was measured with a {flipped} build"))),
+        "{doc}"
+    );
+    assert_eq!(
+        fs::read_to_string(&default).expect("the baseline"),
+        other,
+        "not replaced"
+    );
+    fs::write(&default, &saved).expect("restore the baseline");
     let (status, doc) = bench_json(
         &dir,
         &[
@@ -312,6 +342,13 @@ fn a_bench_writes_its_report_and_compares_it_with_baselines() {
         default.display().to_string()
     );
     assert_eq!(doc["data"]["baseline"]["comparison"]["regressed"], 0);
+
+    // A bench that does not complete leaves no report of an earlier run behind.
+    assert!(out.join("bench.json").is_file());
+    let (status, doc) = bench_json(&dir, &["--camera", "nobody"]);
+    let doc = doc.expect("the GPU is still there");
+    assert_eq!(status, Some(1), "{doc}");
+    assert!(!out.join("bench.json").exists(), "the stale report is gone");
 }
 
 #[test]

@@ -264,6 +264,24 @@ fn screenshots_are_taken_into_the_shots_folder() {
         !text.contains("screenshot at tick"),
         "taken screenshots need no line: {text}"
     );
+
+    // The captures read the world and never write it (ADR-0200): the same run without
+    // screenshots has the same state at every tick, the same events and the same outcome.
+    let plain_dir = dir.join("plain");
+    let plain = runner::run(&GAME, &root, &still, &options(Some(plain_dir.clone())))
+        .expect("the scenario runs without screenshots");
+    assert_eq!(plain.result.final_hash, taken.result.final_hash);
+    assert_eq!(plain.result.completed_ticks, taken.result.completed_ticks);
+    assert_eq!(plain.result.outcome, taken.result.outcome);
+    assert_eq!(plain.result.report.counts, report.counts);
+    assert_eq!(plain.record.events, taken.record.events);
+    assert_eq!(plain.record.snapshots, taken.record.snapshots);
+    assert_eq!(plain.run.hashes.len(), 6, "a hash per tick");
+    assert_eq!(plain.run.hashes, taken.run.hashes);
+    for file in ["hashes.jsonl", "events.jsonl"] {
+        let read = |folder: &Path| fs::read_to_string(folder.join(file)).expect("a run file");
+        assert_eq!(read(&plain_dir), read(&dir.join("out")), "{file}");
+    }
 }
 
 #[test]

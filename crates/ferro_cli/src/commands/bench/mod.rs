@@ -191,6 +191,9 @@ pub fn run(args: &BenchArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
             Some(baseline)
         }
     };
+    if let Some(None) = &args.save_baseline {
+        check_replaceable(&content_file(&loaded.id)?, &build.profile)?;
+    }
     let options = BenchOptions {
         frames: args.frames,
         warmup: args.warmup,
@@ -305,6 +308,35 @@ fn read_baseline(file: &Path, default: bool, scene: &str, key: &str) -> Result<B
     })
 }
 
+/// Refuses, before measuring, to replace the default baseline `file` with a report of another
+/// build profile (ADR-0203): `cargo ferro bench --save-baseline` runs a debug build, and the
+/// baselines of the content folder are release ones that every release `--baseline` reads. A
+/// missing or unreadable file is replaced.
+fn check_replaceable(file: &Path, profile: &str) -> Result<(), Failure> {
+    let Ok(text) = fs::read_to_string(file) else {
+        return Ok(());
+    };
+    let Ok(existing) = BenchReport::from_json(&text, &file.display().to_string()) else {
+        return Ok(());
+    };
+    let theirs = existing.build.profile.as_str();
+    if theirs == profile {
+        return Ok(());
+    }
+    let how = if theirs == "release" {
+        " (`cargo run --release -p ferro_cli -- bench ...`)"
+    } else {
+        ""
+    };
+    Err(Failure::usage(format!(
+        "the baseline `{}` was measured with a {theirs} build and this is a {profile} build: \
+         --save-baseline without FILE does not replace it, because a baseline compares only \
+         with the same build profile; measure with a {theirs} build{how}, or write the report \
+         elsewhere with --save-baseline FILE",
+        file.display()
+    )))
+}
+
 /// Writes `report` as the baseline `file`, creating its folder.
 fn save_baseline(file: &Path, report: &BenchReport) -> Result<(), Failure> {
     let io = |error: std::io::Error| {
@@ -382,8 +414,43 @@ mod tests {
         BaselineComparison, Incompatible, TimeChange, TimeStatus, Tolerance,
     };
 
-    use super::{incompatible, percent, regression_failure};
+    use super::{check_replaceable, incompatible, percent, regression_failure};
     use crate::output::Exit;
+
+    #[test]
+    fn a_default_baseline_is_replaced_only_by_the_same_build_profile() {
+        // The trainer's baselines are release reports (ADR-0203).
+        let folder =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../games/angle_trainer/content/bench");
+        let release = std::fs::read_dir(&folder)
+            .expect("the trainer's baselines")
+            .map(|entry| entry.expect("an entry").path())
+            .find(|path| path.extension().is_some_and(|ext| ext == "json"))
+            .expect("a baseline");
+        assert!(check_replaceable(&release, "release").is_ok());
+        let refused = check_replaceable(&release, "debug").expect_err("another profile");
+        assert_eq!((refused.exit, refused.kind), (Exit::UserError, "usage"));
+        assert!(
+            refused
+                .message
+                .contains("was measured with a release build and this is a debug build"),
+            "{}",
+            refused.message
+        );
+        assert!(
+            refused.message.contains("cargo run --release"),
+            "{}",
+            refused.message
+        );
+        let dir = tempfile::tempdir().expect("a folder");
+        assert!(check_replaceable(&dir.path().join("none.json"), "debug").is_ok());
+        let broken = dir.path().join("broken.json");
+        std::fs::write(&broken, "not a report").expect("write");
+        assert!(
+            check_replaceable(&broken, "debug").is_ok(),
+            "a broken file is replaced"
+        );
+    }
 
     #[test]
     fn regressions_and_incompatible_baselines_map_to_the_cli_contract() {

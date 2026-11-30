@@ -250,6 +250,10 @@ fn a_frame_that_cannot_be_rendered_ends_the_bench_with_its_files() {
         return;
     };
     let mut app = app(&dir);
+    // The report of an earlier bench in the same folder must not pass for this one's.
+    let stale = dir.join("out").join(BENCH_JSON);
+    fs::create_dir_all(stale.parent().expect("a folder")).expect("the output folder");
+    fs::write(&stale, "{\"version\": 1}").expect("a stale report");
     let error = bench::run(&mut app, &mut offscreen, &options(&dir, Some("nobody")))
         .expect_err("no such camera");
     assert!(

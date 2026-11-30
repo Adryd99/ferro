@@ -75,7 +75,7 @@ pub fn run(args: &GoldenArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
         };
         (GoldenContext::with_gate(root.path(), settings, gate), None)
     } else {
-        open(&root, settings)
+        open(&root, settings)?
     };
     let reports = match (context.should_render(), offscreen.as_mut()) {
         (true, Some(offscreen)) => {
@@ -133,27 +133,29 @@ fn select<'a>(goldens: &'a [Planned], filter: Option<&str>) -> Result<Vec<&'a Pl
 }
 
 /// The golden context of `root` on the GPU of the environment, with the renderer; without a
-/// usable adapter the gate skips (or fails, when blessing or required) with the reason.
+/// usable adapter the gate skips (or fails, when blessing or required) with the reason. A GPU
+/// that exists but cannot be opened is an `internal` failure (exit 3, ADR-0201), never a skip.
 fn open(
     root: &ferro_core::ContentRoot,
     settings: GoldenSettings,
-) -> (GoldenContext, Option<Offscreen>) {
+) -> Result<(GoldenContext, Option<Offscreen>), Failure> {
     match Offscreen::new(&AdapterRequest::from_env(), root.clone()) {
         Ok(offscreen) => {
             let adapter = AdapterIdentity::of(offscreen.adapter());
             tracing::info!(adapter = %adapter.name, backend = %adapter.backend, "golden renders");
-            (
+            Ok((
                 GoldenContext::new(root.path(), settings, &adapter),
                 Some(offscreen),
-            )
+            ))
         }
-        Err(error) => {
+        Err(error) if error.is_no_adapter() => {
             let gate = GateDecision::Skip {
                 mismatches: vec![format!("no usable GPU adapter: {error}")],
             };
             tracing::warn!("no usable GPU adapter: {error}");
-            (GoldenContext::with_gate(root.path(), settings, gate), None)
+            Ok((GoldenContext::with_gate(root.path(), settings, gate), None))
         }
+        Err(error) => Err(Failure::internal(format!("cannot open the GPU: {error}"))),
     }
 }
 

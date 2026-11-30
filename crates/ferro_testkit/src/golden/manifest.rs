@@ -121,13 +121,15 @@ impl SceneCase {
         views
     }
 
-    /// The goldens of this case, one per camera, view and tick (in that nesting order); names
-    /// that cannot name a file are left out (errors of [`GoldenManifest::check`]).
+    /// The goldens of this case, one per camera, view and tick (in that nesting order); a
+    /// camera listed twice counts once (a warning of [`GoldenManifest::check`]) and names that
+    /// cannot name a file are left out (errors of [`GoldenManifest::check`]).
     pub fn goldens(&self) -> Vec<CaseGolden> {
         let folder = self.folder();
         let ticks: BTreeSet<u64> = self.ticks.iter().copied().collect();
+        let mut cameras = BTreeSet::new();
         let mut goldens = Vec::new();
-        for camera in &self.cameras {
+        for camera in self.cameras.iter().filter(|c| cameras.insert(c.as_str())) {
             for view in self.known_views() {
                 let suffix = (view != View::LIT).then(|| view.name());
                 for &tick in &ticks {
@@ -321,30 +323,56 @@ impl Problems<'_> {
         }
     }
 
-    /// An error for every golden that two scene cases produce: one would overwrite the other.
+    /// An error for every golden that two scene cases, or two cameras or views of one case,
+    /// produce: one would overwrite the other's reference and outputs. `player/eye` and
+    /// `player-eye` name the same file, as do the camera `cam-ao` and the view `ao` of `cam`.
     fn produced_twice(&mut self, manifest: &GoldenManifest) {
-        let mut first: BTreeMap<GoldenId, usize> = BTreeMap::new();
+        let mut first: BTreeMap<GoldenId, (usize, CaseGolden)> = BTreeMap::new();
         let mut reported = BTreeSet::new();
         for (index, golden) in manifest.scene_goldens() {
-            match first.get(&golden.id) {
-                Some(&earlier) if earlier != index => {
-                    if reported.insert(golden.id.clone()) {
-                        self.error(
-                            &format!("scenes[{index}]"),
-                            format!(
-                                "the golden `{}` is produced by scenes[{earlier}] and \
-                                 scenes[{index}]",
-                                golden.id
-                            ),
-                            "each golden from one scene case".to_owned(),
-                            format!("scenes[{earlier}] and scenes[{index}]"),
-                        );
-                    }
-                }
-                Some(_) => {}
-                None => {
-                    first.insert(golden.id, index);
-                }
+            let Some((earlier, before)) = first.get(&golden.id) else {
+                first.insert(golden.id.clone(), (index, golden));
+                continue;
+            };
+            if !reported.insert(golden.id.clone()) {
+                continue;
+            }
+            if *earlier != index {
+                self.error(
+                    &format!("scenes[{index}]"),
+                    format!(
+                        "the golden `{}` is produced by scenes[{earlier}] and scenes[{index}]",
+                        golden.id
+                    ),
+                    "each golden from one scene case".to_owned(),
+                    format!("scenes[{earlier}] and scenes[{index}]"),
+                );
+            } else {
+                // `goldens()` lists each camera once: the pair differs.
+                let camera = manifest.scenes[index]
+                    .cameras
+                    .iter()
+                    .position(|camera| *camera == golden.camera)
+                    .map_or_else(
+                        || format!("scenes[{index}].cameras"),
+                        |i| format!("scenes[{index}].cameras[{i}]"),
+                    );
+                self.error(
+                    &camera,
+                    format!(
+                        "the golden `{}` is produced twice by scenes[{index}]: by the camera `{}` \
+                         with the view `{}` and by the camera `{}` with the view `{}`",
+                        golden.id,
+                        before.camera,
+                        before.view.name(),
+                        golden.camera,
+                        golden.view.name()
+                    ),
+                    "camera and view pairs that name different golden files (`/` in a camera \
+                     name becomes `-`, a view other than `lit` adds `-<view>`)"
+                        .to_owned(),
+                    format!("\"{}\" and \"{}\"", before.camera, golden.camera),
+                );
             }
         }
     }
@@ -495,5 +523,47 @@ mod tests {
             message("scenes[3]"),
             "the golden `b/cam@0` is produced by scenes[2] and scenes[3]"
         );
+    }
+
+    #[test]
+    fn one_case_cannot_name_a_golden_file_twice() {
+        let text = "Golden(\n\
+                    \x20 scenes: [\n\
+                    \x20   (scene: \"scenes/a.ron\", cameras: [\"player/eye\", \"player-eye\"]),\n\
+                    \x20   (scene: \"scenes/b.ron\", cameras: [\"cam\", \"cam-ao\"], views: [\"ao\", \"lit\"]),\n\
+                    \x20   (scene: \"scenes/c.ron\", cameras: [\"cam\", \"cam\"]),\n\
+                    \x20 ],\n\
+                    )";
+        let found = problems(text);
+        let summary: Vec<(Severity, u32, &str)> = found
+            .iter()
+            .map(|(severity, line, field, _)| (*severity, *line, field.as_str()))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (Severity::Warning, 5, "scenes[2].cameras[1]"),
+                (Severity::Error, 3, "scenes[0].cameras[1]"),
+                (Severity::Error, 4, "scenes[1].cameras[1]"),
+            ],
+            "{found:?}"
+        );
+        assert_eq!(
+            found[1].3,
+            "the golden `a/player-eye@0` is produced twice by scenes[0]: by the camera \
+             `player/eye` with the view `lit` and by the camera `player-eye` with the view `lit`"
+        );
+        assert_eq!(
+            found[2].3,
+            "the golden `b/cam-ao@0` is produced twice by scenes[1]: by the camera `cam` with \
+             the view `ao` and by the camera `cam-ao` with the view `lit`"
+        );
+        // A camera listed twice is one camera: its golden is planned once.
+        let names: Vec<String> = manifest(text).scenes[2]
+            .goldens()
+            .iter()
+            .map(|g| g.id.to_string())
+            .collect();
+        assert_eq!(names, ["c/cam@0"]);
     }
 }

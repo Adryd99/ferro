@@ -62,8 +62,11 @@ baseline, quando due misure si possono confrontare e quando una differenza è un
 `hashes.jsonl`, `snapshot.json`), `bench.json` e l'immagine dell'ultimo frame misurato con il suo
 sidecar (`shots/<camera>_<tick>.png`, ADR-0111), per vedere cosa è stato misurato; `run.json` li
 elenca (`bench.json` solo quando ogni frame è stato misurato: un frame che non si rende o una
-simulazione che si ferma chiudono l'esecuzione con i suoi file, senza report). `bench.json` (JSON
-indentato, `\n`, a capo finale):
+simulazione che si ferma chiudono l'esecuzione con i suoi file, senza report). Prima di misurare
+si cancella il `bench.json` di un'esecuzione precedente, così un bench che non finisce non lascia
+un report che sembri suo; le immagini di `shots/` restano (`out/` è anche la cartella di
+`ferro render`, `ferro shot` e `ferro sheet`, che le accumulano) e `run.json` dice quali sono di
+questa esecuzione. `bench.json` (JSON indentato, `\n`, a capo finale):
 
 ```json
 {
@@ -100,6 +103,12 @@ indentato, `\n`, a capo finale):
   creando `bench/`); `--baseline [FILE]` confronta con una baseline (senza valore: il file
   predefinito, che deve esistere). `FILE` è un percorso del file system, relativo alla cartella
   corrente. La baseline si legge e si controlla **prima** di misurare.
+- Il file predefinito non ha il profilo della build nel nome, quindi `--save-baseline` senza
+  `FILE` non sostituisce una baseline di un altro profilo: prima di misurare è un errore `usage`
+  (codice 1) che nomina i due profili e la build da usare. Così `cargo ferro bench ...
+  --save-baseline` (una build debug) non sovrascrive la baseline release dei contenuti, che ogni
+  `--baseline` di una build release rifiuterebbe poi come non confrontabile. Un file che manca o
+  che non è un report si sostituisce.
 - **Confrontabili**: stessa scena, camera, vista, dimensione, seed, input, `--set`, chiave
   dell'adapter e profilo della build (`debug` o `release`); altrimenti l'errore `validation`
   (codice 1) elenca le differenze. Versione, sistema operativo, feature, driver, timestamp query,
@@ -162,6 +171,13 @@ regressione; 3 nessun adapter (`gpu_unavailable`), errore del GPU o simulazione 
   e la CPU non ha un nome portabile nella libreria standard.
 - Baseline in RON: `bench.json` è un output dell'esecuzione (osservabilità: JSON, design §9) e la
   baseline è lo stesso documento.
+- Profilo della build nel nome predefinito (`bench/<scena>.<adapter>.<profilo>.json`) o
+  `--save-baseline` senza `FILE` sempre rifiutato in una build debug: il primo raddoppia i file
+  per baseline che nei contenuti sono solo release, il secondo impedisce la baseline predefinita
+  anche dove non ce n'è una da proteggere (i test della CLI girano in debug).
+- Cancellare all'inizio anche le immagini di `shots/`, come il runner degli scenari: la
+  cartella predefinita `out/` è condivisa con i comandi di render, le cui immagini resterebbero
+  cancellate da un bench.
 - Media e deviazione standard al posto dei percentili: la media risente dei picchi (un frame che
   aspetta il sistema operativo) più della mediana.
 

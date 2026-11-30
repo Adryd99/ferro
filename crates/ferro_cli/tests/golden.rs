@@ -1,13 +1,15 @@
 //! End-to-end tests of `ferro golden` (ADR-0070, ADR-0200, ADR-0201) on a tiny scene in a
-//! content folder of its own: the checks of the manifest and of the references (no GPU), then,
-//! with a GPU, goldens that pass, fail with their diff files, are skipped outside the canonical
-//! environment, fail when required, refuse to bless, and the screenshots of a listed scenario.
+//! content folder of its own: the checks of the manifest, of the listed scenarios and of the
+//! references (no GPU), then, with a GPU, goldens that pass, fail with their diff files, are
+//! skipped outside the canonical environment, fail when required, refuse to bless, the
+//! screenshots of a listed scenario, and a `--filter` that takes only the selected screenshot.
 //!
 //! The references of the GPU tests are rendered by this machine, so `FERRO_GOLDEN_FORCE=1`
 //! compares them on any adapter. Without a usable adapter those tests write
 //! `skipped <test>: <reason>` on stderr and pass, unless `FERRO_GPU_REQUIRE=1` (ADR-0023).
-//! `golden_trainer_goldens_match_their_references` (ignored, `-- --ignored golden`) checks the
-//! trainer's own goldens in the canonical environment.
+//! The ignored tests (`-- --ignored golden`) need the canonical environment: one blesses with
+//! `--update --filter` and checks that only the selected reference is written,
+//! `golden_trainer_goldens_match_their_references` checks the trainer's own goldens.
 
 mod common;
 
@@ -197,6 +199,57 @@ fn the_manifest_and_the_references_are_checked_before_anything_renders() {
     let doc = envelope(&ferro_in(&empty, &["golden"], &[]), 0);
     assert_eq!(doc["data"]["manifest"], Value::Null);
     assert_eq!(doc["data"]["goldens"], serde_json::json!([]));
+
+    // A mistake in a listed scenario is a validation error before anything renders, with the
+    // checks of `ferro validate` in the scenario file (ADR-0201), not a failed golden.
+    write(
+        &dir,
+        "scenarios/peek.ron",
+        "Scenario(\n    scene: \"scenes/check.ron\",\n    seed: 2,\n    run_ticks: 4,\n    \
+         shots: [1],\n    shot_camera: \"camm\",\n)\n",
+    );
+    write(
+        &dir,
+        "golden/golden.ron",
+        "Golden(scenarios: [\"scenarios/peek.ron\"])",
+    );
+    let doc = envelope(&ferro_in(&dir, &["golden"], &[]), 1);
+    assert_eq!(doc["error"]["kind"], "validation");
+    assert!(
+        doc["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.ends_with("nothing was rendered")),
+        "{doc}"
+    );
+    let found = diagnostics(&doc["error"]);
+    let fields: Vec<&str> = found.iter().map(|(field, _, _)| field.as_str()).collect();
+    assert_eq!(fields, ["scenarios[0]", "shot_camera"], "{found:?}");
+    assert!(
+        found[0]
+            .1
+            .starts_with("the scenario `scenarios/peek.ron` is invalid (1 error; "),
+        "{}",
+        found[0].1
+    );
+    assert_eq!(
+        found[1].1,
+        "no camera `camm` in the scene `scenes/check.ron`; did you mean `cam`?"
+    );
+    assert_eq!(found[1].2, Some(6), "the line of `shot_camera`");
+    let files: Vec<&str> = doc["error"]["diagnostics"]
+        .as_array()
+        .expect("diagnostics")
+        .iter()
+        .filter_map(|d| d["file"].as_str())
+        .collect();
+    assert_eq!(files, ["golden/golden.ron", "scenarios/peek.ron"]);
+    // `ferro validate` of everything reports the scenario's error once.
+    let validate = envelope(&ferro_in(&dir, &["validate"], &[]), 1);
+    let shot_camera = diagnostics(&validate["error"])
+        .into_iter()
+        .filter(|(field, _, _)| field == "shot_camera")
+        .count();
+    assert_eq!(shot_camera, 1, "{validate}");
 }
 
 /// `FERRO_GPU_REQUIRE`: `1` or `true` turns skips into failures.
@@ -393,6 +446,144 @@ fn the_screenshots_of_listed_scenarios_are_goldens() {
         "golden/scenario-peek/cam_2.png"
     );
     assert_eq!(scenario["data"]["summary"]["goldens"]["passed"], 1);
+}
+
+/// A content folder for `test` whose manifest lists `scenarios/<name>.ron`, a scenario of the
+/// tiny scene with screenshots after ticks 1 and 3.
+fn two_shot_scenario(test: &str, name: &str) -> PathBuf {
+    let scene = format!("e2e_{name}");
+    let manifest = format!("Golden(scenarios: [\"scenarios/{name}.ron\"])");
+    let dir = content(test, &scene, Some(&manifest));
+    write(
+        &dir,
+        &format!("scenarios/{name}.ron"),
+        format!(
+            "Scenario(scene: \"scenes/{scene}.ron\", seed: 2, run_ticks: 5, shots: [1, 3], \
+             shot_size: (96, 54))"
+        ),
+    );
+    dir
+}
+
+#[test]
+fn a_filter_takes_only_the_selected_screenshots_of_a_scenario() {
+    let dir = two_shot_scenario("filter", "filtered");
+    let outputs = ferro_testkit::golden::default_output_root().join("scenario-filtered");
+    let _ = fs::remove_dir_all(&outputs);
+    let out = dir.join("out");
+    let run = ferro_in(
+        &dir,
+        &[
+            "golden",
+            "--filter",
+            "scenario-filtered/cam@1",
+            "--out",
+            arg(&out),
+        ],
+        &[("FERRO_GOLDEN_FORCE", "1")],
+    );
+    let doc = json_stdout(&run);
+    if doc["error"]["data"]["adapter"].is_null() && doc["data"]["adapter"].is_null() {
+        skip("no usable GPU adapter for `ferro golden`");
+        return;
+    }
+    // No reference yet: the selected golden is missing, and only its files exist.
+    let doc = envelope(&run, 2);
+    let golden = only(&doc);
+    assert_eq!(golden["id"], "scenario-filtered/cam@1");
+    assert_eq!(golden["status"], "missing", "{golden}");
+    let outputs = PathBuf::from(
+        doc["error"]["data"]["output_root"]
+            .as_str()
+            .expect("the output root"),
+    )
+    .join("scenario-filtered");
+    assert!(outputs.join("cam_1.png").is_file());
+    for file in ["cam_3.png", "cam_3.json"] {
+        assert!(!outputs.join(file).exists(), "{file} is not rendered");
+    }
+    let shots = out.join("scenarios/filtered/shots");
+    assert!(shots.join("cam_1.png").is_file());
+    assert!(
+        !shots.join("cam_3.png").exists(),
+        "the screenshot outside the filter is not taken"
+    );
+}
+
+#[test]
+#[ignore = "golden: `cargo test -p ferro_cli -- --ignored golden` (canonical lavapipe, ADR-0008)"]
+fn golden_update_with_a_filter_blesses_only_the_selected_screenshot() {
+    let dir = two_shot_scenario("bless", "blessed");
+    let out = dir.join("out");
+    // The gate variable of the caller (set in the canonical environment), which `ferro_in`
+    // removes by default.
+    let caps = std::env::var("GALLIUM_OVERRIDE_CPU_CAPS").unwrap_or_default();
+    let env = [("GALLIUM_OVERRIDE_CPU_CAPS", caps.as_str())];
+    let update = ferro_in(
+        &dir,
+        &[
+            "golden",
+            "--update",
+            "--filter",
+            "scenario-blessed/cam@1",
+            "--out",
+            arg(&out),
+        ],
+        &env,
+    );
+    let doc = json_stdout(&update);
+    let data = if doc["ok"] == true {
+        &doc["data"]
+    } else {
+        &doc["error"]["data"]
+    };
+    if data["gate"]["decision"] != "run" {
+        let required = matches!(
+            std::env::var("FERRO_GOLDEN_REQUIRE")
+                .as_deref()
+                .map(str::trim),
+            Ok("1" | "true")
+        );
+        assert!(!required, "FERRO_GOLDEN_REQUIRE is set: {doc}");
+        let _ = writeln!(
+            std::io::stderr(),
+            "golden SKIPPED blessing with a filter: not the canonical environment: {}",
+            data["gate"]
+        );
+        return;
+    }
+    assert_eq!(code(&update), Some(0), "{doc}");
+    assert_eq!(
+        data["blessed"],
+        serde_json::json!(["golden/scenario-blessed/cam_1.png"]),
+        "{data}"
+    );
+    assert!(dir.join("golden/scenario-blessed/cam_1.png").is_file());
+    assert!(
+        !dir.join("golden/scenario-blessed/cam_3.png").exists(),
+        "nothing outside the filter is written"
+    );
+    // Without the filter: the blessed one passes, the other one is still missing.
+    let all = ferro_in(&dir, &["golden", "--out", arg(&out)], &env);
+    let doc = envelope(&all, 2);
+    let statuses: Vec<(&str, &str)> = doc["error"]["data"]["goldens"]
+        .as_array()
+        .expect("goldens")
+        .iter()
+        .map(|g| {
+            (
+                g["id"].as_str().unwrap_or_default(),
+                g["status"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        statuses,
+        [
+            ("scenario-blessed/cam@1", "passed"),
+            ("scenario-blessed/cam@3", "missing")
+        ]
+    );
 }
 
 #[test]
