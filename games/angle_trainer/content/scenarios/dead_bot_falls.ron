@@ -1,0 +1,29 @@
+// scenarios/dead_bot_falls.ron: a dead bot falls and loses its hitboxes (ADR-0180). In
+// scenes/drills/duel.ron the player turns to the bot's head and kills it with one headshot in tick
+// 163 (as in scenarios/stats_scripted_kill.ron). The bot gets `Fallen` in that tick, with its
+// hitboxes and highlight taken into it, and tips over away from the player: 400 ms later (52
+// ticks, tick 215) it lies on the floor, its head 1.77 m beyond its feet, away from the player. A
+// second shot at its falling head in tick 180 goes through: the player's last hit stays the one
+// of tick 163, and the bot takes no damage. The one-round drill never stands it up again.
+Scenario(
+    scene: "scenes/drills/duel.ron",
+    seed: 3,
+    input: Script([
+        (tick: 163, look_at: "bot_1/head", action: Fire),
+        (tick: 180, look_at: "bot_1/head", action: Fire),
+    ]),
+    run_ticks: 240,
+    expect: [
+        Event(kind: "Kill", by: "player", entity: "bot_1", within_ticks: (163, 163)),
+        At(tick: 162, entity: "bot_1", check: "Hitboxes.parts[0].name == 'head' && Highlight.outline_px > 0"),
+        At(tick: 163, entity: "bot_1", check: "Fallen.tick == 163 && Fallen.hitboxes.parts[0].name == 'head' && Fallen.highlight != null"),
+        At(tick: 163, entity: "bot_1/head", check: "Transform.translation[1] > 1.6"),
+        At(tick: 189, entity: "bot_1/head", check: "Transform.translation[1] > 1.2 && Transform.translation[1] < 1.6"),
+        At(tick: 215, entity: "bot_1/head", check: "Transform.translation[1] < 0.3 && Transform.translation[2] < -6.5"),
+        Event(kind: "Shot", by: "player", within_ticks: (180, 180)),
+        At(tick: 239, entity: "player", check: "Feedback.hit == 163 && Feedback.kill == 163"),
+        At(tick: 239, entity: "bot_1", check: "Health.current == 0 && Fallen.tick == 163"),
+        At(tick: 239, entity: "bot_1/head", check: "Transform.translation[1] < 0.3"),
+        NoErrors,
+    ],
+)

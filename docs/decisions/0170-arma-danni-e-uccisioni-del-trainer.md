@@ -4,6 +4,7 @@
 - Data: 2026-11-29
 - Milestone: M9
 - Precisata da: [ADR-0173](0173-statistiche-del-trainer.md) (`trainer_stats` prima di `trainer_round_end` in `Gameplay`)
+- Precisata da: [ADR-0180](0180-bot-e-giocatore-morti.md) (un bot morto cade e perde le hitbox fino al round dopo, un giocatore morto resta fermo; ordine dei sistemi aggiornato)
 
 ## Contesto
 

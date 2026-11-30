@@ -3,6 +3,9 @@
 - Stato: Accettata
 - Data: 2026-11-29
 - Milestone: M9
+- Precisata da: [ADR-0176](0176-agganci-dei-giochi-per-il-gioco-in-finestra.md) (lo storico scritto dal runner
+  con l'aggancio `output`), [ADR-0178](0178-hud-menu-e-risultati-del-trainer.md) (bandierine sempre
+  presenti fra i valori dell'HUD, `feedback.*`)
 - Precisa: [ADR-0172](0172-sessioni-round-difficolta-e-mappa.md) (le statistiche negli eventi dei round e in un componente accanto allo stato della sessione)
 
 ## Contesto

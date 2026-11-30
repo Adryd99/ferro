@@ -1,25 +1,54 @@
-// ui/settings.ron: the trainer's settings (ADR-0080, ADR-0112). The values are the runner's
-// `settings.*` keys: the sensitivity is Valorant's (0.07 degrees per count times the value), the
-// field of view in vertical degrees, the volume from 0 to 100, the fps cap (0 = none) and
-// vertical sync. Arrows or WASD change the value, Esc goes back to the pause menu.
+// ui/settings.ron: the trainer's settings (ADR-0080, ADR-0112, ADR-0176, ADR-0177), from the
+// start menu and from the pause menu. The values are the runner's `settings.*` keys: the
+// sensitivity imported from Valorant (0.07 degrees per count times the value) or from CS2 (0.022
+// degrees per count times the value, the same turn speed on both rows), the inverted look, the
+// horizontal field of view at 16:9, the crosshair, the volume from 0 to 100, the fps cap (0 =
+// none) and vertical sync. Every change is saved in the player's settings file; sensitivity and
+// inversion apply from the next game (ADR-0174), the rest at once. Arrows or WASD change the
+// value, Esc goes back.
 Screen(
     nodes: [
-        Rect(id: "dim", color: "#000000B3"),
-        Rect(id: "panel", anchor: Center, offset: (0, 20), size: (880, 560), color: "#0E1218"),
-        Text(id: "title", anchor: Center, offset: (0, -212), text: Literal("IMPOSTAZIONI"), font_size: 52,
+        Rect(id: "backdrop", color: "#0B0F14FF"),
+        Rect(id: "panel", anchor: Center, offset: (0, 30), size: (900, 880), color: "#151B23"),
+        Text(id: "title", anchor: Center, offset: (0, -440), text: Literal("IMPOSTAZIONI"), font_size: 48,
              bold: true),
+        Text(id: "note", anchor: Center, offset: (0, -388),
+             text: Literal("sensibilità e inversione valgono dalla prossima partita"), font_size: 18,
+             color: "#9AA4AF"),
     ],
     menu: (
         anchor: Center,
-        offset: (0, 60),
-        item_size: (800, 60),
-        spacing: 8,
-        font_size: 26,
+        offset: (0, 40),
+        item_size: (820, 48),
+        spacing: 6,
+        font_size: 22,
         items: [
             Slider(id: "sensitivity", label: "Sensibilità (Valorant)", key: "settings.sensitivity",
                    min: 0.05, max: 5, step: 0.01, format: "{:.2}"),
-            Slider(id: "fov", label: "Campo visivo", key: "settings.fov", min: 60, max: 130, step: 1,
-                   format: "{:.0}°"),
+            Slider(id: "sensitivity_cs2", label: "Sensibilità (CS2)", key: "settings.sensitivity_cs2",
+                   min: 0.1, max: 15, step: 0.01, format: "{:.2}"),
+            Choice(id: "invert_y", label: "Inverti asse verticale", key: "settings.invert_y", options: [
+                (label: "No", value: Bool(false)), (label: "Sì", value: Bool(true)),
+            ]),
+            Slider(id: "fov", label: "Campo visivo (16:9)", key: "settings.fov_horizontal",
+                   min: 80, max: 120, step: 1, format: "{:.0}°"),
+            Choice(id: "crosshair_color", label: "Colore del mirino", key: "settings.crosshair_color", options: [
+                (label: "Ciano", value: Text("#00FFFF")), (label: "Verde", value: Text("#00FF00")),
+                (label: "Giallo", value: Text("#FFFF00")), (label: "Rosso", value: Text("#FF0000")),
+                (label: "Magenta", value: Text("#FF00FF")), (label: "Bianco", value: Text("#FFFFFF")),
+            ]),
+            Slider(id: "crosshair_thickness", label: "Spessore del mirino", key: "settings.crosshair_thickness",
+                   min: 1, max: 6, step: 1, format: "{:.0}"),
+            Slider(id: "crosshair_length", label: "Lunghezza delle linee", key: "settings.crosshair_length",
+                   min: 0, max: 20, step: 1, format: "{:.0}"),
+            Slider(id: "crosshair_gap", label: "Distanza dal centro", key: "settings.crosshair_gap",
+                   min: -5, max: 20, step: 1, format: "{:.0}"),
+            Choice(id: "crosshair_dot", label: "Punto centrale", key: "settings.crosshair_dot", options: [
+                (label: "No", value: Bool(false)), (label: "Sì", value: Bool(true)),
+            ]),
+            Choice(id: "crosshair_outline", label: "Contorno", key: "settings.crosshair_outline", options: [
+                (label: "No", value: Bool(false)), (label: "Sì", value: Bool(true)),
+            ]),
             Slider(id: "volume", label: "Volume", key: "settings.volume", min: 0, max: 100, step: 5,
                    format: "{:.0}%"),
             Choice(id: "frame_cap", label: "Limite fps", key: "settings.frame_cap", options: [

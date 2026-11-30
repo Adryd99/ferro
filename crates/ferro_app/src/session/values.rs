@@ -8,7 +8,9 @@
 //! - `entity.Component.field` — a field of a component of the entity with that full name, `/`
 //!   written `-` (`bot_1.Health.max`, `bot_1-head.Transform.translation.1`); entity names never
 //!   contain `-` (ADR-0090), and a registered resource name wins over an entity name;
-//! - the runner's keys (`settings.fov`, `frame.fps`, ...) come before both.
+//! - the runner's keys (`settings.fov`, `frame.fps`, ...) come before both, and the game's keys
+//!   (its `hud_values` hook, ADR-0176: `stats.accuracy`) come after the runner's and before the
+//!   world's.
 //!
 //! Numbers, strings and booleans become [`Value`]s; objects, lists and `null` have no value.
 
@@ -17,19 +19,22 @@ use ferro_ecs::World;
 use ferro_ui::{Value, ValueSource, Values};
 use serde_json::Value as Json;
 
-/// A [`ValueSource`] over the runner's values and the world.
+/// A [`ValueSource`] over the runner's values, the game's and the world.
 #[derive(Debug, Clone, Copy)]
 pub struct SessionValues<'a> {
     /// The world the HUD shows.
     pub world: &'a World,
-    /// The runner's keys (`settings.*`, `frame.*`, `run.*`, `game.*`, `notice.*`).
+    /// The runner's keys (`settings.*`, `frame.*`, `run.*`, `game.*`, `notice.*`, `start.*`).
     pub runner: &'a Values,
+    /// The game's keys (its `hud_values` hook), empty for a game without them.
+    pub game: &'a Values,
 }
 
 impl ValueSource for SessionValues<'_> {
     fn value(&self, key: &str) -> Option<Value> {
         self.runner
             .get(key)
+            .or_else(|| self.game.get(key))
             .cloned()
             .or_else(|| world_value(self.world, key))
     }
@@ -133,21 +138,40 @@ mod tests {
     }
 
     #[test]
-    fn runner_keys_come_first() {
+    fn runner_keys_come_first_then_the_games() {
         let world = world();
         let runner = Values::new()
             .with("frame.fps", 240.0)
             .with("SimTime.tick", "shadowed");
+        let game = Values::new()
+            .with("frame.fps", "the game's")
+            .with("stats.accuracy", 72.5)
+            .with("SimTime.rate", "the game's rate");
         let values = SessionValues {
             world: &world,
             runner: &runner,
+            game: &game,
         };
         assert_eq!(values.value("frame.fps"), Some(Value::Number(240.0)));
         assert_eq!(
             values.value("SimTime.tick"),
             Some(Value::Text("shadowed".into()))
         );
-        assert_eq!(values.value("SimTime.rate"), Some(Value::Number(128.0)));
+        assert_eq!(values.value("stats.accuracy"), Some(Value::Number(72.5)));
+        assert_eq!(
+            values.value("SimTime.rate"),
+            Some(Value::Text("the game's rate".into())),
+            "the game's keys come before the world's"
+        );
         assert_eq!(values.value("frame.ms"), None);
+        let none = Values::new();
+        let without_game = SessionValues {
+            game: &none,
+            ..values
+        };
+        assert_eq!(
+            without_game.value("SimTime.rate"),
+            Some(Value::Number(128.0))
+        );
     }
 }

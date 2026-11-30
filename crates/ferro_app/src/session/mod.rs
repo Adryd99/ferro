@@ -2,19 +2,21 @@
 //!
 //! [`Session`] owns the app of a scene file (live input, the chosen audio output, `Extract` on),
 //! the extract of ADR-0110, the run files of ADR-0014 ([`RunRecorder`]), the game clock and its
-//! fixed step ([`Timeline`]), the pause menu and the settings ([`PlayerSettings`]), the
-//! recording of the session, the notices on screen ([`Notices`]) and the hot reload decisions
-//! (ADR-0098). It reads no clock and opens no window: the caller passes the time since its start
-//! with every call, the player's inputs as [`SessionInput`] and the GPU as a [`RenderBackend`].
-//! The window runner (`crate::window`, feature `window`) is a thin adapter around it; tests
-//! drive it with a fake clock, fake events and a fake backend.
+//! fixed step ([`Timeline`]), the start, pause and results menus and the settings
+//! ([`PlayerSettings`], saved in the player's file, ADR-0177), the recording of the session, the
+//! notices on screen ([`Notices`]), the hot reload decisions (ADR-0098) and the game's hooks
+//! (ADR-0176: its HUD values, the files it writes when its sessions end, the choices of its
+//! start menu). It reads no clock and opens no window: the caller passes the time since its
+//! start with every call, the player's inputs as [`SessionInput`] and the GPU as a
+//! [`RenderBackend`]. The window runner (`crate::window`, feature `window`) is a thin adapter
+//! around it; tests drive it with a fake clock, fake events and a fake backend.
 //!
 //! A frame, in order:
 //!
 //! 1. [`Session::input`] for every event since the last frame (stamped with the clock);
 //! 2. [`Session::poll_content`] (hot reload) and [`Session::advance`] (the ticks due);
 //! 3. [`Session::extract`] (the scene to draw, with [`Session::request`]) and
-//!    [`Session::overlay`] (HUD, notices and menus as one draw list);
+//!    [`Session::overlay`] (HUD, menus and notices over both, as one draw list);
 //! 4. after presenting, [`Session::presented`] (`set_shown`, frame metrics) or
 //!    [`Session::skipped`].
 //!
@@ -25,47 +27,61 @@
 //! due and before the frame is drawn (between two ticks), and the screenshots they ask for are
 //! taken by [`Session::capture_live`] after the frame.
 
+mod flow;
+mod launch;
 mod live;
 mod notice;
 mod pace;
 mod screens;
 mod settings;
 mod timeline;
+mod user_settings;
 mod values;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use ferro_audio::{AudioEngine, Bus};
 use ferro_core::{AssetPath, ContentRoot, Diagnostic};
 use ferro_ecs::{Entity, World};
 use ferro_input::{
-    ActiveRecorder, ActiveSource, ButtonInput, InputSetupError, Key, LookSettings, MouseButton,
-    RawEvent, RawInput,
+    ActiveRecorder, ActiveSource, ButtonInput, InputSetupError, Key, MouseButton, RawEvent,
+    RawInput,
 };
 use ferro_render::{FrameMetrics, RenderSettings};
 use ferro_scene::{Attachment, Camera, Dependency};
-use ferro_ui::{DrawList, MenuAction, MenuEvent, MenuInput, MenuStack, Screen, ScreenSize, Values};
+use ferro_ui::{
+    DrawList, MenuAction, MenuEvent, MenuInput, MenuStack, Screen, ScreenSize, Value, Values,
+};
 use thiserror::Error;
 
+pub use self::flow::RESULTS_GRACE;
+pub use self::launch::{LaunchChoices, PREFIX as START_PREFIX, SCENE as START_SCENE};
 pub use self::live::{FrameView, LiveSummary};
-pub use self::notice::{MAX_LINES, Notice, Notices};
+pub use self::notice::{MAX_LINES, Notice, Notices, WRAP_COLUMNS};
 pub use self::pace::{FrameLimiter, FrameStats, IDLE_FRAME_WAIT};
+use self::screens::fit_notice;
 pub use self::screens::{
-    NOTICE_SCREEN, PAUSE, ScreenProblem, ScreenSource, Screens, menu_input, screen_path,
+    NOTICE_SCREEN, PAUSE, RESULTS, START, ScreenProblem, ScreenSource, Screens, menu_input,
+    screen_path,
 };
 pub use self::settings::{
-    FOV, FRAME_CAP, KEYS, PlayerSettings, SENSITIVITY, SettingChange, VOLUME, VSYNC,
+    CROSSHAIR_COLOR, CROSSHAIR_DOT, CROSSHAIR_GAP, CROSSHAIR_LENGTH, CROSSHAIR_OUTLINE,
+    CROSSHAIR_THICKNESS, FOV, FOV_HORIZONTAL, FOV_RANGE, FRAME_CAP, INVERT_Y, KEYS, PlayerSettings,
+    SENSITIVITY, SENSITIVITY_CS2, SettingChange, SettingsOverrides, VOLUME, VSYNC, horizontal_fov,
+    vertical_fov,
 };
 pub use self::timeline::{FrameTicks, Timeline};
+pub use self::user_settings::{UserSettings, settings_file_in, user_settings_file};
 pub use self::values::{SessionValues, world_value};
 use crate::app::App;
 use crate::engine::{AudioOutput, EngineInput, EngineOptions};
 use crate::game::{Game, SceneAppError};
 use crate::headless::{RunIssue, RunOptions, RunReport};
+use crate::hooks::OutputReason;
 use crate::live::LiveOptions;
 use crate::output::{FrameLine, OutputError, nanos};
 use crate::recorder::RunRecorder;
@@ -92,8 +108,20 @@ pub struct SessionOptions {
     pub seed: Option<u64>,
     /// The camera the frames are seen from.
     pub camera: CameraChoice,
-    /// The player's settings at the start.
+    /// The player's settings before their file and the command line: the engine's defaults
+    /// with the game's live settings (`PlayerSettings::for_game`, ADR-0176).
     pub settings: PlayerSettings,
+    /// Settings of the command line: they win over the player's file, for this run only.
+    pub overrides: SettingsOverrides,
+    /// The player's settings file (ADR-0177): read at the start, written again after every
+    /// change of the settings menu; `None` keeps no file.
+    pub settings_file: Option<PathBuf>,
+    /// Open the game's start menu (`ui/start.ron`) before the first tick; never for a recorded
+    /// session (ADR-0176).
+    pub start_menu: bool,
+    /// The wall clock when the session started: the files the game writes are named with the
+    /// date and time it gives (UTC); `None` names them after the tick.
+    pub started_at: Option<SystemTime>,
     /// Where the sounds go.
     pub audio: AudioOutput,
     /// Records the session's input into this file (saved by [`Session::finish`] if it holds a
@@ -119,14 +147,19 @@ pub struct SessionOptions {
 }
 
 impl SessionOptions {
-    /// Plays `scene` with the defaults: its seed and default camera, default settings, the null
-    /// audio backend, no recording, no run files, no limits, no hot reload, no live protocol.
+    /// Plays `scene` with the defaults: its seed and default camera, default settings without a
+    /// settings file, no start menu, the null audio backend, no recording, no run files, no
+    /// limits, no hot reload, no live protocol.
     pub fn new(scene: AssetPath) -> Self {
         Self {
             scene,
             seed: None,
             camera: CameraChoice::Default,
             settings: PlayerSettings::default(),
+            overrides: SettingsOverrides::default(),
+            settings_file: None,
+            start_menu: false,
+            started_at: None,
             audio: AudioOutput::Null,
             record: None,
             out_dir: None,
@@ -148,6 +181,10 @@ impl fmt::Debug for SessionOptions {
             .field("seed", &self.seed)
             .field("camera", &self.camera)
             .field("settings", &self.settings)
+            .field("overrides", &self.overrides)
+            .field("settings_file", &self.settings_file)
+            .field("start_menu", &self.start_menu)
+            .field("started_at", &self.started_at)
             .field("audio", &self.audio)
             .field("record", &self.record)
             .field("out_dir", &self.out_dir)
@@ -305,6 +342,8 @@ pub struct SessionReport {
     pub recording: Option<RecordingReport>,
     /// What hot reload did.
     pub reloads: ReloadCounts,
+    /// The files the game wrote (ADR-0176), in order: the history of its sessions.
+    pub game_files: Vec<PathBuf>,
     /// What the live protocol did, if the session served it (ADR-0210).
     pub live: Option<LiveSummary>,
 }
@@ -348,6 +387,24 @@ pub struct Session {
     drawn_alpha: Option<f32>,
     timeline: Timeline,
     settings: PlayerSettings,
+    /// The player's settings file and what it holds (ADR-0177).
+    settings_file: Option<PathBuf>,
+    user_settings: UserSettings,
+    /// The file did not load: it is not written until the player fixes it.
+    settings_file_broken: bool,
+    /// The choices of the start menu (ADR-0176).
+    launch: LaunchChoices,
+    /// The game's `launch` hook ran on the current world (or tried to): `Play` rebuilds it.
+    launched: bool,
+    /// The clock time until which the results, opened on their own, ignore a confirm or a
+    /// click (`RESULTS_GRACE`).
+    results_grace: Option<Duration>,
+    /// The wall clock at the start of the session, for the names of the game's files.
+    started_at: Option<SystemTime>,
+    /// The clock time of the last call that gave one.
+    last_now: Duration,
+    /// The files the game wrote.
+    game_files: Vec<PathBuf>,
     vsync_changed: bool,
     menus: MenuStack,
     screens: Screens,
@@ -386,13 +443,44 @@ impl fmt::Debug for Session {
 }
 
 impl Session {
-    /// Builds the app of `options.scene` (the game's content under `root`), checks that it has
-    /// a camera to draw from, starts the recording and the run files and loads the UI screens.
+    /// Builds the app of `options.scene` (the game's content under `root`) with the player's
+    /// settings (the game's, then the player's file, then the command line), checks that it has
+    /// a camera to draw from, starts the recording and the run files, loads the UI screens and
+    /// opens the game's start menu if asked to (ADR-0176).
     pub fn start(
         game: Game,
         root: ContentRoot,
         mut options: SessionOptions,
     ) -> Result<Self, SessionError> {
+        let mut notices = Notices::default();
+        let mut settings = options.settings.clone();
+        let mut user_settings = UserSettings::default();
+        let mut settings_file_broken = false;
+        if let Some(file) = &options.settings_file {
+            match UserSettings::load(file) {
+                Ok(Some(found)) => {
+                    found.apply(&mut settings);
+                    tracing::info!(file = %file.display(), "the player's settings are read");
+                    user_settings = found;
+                }
+                Ok(None) => {}
+                Err(diagnostics) => {
+                    settings_file_broken = true;
+                    notices.set(
+                        "settings-file",
+                        Notice {
+                            title: format!(
+                                "the settings file {} cannot be read: the game's settings are \
+                                 used, and the file is not written until it is fixed",
+                                file.display()
+                            ),
+                            lines: diagnostic_lines(&diagnostics),
+                        },
+                    );
+                }
+            }
+        }
+        options.overrides.apply(&mut settings);
         let mut prepare = options.prepare.take();
         if let (Some(live), Some(out_dir)) = (&options.live, &options.out_dir)
             && !same_folder(live.server.folder(), out_dir)
@@ -408,7 +496,7 @@ impl Session {
             &root,
             &options.scene,
             options.seed,
-            &options.settings,
+            &settings,
             options.audio,
             prepare.as_mut(),
         )?;
@@ -425,10 +513,21 @@ impl Session {
         };
         let recorder = recorder(&app, &run)?;
         let timeline = Timeline::new(app.fixed_step());
-        let (screens, problems) = Screens::load(&root);
-        let mut notices = Notices::default();
+        let (mut screens, problems) = Screens::load(&root);
         for problem in problems {
             screen_notice(&mut notices, &problem);
+        }
+        screens.set_crosshair(settings.crosshair.as_ref());
+        let mut menus = MenuStack::new();
+        let mut launch = LaunchChoices::new(&options.scene);
+        if options.start_menu && options.record.is_none() && screens.has_game_screen(START) {
+            match screens.menu(START) {
+                Ok(screen) => {
+                    launch.fill_from(screen);
+                    menus.open(START);
+                }
+                Err(problem) => screen_notice(&mut notices, &problem),
+            }
         }
         let watcher = if options.hot_reload {
             match ContentWatcher::new(&root, ContentWatcher::DEFAULT_DEBOUNCE) {
@@ -461,9 +560,18 @@ impl Session {
             failed_load: false,
             recorder: Some(recorder),
             timeline,
-            settings: options.settings,
+            settings,
+            settings_file: options.settings_file,
+            user_settings,
+            settings_file_broken,
+            launch,
+            launched: false,
+            results_grace: None,
+            started_at: options.started_at,
+            last_now: Duration::ZERO,
+            game_files: Vec::new(),
             vsync_changed: false,
-            menus: MenuStack::new(),
+            menus,
             screens,
             notices,
             pointer: None,
@@ -494,6 +602,12 @@ impl Session {
         self.app.world()
     }
 
+    /// The world, mutably, between two ticks (tools and tests; the game's systems receive it
+    /// from the schedule).
+    pub fn world_mut(&mut self) -> &mut World {
+        self.app.world_mut()
+    }
+
     /// The game.
     pub fn game(&self) -> &Game {
         &self.game
@@ -507,6 +621,16 @@ impl Session {
     /// The player's settings now.
     pub fn settings(&self) -> &PlayerSettings {
         &self.settings
+    }
+
+    /// The choices of the start menu (`start.*`).
+    pub fn launch_choices(&self) -> &LaunchChoices {
+        &self.launch
+    }
+
+    /// The files the game wrote so far (ADR-0176).
+    pub fn game_files(&self) -> &[PathBuf] {
+        &self.game_files
     }
 
     /// The problems on screen.
@@ -570,6 +694,7 @@ impl Session {
 
     /// Handles one input of the player at the clock time `now`.
     pub fn input(&mut self, now: Duration, input: SessionInput) {
+        self.last_now = self.last_now.max(now);
         match input {
             SessionInput::Close => self.quit = true,
             SessionInput::Focus(focused) => {
@@ -644,11 +769,17 @@ impl Session {
         let Some(name) = self.menus.current().map(str::to_owned) else {
             return;
         };
+        if self.in_results_grace(&name, now, input) {
+            tracing::debug!("a press right after the session ended does not leave the results");
+            return;
+        }
         let runner = self.runner_values();
+        let game = self.app.hooks().hud_values(self.app.world());
         let event = {
             let values = SessionValues {
                 world: self.app.world(),
                 runner: &runner,
+                game: &game,
             };
             // A screen without menu rows, or one that does not load, can still be left.
             let leave = (input == MenuInput::Back).then_some(MenuEvent::Back);
@@ -670,8 +801,18 @@ impl Session {
         }
     }
 
+    /// The screen at the bottom of the open menus (`start`, `results` or `pause`), if any.
+    fn menu_root(&self) -> Option<&str> {
+        self.menus
+            .entries()
+            .first()
+            .map(|root| root.screen.as_str())
+    }
+
     /// What a menu event does.
     fn menu_event(&mut self, now: Duration, event: MenuEvent) {
+        // The start menu and the results are roots that only their buttons leave (ADR-0176).
+        let at_start_or_results = matches!(self.menu_root(), Some(START | RESULTS));
         match self.menus.apply(event) {
             None => {
                 if !self.menus.is_open() {
@@ -683,7 +824,12 @@ impl Session {
                     self.menus.back();
                 }
             }
+            Some(MenuEvent::Changed { key, value }) if key.starts_with(START_PREFIX) => {
+                self.change_choice(&key, &value);
+            }
             Some(MenuEvent::Changed { key, value }) => self.change_setting(&key, &value),
+            Some(MenuEvent::Back | MenuEvent::Action(MenuAction::Back)) if at_start_or_results => {}
+            Some(MenuEvent::Action(MenuAction::Play)) if at_start_or_results => self.play(now),
             Some(
                 MenuEvent::Back
                 | MenuEvent::Action(MenuAction::Resume | MenuAction::Play | MenuAction::Back),
@@ -691,6 +837,9 @@ impl Session {
             Some(MenuEvent::Action(MenuAction::Quit)) => {
                 tracing::info!("quit from the menu");
                 self.quit = true;
+            }
+            Some(MenuEvent::Action(MenuAction::Custom(name))) if name == START => {
+                self.back_to_start();
             }
             Some(MenuEvent::Action(MenuAction::Custom(name))) => {
                 self.log_once(format!(
@@ -703,13 +852,16 @@ impl Session {
         }
     }
 
-    /// Applies a setting changed in the menu.
-    fn change_setting(&mut self, key: &str, value: &ferro_ui::Value) {
-        match self.settings.apply(key, value) {
+    /// Applies a setting changed in the menu and saves it in the player's file. Sensitivity
+    /// and inversion reach the world's look settings from the next world built (ADR-0176).
+    fn change_setting(&mut self, key: &str, value: &Value) {
+        let hud = self.screens.hud_crosshair();
+        match self.settings.apply(key, value, &hud) {
             Ok(change) => {
                 self.notices.clear("settings");
                 tracing::info!(setting = key, value = %value, "setting changed");
                 self.setting_changed(change);
+                self.save_settings(key);
             }
             Err(message) => {
                 self.notices.set(
@@ -724,23 +876,46 @@ impl Session {
     }
 
     /// The side effects of a setting the player's settings already hold (menu or live
-    /// protocol): the world's look settings, the master volume, a new surface for vsync.
+    /// protocol): the master volume, a new surface for vsync, the HUD's crosshair. Sensitivity
+    /// and inversion reach the world's look settings only from the next world built
+    /// (ADR-0176).
     fn setting_changed(&mut self, change: SettingChange) {
         match change {
-            SettingChange::Sensitivity => {
-                let world = self.app.world_mut();
-                let current = world
-                    .get_resource::<LookSettings>()
-                    .map(|look| *look)
-                    .unwrap_or_default();
-                world.insert_resource(LookSettings {
-                    sensitivity: self.settings.sensitivity,
-                    ..current
-                });
+            SettingChange::Look => {
+                tracing::info!("the look settings apply from the next world played");
             }
             SettingChange::Volume => set_volume(self.app.world_mut(), &self.settings),
             SettingChange::Vsync => self.vsync_changed = true,
+            SettingChange::Crosshair => {
+                self.screens.set_crosshair(self.settings.crosshair.as_ref());
+            }
             SettingChange::Fov | SettingChange::FrameCap => {}
+        }
+    }
+
+    /// Writes the setting `key` into the player's file, unless there is none or it did not load
+    /// (its notice stays until the player fixes it).
+    fn save_settings(&mut self, key: &str) {
+        let Some(file) = self.settings_file.clone() else {
+            return;
+        };
+        if self.settings_file_broken || !self.user_settings.record(key, &self.settings) {
+            return;
+        }
+        match self.user_settings.save(&file) {
+            Ok(()) => {
+                self.notices.clear("settings-file");
+                tracing::debug!(file = %file.display(), "the player's settings are saved");
+            }
+            Err(message) => {
+                self.notices.set(
+                    "settings-file",
+                    Notice {
+                        title: format!("the settings cannot be saved: {message}"),
+                        lines: Vec::new(),
+                    },
+                );
+            }
         }
     }
 
@@ -759,8 +934,13 @@ impl Session {
             .frame_start
             .map_or(Duration::ZERO, |start| now.saturating_sub(start));
         self.frame_start = Some(now);
+        self.last_now = self.last_now.max(now);
         let started = Instant::now();
         let frame = self.timeline.frame(now);
+        if self.is_paused() {
+            // A menu opened before the first frame (the start menu): the clock waits for it.
+            self.timeline.pause(now);
+        }
         let mut ran = 0;
         let mut stopped = None;
         for events in frame.ticks {
@@ -769,6 +949,12 @@ impl Session {
                 TickOutcome::Limit => break,
                 TickOutcome::Stopped(issue) => {
                     stopped = issue;
+                    break;
+                }
+            }
+            if self.app.hooks().session_ended(self.app.world()) {
+                self.session_ended(now);
+                if self.is_paused() {
                     break;
                 }
             }
@@ -941,28 +1127,32 @@ impl Session {
         );
     }
 
-    /// The HUD, the notices and the open menu laid out for a target of `size` as one draw list
-    /// (drawn over the frame by one `UiRenderer::render`). Values without a key are logged
-    /// once.
+    /// The HUD, the open menu and the notices laid out for a target of `size` as one draw list
+    /// (drawn over the frame by one `UiRenderer::render`), in that order: the notice panel goes
+    /// over everything, even an opaque menu, at the bottom of the screen and as tall as its
+    /// lines (ADR-0176). Values without a key are logged once.
     pub fn overlay(&mut self, size: ScreenSize) -> DrawList {
         self.screen_size = size;
         let runner = self.runner_values();
+        let game = self.app.hooks().hud_values(self.app.world());
         let values = SessionValues {
             world: self.app.world(),
             runner: &runner,
+            game: &game,
         };
         let empty = Screen::default();
         let mut draw = ferro_ui::layout(self.screens.hud().unwrap_or(&empty), size, &values, None);
-        if !self.notices.is_empty() {
-            let notice = ferro_ui::layout(self.screens.notice(), size, &values, None);
-            // Same size, so the lists always append.
-            let _ = draw.append(notice);
-        }
         if let Some(name) = self.menus.current()
             && let Ok(screen) = self.screens.menu(name)
         {
             let menu = ferro_ui::layout(screen, size, &values, self.menus.state());
+            // Same size, so the lists always append.
             let _ = draw.append(menu);
+        }
+        if !self.notices.is_empty() {
+            let mut notice = ferro_ui::layout(self.screens.notice(), size, &values, None);
+            fit_notice(&mut notice, self.notices.text().lines().count());
+            let _ = draw.append(notice);
         }
         let mut unseen = Vec::new();
         for key in draw.missing_values.iter().chain(&draw.wrong_type_values) {
@@ -993,9 +1183,10 @@ impl Session {
     /// The runner's values of the UI keys.
     fn runner_values(&self) -> Values {
         let camera_fov = self.camera_fov();
-        let mut values = Values::new();
+        let hud_crosshair = self.screens.hud_crosshair();
+        let mut values = self.launch.values().clone();
         for key in KEYS {
-            if let Some(value) = self.settings.value(key, camera_fov) {
+            if let Some(value) = self.settings.value(key, camera_fov, &hud_crosshair) {
                 values.set(key, value);
             }
         }
@@ -1005,9 +1196,16 @@ impl Session {
             .set("run.tick", self.app.current_tick().0 as f64)
             .set("run.paused", self.is_paused())
             .set("run.recording", self.is_recording())
+            .set("run.saved", !self.game_files.is_empty())
             .set("game.title", self.game.name)
             .set("notice.visible", !self.notices.is_empty())
             .set("notice.text", self.notices.text());
+        if let Some(file) = self.game_files.last() {
+            values.set(
+                "run.saved_file",
+                file.display().to_string().replace('\\', "/"),
+            );
+        }
         values
     }
 
@@ -1095,10 +1293,13 @@ impl Session {
 
     /// Applies the files changed in the content folder (ADR-0098, ADR-0112): materials,
     /// textures and meshes reloaded by the renderer and UI screens read again (a file that does
-    /// not load keeps its last good version and is shown with its diagnostics); a changed scene
-    /// or prefab rebuilds the world at tick 0 with the run files, unless the session is
-    /// recorded: then the world is never rebuilt, not even after its recorder stopped, because
-    /// the recording lives in the world and describes the world played.
+    /// not load keeps its last good version and is shown with its diagnostics); a changed scene,
+    /// prefab or file of the start menu's choices rebuilds the world at tick 0 with the run
+    /// files and launches it again with the same choices (ADR-0176). Two exceptions: a recorded
+    /// session never rebuilds its world, not even after its recorder stopped, because the
+    /// recording lives in the world and describes the world played; and while the results are
+    /// open the world of the session that ended stays, since the next `Play` builds a new one
+    /// from the files as they are then.
     pub fn apply_changes(
         &mut self,
         now: Duration,
@@ -1184,11 +1385,30 @@ impl Session {
                 );
                 return;
             }
-            match self.rebuild(now) {
+            if self.menu_root() == Some(RESULTS) {
+                tracing::info!(
+                    files = %files,
+                    "content changed while the results are open: the next game is built with it"
+                );
+                return;
+            }
+            // A world played with the start menu's choices gets them again.
+            let relaunch = self.launched;
+            let scene = self.scene.clone();
+            match self.rebuild(now, &scene) {
                 Ok(()) => {
-                    self.failed_load = false;
                     self.reloads.world += 1;
                     self.notices.clear("scene");
+                    if relaunch {
+                        match self.apply_launch() {
+                            Ok(()) => {
+                                self.notices.clear("launch");
+                            }
+                            Err(message) => {
+                                self.notices.set("launch", flow::launch_notice(message));
+                            }
+                        }
+                    }
                 }
                 Err(lines) => {
                     self.failed_load = true;
@@ -1209,21 +1429,26 @@ impl Session {
         }
     }
 
-    /// Builds the world again from the scene file (tick 0, same seed, settings and `--set`);
-    /// the run files restart with it. On failure the current world goes on. Never for a
-    /// recorded session: the recording would go with the old world.
-    fn rebuild(&mut self, now: Duration) -> Result<(), Vec<String>> {
+    /// Builds the world again from the scene file `scene` (tick 0, same seed, the settings now,
+    /// `--set`); the run files restart with it, and the game writes what the old world still
+    /// had open (ADR-0176). On failure the current world goes on. Never for a recorded session:
+    /// the recording would go with the old world.
+    fn rebuild(&mut self, now: Duration, scene: &AssetPath) -> Result<(), Vec<String>> {
         debug_assert!(self.record.is_none(), "a recorded session is never rebuilt");
         let (app, dependencies) = build(
             &self.game,
             &self.root,
-            &self.scene,
+            scene,
             self.seed,
             &self.settings,
             self.audio,
             self.prepare.as_mut(),
         )
         .map_err(|error| diagnostic_lines(&error.diagnostics()))?;
+        self.write_game_files(OutputReason::RunEnded, now);
+        self.scene = scene.clone();
+        self.run.scene = scene.to_string();
+        self.launched = false;
         let old = std::mem::replace(&mut self.app, app);
         if let Some(recorder) = self.recorder.take()
             && let Err(error) = recorder.finish(&old)
@@ -1239,6 +1464,7 @@ impl Session {
             }
         }
         self.dependencies = dependencies;
+        self.failed_load = false;
         self.extract.world_rebuilt(self.app.world());
         self.timeline.restart(now);
         tracing::info!(
@@ -1262,6 +1488,7 @@ impl Session {
             None => (None, Vec::new()),
         };
         let recording = self.save_recording();
+        self.write_game_files(OutputReason::RunEnded, self.last_now);
         let run = match self.recorder.take() {
             Some(mut recorder) => {
                 // The live screenshots of the whole session, also those of a world rebuilt
@@ -1279,6 +1506,7 @@ impl Session {
             skipped_frames: self.skipped,
             recording: recording?,
             reloads: self.reloads,
+            game_files: self.game_files,
             live,
         })
     }

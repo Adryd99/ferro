@@ -135,7 +135,7 @@ di `--out`), e `ferro live <metodo> [PARAM...] [--out DIR]` li usa da solo. Un P
 | `state.inspect [entity=NOME]` | lo stato come `ferro inspect` |
 | `state.query "<espressione>"` | le entità come `ferro query` |
 | `state.set ASSEGNAMENTO...` | gli assegnamenti di `--set`, tutti o nessuno, scritti in `events.jsonl` come `LiveEdit` |
-| `settings.get`, `settings.set` | `sensitivity`, `fov`, `volume`, `frame_cap`, `vsync`, `style.<campo>` (stile non salvato) |
+| `settings.get`, `settings.set` | le impostazioni del menu (`sensitivity`, `fov`, `volume`, `frame_cap`, `vsync`, `invert_y`, `crosshair_*`, ...; sensibilità e inversione dal prossimo mondo), `style.<campo>` (stile non salvato) |
 | `screenshot [camera=C view=V width=W height=H]` | il prossimo frame (o una cattura offscreen) in `out/live/`, con il percorso del PNG |
 | `pause`, `resume`, `step [ticks=N]` | pausa come Esc, ripresa, N tick in pausa |
 

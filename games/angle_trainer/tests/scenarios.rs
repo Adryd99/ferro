@@ -13,36 +13,42 @@ use ferro_testkit::runner::{self, RunnerOptions, ScenarioRun, run_file};
 /// update the table (the test prints the hashes it found). The three examples of the tooling
 /// track (`bot_peeks_wide`, `headshot_on_course`, `range_spawns`) are pinned by the CLI's tests.
 /// Every hash changed when the trainer met M3's runtime: the scene's `Environment` and the eye's
-/// camera are in the state (ADR-0113); and again with the player's shot effects of M8, a
-/// registered component whose gunshot request takes an event number at every shot (ADR-0156).
-/// The scenarios on `scenes/fps_course.ron` changed again with the course's light probes, its
-/// `Environment` gaining `probes` and `probe_volume` (ADR-0192).
+/// camera are in the state (ADR-0113); again with the player's shot effects of M8, a registered
+/// component whose gunshot request takes an event number at every shot (ADR-0156); again with the
+/// game in a window: the eye's `AudioListener` (ADR-0179), the player's `Feedback` (ADR-0178) and
+/// the sounds' requests, which are events of the world (ADR-0063); and with the bots' highlight
+/// and the fall of the dead bots (ADR-0180). The scenarios on `scenes/fps_course.ron` also
+/// changed with the course's light probes, its `Environment` gaining `probes` and
+/// `probe_volume` (ADR-0192).
 const FINAL_HASHES: &[(&str, &str)] = &[
-    ("body_shot_does_not_kill", "81c38cd53073cf0f"),
-    ("bot_dies_to_headshot", "54313d86941f1f49"),
-    ("bot_kills_passive_player", "222c6ab5a50206f6"),
-    ("fire_interval_and_reload", "bb210858c53aea3d"),
-    ("m8_shot_effects", "702df372273f2be9"),
-    ("peek_hold", "3a4d3a5db84698ad"),
-    ("peek_jiggle", "f41e454a3b950d96"),
-    ("peek_shoulder", "3b1fb13be58d256f"),
-    ("peek_wide", "1816a6b17941d7e8"),
-    ("preset_easy", "f79ecdbd744e5222"),
-    ("preset_hard", "4cb669803c0c17ca"),
-    ("preset_medium", "893e90fb8ce63bb3"),
-    ("preset_pro", "f6db1ac0712624de"),
-    ("round_first_tick", "54c498657752c85e"),
-    ("stats_scripted_kill", "88728f66567e3ce2"),
+    ("body_shot_does_not_kill", "dd019e5f0e05aad7"),
+    ("bot_dies_to_headshot", "57e2e0f097c89af8"),
+    ("bot_kills_passive_player", "314ba219b4b0c926"),
+    ("dead_bot_falls", "06c4d2ab0ab10545"),
+    ("dead_player_stays", "06a05f7deb983bed"),
+    ("fire_interval_and_reload", "497affb4038895b9"),
+    ("m8_shot_effects", "fc758193e0316cca"),
+    ("peek_hold", "a9093c8b6b9431e4"),
+    ("peek_jiggle", "de58bcf52373a22e"),
+    ("peek_shoulder", "0e8e346bc75beb8a"),
+    ("peek_wide", "2513276e689e53d0"),
+    ("preset_easy", "998a5df602abea61"),
+    ("preset_hard", "49ba7212548b8a1e"),
+    ("preset_medium", "a4e2383c51dab0e5"),
+    ("preset_pro", "640c5628f4936eed"),
+    ("round_first_tick", "82d56bbc513ec93c"),
+    ("stats_scripted_kill", "c15ba4076e63c19d"),
+    ("window_session", "8f1d0e422dadf958"),
 ];
 
 /// The multi-round session (ADR-0175), run twice by its own test.
 const SESSION: &str = "scenarios/standard_session.ron";
 
 /// State hash at the end of [`SESSION`]; Windows and Linux must agree.
-const SESSION_HASH: &str = "e01a8c568321e3dc";
+const SESSION_HASH: &str = "e135b6e951101b4a";
 
 /// Hash of the per-tick hashes of [`SESSION`]; Windows and Linux must agree.
-const SESSION_CHAIN: &str = "7b7e5151ff96120d";
+const SESSION_CHAIN: &str = "c062aad50284e471";
 
 /// Every scenario file of the trainer, in path order.
 fn scenario_files() -> Vec<String> {
@@ -118,6 +124,9 @@ fn every_scenario_of_the_trainer_passes_with_its_final_state() {
         "preset_hard",
         "preset_pro",
         "round_first_tick",
+        "dead_bot_falls",
+        "dead_player_stays",
+        "window_session",
     ] {
         assert!(
             FINAL_HASHES.iter().any(|(name, _)| *name == required),

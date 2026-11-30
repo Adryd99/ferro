@@ -67,6 +67,10 @@ Scenario(
 fn every_format(name: &str) -> PathBuf {
     let dir = temp_dir("ferro_validate", name);
     copy_dir(&trainer_content(), &dir);
+    // The session recorded in the window session strafes and jumps: its scenario needs the
+    // trainer's own bindings, not the minimal ones these tests write.
+    std::fs::remove_file(dir.join("scenarios/window_session.ron"))
+        .expect("the scenario of the recorded session");
     write(&dir, "input/bindings.ron", BINDINGS);
     write(&dir, "recordings/fire.input.ron", RECORDING);
     write(&dir, "sounds/shot.ron", SOUND);
@@ -98,17 +102,21 @@ fn the_trainer_content_is_valid() {
     assert_eq!(data["errors"], 0);
     assert_eq!(data["warnings"], 0, "{data}");
     // Scenes, prefabs and materials, the example scenarios (ADR-0160), the particle effects and
-    // the gunshot (ADR-0156), the baked probes of the course (ADR-0192) and the style
-    // (ADR-0204): every file is validated.
+    // the gunshot (ADR-0156), the baked probes of the course (ADR-0192), the style (ADR-0204),
+    // the five UI screens and the seven sounds of the game in a window (ADR-0178, ADR-0179), the
+    // scenarios of the dead bot and player (ADR-0180) and the session recorded in the window
+    // session with its scenario: every file is validated.
     assert_eq!(
         (data["validated"].as_u64(), data["not_validated"].as_u64()),
-        (Some(82), Some(0))
+        (Some(95), Some(0))
     );
     assert!(formats(&data).contains(&("baked/fps_course.probes".to_owned(), "probes".into())));
     assert!(
         formats(&data).contains(&("scenarios/bot_peeks_wide.ron".to_owned(), "scenario".into()))
     );
     assert!(formats(&data).contains(&("style/default.ron".to_owned(), "style".into())));
+    assert!(formats(&data).contains(&("ui/start.ron".to_owned(), "screen".into())));
+    assert!(formats(&data).contains(&("sounds/bot_shot.ron".to_owned(), "sound".into())));
     let lines = diagnostic_lines(&data["diagnostics"]);
     assert!(lines.is_empty(), "{lines:?}");
     assert!(formats(&data).contains(&("scenes/range_a.ron".to_owned(), "scene".into())));
@@ -125,8 +133,8 @@ fn the_trainer_content_is_valid() {
     assert!(
         text.lines()
             .last()
-            .is_some_and(|l| l.starts_with("checked 82 files in ")
-                && l.ends_with(": 82 validated, 0 not validated; no errors, 0 warnings")),
+            .is_some_and(|l| l.starts_with("checked 95 files in ")
+                && l.ends_with(": 95 validated, 0 not validated; no errors, 0 warnings")),
         "{text}"
     );
 }
@@ -158,9 +166,8 @@ fn every_format_is_validated() {
     }
     assert_eq!(format_of("style/default.ron"), "style");
     assert_eq!(
-        data["validated"], 86,
-        "the example scenarios, the trainer's three UI screens, effects, sound, probes and its \
-         style included"
+        data["validated"], 98,
+        "the example scenarios but the recorded session's, the trainer's five UI screens, effects, \n         eight sounds, probes and its style included"
     );
 }
 
@@ -182,15 +189,16 @@ fn the_broken_examples_of_the_trainer_give_every_problem_at_its_position() {
              prefabs/loop_b.ron -> prefabs/loop_a.ron (field `children[0].prefab`, expected a \
              prefab that does not contain itself, found prefabs/loop_a.ron -> \
              prefabs/loop_b.ron -> prefabs/loop_a.ron)",
-            // The trainer's components (ADR-0170..0174) and those of the engine's subsystems
-            // (ADR-0140, with the collision files of ADR-0130), gameplay (ADR-0121) and content
-            // (ADR-0110, ADR-0113, ADR-0154, ADR-0155).
+            // The trainer's components (ADR-0170..0174, `Feedback` of ADR-0178, `Fallen` of
+            // ADR-0180) and those of the engine's subsystems (ADR-0140, with the collision files
+            // of ADR-0130), gameplay (ADR-0121) and content (ADR-0110, ADR-0113, ADR-0154,
+            // ADR-0155).
             "scenes/broken.ron:5:24: error: unknown component `BotBrian`; did you mean \
              `BotBrain`? (field `entities[0].components.BotBrian`, expected one of `Angle`, \
              `AudioEmitter`, `AudioListener`, `BodyVelocity`, `BotBrain`, `BotRound`, `Camera`, \
              `CharacterController`, `Collider`, `CollisionFile`, `CollisionLayers`, `Decal`, \
-             `Difficulty`, `Eye`, `Health`, `Highlight`, `Hitboxes`, `Hitscan`, \
-             `InputControlled`, `MeshRenderer`, `MoveIntent`, `MoveState`, `MovementParams`, \
+             `Difficulty`, `Eye`, `Fallen`, `Feedback`, `Health`, `Highlight`, `Hitboxes`, \
+             `Hitscan`, `InputControlled`, `MeshRenderer`, `MoveIntent`, `MoveState`, `MovementParams`, \
              `ParticleEmitter`, `PeekMotion`, `PointLight`, `PoseHistory`, `RigidBody`, \
              `SessionPlan`, `SessionState`, `SessionStats`, `Settings`, `ShotEffects`, \
              `SpawnPoint`, `SpotLight`, `TickStartView`, `ViewAngles`, `Weapon`, `WeaponState`, \
@@ -618,9 +626,8 @@ fn folder_arguments_may_end_with_a_separator_or_be_the_content_folder() {
     let itself = data_of(&["validate", "--content", arg(&dir), arg(&dir)]);
     assert_eq!(formats(&itself), formats(&all));
     assert_eq!(
-        itself["validated"], 82,
-        "with the example scenarios, the three UI screens, the effects, the sound, the probes, \
-         the style reference scene with its materials, the golden manifest and the style"
+        itself["validated"], 95,
+        "with the example scenarios, the five UI screens, the effects, the eight sounds, the \n         recorded session, the probes, the style reference scene with its materials, the golden \n         manifest and the style"
     );
     let out = Command::new(env!("CARGO_BIN_EXE_ferro"))
         .args(common::with_game(&[

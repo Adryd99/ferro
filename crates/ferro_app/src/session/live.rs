@@ -15,7 +15,7 @@ use ferro_render::{RenderError, RenderScene, RenderSettings, Renderer, Style};
 use ferro_ui::DrawList;
 use serde_json::{Value, json};
 
-use super::{Session, SessionError, SettingChange, TickOutcome, push_live};
+use super::{KEYS, RESULTS, START, Session, SessionError, SettingChange, TickOutcome, push_live};
 use crate::assign::{self, AssignErrorKind, Assignment};
 use crate::live::{
     Call, Job, JobCall, LIVE_EDIT, LiveOptions, LiveServer, MAX_BATCH, METHODS, PROTOCOL_VERSION,
@@ -224,13 +224,8 @@ impl Session {
                 self.pause(now);
                 Ok(self.live_paused())
             }
-            Call::Resume => {
-                if self.is_paused() {
-                    self.resume(now);
-                }
-                Ok(self.live_paused())
-            }
-            Call::Step { ticks } => self.live_step(ticks),
+            Call::Resume => self.live_resume(now),
+            Call::Step { ticks } => self.live_step(now, ticks),
         };
         reply.send(outcome);
     }
@@ -269,6 +264,25 @@ impl Session {
     fn live_paused(&self) -> Value {
         let (tick, next) = self.live_ticks();
         json!({ "paused": self.is_paused(), "tick": tick, "next_tick": next })
+    }
+
+    /// `resume`: `Resume` of the pause menu. The game's start menu and results are left only
+    /// by their own buttons (ADR-0176): there the player chooses what to play, so `resume` is
+    /// refused.
+    fn live_resume(&mut self, now: Duration) -> Result<Value, RpcError> {
+        if let Some(root) = self
+            .menu_root()
+            .filter(|root| [START, RESULTS].contains(root))
+        {
+            return Err(RpcError::refused(format!(
+                "the game's `{root}` screen is open: only its own buttons leave it (`Play` \
+                 starts a game), so `resume` cannot"
+            )));
+        }
+        if self.is_paused() {
+            self.resume(now);
+        }
+        Ok(self.live_paused())
     }
 
     /// The snapshot of the state now.
@@ -380,7 +394,8 @@ impl Session {
         Ok(json!({ "next_tick": next.0, "applied": applied }))
     }
 
-    /// `settings.get`: the player's settings and the style in use.
+    /// `settings.get`: the player's settings and the style in use. Every setting of the menu is
+    /// there under the name `settings.set` takes (its key without `settings.`).
     fn live_settings(&self) -> Value {
         let overrides = self
             .live
@@ -394,9 +409,10 @@ impl Session {
             .world()
             .get_resource::<ferro_scene::Style>()
             .map(|style| style.file.to_string());
-        json!({
-            "sensitivity": self.settings.sensitivity.valorant_sens(),
-            "fov": f64::from(self.settings.fov.unwrap_or_else(|| self.camera_fov())),
+        let camera_fov = self.camera_fov();
+        let mut result = json!({
+            "sensitivity": self.settings.resolved_sensitivity().valorant_sens(),
+            "fov": f64::from(self.settings.fov.unwrap_or(camera_fov)),
             "fov_setting": self.settings.fov,
             "volume": self.settings.volume,
             "frame_cap": self.settings.frame_cap,
@@ -406,14 +422,31 @@ impl Session {
                 "values": serde_json::to_value(&style).unwrap_or(Value::Null),
                 "overrides": overrides,
             },
-        })
+        });
+        // The settings of the menu without a field above: CS2 sensitivity, inversion,
+        // horizontal field of view, crosshair (ADR-0176).
+        let hud = self.screens.hud_crosshair();
+        for key in KEYS {
+            let name = key.strip_prefix("settings.").unwrap_or(key);
+            if result.get(name).is_none()
+                && let Some(value) = self.settings.value(key, camera_fov, &hud)
+            {
+                result[name] = match value {
+                    ferro_ui::Value::Number(number) => json!(number),
+                    ferro_ui::Value::Bool(flag) => json!(flag),
+                    ferro_ui::Value::Text(text) => json!(text),
+                };
+            }
+        }
+        result
     }
 
     /// `settings.set`: every key is checked as the menu (or a reloaded style file) checks it,
     /// then all of them are applied with their effects, or none.
     fn live_settings_set(&mut self, values: &BTreeMap<String, Value>) -> Result<Value, RpcError> {
         const METHOD: &str = "settings.set";
-        let mut settings = self.settings;
+        let mut settings = self.settings.clone();
+        let hud = self.screens.hud_crosshair();
         let mut changes = Vec::new();
         let mut style = self
             .live
@@ -450,7 +483,7 @@ impl Session {
                     )
                 })?;
                 settings
-                    .apply_setting(key, &menu_value)
+                    .apply_setting(key, &menu_value, &hud)
                     .map_err(|message| RpcError::invalid_params(METHOD, message))?
             };
             changes.push(change);
@@ -476,8 +509,10 @@ impl Session {
     /// input accumulated, the release of the pause included); the game clock does not move, and
     /// the frame serving the step counts its ticks (`Advance`, the frame's line in
     /// `metrics.jsonl`). A tick that stops the simulation ends the session as in `advance`: the
-    /// call gets the error, and so does the `advance` serving it.
-    fn live_step(&mut self, ticks: u64) -> Result<Value, RpcError> {
+    /// call gets the error, and so does the `advance` serving it. A tick in which one of the
+    /// game's sessions ends writes its files and opens its results, as in `advance` (ADR-0176),
+    /// and the step stops there: `ran` says how many ticks ran.
+    fn live_step(&mut self, now: Duration, ticks: u64) -> Result<Value, RpcError> {
         if !self.is_paused() {
             return Err(RpcError::refused(
                 "`step` runs the ticks of a paused session: call `pause` first",
@@ -492,7 +527,15 @@ impl Session {
         let mut failure = None;
         for _ in 0..ticks {
             match self.run_tick(Vec::new()) {
-                Ok(TickOutcome::Ran) => ran += 1,
+                Ok(TickOutcome::Ran) => {
+                    ran += 1;
+                    if self.app.hooks().session_ended(self.app.world()) {
+                        self.session_ended(now);
+                        if self.menu_root() == Some(RESULTS) {
+                            break;
+                        }
+                    }
+                }
                 Ok(TickOutcome::Limit) => {
                     self.quit = true;
                     break;

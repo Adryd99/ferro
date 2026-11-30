@@ -18,12 +18,14 @@ use ferro_app::live::{
     MAX_CONNECTIONS, QueryFailure, RpcError, code,
 };
 use ferro_app::render::Offscreen;
-use ferro_app::session::{FrameView, Session, SessionError, SessionInput, SessionOptions};
-use ferro_app::{Game, Phase};
+use ferro_app::session::{
+    FrameView, RESULTS, START, Session, SessionError, SessionInput, SessionOptions,
+};
+use ferro_app::{Game, GameFile, OutputReason, Phase};
 use ferro_audio::{AudioEngine, Bus};
 use ferro_core::{AssetPath, ContentRoot, Diagnostic, SimTime, Tick};
-use ferro_ecs::Snapshot;
-use ferro_input::{InputFrame, Key, LookSettings, RawInput};
+use ferro_ecs::{Snapshot, World};
+use ferro_input::{InputFrame, Key, LookSettings, RawInput, SensitivitySetting};
 use ferro_render::AdapterRequest;
 use ferro_ui::ScreenSize;
 use serde_json::{Map, Value, json};
@@ -49,6 +51,46 @@ const PANICS: Game = Game {
         });
     },
 };
+
+/// The tick after which a session of [`MENUS`] is over.
+const SESSION_END: u64 = 5;
+
+/// The end of a session of [`MENUS`] (ADR-0176): in the tick [`SESSION_END`].
+fn session_over(world: &World) -> bool {
+    world.resource::<SimTime>().tick == Tick(SESSION_END + 1)
+}
+
+/// The file [`MENUS`] writes when one of its sessions or a world ends.
+fn session_file(world: &World, reason: OutputReason) -> Result<Vec<GameFile>, String> {
+    Ok(vec![GameFile {
+        folder: "sessions".to_owned(),
+        extension: "txt".to_owned(),
+        bytes: format!(
+            "{reason:?} before tick {}\n",
+            world.resource::<SimTime>().tick.0
+        )
+        .into_bytes(),
+    }])
+}
+
+/// A game with a start menu and a results screen ([`START_MENU`], [`RESULTS_MENU`]), whose
+/// sessions end after tick [`SESSION_END`] (ADR-0176).
+const MENUS: Game = Game {
+    name: "live_menus",
+    description: "a start menu, results and sessions that end after tick 5",
+    content_dir: "unused: the tests pass their own content root",
+    setup: |builder| {
+        let hooks = builder.hooks_mut();
+        hooks.session_ended = Some(session_over);
+        hooks.output = Some(session_file);
+    },
+};
+
+const START_MENU: &str = r#"Screen(menu: (items: [Button(id: "play", label: "PLAY", action: Play)]))
+"#;
+
+const RESULTS_MENU: &str = r#"Screen(menu: (items: [Button(id: "again", label: "AGAIN", action: Play)]))
+"#;
 
 const SCENE: &str = "scenes/range.ron";
 
@@ -133,13 +175,25 @@ impl Live {
 
     /// Starts the server and a session of `game`, before its first frame.
     fn new(game: Game, change: impl FnOnce(SessionOptions, &Path) -> SessionOptions) -> Self {
+        Self::with_files(game, &[], change)
+    }
+
+    /// [`Live::new`] with `files` (content path, text) added to the content folder.
+    fn with_files(
+        game: Game,
+        files: &[(&str, &str)],
+        change: impl FnOnce(SessionOptions, &Path) -> SessionOptions,
+    ) -> Self {
         let dir = tempfile::tempdir().expect("folder");
         for (file, text) in [
             (SCENE, RANGE),
             ("prefabs/player.ron", PLAYER),
             ("materials/grey.ron", GREY),
             ("style/look.ron", LOOK),
-        ] {
+        ]
+        .iter()
+        .chain(files)
+        {
             write(dir.path(), file, text);
         }
         let out = dir.path().join("out");
@@ -590,10 +644,21 @@ fn settings_change_what_the_session_uses_all_or_none() {
         "settings.set",
         json!({
             "sensitivity": 0.5, "fov": 100, "volume": 30, "frame_cap": 240, "vsync": false,
+            "invert_y": true, "crosshair_gap": 6,
             "style.bloom.intensity": 0.7, "style.tonemapper": "aces_fitted",
         }),
     );
     assert_eq!(changed["fov"], 100.0);
+    assert_eq!(changed["sensitivity"], 0.5);
+    // Every setting of the menu, by the name `settings.set` takes (ADR-0176).
+    assert_eq!(
+        (
+            changed["invert_y"].clone(),
+            changed["crosshair_gap"].clone()
+        ),
+        (json!(true), json!(6.0))
+    );
+    assert!(changed["sensitivity_cs2"].is_number() && changed["fov_horizontal"].is_number());
     assert_eq!(changed["style"]["overrides"]["bloom.intensity"], 0.7);
     assert_eq!(
         changed["style"]["values"]["bloom"]["intensity"],
@@ -601,8 +666,18 @@ fn settings_change_what_the_session_uses_all_or_none() {
         "an f32 of the style"
     );
     let session = live.session();
+    // As from the settings menu, sensitivity and inversion reach the world's look settings from
+    // the next world built (ADR-0176): the player's settings hold them now.
+    assert_eq!(
+        session.settings().sensitivity,
+        SensitivitySetting::Valorant(0.5)
+    );
+    assert!(session.settings().invert_y);
     let look = *session.world().resource::<LookSettings>();
-    assert!((look.sensitivity.valorant_sens() - 0.5).abs() < 1e-9);
+    assert!(
+        (look.sensitivity.valorant_sens() - 0.4).abs() < 1e-9 && !look.invert_y,
+        "the world plays on with its own: {look:?}"
+    );
     assert_eq!(session.request().fov_y_degrees, Some(100.0));
     let volume = session
         .world()
@@ -654,6 +729,60 @@ fn settings_change_what_the_session_uses_all_or_none() {
         live.session().render_settings().bloom.intensity,
         ferro_render::Style::default().bloom.intensity,
         "the style of the last frame: none was extracted, so the default"
+    );
+}
+
+#[test]
+fn the_start_menu_and_the_results_stay_and_a_step_stops_where_a_game_ends() {
+    let mut live = Live::with_files(
+        MENUS,
+        &[
+            ("ui/start.ron", START_MENU),
+            ("ui/results.ron", RESULTS_MENU),
+        ],
+        |options, _| SessionOptions {
+            start_menu: true,
+            ..options
+        },
+    );
+    live.advance();
+    assert_eq!(live.session().menus().current(), Some(START));
+    // Only the start menu's own buttons leave it (ADR-0176): `resume` is refused, and `pause`
+    // finds the session already paused.
+    let refused = live.error("resume", json!({}));
+    assert_eq!(refused.code, code::REFUSED, "{}", refused.message);
+    assert!(refused.message.contains("`start`"), "{}", refused.message);
+    let paused = live.ok("pause", json!({}));
+    assert_eq!(
+        (paused["paused"].clone(), paused["next_tick"].clone()),
+        (json!(true), json!(0))
+    );
+    assert_eq!(live.session().menus().current(), Some(START));
+    // A paused session steps; a tick that ends one of the game's sessions writes its file and
+    // opens its results, as in `advance`, and the step stops there.
+    let stepped = live.ok("step", json!({"ticks": 20}));
+    assert_eq!(
+        (stepped["ran"].clone(), stepped["tick"].clone()),
+        (json!(SESSION_END + 1), json!(SESSION_END))
+    );
+    assert_eq!(live.session().menus().current(), Some(RESULTS));
+    let files = live.session().game_files().to_vec();
+    assert_eq!(files.len(), 1, "{files:?}");
+    assert_eq!(
+        fs::read_to_string(&files[0]).expect("the game's file"),
+        format!("SessionEnded before tick {}\n", SESSION_END + 1)
+    );
+    let refused = live.error("resume", json!({}));
+    assert_eq!(refused.code, code::REFUSED, "{}", refused.message);
+    assert!(refused.message.contains("`results`"), "{}", refused.message);
+    // A step asked for on the results runs its ticks; the results stay open.
+    assert_eq!(live.ok("step", json!({"ticks": 2}))["ran"], 2);
+    assert_eq!(live.session().menus().current(), Some(RESULTS));
+    let report = live.finish();
+    assert_eq!(
+        report.game_files.len(),
+        2,
+        "and the world's end at the finish"
     );
 }
 

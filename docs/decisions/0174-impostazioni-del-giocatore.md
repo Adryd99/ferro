@@ -3,6 +3,9 @@
 - Stato: Accettata
 - Data: 2026-11-29
 - Milestone: M9
+- Precisata da: [ADR-0176](0176-agganci-dei-giochi-per-il-gioco-in-finestra.md) (le impostazioni del file come
+  aggancio `live_settings`, base di quelle del giocatore), [ADR-0177](0177-file-delle-impostazioni-del-giocatore.md)
+  (i cambi del menu nel file dell'utente)
 
 ## Contesto
 

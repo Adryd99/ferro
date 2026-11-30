@@ -16,7 +16,7 @@ use serde_json::Value;
 
 /// The state hash of the range after 1000 ticks, on every platform (the same constant as the
 /// trainer's own test, `games/angle_trainer/tests/round_trip.rs`).
-const RANGE_A_HASH_1000: &str = "beb807d9cf83e1ca";
+const RANGE_A_HASH_1000: &str = "767ac64e4240aca9";
 
 fn lines(file: &Path) -> Vec<String> {
     fs::read_to_string(file)

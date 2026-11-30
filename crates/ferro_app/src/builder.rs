@@ -15,6 +15,7 @@ use thiserror::Error;
 
 use crate::app::App;
 use crate::fixed_step::FixedStep;
+use crate::hooks::GameHooks;
 use crate::phase::{Phase, UnknownPhase};
 use crate::schedule::{APPLY_COMMANDS, BoxedSystem, Schedule, SystemInfo, is_valid_name};
 
@@ -134,6 +135,7 @@ pub struct AppBuilder {
     systems: Vec<(SystemInfo, BoxedSystem)>,
     startup: Vec<(String, StartupFn)>,
     restore: Vec<(String, RestoreFn)>,
+    hooks: GameHooks,
     tick_rate: TickRate,
     seed: u64,
     max_catch_up: u32,
@@ -153,6 +155,7 @@ impl AppBuilder {
             systems: Vec::new(),
             startup: Vec::new(),
             restore: Vec::new(),
+            hooks: GameHooks::default(),
             tick_rate: TickRate::DEFAULT,
             seed: 0,
             max_catch_up: FixedStep::DEFAULT_MAX_CATCH_UP,
@@ -297,6 +300,17 @@ impl AppBuilder {
         self
     }
 
+    /// The game's hooks for the runners (ADR-0176): its setup sets the ones it has, the app
+    /// keeps them ([`App::hooks`]).
+    pub fn hooks_mut(&mut self) -> &mut GameHooks {
+        &mut self.hooks
+    }
+
+    /// The hooks set so far.
+    pub fn hooks(&self) -> &GameHooks {
+        &self.hooks
+    }
+
     /// Builds the app: registers and inserts `SimTime` and `WorldRng`, checks the systems and
     /// the restore hooks, runs the startup functions. Fails with every problem found.
     pub fn build(self) -> Result<App, BuildError> {
@@ -305,6 +319,7 @@ impl AppBuilder {
             systems,
             startup,
             restore,
+            hooks,
             tick_rate,
             seed,
             max_catch_up,
@@ -334,6 +349,7 @@ impl AppBuilder {
             world,
             Schedule::new(systems),
             restore,
+            hooks,
             seed,
             FixedStep::new(tick_rate, max_catch_up),
         ))
@@ -357,6 +373,7 @@ impl fmt::Debug for AppBuilder {
             .field("systems", &systems)
             .field("startup", &startup)
             .field("restore", &restore)
+            .field("hooks", &self.hooks)
             .field("tick_rate", &self.tick_rate)
             .field("seed", &self.seed)
             .field("max_catch_up", &self.max_catch_up)

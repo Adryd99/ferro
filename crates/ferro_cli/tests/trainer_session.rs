@@ -1,6 +1,7 @@
-//! The trainer's UI screens in a window session (ADR-0112), without a window: every key of its
-//! HUD has a value, its pause and settings menus drive the session, and the course is played
-//! through the player's eye (ADR-0113).
+//! The trainer's UI screens in a window session (ADR-0112, ADR-0178), without a window: every
+//! key of its HUD has a value in a scene without a session, its pause and settings menus drive
+//! the session, and the course is played through the player's eye (ADR-0113). The start menu,
+//! the results and the history are tested with the trainer (`games/angle_trainer/tests/play.rs`).
 
 use std::time::Duration;
 
@@ -37,29 +38,30 @@ fn the_trainer_hud_and_menus_work_in_a_session() {
     session.advance(Duration::from_millis(20)).expect("advance");
     let size = ScreenSize::new(1920, 1080);
     let hud = session.overlay(size);
+    // The range has neither a session nor a player: the HUD reads none of their keys
+    // (ADR-0178).
     assert!(hud.missing_values.is_empty(), "{:?}", hud.missing_values);
-    let tick: Vec<&str> = hud.texts_of("tick").map(|t| t.text.as_str()).collect();
-    assert_eq!(tick.last(), Some(&"2"));
-    let reaction: Vec<&str> = hud
-        .texts_of("bot_reaction")
-        .map(|t| t.text.as_str())
-        .collect();
-    assert_eq!(reaction.last(), Some(&"reazione 220 ms"));
-    let peek = hud
-        .texts_of("bot_peek")
-        .last()
-        .map(|t| t.text.clone())
-        .expect("the bot's peek");
-    assert!(
-        peek.starts_with("fuori di ") && peek.ends_with(" m"),
-        "{peek}"
-    );
+    let text = |id: &str| -> Vec<String> { hud.texts_of(id).map(|t| t.text.clone()).collect() };
+    for id in ["round", "health", "ammo", "magazine"] {
+        assert!(
+            text(id).is_empty(),
+            "no `{id}` without a session and a player"
+        );
+    }
+    assert!(hud.quads_of("health_panel").next().is_none());
+    assert!(text("hint")[0].starts_with("ESC"), "{:?}", text("hint"));
     assert_eq!(hud.texts_of("recording").count(), 0, "not recording");
     assert!(hud.quads_of("crosshair").count() > 0);
 
     press(&mut session, 30, Key::Escape);
     let pause = texts(&session.overlay(size));
-    for label in ["PAUSA", "RIPRENDI", "IMPOSTAZIONI", "ESCI"] {
+    for label in [
+        "PAUSA",
+        "RIPRENDI",
+        "IMPOSTAZIONI",
+        "TORNA ALL'AVVIO",
+        "ESCI",
+    ] {
         assert!(
             pause.iter().any(|text| text == label),
             "{label} in {pause:?}"
@@ -75,11 +77,15 @@ fn the_trainer_hud_and_menus_work_in_a_session() {
         settings.missing_values
     );
     let shown = texts(&settings);
+    // Without the trainer's settings (`ferro run` gives them): the camera's 70° vertical are
+    // 102° horizontal at 16:9.
     for value in [
         "Sensibilità (Valorant)",
         "0.40",
-        "Campo visivo",
-        "70°",
+        "Sensibilità (CS2)",
+        "1.27",
+        "Campo visivo (16:9)",
+        "102°",
         "100%",
         "< Nessuno >",
         "< Sì >",
@@ -90,22 +96,19 @@ fn the_trainer_hud_and_menus_work_in_a_session() {
             "{value} in {shown:?}"
         );
     }
-    for (time, key) in [
-        (33, Key::ArrowDown),
-        (34, Key::ArrowDown),
-        (35, Key::ArrowDown),
-        (36, Key::ArrowDown),
-        (37, Key::ArrowRight),
-    ] {
-        press(&mut session, time, key);
+    // VSYNC is the thirteenth row.
+    for time in 33..45 {
+        press(&mut session, time, Key::ArrowDown);
     }
+    press(&mut session, 45, Key::ArrowRight);
     assert_eq!(session.take_vsync_change(), Some(false), "vsync off");
-    press(&mut session, 38, Key::ArrowDown);
-    press(&mut session, 39, Key::Enter);
+    press(&mut session, 46, Key::ArrowDown);
+    press(&mut session, 47, Key::Enter);
     assert_eq!(session.menus().current(), Some("pause"), "INDIETRO");
-    // The pause menu kept its focus on IMPOSTAZIONI: ESCI is the next row.
-    press(&mut session, 40, Key::ArrowDown);
-    press(&mut session, 41, Key::Enter);
+    // The pause menu kept its focus on IMPOSTAZIONI: ESCI is two rows down.
+    press(&mut session, 48, Key::ArrowDown);
+    press(&mut session, 49, Key::ArrowDown);
+    press(&mut session, 50, Key::Enter);
     assert!(session.should_quit(), "ESCI");
     let report = session.finish().expect("finish");
     assert_eq!(report.run.completed_ticks, 2);

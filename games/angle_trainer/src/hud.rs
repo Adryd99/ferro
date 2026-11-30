@@ -1,14 +1,21 @@
-//! The values the HUD binds (ADR-0173): plain data read from the simulated state, never
-//! written, that the game in a window gives the HUD's layout every frame (ADR-0080).
+//! The values the HUD binds (ADR-0173, ADR-0178): plain data read from the simulated state,
+//! never written, that the game in a window gives the HUD's layout every frame (ADR-0080)
+//! through its `hud_values` hook (ADR-0176).
+//!
+//! Besides the values of ADR-0173, some flags are always there (`session.active`,
+//! `session.live`, `player.dead`, `feedback.hit`, ...): the HUD shows a node only while its
+//! flag is true (`visible:`), so it reads the keys that a session, a measure or a reserve may
+//! not have only when they have a value.
 
-use ferro_core::{SimTime, Tick};
+use ferro_core::{SimTime, Tick, TickRate};
 use ferro_ecs::{Entity, World};
 use ferro_ui::{Value, Values};
 
 use crate::components::{BotBrain, Health};
+use crate::feedback::{Feedback, HIT_MARKER_MS, HURT_FLASH_MS, KILL_BANNER_MS};
 use crate::session::{RoundOutcome, SessionLength, SessionPhase, SessionPlan, SessionState};
-use crate::stats::SessionStats;
-use crate::weapon::{Weapon, WeaponState, weapon_of};
+use crate::stats::{HEAD, SessionStats};
+use crate::weapon::{Reserve, Weapon, WeaponState, weapon_of};
 
 /// The type of the value of a HUD key: a key always has the same one, whatever the content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,9 +39,11 @@ impl ValueKind {
     }
 }
 
-/// Every key [`values`] can give with the type of its value, in the order of ADR-0173. A key
-/// without a value (no session, nothing measured yet, a reserve that is infinite) is left out,
-/// and the HUD shows its missing placeholder.
+/// Every key [`values`] can give with the type of its value, in the order of ADR-0173 and then
+/// the flags of ADR-0178. A key without a value (no session, nothing measured yet, a reserve
+/// that is infinite) is left out, and the HUD shows its missing placeholder; the flags are
+/// always there, and so are `weapon.reserve_infinite` and `weapon.reloading` (false without a
+/// weapon).
 pub const KEYS: &[(&str, ValueKind)] = &[
     // `waiting`, `live` or `finished`.
     ("session.phase", ValueKind::Text),
@@ -79,6 +88,32 @@ pub const KEYS: &[(&str, ValueKind)] = &[
     ("stats.reaction_ms", ValueKind::Number),
     ("stats.time_to_kill_ms", ValueKind::Number),
     ("stats.placement_error_deg", ValueKind::Number),
+    // The flags of ADR-0178, always there: a session exists and its phase.
+    ("session.active", ValueKind::Bool),
+    ("session.live", ValueKind::Bool),
+    ("session.waiting", ValueKind::Bool),
+    ("session.finished", ValueKind::Bool),
+    // A session of `Seconds(s)` (it has `session.time_left`).
+    ("session.timed", ValueKind::Bool),
+    // A round ended and no other is in progress, and how.
+    ("round.ended", ValueKind::Bool),
+    ("round.kill", ValueKind::Bool),
+    ("round.death", ValueKind::Bool),
+    ("round.timeout", ValueKind::Bool),
+    // There is a player (it has `player.*`) and it is dead.
+    ("player.active", ValueKind::Bool),
+    ("player.dead", ValueKind::Bool),
+    // The player has a weapon (it has `weapon.ammo` and `weapon.magazine`).
+    ("weapon.active", ValueKind::Bool),
+    // The reserve is finite (it has `weapon.reserve`).
+    ("weapon.reserve_finite", ValueKind::Bool),
+    // A hit on a bot in the last 250 ms, on its head; a kill in the last second, with a head
+    // hit; a hit taken in the last 300 ms.
+    ("feedback.hit", ValueKind::Bool),
+    ("feedback.headshot", ValueKind::Bool),
+    ("feedback.kill", ValueKind::Bool),
+    ("feedback.kill_headshot", ValueKind::Bool),
+    ("feedback.hurt", ValueKind::Bool),
 ];
 
 /// The type of the value of `key`, if [`values`] can give it.
@@ -98,6 +133,7 @@ pub fn values(world: &World) -> Values {
         .as_ref()
         .and_then(|state| state.player)
         .or_else(|| ferro_input::controlled_entity(world));
+    flags(world, session, state.as_ref(), player, &mut values);
     if let (Some(session), Some(state)) = (session, &state) {
         session_values(world, session, state, &mut values);
     }
@@ -105,6 +141,81 @@ pub fn values(world: &World) -> Values {
         player_values(world, player, &mut values);
     }
     values
+}
+
+/// The flags of ADR-0178, always set: the session and its phase, the last round's outcome, the
+/// player and its death, the weapon, its reserve and its reload, and the player's feedback.
+fn flags(
+    world: &World,
+    session: Option<Entity>,
+    state: Option<&SessionState>,
+    player: Option<Entity>,
+    values: &mut Values,
+) {
+    let phase = state.map(|state| state.phase);
+    let timed = session
+        .and_then(|session| world.get::<SessionPlan>(session).map(|plan| plan.length))
+        .is_some_and(|length| matches!(length, SessionLength::Seconds(_)));
+    let ended = state
+        .filter(|state| state.phase != SessionPhase::Live)
+        .and_then(|state| state.results.last())
+        .map(|last| last.outcome);
+    values
+        .set("session.active", state.is_some())
+        .set("session.live", phase == Some(SessionPhase::Live))
+        .set("session.waiting", phase == Some(SessionPhase::Waiting))
+        .set("session.finished", phase == Some(SessionPhase::Finished))
+        .set("session.timed", timed)
+        .set("round.ended", ended.is_some())
+        .set("round.kill", ended == Some(RoundOutcome::Kill))
+        .set("round.death", ended == Some(RoundOutcome::Death))
+        .set("round.timeout", ended == Some(RoundOutcome::Timeout));
+    let dead = player
+        .and_then(|player| world.get::<Health>(player).map(|health| !health.is_alive()))
+        .unwrap_or(false);
+    let weapon = player.and_then(|player| weapon_of(world, player));
+    let finite = weapon
+        .and_then(|weapon| match world.get::<WeaponState>(weapon) {
+            Some(state) => Some(state.reserve.is_some()),
+            None => world
+                .get::<Weapon>(weapon)
+                .map(|weapon| matches!(weapon.reserve, Reserve::Rounds(_))),
+        })
+        .unwrap_or(false);
+    // `weapon.reloading` and `weapon.reserve_infinite` are false without a weapon; the
+    // weapon's values replace them ([`player_values`]).
+    values
+        .set("player.active", player.is_some())
+        .set("player.dead", dead)
+        .set("weapon.active", weapon.is_some())
+        .set("weapon.reserve_finite", finite)
+        .set("weapon.reserve_infinite", false)
+        .set("weapon.reloading", false);
+    let feedback = player
+        .and_then(|player| {
+            world
+                .get::<Feedback>(player)
+                .map(|feedback| feedback.clone())
+        })
+        .unwrap_or_default();
+    let (now, rate) = world
+        .get_resource::<SimTime>()
+        .map_or((Tick(0), TickRate::DEFAULT), |time| (time.tick, time.rate));
+    let recent = |at: Option<Tick>, window: u32| Feedback::recent(at, now, window, rate);
+    let hit = recent(feedback.hit, HIT_MARKER_MS);
+    let kill = recent(feedback.kill, KILL_BANNER_MS);
+    values
+        .set("feedback.hit", hit)
+        .set(
+            "feedback.headshot",
+            hit && feedback.hit_part.as_deref() == Some(HEAD),
+        )
+        .set("feedback.kill", kill)
+        .set(
+            "feedback.kill_headshot",
+            kill && feedback.kill_part.as_deref() == Some(HEAD),
+        )
+        .set("feedback.hurt", recent(feedback.hurt, HURT_FLASH_MS));
 }
 
 /// Seconds from the tick about to run to `end`, at least 0 (0 in a world without a clock).
@@ -213,10 +324,21 @@ fn player_values(world: &World, player: Entity, values: &mut Values) {
     let Some(weapon) = weapon_of(world, player) else {
         return;
     };
-    if let Some(definition) = world.get::<Weapon>(weapon) {
+    let definition = world.get::<Weapon>(weapon).map(|weapon| weapon.clone());
+    if let Some(definition) = &definition {
         values.set("weapon.magazine", definition.magazine.get());
     }
-    if let Some(state) = world.get::<WeaponState>(weapon) {
+    // Before its first tick a weapon has no state yet: it is full (the trigger gives it a full
+    // magazine then, ADR-0170).
+    let state = world
+        .get::<WeaponState>(weapon)
+        .map(|state| state.clone())
+        .or_else(|| {
+            definition
+                .as_ref()
+                .map(|definition| WeaponState::full(definition, Tick(0)))
+        });
+    if let Some(state) = state {
         values
             .set("weapon.ammo", state.ammo)
             .set("weapon.reloading", state.reload_until.is_some())
@@ -237,6 +359,7 @@ mod tests {
 
     use super::{KEYS, ValueKind, kind_of, values};
     use crate::components::{BotBrain, Health, Peek};
+    use crate::feedback::Feedback;
     use crate::session::tests_support::live_state;
     use crate::session::{SessionLength, SessionPhase, SessionPlan, SessionState};
     use crate::stats::{FirstShot, RoundStats, SessionStats, StatsSummary};
@@ -370,6 +493,15 @@ mod tests {
         assert_eq!(values.number("stats.accuracy"), Some(50.0));
         assert_eq!(values.value("stats.reaction_ms"), None, "nothing measured");
         assert_eq!(values.number("stats.rounds"), Some(2.0));
+        for (flag, on) in [
+            ("session.active", true),
+            ("session.live", true),
+            ("session.waiting", false),
+            ("session.timed", true),
+            ("round.ended", false),
+        ] {
+            assert_eq!(values.value(flag), Some(Value::Bool(on)), "{flag}");
+        }
         assert_listed(&values);
         // Between rounds: the time to the next one and the last outcome.
         let session = world.query::<&SessionState>().entities()[0];
@@ -393,7 +525,120 @@ mod tests {
             Some(Value::Text("death".into()))
         );
         assert_eq!(waiting.value("session.round_time_left"), None);
+        for (flag, on) in [
+            ("session.live", false),
+            ("session.waiting", true),
+            ("round.ended", true),
+            ("round.death", true),
+            ("round.kill", false),
+        ] {
+            assert_eq!(waiting.value(flag), Some(Value::Bool(on)), "{flag}");
+        }
         assert_listed(&waiting);
+    }
+
+    #[test]
+    fn flags_are_always_there_and_follow_the_feedback() {
+        let (mut world, player, _) = world();
+        let flags = [
+            "session.active",
+            "session.live",
+            "session.waiting",
+            "session.finished",
+            "session.timed",
+            "round.ended",
+            "round.kill",
+            "round.death",
+            "round.timeout",
+            "player.dead",
+            "feedback.hit",
+            "feedback.headshot",
+            "feedback.kill",
+            "feedback.kill_headshot",
+            "feedback.hurt",
+        ];
+        let quiet = values(&world);
+        for flag in flags {
+            assert_eq!(quiet.value(flag), Some(Value::Bool(false)), "{flag}");
+        }
+        assert_eq!(
+            quiet.value("weapon.reserve_finite"),
+            Some(Value::Bool(true)),
+            "the test rifle has 4 rounds in reserve"
+        );
+        for flag in ["player.active", "weapon.active"] {
+            assert_eq!(quiet.value(flag), Some(Value::Bool(true)), "{flag}");
+        }
+        assert_listed(&quiet);
+        world
+            .insert(
+                player,
+                Feedback {
+                    hit: Some(Tick(10)),
+                    hit_part: Some("head".into()),
+                    kill: Some(Tick(10)),
+                    kill_part: Some("head".into()),
+                    hurt: Some(Tick(5)),
+                },
+            )
+            .expect("feedback");
+        world.resource_mut::<SimTime>().tick = Tick(11);
+        let now = values(&world);
+        for flag in [
+            "feedback.hit",
+            "feedback.headshot",
+            "feedback.kill",
+            "feedback.kill_headshot",
+            "feedback.hurt",
+        ] {
+            assert_eq!(now.value(flag), Some(Value::Bool(true)), "{flag}");
+        }
+        // 90 ticks later (703 ms): the hit marker (32 ticks) and the flash (39) are over, the
+        // kill banner (128) is not.
+        world.resource_mut::<SimTime>().tick = Tick(100);
+        let later = values(&world);
+        assert_eq!(later.value("feedback.hit"), Some(Value::Bool(false)));
+        assert_eq!(later.value("feedback.hurt"), Some(Value::Bool(false)));
+        assert_eq!(
+            later.value("feedback.kill_headshot"),
+            Some(Value::Bool(true))
+        );
+        world.get_mut::<Health>(player).expect("health").take(100);
+        assert_eq!(values(&world).value("player.dead"), Some(Value::Bool(true)));
+    }
+
+    #[test]
+    fn without_a_player_only_the_flags_are_given_all_false() {
+        let mut world = World::new();
+        world.insert_resource(SimTime::new(TickRate::DEFAULT));
+        let values = values(&world);
+        let always = [
+            "session.active",
+            "session.live",
+            "session.waiting",
+            "session.finished",
+            "session.timed",
+            "round.ended",
+            "round.kill",
+            "round.death",
+            "round.timeout",
+            "player.active",
+            "player.dead",
+            "weapon.active",
+            "weapon.reserve_finite",
+            "weapon.reserve_infinite",
+            "weapon.reloading",
+            "feedback.hit",
+            "feedback.headshot",
+            "feedback.kill",
+            "feedback.kill_headshot",
+            "feedback.hurt",
+        ];
+        for key in always {
+            assert_eq!(values.value(key), Some(Value::Bool(false)), "{key}");
+        }
+        assert_eq!(values.0.len(), always.len(), "nothing else: {:?}", values.0);
+        assert_listed(&values);
     }
 
     #[test]

@@ -40,6 +40,9 @@
 //! - [`live`] is the live protocol of a session (ADR-0210): JSON-RPC 2.0 on `127.0.0.1` with a
 //!   per-run token in `live.json`, served by the session between two ticks; [`assign`] is the
 //!   `--set` syntax that its `state.set` shares with the CLI.
+//! - [`hooks`] are what a game gives the runners besides its systems (ADR-0176): its live
+//!   settings, its HUD values, the end of its sessions with the files to write, and what its
+//!   start menu chooses; the game's setup registers them on the builder.
 //!
 //! ```
 //! use ferro_app::{App, Phase, RunOptions, run_headless};
@@ -68,6 +71,7 @@ mod fixed_step;
 mod game;
 pub mod gameplay;
 mod headless;
+pub mod hooks;
 pub mod live;
 pub mod output;
 mod phase;
@@ -88,6 +92,7 @@ pub use game::{Game, PROPAGATE_TRANSFORMS, SceneApp, SceneAppError, SceneId, add
 pub use headless::{
     HeadlessRun, IssueKind, RunIssue, RunOptions, RunReport, SystemSummary, run_headless,
 };
+pub use hooks::{GameFile, GameHooks, LiveSettings, OutputReason};
 pub use output::{EventLine, FrameLine, MetricsEntry, MetricsLine, OutputError, TickHash};
 pub use phase::{Phase, UnknownPhase};
 pub use recorder::RunRecorder;

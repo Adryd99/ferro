@@ -39,15 +39,18 @@ const WALK_TICKS: u64 = 384;
 /// `d1d0548c84bca70a` became `df3d5f0b091cbdb2` with the `Environment` change and the eye's
 /// camera of ADR-0113, `5987547d5db2eed9` when the player got its health and its rifle
 /// (ADR-0170), `3164ccbf80999039` with both, `71128d8197934d5f` with the player's shot effects
-/// and the course's floor decal and smoke column of M8 (ADR-0156), and this with the course's
-/// light probes (ADR-0192).
-const WALK_HASH: &str = "c7c8e1eaecfa61c4";
+/// and the course's floor decal and smoke column of M8 (ADR-0156); on two branches then
+/// `c7c8e1eaecfa61c4` with the course's light probes (ADR-0192) and `36b06e9303a8c89b` with the
+/// eye's `AudioListener` (ADR-0179) and the bot's highlight (ADR-0180); this is the hash with
+/// all of them.
+const WALK_HASH: &str = "36b06e9303a8c89b";
 
 /// Hash of the per-tick hashes of the walk, in order; Windows and Linux must agree (M5's
 /// `d2f7211226497796`, `eeff30ac845eb3f3` after ADR-0113, `25502d90b72ee948` with the rifle,
-/// `023561c801c4345a` with both, `e4220d502d0efc72` with the effects of M8, then the light
-/// probes of ADR-0192).
-const WALK_CHAIN: &str = "ae86d875fdb7c8d9";
+/// `023561c801c4345a` with both, `e4220d502d0efc72` with the effects of M8; on two branches
+/// then `ae86d875fdb7c8d9` with the light probes of ADR-0192 and `4ca6b8a630b51609` with the
+/// listener of ADR-0179 and the bot's highlight; this is the chain with all of them).
+const WALK_CHAIN: &str = "4ca6b8a630b51609";
 
 fn script() -> ScriptedInput {
     ScriptedInput::new(TickRate::DEFAULT, LookSettings::default())

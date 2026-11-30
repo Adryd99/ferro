@@ -1,0 +1,45 @@
+// ui/start.ron: the trainer's start menu, open before the first tick of `ferro run`
+// (ADR-0176, ADR-0178). `start.scene` is the scene GIOCA builds: the standard session of the
+// training map or a drill of one angle. `start.difficulty` is the bot's preset: the scene's own
+// (empty) or one of `difficulty/`, which replaces the scene's bot except its peeks (a drill keeps
+// its one peek, the map its mix). Left and right change a choice, Enter on GIOCA plays; Esc does
+// nothing here. A recorded session (`ferro record`) never opens this menu.
+Screen(
+    nodes: [
+        Rect(id: "backdrop", color: "#0B0F14F0"),
+        Text(id: "title", anchor: Center, offset: (0, -300), text: Literal("TRAINER ANGOLI"), font_size: 76,
+             bold: true, shadow: "#000000B3"),
+        Text(id: "subtitle", anchor: Center, offset: (0, -232),
+             text: Literal("pulisci gli angoli prima che il bot ti veda"), font_size: 22, color: "#9AA4AF"),
+        Text(id: "hint", anchor: Center, offset: (0, 330),
+             text: Literal("SU / GIÙ per scegliere   SINISTRA / DESTRA per cambiare   INVIO per confermare"),
+             font_size: 18, color: "#9AA4AF"),
+    ],
+    menu: (
+        anchor: Center,
+        offset: (0, 60),
+        item_size: (760, 60),
+        spacing: 10,
+        font_size: 26,
+        items: [
+            Choice(id: "scene", label: "Allenamento", key: "start.scene", options: [
+                (label: "Sessione standard", value: Text("scenes/trainer_map.ron")),
+                (label: "Drill: wide", value: Text("scenes/drills/wide.ron")),
+                (label: "Drill: jiggle", value: Text("scenes/drills/jiggle.ron")),
+                (label: "Drill: shoulder", value: Text("scenes/drills/shoulder.ron")),
+                (label: "Drill: hold", value: Text("scenes/drills/hold.ron")),
+                (label: "Drill: duello", value: Text("scenes/drills/duel.ron")),
+            ]),
+            Choice(id: "difficulty", label: "Difficoltà del bot", key: "start.difficulty", options: [
+                (label: "Della scena", value: Text("")),
+                (label: "Facile", value: Text("difficulty/easy.ron")),
+                (label: "Media", value: Text("difficulty/medium.ron")),
+                (label: "Difficile", value: Text("difficulty/hard.ron")),
+                (label: "Pro", value: Text("difficulty/pro.ron")),
+            ]),
+            Button(id: "play", label: "GIOCA", action: Play),
+            Button(id: "settings", label: "IMPOSTAZIONI", action: Open("settings")),
+            Button(id: "quit", label: "ESCI", action: Quit),
+        ],
+    ),
+)

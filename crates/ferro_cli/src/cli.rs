@@ -337,11 +337,31 @@ mod tests {
         assert_eq!(args.play.scene, "scenes/range_a.ron");
         assert_eq!(args.out, PathBuf::from("out"));
         assert_eq!(args.record, Some(PathBuf::from("session.input.ron")));
-        assert_eq!((args.play.frame_cap, args.play.no_vsync), (240, true));
+        assert_eq!((args.play.frame_cap, args.play.no_vsync), (Some(240), true));
         assert_eq!(args.play.sensitivity, Some(0.35));
         assert_eq!(args.play.size.to_string(), "1280x720");
-        assert_eq!(args.play.volume, 100.0);
-        assert!(!args.play.no_reload && !args.play.fullscreen);
+        // Without `--volume`, `--fov` and `--settings` the player's file decides (ADR-0177).
+        assert_eq!((args.play.volume, args.play.fov), (None, None));
+        assert_eq!(args.play.settings, None);
+        assert!(!args.play.no_reload && !args.play.fullscreen && !args.play.no_start_menu);
+
+        let cli = Cli::try_parse_from([
+            "ferro",
+            "run",
+            "s.ron",
+            "--settings",
+            "me.ron",
+            "--no-start-menu",
+            "--volume",
+            "40",
+        ])
+        .expect("valid command line");
+        let Some(Command::Run(args)) = cli.command else {
+            panic!("expected run");
+        };
+        assert_eq!(args.play.settings, Some(PathBuf::from("me.ron")));
+        assert!(args.play.no_start_menu);
+        assert_eq!(args.play.volume, Some(40.0));
 
         let cli = Cli::try_parse_from(["ferro", "record", "s.ron", "--out", "a.input.ron"])
             .expect("valid command line");

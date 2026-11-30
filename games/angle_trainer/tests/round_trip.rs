@@ -113,9 +113,9 @@ fn the_bot_peeks_and_its_children_follow() {
 /// the engine's subsystems added their resources to every game's state (ADR-0140),
 /// `cd02602291d2ff35` when the bots got their hitboxes (the volumes drawn for them) and with them
 /// a pose history (ADR-0121), `18e8268d4afcdc23` when the range got its two cameras
-/// (ADR-0110), and `cfdf40f6fb901b76` when the scene `Environment` lost its ambient light and
-/// got its skies (ADR-0113).
-const RANGE_A_HASH_1000: &str = "beb807d9cf83e1ca";
+/// (ADR-0110), `cfdf40f6fb901b76` when the scene `Environment` lost its ambient light and
+/// got its skies (ADR-0113), and `beb807d9cf83e1ca` until the bots got their highlight (ADR-0180).
+const RANGE_A_HASH_1000: &str = "767ac64e4240aca9";
 
 #[test]
 fn range_a_has_the_same_hash_on_every_platform() {

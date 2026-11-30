@@ -5,11 +5,14 @@
 // meets on screen: the head is the drawn sphere (y 1.48 to 1.76), and the body and the legs
 // split the drawn body box (0.44 x 1.5 x 0.3 m, y 0 to 1.5) at 0.75 m. The box hides the bottom
 // 2 cm of the sphere, and the nearest volume wins, so the visible chin is head (ADR-0121). The
-// damage multipliers are those of a tactical shooter.
+// damage multipliers are those of a tactical shooter. The highlight (ADR-0101) draws the enemy
+// outline of a tactical shooter around the body, head and rifle. A dead bot falls over and loses
+// its hitboxes and its highlight until a round stands it up again (ADR-0180).
 Prefab(
     components: {
         "Health": (max: 150),
         "BotBrain": (reaction_ms: 250, peek: Jiggle),
+        "Highlight": (color: (2.0, 1.6, 0.1), tint: 0.0, outline_px: 2.0),
         "Hitboxes": (parts: [
             (name: "head", shape: Sphere(radius: 0.14),
              offset: (translation: (0, 1.62, 0)), damage_multiplier: 4.0),

@@ -1,0 +1,24 @@
+// scenarios/dead_player_stays.ron: a dead player can neither move nor shoot until the next round
+// (ADR-0180). In scenes/drills/duel.ron the bot kills the passive player in tick 175 (as in
+// scenarios/bot_kills_passive_player.ron). From tick 180 the player holds forward for half a
+// second and fires twice: the idle intent keeps the body where it died (the start, at the
+// origin), and the trigger drops both presses, so the magazine stays full.
+Scenario(
+    scene: "scenes/drills/duel.ron",
+    seed: 3,
+    input: Script([
+        (tick: 180, action: MoveForward, hold_ticks: 64),
+        (tick: 190, look_at: "bot_1/head", action: Fire),
+        (tick: 210, look_at: "bot_1/head", action: Fire),
+    ]),
+    run_ticks: 260,
+    expect: [
+        Event(kind: "Kill", by: "bot_1", entity: "player", within_ticks: (175, 175)),
+        At(tick: 175, entity: "player", check: "Health.current == 0"),
+        At(tick: 200, entity: "player", check: "MoveIntent.forward == 0 && MoveIntent.jump == false"),
+        At(tick: 259, entity: "player", check: "Transform.translation[0] == 0 && Transform.translation[2] == 0"),
+        At(tick: 259, entity: "player/weapon", check: "WeaponState.ammo == 25"),
+        At(tick: 259, entity: "player", check: "Health.current == 0"),
+        NoErrors,
+    ],
+)

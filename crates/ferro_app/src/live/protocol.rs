@@ -38,8 +38,24 @@ pub const METHODS: [&str; 11] = [
     "step",
 ];
 
-/// The settings `settings.set` takes besides the style values (`style.<field path>`).
-pub const SETTINGS: [&str; 5] = ["sensitivity", "fov", "volume", "frame_cap", "vsync"];
+/// The settings `settings.set` takes besides the style values (`style.<field path>`): every key
+/// of the settings menu without its `settings.` prefix (`crate::session::KEYS`, ADR-0176).
+pub const SETTINGS: [&str; 14] = [
+    "sensitivity",
+    "sensitivity_cs2",
+    "invert_y",
+    "fov",
+    "fov_horizontal",
+    "volume",
+    "frame_cap",
+    "vsync",
+    "crosshair_color",
+    "crosshair_thickness",
+    "crosshair_length",
+    "crosshair_gap",
+    "crosshair_dot",
+    "crosshair_outline",
+];
 
 /// Prefix of the style values of `settings.set` (`style.bloom.intensity`).
 pub const STYLE_PREFIX: &str = "style.";
@@ -664,7 +680,9 @@ pub(crate) fn version() -> Value {
 mod tests {
     use serde_json::{Value, json};
 
-    use super::{Action, Call, Entry, Id, Incoming, MAX_BATCH, RpcError, code, read_line};
+    use super::{
+        Action, Call, Entry, Id, Incoming, MAX_BATCH, RpcError, SETTINGS, code, read_line,
+    };
     use crate::render::View;
 
     const TOKEN: &str = "0123456789abcdef0123456789abcdef";
@@ -788,6 +806,26 @@ mod tests {
         assert!(call("screenshot", json!({"view": "shiny"})).is_err());
         assert!(call("screenshot", json!({"width": 0})).is_err());
         assert!(call("screenshot", json!({"camera": "cam", "ui": true})).is_err());
+    }
+
+    #[test]
+    fn the_settings_are_those_of_the_menu() {
+        let menu: Vec<&str> = crate::session::KEYS
+            .iter()
+            .map(|key| key.strip_prefix("settings.").unwrap_or(key))
+            .collect();
+        assert_eq!(
+            SETTINGS.to_vec(),
+            menu,
+            "settings.set takes every key of the menu"
+        );
+        assert!(
+            call(
+                "settings.set",
+                json!({"crosshair_gap": 3, "invert_y": true})
+            )
+            .is_ok()
+        );
     }
 
     #[test]

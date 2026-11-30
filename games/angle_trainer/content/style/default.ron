@@ -3,7 +3,7 @@
 // left out to keep its default; scenes name this file with `style: "style/default.ron"`.
 Style(
     // Exposure correction in stops, -16 to 16.
-    exposure_ev: 0.0,
+    exposure_ev: -0.8,
     // Display curve: agx (neutral, provisional default), aces_fitted, none.
     tonemapper: agx,
     // Multiplier of the indirect light (sky or HDR environment, light probes), 0 to 16.

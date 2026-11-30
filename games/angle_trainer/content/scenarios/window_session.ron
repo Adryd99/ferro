@@ -1,0 +1,28 @@
+// scenarios/window_session.ron: a session played in the window session and recorded as `ferro
+// record` records it (M9, ADR-0112): recordings/window_session.input.ron is the scripted hand of
+// tests/window_session.rs on the training map, with frames of uneven length and inputs between
+// ticks. In round 1 the player strafes right and counter-strafes (ticks 198 to 218), flicks to
+// the bot's head and kills it with one headshot in tick 343, then reloads and jumps in tick 345;
+// in round 2 it strafes again, kills with a headshot in tick 686 and clicks again in tick 687,
+// within the rifle's fire interval: the trigger drops that press. The recording replays here as
+// it played, so the expectations are the session's; the test of the recording checks the hash
+// of every tick against the window session's own.
+Scenario(
+    scene: "scenes/trainer_map.ron",
+    seed: 9,
+    input: Recording("recordings/window_session.input.ron"),
+    run_ticks: 760,
+    expect: [
+        At(tick: 214, entity: "player", check: "MoveIntent.right == 1"),
+        At(tick: 216, entity: "player", check: "MoveIntent.right == -1"),
+        Event(kind: "Kill", by: "player", entity: "bot_1", within_ticks: (343, 343)),
+        At(tick: 343, entity: "bot_1", check: "Fallen.tick == 343"),
+        Event(kind: "ReloadStarted", by: "player", within_ticks: (345, 345)),
+        At(tick: 365, entity: "player", check: "Transform.translation[1] > 0.5"),
+        Event(kind: "Kill", by: "player", entity: "bot_1", within_ticks: (686, 686)),
+        At(tick: 686, entity: "session", check: "SessionState.round == 2 && SessionState.kills == 2 && SessionState.deaths == 0"),
+        At(tick: 759, entity: "session", check: "SessionStats.summary.rounds == 2 && SessionStats.summary.shots == 2 && SessionStats.summary.headshots == 2"),
+        At(tick: 759, entity: "player/weapon", check: "WeaponState.ammo == 24"),
+        NoErrors,
+    ],
+)

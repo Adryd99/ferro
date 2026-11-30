@@ -8,6 +8,8 @@ publish.workspace = true
 
 [dependencies]
 ferro_app.workspace = true
+# The requests of the trainer's sounds (`PlaySound`, ADR-0179); the backend is the engine's.
+ferro_audio.workspace = true
 ferro_core.workspace = true
 ferro_ecs.workspace = true
 # The trainer reads the player's input frame (its weapon's trigger), the physics (the bots'
@@ -28,6 +30,8 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+# The adapter request of the offscreen captures of the trainer's screens (tests/screens_gpu.rs).
+ferro_render.workspace = true
 # The scenario runner runs the trainer's scenarios in its own tests (ADR-0160).
 ferro_testkit.workspace = true
 tempfile.workspace = true

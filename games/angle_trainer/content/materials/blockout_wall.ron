@@ -2,8 +2,8 @@
 // a soft rim, like the clean walls of a tactical shooter's blockout.
 Material(
     model: StandardPbr,
-    albedo_tint: (0.82, 0.8, 0.76),
+    albedo_tint: (0.66, 0.58, 0.47),
     roughness_scale: 0.95,
     metallic_scale: 0.0,
-    style: StyleParams(rim: 0.12, wrap: 0.25, specular_clamp: 0.5, saturation: 0.95),
+    style: StyleParams(rim: 0.15, wrap: 0.3, specular_clamp: 0.5, saturation: 1.0),
 )

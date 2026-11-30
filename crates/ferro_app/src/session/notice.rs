@@ -7,6 +7,13 @@ use std::collections::BTreeMap;
 /// Lines of the panel at most; the rest is summarized.
 pub const MAX_LINES: usize = 12;
 
+/// Characters of a line of the panel at most: a longer line wraps at its last space before
+/// them (the panel's text, 20 reference pixels high, fits about 180 across 1920).
+pub const WRAP_COLUMNS: usize = 150;
+
+/// The indentation of the lines a long line wraps into.
+const WRAP_INDENT: &str = "    ";
+
 /// One problem: a title and its details (diagnostics with file, line and field).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notice {
@@ -67,8 +74,9 @@ impl Notices {
         self.entries.keys().map(String::as_str).collect()
     }
 
-    /// The text of the panel: every title with its indented details, at most [`MAX_LINES`]
-    /// lines, then how many more lines there are.
+    /// The text of the panel: every title with its indented details, lines longer than
+    /// [`WRAP_COLUMNS`] wrapped, at most [`MAX_LINES`] lines, then how many more lines there
+    /// are.
     pub fn text(&self) -> String {
         let lines: Vec<String> = self
             .entries
@@ -77,6 +85,7 @@ impl Notices {
                 std::iter::once(notice.title.clone())
                     .chain(notice.lines.iter().map(|line| format!("  {line}")))
             })
+            .flat_map(|line| wrap(&line))
             .collect();
         if lines.len() <= MAX_LINES {
             return lines.join("\n");
@@ -88,9 +97,40 @@ impl Notices {
     }
 }
 
+/// `line` (and every line inside it) cut into lines of at most [`WRAP_COLUMNS`] characters, at
+/// the last space before the limit (anywhere, without one); the lines after the first are
+/// indented with [`WRAP_INDENT`].
+fn wrap(line: &str) -> Vec<String> {
+    let mut wrapped = Vec::new();
+    for part in line.split('\n') {
+        let mut rest = part;
+        let mut first = true;
+        loop {
+            let indent = if first { "" } else { WRAP_INDENT };
+            let room = WRAP_COLUMNS - indent.len();
+            let Some((limit, _)) = rest.char_indices().nth(room) else {
+                wrapped.push(format!("{indent}{rest}"));
+                break;
+            };
+            // The last space that leaves some text before it (not a detail's leading indent).
+            let cut = rest[..limit]
+                .rfind(' ')
+                .filter(|&at| !rest[..at].trim().is_empty())
+                .unwrap_or(limit);
+            wrapped.push(format!("{indent}{}", &rest[..cut]));
+            rest = rest[cut..].trim_start_matches(' ');
+            first = false;
+            if rest.is_empty() {
+                break;
+            }
+        }
+    }
+    wrapped
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{MAX_LINES, Notice, Notices};
+    use super::{MAX_LINES, Notice, Notices, WRAP_COLUMNS};
 
     fn notice(title: &str, lines: &[&str]) -> Notice {
         Notice {
@@ -122,6 +162,39 @@ mod tests {
         assert!(notices.clear("extract"));
         assert!(!notices.clear("extract"));
         assert!(notices.contains("reload:materials/bot_red.ron"));
+    }
+
+    #[test]
+    fn long_lines_wrap_at_a_space() {
+        let mut notices = Notices::default();
+        let words = "word ".repeat(40); // 200 characters
+        let path = format!("C:/{}", "x".repeat(200));
+        notices.set("long", notice(words.trim_end(), &[path.as_str(), "short"]));
+        let text = notices.text();
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(
+            lines
+                .iter()
+                .all(|line| line.chars().count() <= WRAP_COLUMNS),
+            "{lines:#?}"
+        );
+        assert_eq!(
+            lines[0],
+            "word ".repeat(30).trim_end(),
+            "cut at the last space"
+        );
+        assert_eq!(lines[1], format!("    {}", "word ".repeat(10).trim_end()));
+        assert!(lines[2].starts_with("  C:/xxx"), "a detail without spaces");
+        assert_eq!(lines[2].chars().count(), WRAP_COLUMNS, "cut anywhere");
+        assert!(lines[3].starts_with("    xxx"), "{}", lines[3]);
+        assert_eq!(*lines.last().expect("lines"), "  short");
+        // Every character is still there, in order.
+        let joined: String = lines.concat().chars().filter(|c| *c != ' ').collect();
+        let expected: String = format!("{words}{path}short")
+            .chars()
+            .filter(|c| *c != ' ')
+            .collect();
+        assert_eq!(joined, expected);
     }
 
     #[test]

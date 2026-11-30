@@ -1,0 +1,76 @@
+// ui/results.ron: the results of a session, opened by the runner when the session ends
+// (ADR-0176, ADR-0178). The values are the session's summary (`SessionStats.summary`, ADR-0173,
+// through the trainer's `stats.*` and `session.*` keys) and the file of its history in the run's
+// output folder (`run.saved_file`). A measure no round had shows `--`. GIOCA ANCORA plays the
+// same choices again; Esc does nothing here.
+Screen(
+    nodes: [
+        Rect(id: "summary_backdrop", color: "#0B0F14FF"),
+        Text(id: "summary_title", anchor: Center, offset: (0, -380), text: Literal("SESSIONE FINITA"), font_size: 64,
+             bold: true, shadow: "#000000B3"),
+
+        // The rounds and how they ended.
+        Text(id: "summary_rounds_label", anchor: Center, offset: (-300, -290), text: Literal("ROUND"), font_size: 16,
+             color: "#9AA4AF"),
+        Text(id: "summary_rounds", anchor: Center, offset: (-300, -256), text: Bind(key: "stats.rounds", format: "{}"),
+             font_size: 36, bold: true),
+        Text(id: "summary_kills_label", anchor: Center, offset: (-100, -290), text: Literal("UCCISI"), font_size: 16,
+             color: "#9AA4AF"),
+        Text(id: "summary_kills", anchor: Center, offset: (-100, -256), text: Bind(key: "session.kills", format: "{}"),
+             font_size: 36, bold: true, color: "#7CF29A"),
+        Text(id: "summary_deaths_label", anchor: Center, offset: (100, -290), text: Literal("MORTI"), font_size: 16,
+             color: "#9AA4AF"),
+        Text(id: "summary_deaths", anchor: Center, offset: (100, -256), text: Bind(key: "session.deaths", format: "{}"),
+             font_size: 36, bold: true, color: "#FF8A95"),
+        Text(id: "summary_timeouts_label", anchor: Center, offset: (300, -290), text: Literal("SCADUTI"), font_size: 16,
+             color: "#9AA4AF"),
+        Text(id: "summary_timeouts", anchor: Center, offset: (300, -256), text: Bind(key: "session.timeouts", format: "{}"),
+             font_size: 36, bold: true, color: "#F5D76E"),
+
+        // Aim.
+        Text(id: "summary_accuracy_label", anchor: Center, offset: (-300, -190), text: Literal("PRECISIONE"),
+             font_size: 16, color: "#9AA4AF"),
+        Text(id: "summary_accuracy", anchor: Center, offset: (-300, -156), text: Bind(key: "stats.accuracy", format: "{:.0}%"),
+             font_size: 36, bold: true),
+        Text(id: "summary_first_shot_label", anchor: Center, offset: (0, -190), text: Literal("PRIMO COLPO A SEGNO"),
+             font_size: 16, color: "#9AA4AF"),
+        Text(id: "summary_first_shot", anchor: Center, offset: (0, -156),
+             text: Bind(key: "stats.first_shot_accuracy", format: "{:.0}%"), font_size: 36, bold: true),
+        Text(id: "summary_headshots_label", anchor: Center, offset: (300, -190), text: Literal("COLPI ALLA TESTA"),
+             font_size: 16, color: "#9AA4AF"),
+        Text(id: "summary_headshots", anchor: Center, offset: (300, -156),
+             text: Bind(key: "stats.headshot_rate", format: "{:.0}%"), font_size: 36, bold: true),
+
+        // Times and the crosshair at the peek: means over the rounds that measured them.
+        Text(id: "summary_reaction_label", anchor: Center, offset: (-300, -90), text: Literal("REAZIONE MEDIA"),
+             font_size: 16, color: "#9AA4AF"),
+        Text(id: "summary_reaction", anchor: Center, offset: (-300, -56), text: Bind(key: "stats.reaction_ms", format: "{:.0} ms"),
+             font_size: 36, bold: true),
+        Text(id: "summary_time_to_kill_label", anchor: Center, offset: (0, -90), text: Literal("TEMPO PER UCCIDERE"),
+             font_size: 16, color: "#9AA4AF"),
+        Text(id: "summary_time_to_kill", anchor: Center, offset: (0, -56),
+             text: Bind(key: "stats.time_to_kill_ms", format: "{:.0} ms"), font_size: 36, bold: true),
+        Text(id: "summary_placement_label", anchor: Center, offset: (300, -90), text: Literal("ERRORE MIRINO"),
+             font_size: 16, color: "#9AA4AF"),
+        Text(id: "summary_placement", anchor: Center, offset: (300, -56),
+             text: Bind(key: "stats.placement_error_deg", format: "{:.1}°"), font_size: 36, bold: true),
+
+        // Where the history was written.
+        Text(id: "summary_history_label", anchor: Center, offset: (0, 8), text: Literal("STORICO SALVATO IN"), font_size: 14,
+             color: "#9AA4AF", visible: "run.saved"),
+        Text(id: "summary_history", anchor: Center, offset: (0, 32), text: Bind(key: "run.saved_file", format: "{}"),
+             font_size: 18, color: "#C8CDD2", visible: "run.saved"),
+    ],
+    menu: (
+        anchor: Center,
+        offset: (0, 220),
+        item_size: (520, 60),
+        spacing: 10,
+        font_size: 28,
+        items: [
+            Button(id: "again", label: "GIOCA ANCORA", action: Play),
+            Button(id: "start", label: "TORNA ALL'AVVIO", action: Custom("start")),
+            Button(id: "quit", label: "ESCI", action: Quit),
+        ],
+    ),
+)

@@ -1,20 +1,23 @@
-// ui/pause.ron: the trainer's pause menu, opened with Esc in `ferro run` (ADR-0080, ADR-0112).
-// Drawn over the HUD and the paused game; Esc or Backspace go back to the game.
+// ui/pause.ron: the trainer's pause menu, opened with Esc in `ferro run` (ADR-0080, ADR-0112,
+// ADR-0176). Drawn over the HUD and the paused game, above the round's panel of the HUD (which
+// stays visible under the dim); Esc or Backspace go back to the game. TORNA ALL'AVVIO
+// (`Custom("start")`) leaves the session for the start menu; the next GIOCA builds a new world.
 Screen(
     nodes: [
-        Rect(id: "dim", color: "#000000A6"),
-        Text(id: "title", anchor: Center, offset: (0, -200), text: Literal("PAUSA"), font_size: 64, bold: true,
+        Rect(id: "dim", color: "#000000B8"),
+        Text(id: "title", anchor: Center, offset: (0, -300), text: Literal("PAUSA"), font_size: 64, bold: true,
              shadow: "#000000B3"),
     ],
     menu: (
         anchor: Center,
-        offset: (0, 40),
+        offset: (0, -60),
         item_size: (520, 64),
         spacing: 12,
         font_size: 30,
         items: [
             Button(id: "resume", label: "RIPRENDI", action: Resume),
             Button(id: "settings", label: "IMPOSTAZIONI", action: Open("settings")),
+            Button(id: "start", label: "TORNA ALL'AVVIO", action: Custom("start")),
             Button(id: "quit", label: "ESCI", action: Quit),
         ],
     ),

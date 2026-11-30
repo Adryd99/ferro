@@ -3,6 +3,14 @@
 - Stato: Accettata
 - Data: 2026-11-29
 - Milestone: M10
+- Precisata da: [ADR-0176](0176-agganci-dei-giochi-per-il-gioco-in-finestra.md) (all'integrazione con il
+  gioco in finestra del trainer: `settings.set` segue le regole del menu, quindi sensibilità e
+  inversione valgono dal prossimo mondo costruito e non fermano più una registrazione; `settings.get`
+  e `settings.set` hanno tutte le chiavi del menu, anche `sensitivity_cs2`, `invert_y`,
+  `fov_horizontal` e `crosshair_*`; il file del giocatore, ADR-0177, si scrive solo dal menu;
+  `resume` è rifiutato, `-32003`, mentre il menu di avvio o i risultati sono la radice dei menu;
+  uno `step` il cui tick chiude una sessione del gioco scrive i file del gioco, apre i risultati e
+  si ferma lì)
 
 ## Contesto
 

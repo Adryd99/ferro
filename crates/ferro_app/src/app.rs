@@ -8,6 +8,7 @@ use thiserror::Error;
 
 use crate::builder::{AppBuilder, RestoreFn};
 use crate::fixed_step::FixedStep;
+use crate::hooks::GameHooks;
 use crate::phase::Phase;
 use crate::schedule::{Run, Schedule, SystemInfo};
 
@@ -123,6 +124,8 @@ pub struct App {
     schedule: Schedule,
     /// Run by [`App::restore`] after the world is restored, in order.
     restore_hooks: Vec<(String, RestoreFn)>,
+    /// The game's hooks for the runners (ADR-0176).
+    hooks: GameHooks,
     seed: u64,
     fixed_step: FixedStep,
     extract: bool,
@@ -145,6 +148,7 @@ impl App {
         world: World,
         schedule: Schedule,
         restore_hooks: Vec<(String, RestoreFn)>,
+        hooks: GameHooks,
         seed: u64,
         fixed_step: FixedStep,
     ) -> Self {
@@ -152,6 +156,7 @@ impl App {
             world,
             schedule,
             restore_hooks,
+            hooks,
             seed,
             fixed_step,
             extract: false,
@@ -204,6 +209,11 @@ impl App {
             .iter()
             .map(|(name, _)| name.as_str())
             .collect()
+    }
+
+    /// The game's hooks for the runners ([`AppBuilder::hooks_mut`], ADR-0176).
+    pub fn hooks(&self) -> &GameHooks {
+        &self.hooks
     }
 
     /// A fixed-step driver set up with the tick rate and catch-up limit of this app, for a

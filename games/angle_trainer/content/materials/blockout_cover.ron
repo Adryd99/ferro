@@ -2,7 +2,7 @@
 // reads at a glance against the gray walls and the bots' red.
 Material(
     model: StandardPbr,
-    albedo_tint: (0.16, 0.52, 0.56),
+    albedo_tint: (0.1, 0.4, 0.44),
     roughness_scale: 0.8,
     metallic_scale: 0.0,
     style: StyleParams(rim: 0.2, wrap: 0.25, specular_clamp: 0.6, saturation: 1.1),

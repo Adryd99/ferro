@@ -16,6 +16,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub use end::{ROUND_END, round_end};
+pub(crate) use start::difficulty_of;
 pub use start::{ROUND_START, SESSION, round_start, session};
 
 use crate::components::Peek;
