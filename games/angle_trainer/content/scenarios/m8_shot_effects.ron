@@ -1,0 +1,41 @@
+// scenarios/m8_shot_effects.ron: the definition of done of M8 (design §11, ADR-0155, ADR-0156).
+// On the course the player runs towards the wall for 200 ticks and stops about 3.4 m from it,
+// with bot_1 3 m to its left; it fires at the wall (tick 270), turns to the bot's head (tick 470)
+// and fires at it (tick 500). Every shot shows and sounds through the player's ShotEffects: the
+// event log has the Shot, its sound request (PlaySound) and the sound line (SoundPlayed) in the
+// tick of the shot, and the second shot kills the bot.
+//
+// The screenshots through the player's eye: the course with its floor decal and smoke column at
+// the start (tick 0); the wall before the shot (269); the muzzle flash and the tracer in the
+// tick of the shot (270, 7.8 ms after the click); the sparks and the bullet hole once the round
+// has crossed the 2.8 m to the wall and the flash has faded (276); the sparks flying and the
+// chips of the dust (300); the hole alone once the dust has settled (460); the bot before its
+// shot (499), the flash (500) and the blood on its head (508). Until the scenario runner
+// captures screenshots (ADR-0160), `ferro render scenes/fps_course.ron --input
+// <out>/session.input.ron --shot 0,269,270,...` renders them from the input this run records
+// (ADR-0162), as `crates/ferro_cli/tests/shot_effects.rs` does.
+Scenario(
+    scene: "scenes/fps_course.ron",
+    seed: 7,
+    input: Script([
+        (tick: 0, action: MoveForward, hold_ticks: 200),
+        (tick: 270, look_at: "wall", action: Fire),
+        (tick: 470, look_at: "bot_1/head"),
+        (tick: 500, look_at: "bot_1/head", action: Fire),
+    ]),
+    run_ticks: 640,
+    expect: [
+        // Standing still, 3.3 to 3.6 m from the face of the wall at z = -14.
+        At(tick: 269, entity: "player", check: "Transform.translation[2] < -10.4 && Transform.translation[2] > -10.7"),
+        Event(kind: "Shot", by: "player", entity: "wall", within_ticks: (270, 270)),
+        Event(kind: "PlaySound", entity: "player", within_ticks: (270, 270)),
+        Event(kind: "SoundPlayed", entity: "player", within_ticks: (270, 270)),
+        Event(kind: "Shot", by: "player", entity: "bot_1", within_ticks: (500, 500)),
+        Event(kind: "PlaySound", entity: "player", within_ticks: (500, 500)),
+        Event(kind: "SoundPlayed", entity: "player", within_ticks: (500, 500)),
+        Event(kind: "Kill", by: "player", entity: "bot_1", within_ticks: (500, 500)),
+        At(tick: 639, entity: "bot_1", check: "Health.current == 0"),
+        NoErrors,
+    ],
+    shots: [0, 269, 270, 276, 300, 460, 499, 500, 508],
+)

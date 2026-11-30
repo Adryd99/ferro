@@ -9,6 +9,7 @@
   `hdri_intensity` e `hdri_rotation_degrees`; componente `Highlight`)
 - Precisata da: [ADR-0153](0153-decals-proiettati-nei-cluster.md) (`MaterialDesc::receive_decals`, da
   rispecchiare nel `Material` dei contenuti)
+- Precisata da: [ADR-0154](0154-emettitori-e-decals-nelle-scene.md) (componenti `ParticleEmitter` e `Decal`, `Material::receive_decals`)
 
 ## Contesto
 

@@ -1,10 +1,10 @@
-//! The GPU side of the extract (ADR-0110, ADR-0113): the resource uploads it needs, implemented
-//! by the renderer and, in tests, by a recorder without a GPU.
+//! The GPU side of the extract (ADR-0110, ADR-0113, ADR-0154): the resource uploads it needs,
+//! implemented by the renderer and, in tests, by a recorder without a GPU.
 
 use ferro_assets::{MeshData, TextureData};
 use ferro_render::{
-    EnvironmentHandle, Lut3d, LutHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderError,
-    Renderer, TextureHandle,
+    EnvironmentHandle, Lut3d, LutHandle, MaterialDesc, MaterialHandle, MeshHandle, ParticleAssets,
+    ParticleEffect, ParticleEffectHandle, RenderError, Renderer, TextureHandle,
 };
 
 /// Uploads and updates of GPU resources, by handle (ADR-0020). [`Renderer`] implements it; the
@@ -40,6 +40,21 @@ pub trait RenderBackend {
     ) -> Result<EnvironmentHandle, RenderError>;
     /// Uploads a color grading LUT (the style's, ADR-0104, ADR-0105).
     fn add_lut(&mut self, label: &str, lut: &Lut3d) -> Result<LutHandle, RenderError>;
+    /// Uploads a particle effect whose texture and mesh paths `assets` maps to uploaded handles
+    /// (ADR-0150).
+    fn add_particle_effect(
+        &mut self,
+        label: &str,
+        effect: &ParticleEffect,
+        assets: &ParticleAssets,
+    ) -> Result<ParticleEffectHandle, RenderError>;
+    /// Replaces a particle effect in place (hot reload): instances keep the handle.
+    fn update_particle_effect(
+        &mut self,
+        handle: ParticleEffectHandle,
+        effect: &ParticleEffect,
+        assets: &ParticleAssets,
+    ) -> Result<(), RenderError>;
 }
 
 impl RenderBackend for Renderer {
@@ -81,5 +96,23 @@ impl RenderBackend for Renderer {
 
     fn add_lut(&mut self, label: &str, lut: &Lut3d) -> Result<LutHandle, RenderError> {
         Renderer::add_lut(self, label, lut)
+    }
+
+    fn add_particle_effect(
+        &mut self,
+        label: &str,
+        effect: &ParticleEffect,
+        assets: &ParticleAssets,
+    ) -> Result<ParticleEffectHandle, RenderError> {
+        Renderer::add_particle_effect(self, label, effect, assets)
+    }
+
+    fn update_particle_effect(
+        &mut self,
+        handle: ParticleEffectHandle,
+        effect: &ParticleEffect,
+        assets: &ParticleAssets,
+    ) -> Result<(), RenderError> {
+        Renderer::update_particle_effect(self, handle, effect, assets)
     }
 }

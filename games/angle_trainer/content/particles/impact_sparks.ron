@@ -1,0 +1,39 @@
+// particles/impact_sparks.ron: the sparks of a bullet hitting metal or stone (ADR-0150,
+// ADR-0152). The emitter's +Y is the normal of the surface hit; the sparks fall, bounce on the
+// depth buffer and cool down from yellow to dark orange.
+ParticleEffect(
+    emitters: [
+        // The flash of the hit.
+        (
+            max_particles: 2,
+            seed: 5,
+            duration: 0.01,
+            spawn: (bursts: [(time: 0.0, count: 1)]),
+            lifetime: (0.04, 0.04),
+            speed: (0.0, 0.0),
+            size: [(0.0, 0.12), (1.0, 0.3)],
+            opacity: [(0.0, 1.0), (1.0, 0.0)],
+            color: [(0.0, (14.0, 9.0, 4.0))],
+            rotation: (initial: (0.0, 360.0)),
+            blend: Additive,
+        ),
+        // The sparks: streaks thrown out of the surface.
+        (
+            max_particles: 24,
+            seed: 6,
+            duration: 0.01,
+            spawn: (bursts: [(time: 0.0, count: 18)]),
+            lifetime: (0.3, 0.7),
+            shape: Cone(axis: (0, 1, 0), half_angle_degrees: 65.0),
+            speed: (2.5, 7.5),
+            gravity: (0.0, -9.81, 0.0),
+            drag: 1.0,
+            size: [(0.0, 0.014), (1.0, 0.007)],
+            opacity: [(0.0, 1.0), (0.7, 1.0), (1.0, 0.0)],
+            color: [(0.0, (18.0, 10.0, 3.5)), (0.5, (7.0, 2.6, 0.6)), (1.0, (1.8, 0.35, 0.05))],
+            render: Stretched(scale: 0.02),
+            blend: Additive,
+            collision: (restitution: 0.35, friction: 0.35),
+        ),
+    ],
+)

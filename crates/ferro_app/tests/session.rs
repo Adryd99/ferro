@@ -24,8 +24,8 @@ use ferro_input::{
     SensitivitySetting,
 };
 use ferro_render::{
-    EnvironmentHandle, Lut3d, LutHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderError,
-    RenderSettings, TextureHandle, Tonemapper,
+    EnvironmentHandle, Lut3d, LutHandle, MaterialDesc, MaterialHandle, MeshHandle, ParticleAssets,
+    ParticleEffect, ParticleEffectHandle, RenderError, RenderSettings, TextureHandle, Tonemapper,
 };
 use ferro_ui::ScreenSize;
 
@@ -173,6 +173,7 @@ struct FakeGpu {
     updates: Vec<(MaterialHandle, MaterialDesc)>,
     environments: usize,
     luts: usize,
+    effects: usize,
 }
 
 /// A handle with index `index` (handles serialize as plain integers, ADR-0020).
@@ -225,6 +226,25 @@ impl RenderBackend for FakeGpu {
     fn add_lut(&mut self, _label: &str, _lut: &Lut3d) -> Result<LutHandle, RenderError> {
         self.luts += 1;
         Ok(handle(self.luts - 1))
+    }
+
+    fn add_particle_effect(
+        &mut self,
+        _label: &str,
+        _effect: &ParticleEffect,
+        _assets: &ParticleAssets,
+    ) -> Result<ParticleEffectHandle, RenderError> {
+        self.effects += 1;
+        Ok(handle(self.effects - 1))
+    }
+
+    fn update_particle_effect(
+        &mut self,
+        _handle: ParticleEffectHandle,
+        _effect: &ParticleEffect,
+        _assets: &ParticleAssets,
+    ) -> Result<(), RenderError> {
+        Ok(())
     }
 }
 

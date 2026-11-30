@@ -13,7 +13,8 @@ use ferro_core::{AssetPath, ContentRoot, Severity, Transform};
 use ferro_ecs::{Entity, Name, World};
 use ferro_render::{
     EnvironmentHandle, Light, Lut3d, LutHandle, MAX_LIGHTS, MaterialDesc, MaterialHandle,
-    MeshHandle, RenderError, TextureHandle, Tonemapper, procedural,
+    MeshHandle, ParticleAssets, ParticleEffect, ParticleEffectHandle, RenderError, TextureHandle,
+    Tonemapper, procedural,
 };
 use ferro_scene::{
     Attachment, Camera, Environment, Highlight, MeshRenderer, PointLight, Primitive, Sky,
@@ -37,6 +38,8 @@ struct Recorder {
     skies: Vec<(String, u32, f32)>,
     /// LUTs: label and size.
     luts: Vec<(String, u32)>,
+    /// Particle effects: label and number of emitters.
+    effects: Vec<(String, usize)>,
 }
 
 impl RenderBackend for Recorder {
@@ -95,6 +98,25 @@ impl RenderBackend for Recorder {
     fn add_lut(&mut self, label: &str, lut: &Lut3d) -> Result<LutHandle, RenderError> {
         self.luts.push((label.to_owned(), lut.size()));
         Ok(handle(self.luts.len() - 1))
+    }
+
+    fn add_particle_effect(
+        &mut self,
+        label: &str,
+        effect: &ParticleEffect,
+        _assets: &ParticleAssets,
+    ) -> Result<ParticleEffectHandle, RenderError> {
+        self.effects.push((label.to_owned(), effect.emitters.len()));
+        Ok(handle(self.effects.len() - 1))
+    }
+
+    fn update_particle_effect(
+        &mut self,
+        _handle: ParticleEffectHandle,
+        _effect: &ParticleEffect,
+        _assets: &ParticleAssets,
+    ) -> Result<(), RenderError> {
+        Ok(())
     }
 }
 

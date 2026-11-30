@@ -1,10 +1,11 @@
 //! `ferro validate [paths...]`: checks every RON file of the content folder, or the given files
 //! and folders, with the validator of its format, and reports every problem with file, line,
 //! column and field (design §5, §9, ADR-0002, ADR-0099); import manifests, collision files and
-//! budgets follow ADR-0131.
+//! budgets follow ADR-0131, particle effects ADR-0154.
 
 mod assets;
 mod files;
+mod particles;
 pub mod scenario;
 
 use clap::Args;
@@ -225,6 +226,7 @@ fn check_file(
             .map(|error| error.diagnostics)
             .unwrap_or_default(),
         Format::Scenario => scenario::check(root, registry, file, text),
+        Format::Particles => particles::check(root, file, text),
         // Checked together (sounds) or by `AssetChecks`; snapshots are not content.
         Format::Sound
         | Format::Snapshot

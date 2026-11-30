@@ -1,7 +1,9 @@
-// materials/rifle_black.ron: dark gunmetal.
+// materials/rifle_black.ron: dark gunmetal, the rifle the bots hold. Part of a character, so it
+// shows no decals (ADR-0153).
 Material(
     model: StandardPbr,
     albedo_tint: (0.05, 0.05, 0.06),
     roughness_scale: 0.4,
     metallic_scale: 0.8,
+    receive_decals: false,
 )

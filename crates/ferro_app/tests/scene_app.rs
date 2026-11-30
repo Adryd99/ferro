@@ -135,6 +135,7 @@ fn scene_apps_spawn_the_scene_with_its_seed_unless_one_is_given() {
             "physics_step",
             "physics_write_back",
             PROPAGATE_TRANSFORMS,
+            "gameplay_shot_effects",
             "audio_listener",
             "audio_requests",
             "audio_emitters",

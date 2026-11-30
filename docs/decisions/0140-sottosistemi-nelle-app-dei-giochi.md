@@ -5,6 +5,7 @@
 - Milestone: M5, M6, M8 (collegamento in `ferro_app`)
 - Precisata da: [ADR-0121](0121-controller-fps-da-file-di-scena.md) (il gameplay prima dei sottosistemi: `gameplay_record_poses` primo in `Input`, `gameplay_eye_pitch` primo in `PreUpdate`, `gameplay_fire_hitscan` primo in `Gameplay`)
 - Precisata da: [ADR-0112](0112-runner-con-finestra.md) (`ferro record` salva in `recordings/` della cartella dei contenuti; `--input` anche per `ferro render`, `shot` e `sheet`)
+- Precisata da: [ADR-0155](0155-effetti-e-suono-dello-sparo.md) (`gameplay_shot_effects` subito dopo `propagate_transforms` in `PostUpdate`, richieste del suono dello sparo)
 
 ## Contesto
 

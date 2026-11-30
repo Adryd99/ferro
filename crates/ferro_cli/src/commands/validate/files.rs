@@ -93,8 +93,9 @@ fn is_ron(path: &AssetPath) -> bool {
 /// The warning for a file `ferro validate` does not check.
 pub fn not_validated(file: &str, why: &str) -> Diagnostic {
     Diagnostic::warning(format!(
-        "not validated: {why} (validated: scenes, prefabs and materials, input/bindings.ron, \
-         *.input.ron, sounds/, ui/, scenarios/, *.meta.ron, *.collision.ron, import.ron)"
+        "not validated: {why} (validated: scenes, prefabs and materials, particles/, \
+         input/bindings.ron, *.input.ron, sounds/, ui/, scenarios/, *.meta.ron, \
+         *.collision.ron, import.ron)"
     ))
     .in_file(file)
 }

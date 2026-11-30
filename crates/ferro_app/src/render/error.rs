@@ -58,8 +58,8 @@ fn list(names: &[String]) -> String {
 /// entity is not drawn as written (not drawn at all, not lit, not highlighted) or a resource
 /// falls back to its default; a warning reports something the renderer does not do yet. A
 /// frame lists those of the drawn entities in entity order, then those of the highlights and of
-/// the lights in entity order, then those of the resources (environment, sky image, probes,
-/// style).
+/// the lights in entity order, then those of the effects (emitters, shot effects, decals, the
+/// decal atlas), then those of the resources (environment, sky image, probes, style).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ExtractIssue {
     /// What is wrong, in the syntax of `--set`: `bot_1/head:MeshRenderer.material` for a

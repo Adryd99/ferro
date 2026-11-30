@@ -38,14 +38,16 @@ const WALK_TICKS: u64 = 384;
 /// State hash after the walk; Windows and Linux must agree (measured on both). M5's
 /// `d1d0548c84bca70a` became `df3d5f0b091cbdb2` with the `Environment` change and the eye's
 /// camera of ADR-0113, `5987547d5db2eed9` when the player got its health and its rifle
-/// (ADR-0170), `3164ccbf80999039` with both; this is the hash with the eye's `AudioListener`
-/// (ADR-0179).
-const WALK_HASH: &str = "801c0b809782a3b3";
+/// (ADR-0170), `3164ccbf80999039` with both, `71128d8197934d5f` with the player's shot effects
+/// and the course's floor decal and smoke column of M8 (ADR-0156) and `801c0b809782a3b3` with
+/// the eye's `AudioListener` alone (ADR-0179); this is the hash with all of them.
+const WALK_HASH: &str = "71128d8197934d5f";
 
 /// Hash of the per-tick hashes of the walk, in order; Windows and Linux must agree (M5's
 /// `d2f7211226497796`, `eeff30ac845eb3f3` after ADR-0113, `25502d90b72ee948` with the rifle,
-/// `023561c801c4345a` before the listener of ADR-0179).
-const WALK_CHAIN: &str = "b19d4043abaa7af0";
+/// `023561c801c4345a` with both, `e4220d502d0efc72` with the effects of M8,
+/// `b19d4043abaa7af0` with the listener of ADR-0179 alone; this is the chain with all of them).
+const WALK_CHAIN: &str = "e4220d502d0efc72";
 
 fn script() -> ScriptedInput {
     ScriptedInput::new(TickRate::DEFAULT, LookSettings::default())

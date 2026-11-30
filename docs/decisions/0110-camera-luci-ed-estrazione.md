@@ -5,6 +5,7 @@
 - Milestone: M3
 - Precisata da: [ADR-0113](0113-m4-nell-estrazione-e-camera-del-giocatore.md) (luci, cielo, HDRI, probe, stile, modelli di
   materiale ed evidenziazione del renderer di M4 nell'estrazione)
+- Precisata da: [ADR-0154](0154-emettitori-e-decals-nelle-scene.md) (tempo della scena, emettitori, decals, atlas ed effetti nella cache e nella ricarica)
 
 ## Contesto
 

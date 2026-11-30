@@ -39,7 +39,7 @@
 //! | `Input` | `gameplay_record_poses`, `input_read`, `input_record`, `input_look`, [`INPUT_BRIDGE`], the game's, `audio_begin_tick` |
 //! | `PreUpdate`, `Gameplay` | `gameplay_eye_pitch` and `gameplay_fire_hitscan` first, then the game's: they see the tick's frame, view and `MoveIntent` and may change it before the physics |
 //! | `Physics` | `physics_sync`, `physics_characters`, `physics_step`, `physics_write_back`, the game's |
-//! | `PostUpdate` | `propagate_transforms`, the game's, `audio_listener`, `audio_requests`, `audio_emitters`, `audio_log` |
+//! | `PostUpdate` | `propagate_transforms`, `gameplay_shot_effects` (ADR-0155), the game's, `audio_listener`, `audio_requests`, `audio_emitters`, `audio_log` |
 //! | `Extract` | `physics_debug_draw`, the game's |
 //!
 //! ```

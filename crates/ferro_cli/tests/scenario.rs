@@ -19,11 +19,12 @@ use serde_json::{Value, json};
 /// The trainer's example scenarios with the hash of their final state: the same on Windows
 /// and Linux (with the engine's subsystems of ADR-0140 and the gameplay of ADR-0120 in every
 /// game's app, the scene's `Environment` in the state, ADR-0113, the trainer's player with its
-/// rifle and health, ADR-0170, and its eye's `AudioListener` with the sounds of the hits,
-/// ADR-0179). `headshot_on_course` is driven by a script.
+/// rifle and health, ADR-0170, its shot effects with the gunshot, ADR-0156, and its eye's
+/// `AudioListener` with the sounds of the hits, ADR-0179). `headshot_on_course` is driven by a
+/// script.
 const EXAMPLES: [(&str, &str); 3] = [
     ("bot_peeks_wide", "96216a766005cdc8"),
-    ("headshot_on_course", "5e66a80a41440ef9"),
+    ("headshot_on_course", "6662a2d4fb9a1e47"),
     ("range_spawns", "6fed315333455d27"),
 ];
 

@@ -3,7 +3,9 @@
 // right a 0.6 m ledge is too high to step on (step height 0.35 m) and low enough to jump on
 // (a jump rises 1.06 m), and a bot holds still 10 m ahead on the left, a target for the shots.
 // Its tests walk, jump, stop against the wall, climb the ledge and shoot from scripted input,
-// and `recordings/course_session.input.ron` replays a whole session on it.
+// and `recordings/course_session.input.ron` replays a whole session on it. A floor decal and a
+// smoke column show the scene effects of M8; `scenarios/m8_shot_effects.ron` fires at the wall
+// and at the bot with the player's shot effects (ADR-0154, ADR-0155).
 Scene(
     seed: 7,
     style: "style/default.ron",
@@ -34,5 +36,16 @@ Scene(
         // for screenshots, from above the right side of the start towards the wall (ADR-0110).
         (name: "cam_overview", components: { "Camera": () },
          transform: (pos: (9, 8, 10), yaw_deg: 29, pitch_deg: -24)),
+        // Scenery of the effects (ADR-0154), after the course so that the ids of its entities
+        // stay the same. A painted arrow on the floor 3.5 m ahead points at the wall: a static
+        // decal whose 0.2 m deep box crosses the top of the floor.
+        (name: "floor_arrow",
+         components: { "Decal": (image: Cell(Arrow), size: (0.6, 0.2, 1.0), roughness: 0.55) },
+         transform: (pos: (0, 0, -3.5))),
+        // A column of smoke to the right of the course, in front of the right end of the wall,
+        // already risen at the first frame: it started 4 s before the scene.
+        (name: "smoke",
+         components: { "ParticleEmitter": (effect: "particles/smoke.ron", start_delay: -4.0) },
+         transform: (pos: (6.5, 0, -9))),
     ],
 )

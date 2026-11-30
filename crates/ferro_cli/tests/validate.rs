@@ -12,16 +12,19 @@ use common::{
 };
 use serde_json::Value;
 
-/// Bindings with the actions the trainer's scenarios press (its rifle reloads, ADR-0170).
+/// Bindings with the actions the trainer's scenarios press (its rifle reloads, ADR-0170; the
+/// player of the M8 scenario runs, ADR-0156).
 const BINDINGS: &str = r#"Bindings(
     actions: [
         (name: "Fire", kind: Button),
         (name: "Reload", kind: Button),
+        (name: "MoveForward", kind: Axis1),
         (name: "Look", kind: Axis2),
     ],
     bindings: [
         (action: "Fire", input: MouseButton(Left)),
         (action: "Reload", input: Key("KeyR")),
+        (action: "MoveForward", input: Key("KeyW")),
         (action: "Look", input: MouseMotion),
     ],
 )
@@ -30,7 +33,7 @@ const BINDINGS: &str = r#"Bindings(
 const RECORDING: &str = r#"InputRecording(
     version: 1,
     tick_rate: 128,
-    bindings_hash: "298292069b0d64e1",
+    bindings_hash: "9ff1a3eb4896cdd5",
     look: (sensitivity: 0.028, invert_y: false, max_pitch: 89.0),
     ticks: 32,
     frames: [
@@ -40,6 +43,10 @@ const RECORDING: &str = r#"InputRecording(
 "#;
 
 const SOUND: &str = r#"SoundDef(files: ["sounds/shot.wav"], volume: (0.9, 1.0), spatial: ())
+"#;
+
+const PARTICLES: &str = r#"// Sparks of an impact (ADR-0150).
+ParticleEffect(emitters: [(spawn: (bursts: [(time: 0.0, count: 8)]), blend: Additive)])
 "#;
 
 const SCENARIO: &str = r#"// A bot of the range stands its ground.
@@ -64,6 +71,7 @@ fn every_format(name: &str) -> PathBuf {
     write(&dir, "recordings/fire.input.ron", RECORDING);
     write(&dir, "sounds/shot.ron", SOUND);
     write(&dir, "sounds/shot.wav", wav(&[0, 4000, -4000, 0], 8000));
+    write(&dir, "particles/sparks.ron", PARTICLES);
     write(&dir, "ui/hud.ron", ferro_ui::builtin::HUD);
     write(&dir, "scenarios/bot_stands.ron", SCENARIO);
     dir
@@ -89,11 +97,12 @@ fn the_trainer_content_is_valid() {
     let data = success("validate", &[]);
     assert_eq!(data["errors"], 0);
     assert_eq!(data["warnings"], 1, "{data}");
-    // Scenes, prefabs and materials, the example scenarios (ADR-0160), the five UI screens and
-    // the seven sounds of the game in a window (ADR-0178, ADR-0179).
+    // Scenes, prefabs and materials, the example scenarios (ADR-0160), the particle effects and
+    // the gunshot (ADR-0156), the five UI screens and the seven sounds of the game in a window
+    // (ADR-0178, ADR-0179).
     assert_eq!(
         (data["validated"].as_u64(), data["not_validated"].as_u64()),
-        (Some(68), Some(1))
+        (Some(76), Some(1))
     );
     assert!(
         formats(&data).contains(&("scenarios/bot_peeks_wide.ron".to_owned(), "scenario".into()))
@@ -119,8 +128,8 @@ fn the_trainer_content_is_valid() {
     assert!(
         text.lines()
             .last()
-            .is_some_and(|l| l.starts_with("checked 69 files in ")
-                && l.ends_with(": 68 validated, 1 not validated; no errors, 1 warning")),
+            .is_some_and(|l| l.starts_with("checked 77 files in ")
+                && l.ends_with(": 76 validated, 1 not validated; no errors, 1 warning")),
         "{text}"
     );
 }
@@ -144,6 +153,7 @@ fn every_format_is_validated() {
         ("sounds/shot.ron", "sound"),
         ("ui/hud.ron", "screen"),
         ("scenarios/bot_stands.ron", "scenario"),
+        ("particles/sparks.ron", "particles"),
         ("prefabs/bot.ron", "prefab"),
         ("materials/bot_red.ron", "material"),
     ] {
@@ -151,8 +161,8 @@ fn every_format_is_validated() {
     }
     assert_eq!(format_of("style/default.ron"), Value::Null);
     assert_eq!(
-        data["validated"], 71,
-        "the example scenarios, the trainer's five UI screens and its seven sounds included"
+        data["validated"], 80,
+        "the example scenarios, the trainer's five UI screens, effects and eight sounds included"
     );
 }
 
@@ -176,16 +186,17 @@ fn the_broken_examples_of_the_trainer_give_every_problem_at_its_position() {
              prefabs/loop_b.ron -> prefabs/loop_a.ron)",
             // The trainer's components (ADR-0170..0174, `Feedback` of ADR-0178) and those of the
             // engine's subsystems (ADR-0140, with the collision files of ADR-0130), gameplay
-            // (ADR-0121) and content (ADR-0110, ADR-0113).
+            // (ADR-0121) and content (ADR-0110, ADR-0113, ADR-0154, ADR-0155).
             "scenes/broken.ron:5:24: error: unknown component `BotBrian`; did you mean \
              `BotBrain`? (field `entities[0].components.BotBrian`, expected one of `Angle`, \
              `AudioEmitter`, `AudioListener`, `BodyVelocity`, `BotBrain`, `BotRound`, `Camera`, \
-             `CharacterController`, `Collider`, `CollisionFile`, `CollisionLayers`, \
+             `CharacterController`, `Collider`, `CollisionFile`, `CollisionLayers`, `Decal`, \
              `Difficulty`, `Eye`, `Feedback`, `Health`, `Highlight`, `Hitboxes`, `Hitscan`, \
              `InputControlled`, `MeshRenderer`, `MoveIntent`, `MoveState`, `MovementParams`, \
-             `PeekMotion`, `PointLight`, `PoseHistory`, `RigidBody`, `SessionPlan`, \
-             `SessionState`, `SessionStats`, `Settings`, `SpawnPoint`, `SpotLight`, \
-             `TickStartView`, `ViewAngles`, `Weapon`, `WeaponState`, found `BotBrian`)",
+             `ParticleEmitter`, `PeekMotion`, `PointLight`, `PoseHistory`, `RigidBody`, \
+             `SessionPlan`, `SessionState`, `SessionStats`, `Settings`, `ShotEffects`, \
+             `SpawnPoint`, `SpotLight`, `TickStartView`, `ViewAngles`, `Weapon`, `WeaponState`, \
+             found `BotBrian`)",
             "scenes/broken.ron:6:54: error: `BotBrain` has no field `peak`; available: \
              `peek`, `reaction_ms`; did you mean `peek`? (field \
              `entities[0].overrides.BotBrain.peak`, expected one of `peek`, `reaction_ms`, \
@@ -247,6 +258,16 @@ fn problems_of_every_format_point_into_their_files() {
     );
     write(
         &dir,
+        "particles/sparks.ron",
+        PARTICLES.replace("count: 8", "count: 0"),
+    );
+    write(
+        &dir,
+        "particles/puffs.ron",
+        "ParticleEffect(emitters: [(spawn: (rate: 2.0), texture: \"textures/puf.png\")])\n",
+    );
+    write(
+        &dir,
         "scenarios/bot_stands.ron",
         SCENARIO
             .replace("entity: \"bot_1\"", "entity: \"bot_2\"")
@@ -264,7 +285,7 @@ fn problems_of_every_format_point_into_their_files() {
     };
     let bindings = one("input/bindings.ron:");
     assert!(
-        bindings.starts_with("input/bindings.ron:10:33: error: "),
+        bindings.starts_with("input/bindings.ron:12:33: error: "),
         "{bindings}"
     );
     assert!(bindings.contains("MouseMotoin"), "{bindings}");
@@ -282,6 +303,19 @@ fn problems_of_every_format_point_into_their_files() {
     let screen = one("ui/hud.ron:");
     assert!(screen.starts_with("ui/hud.ron:6:"), "{screen}");
     assert!(screen.contains("TopLeftt"), "{screen}");
+    let sparks = one("particles/sparks.ron:");
+    assert!(sparks.starts_with("particles/sparks.ron:2:"), "{sparks}");
+    assert!(
+        sparks.contains("emitters[0].spawn.bursts[0].count"),
+        "{sparks}"
+    );
+    let puffs = one("particles/puffs.ron:");
+    assert!(
+        puffs.starts_with("particles/puffs.ron:1:")
+            && puffs.contains("`textures/puf.png` does not exist")
+            && puffs.contains("emitters[0].texture"),
+        "{puffs}"
+    );
     let scenario = find("scenarios/bot_stands.ron:");
     assert_eq!(scenario.len(), 3, "{lines:#?}");
     // A script needs an entity to control (ADR-0162); the range has no player.
@@ -306,7 +340,7 @@ fn problems_of_every_format_point_into_their_files() {
         "{}",
         scenario[2]
     );
-    assert_eq!(lines.len(), 8, "{lines:#?}");
+    assert_eq!(lines.len(), 10, "{lines:#?}");
 }
 
 #[test]
@@ -518,8 +552,8 @@ fn folder_arguments_may_end_with_a_separator_or_be_the_content_folder() {
     let itself = data_of(&["validate", "--content", arg(&dir), arg(&dir)]);
     assert_eq!(formats(&itself), formats(&all));
     assert_eq!(
-        itself["validated"], 68,
-        "with the example scenarios, the five UI screens and the seven sounds"
+        itself["validated"], 76,
+        "with the example scenarios, the five UI screens, the effects and the eight sounds"
     );
     let out = Command::new(env!("CARGO_BIN_EXE_ferro"))
         .args(common::with_game(&[

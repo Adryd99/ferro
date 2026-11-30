@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-29
 - Milestone: M8 (parte render)
+- Precisata da: [ADR-0155](0155-effetti-e-suono-dello-sparo.md) (l'anello dei fori nella risorsa non registrata `ShotEffectsState`, riempita dagli spari)
 
 ## Contesto
 

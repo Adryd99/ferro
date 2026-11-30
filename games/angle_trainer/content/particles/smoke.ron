@@ -1,0 +1,27 @@
+// particles/smoke.ron: a column of smoke rising from the ground, a smoke grenade or a burning
+// barrel (ADR-0150, ADR-0152). +Y is up; it loops until stopped, and the smoke left in the air
+// thins out over four seconds.
+ParticleEffect(
+    emitters: [
+        (
+            max_particles: 40,
+            seed: 9,
+            duration: 1.0,
+            looping: true,
+            spawn: (rate: 8.0),
+            lifetime: (3.0, 4.0),
+            shape: Sphere(radius: 0.2),
+            speed: (0.1, 0.35),
+            gravity: (0.0, 0.45, 0.0),
+            drag: 0.5,
+            size: [(0.0, 0.35), (1.0, 1.6)],
+            size_scale: (0.8, 1.2),
+            opacity: [(0.0, 0.0), (0.12, 0.5), (0.6, 0.35), (1.0, 0.0)],
+            color: [(0.0, (0.34, 0.34, 0.36)), (1.0, (0.45, 0.45, 0.47))],
+            rotation: (initial: (0.0, 360.0), speed: (-20.0, 20.0)),
+            lighting: Lit,
+            emissive: 0.0,
+            soft_fade: 0.4,
+        ),
+    ],
+)

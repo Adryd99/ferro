@@ -1,5 +1,5 @@
-//! Engine gameplay shared by the games: sub-tick hitscan shooting (ADR-0009, ADR-0120) and the
-//! eye of the FPS controller (ADR-0121).
+//! Engine gameplay shared by the games: sub-tick hitscan shooting (ADR-0009, ADR-0120), the eye
+//! of the FPS controller (ADR-0121) and the effects and sound of the shots (ADR-0155).
 //!
 //! A shot leaves where the crosshair was at the click and tests the targets where the screen
 //! showed them, so a hit depends on what the player saw, not on where the targets are at the
@@ -13,7 +13,10 @@
 //! - [`evaluate_shot`] casts the ray from the eye along the aim against the world geometry and
 //!   the hitboxes at their shown poses and returns the nearest [`ShotImpact`];
 //! - [`fire_hitscan`] fires one shot per press of the [`Hitscan`] weapon of each
-//!   input-controlled entity and sends a [`Shot`] event, logged in `events.jsonl`.
+//!   input-controlled entity and sends a [`Shot`] event, logged in `events.jsonl`;
+//! - [`shot_effects`] turns the shots of shooters with a `ShotEffects` (muzzle flash, tracer,
+//!   impact or blood, bullet hole) into presentation records the renderer's extract shows
+//!   ([`ShotEffectsState`], never simulated state) and requests their sound (`PlaySound`).
 //!
 //! The FPS controller is data: a scene or prefab gives the player a `CharacterController`,
 //! `InputControlled`, `ViewAngles`, a [`Hitscan`] and a child marked [`Eye`] at the weapon's
@@ -35,12 +38,19 @@
 //! let names: Vec<String> = app.systems().into_iter().map(|system| system.name).collect();
 //! assert_eq!(
 //!     names,
-//!     ["gameplay_record_poses", "gameplay_eye_pitch", "gameplay_fire_hitscan", "apply_commands"]
+//!     [
+//!         "gameplay_record_poses",
+//!         "gameplay_eye_pitch",
+//!         "gameplay_fire_hitscan",
+//!         "gameplay_shot_effects",
+//!         "apply_commands"
+//!     ]
 //! );
 //! assert!(app.world().registry().contains("PoseHistory"));
 //! # Ok::<(), ferro_app::BuildError>(())
 //! ```
 
+mod effects;
 mod event;
 mod eye;
 mod history;
@@ -50,6 +60,10 @@ mod weapon;
 
 use ferro_ecs::{EcsError, World};
 
+pub use self::effects::{
+    HitEffect, HitKind, MAX_SHOT_RECORDS, SHOT_EFFECTS, ShotEffectsState, ShotRecord, event_time,
+    muzzle, shot_effects,
+};
 pub use self::event::Shot;
 pub use self::eye::{EYE_PITCH, Eye, eye_pitch, eye_rotation};
 pub use self::history::{
@@ -66,21 +80,27 @@ use crate::phase::Phase;
 pub struct GameplaySystem {
     /// Unique system name, as listed in metrics and logs.
     pub name: &'static str,
-    /// The phase it runs in, as the first system of that phase.
+    /// The phase it runs in: as the first system of that phase, but the shot effects, which
+    /// follow `propagate_transforms`.
     pub phase: Phase,
     /// The system.
     pub run: fn(&mut World),
 }
 
-/// The gameplay systems, each the **first** of its phase (ADR-0120, ADR-0121):
+/// The gameplay systems (ADR-0120, ADR-0121, ADR-0155), the first three the **first** of their
+/// phase:
 ///
 /// 1. `gameplay_record_poses` ([`record_poses`], `Input`): before the input systems and the
 ///    input-to-physics bridge, while the world is still the state after the previous tick;
 /// 2. `gameplay_eye_pitch` ([`eye_pitch`], `PreUpdate`): after the input turned the views,
 ///    before the game's systems and `propagate_transforms` (first of `PostUpdate`);
 /// 3. `gameplay_fire_hitscan` ([`fire_hitscan`], `Gameplay`): after the input and the bridge,
-///    before the game's systems (which read the [`Shot`] events of the tick) and the physics.
-pub const SYSTEMS: [GameplaySystem; 3] = [
+///    before the game's systems (which read the [`Shot`] events of the tick) and the physics;
+/// 4. `gameplay_shot_effects` ([`shot_effects`], `PostUpdate`): right after
+///    `propagate_transforms` (the scene content is added before the gameplay), so it sees the
+///    shots of the engine and of the game's systems up to the physics, and before the game's
+///    `PostUpdate` systems and the audio, which plays its sound requests in the same tick.
+pub const SYSTEMS: [GameplaySystem; 4] = [
     GameplaySystem {
         name: RECORD_POSES,
         phase: Phase::Input,
@@ -95,6 +115,11 @@ pub const SYSTEMS: [GameplaySystem; 3] = [
         name: FIRE_HITSCAN,
         phase: Phase::Gameplay,
         run: fire_hitscan,
+    },
+    GameplaySystem {
+        name: SHOT_EFFECTS,
+        phase: Phase::PostUpdate,
+        run: shot_effects,
     },
 ];
 
@@ -116,8 +141,9 @@ pub fn register(world: &mut World) -> Result<(), EcsError> {
 
 /// Adds the gameplay to an app: [`register`] and the [`SYSTEMS`]. Call it before other systems
 /// are added to the `Input`, `PreUpdate` and `Gameplay` phases, so that the gameplay systems
-/// come first: `Game::builder` calls it right after the engine's scene content and before the
-/// engine's subsystems (ADR-0121).
+/// come first, and after the scene content (`propagate_transforms` before the shot effects):
+/// `Game::builder` calls it right after the engine's scene content and before the engine's
+/// subsystems (ADR-0121).
 pub fn add_gameplay(builder: &mut AppBuilder) {
     builder.register_with(register);
     for system in SYSTEMS {
@@ -140,7 +166,8 @@ mod tests {
             [
                 ("gameplay_record_poses", Phase::Input),
                 ("gameplay_eye_pitch", Phase::PreUpdate),
-                ("gameplay_fire_hitscan", Phase::Gameplay)
+                ("gameplay_fire_hitscan", Phase::Gameplay),
+                ("gameplay_shot_effects", Phase::PostUpdate)
             ]
         );
         let mut world = World::new();
