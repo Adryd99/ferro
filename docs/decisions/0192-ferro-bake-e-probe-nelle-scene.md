@@ -187,6 +187,8 @@ cubo ruotato, uguali sulle due piattaforme.
   caldo, `ferro bake` end-to-end (JSON, file, hash fissati su Windows e Linux, errori, riferimento,
   nomi con altre maiuscole), `ferro validate` (file rotto, puntatore LFS, volume diverso, bake
   vecchio, file non usato, maiuscole, scena che non si carica).
-- `ferro_render::procedural` prende seno e coseno da `libm`: i vertici di sfere, capsule e
-  cilindri possono differire nell'ultimo bit da quelli calcolati prima con `std` (le golden su
-  lavapipe non cambiano).
+- `ferro_render::procedural` prende seno e coseno da `libm`: su Windows i vertici di sfere,
+  capsule e cilindri possono differire nell'ultimo bit da quelli calcolati prima con `std`. Su
+  Linux glibc e `libm` danno gli stessi bit per ogni angolo della primitiva `Sphere` (48 × 24),
+  della sfera della scena demo, della capsula e dei cilindri della scena di riferimento (misurato):
+  le immagini su lavapipe, e quindi le golden, non cambiano.
