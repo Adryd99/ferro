@@ -25,11 +25,13 @@ const MAP: &str = "scenes/trainer_map.ron";
 /// ticks); Windows and Linux must agree. It changes with the map, the standard session, the
 /// medium preset, the player's prefab or the trainer's systems: run the test on both systems,
 /// then update both constants. Both changed when the trainer met M3's runtime: the scene's
-/// `Environment` and the eye's camera are in the state (ADR-0113).
-const SESSION_CHAIN: &str = "8b11c82ab40f4d2b";
+/// `Environment` and the eye's camera are in the state (ADR-0113); and with the game in a window:
+/// the eye's `AudioListener` (ADR-0179), the player's `Feedback` (ADR-0178) and the sounds'
+/// requests, events of the world (ADR-0063).
+const SESSION_CHAIN: &str = "3f0e988159a0a87e";
 
 /// State hash at the end of that session; Windows and Linux must agree.
-const SESSION_HASH: &str = "c6f839302932dad4";
+const SESSION_HASH: &str = "7a928ecbe1fcf197";
 
 /// The frame of the next tick, set by the test before every tick: a source fed from outside,
 /// like the scenario runner's (ADR-0162).

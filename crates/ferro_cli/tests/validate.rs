@@ -89,14 +89,17 @@ fn the_trainer_content_is_valid() {
     let data = success("validate", &[]);
     assert_eq!(data["errors"], 0);
     assert_eq!(data["warnings"], 1, "{data}");
-    // Scenes, prefabs and materials, and the example scenarios (ADR-0160).
+    // Scenes, prefabs and materials, the example scenarios (ADR-0160), the five UI screens and
+    // the seven sounds of the game in a window (ADR-0178, ADR-0179).
     assert_eq!(
         (data["validated"].as_u64(), data["not_validated"].as_u64()),
-        (Some(59), Some(1))
+        (Some(68), Some(1))
     );
     assert!(
         formats(&data).contains(&("scenarios/bot_peeks_wide.ron".to_owned(), "scenario".into()))
     );
+    assert!(formats(&data).contains(&("ui/start.ron".to_owned(), "screen".into())));
+    assert!(formats(&data).contains(&("sounds/bot_shot.ron".to_owned(), "sound".into())));
     let lines = diagnostic_lines(&data["diagnostics"]);
     assert_eq!(lines.len(), 1);
     assert!(
@@ -116,8 +119,8 @@ fn the_trainer_content_is_valid() {
     assert!(
         text.lines()
             .last()
-            .is_some_and(|l| l.starts_with("checked 60 files in ")
-                && l.ends_with(": 59 validated, 1 not validated; no errors, 1 warning")),
+            .is_some_and(|l| l.starts_with("checked 69 files in ")
+                && l.ends_with(": 68 validated, 1 not validated; no errors, 1 warning")),
         "{text}"
     );
 }
@@ -148,8 +151,8 @@ fn every_format_is_validated() {
     }
     assert_eq!(format_of("style/default.ron"), Value::Null);
     assert_eq!(
-        data["validated"], 62,
-        "the example scenarios and the trainer's three UI screens included"
+        data["validated"], 71,
+        "the example scenarios, the trainer's five UI screens and its seven sounds included"
     );
 }
 
@@ -171,14 +174,14 @@ fn the_broken_examples_of_the_trainer_give_every_problem_at_its_position() {
              prefabs/loop_b.ron -> prefabs/loop_a.ron (field `children[0].prefab`, expected a \
              prefab that does not contain itself, found prefabs/loop_a.ron -> \
              prefabs/loop_b.ron -> prefabs/loop_a.ron)",
-            // The trainer's components (ADR-0170..0174) and those of the engine's subsystems
-            // (ADR-0140, with the collision files of ADR-0130), gameplay (ADR-0121) and content
-            // (ADR-0110, ADR-0113).
+            // The trainer's components (ADR-0170..0174, `Feedback` of ADR-0178) and those of the
+            // engine's subsystems (ADR-0140, with the collision files of ADR-0130), gameplay
+            // (ADR-0121) and content (ADR-0110, ADR-0113).
             "scenes/broken.ron:5:24: error: unknown component `BotBrian`; did you mean \
              `BotBrain`? (field `entities[0].components.BotBrian`, expected one of `Angle`, \
              `AudioEmitter`, `AudioListener`, `BodyVelocity`, `BotBrain`, `BotRound`, `Camera`, \
              `CharacterController`, `Collider`, `CollisionFile`, `CollisionLayers`, \
-             `Difficulty`, `Eye`, `Health`, `Highlight`, `Hitboxes`, `Hitscan`, \
+             `Difficulty`, `Eye`, `Feedback`, `Health`, `Highlight`, `Hitboxes`, `Hitscan`, \
              `InputControlled`, `MeshRenderer`, `MoveIntent`, `MoveState`, `MovementParams`, \
              `PeekMotion`, `PointLight`, `PoseHistory`, `RigidBody`, `SessionPlan`, \
              `SessionState`, `SessionStats`, `Settings`, `SpawnPoint`, `SpotLight`, \
@@ -515,8 +518,8 @@ fn folder_arguments_may_end_with_a_separator_or_be_the_content_folder() {
     let itself = data_of(&["validate", "--content", arg(&dir), arg(&dir)]);
     assert_eq!(formats(&itself), formats(&all));
     assert_eq!(
-        itself["validated"], 59,
-        "with the example scenarios and the three UI screens"
+        itself["validated"], 68,
+        "with the example scenarios, the five UI screens and the seven sounds"
     );
     let out = Command::new(env!("CARGO_BIN_EXE_ferro"))
         .args(common::with_game(&[

@@ -13,32 +13,34 @@ use ferro_testkit::runner::{self, RunnerOptions, ScenarioRun, run_file};
 /// update the table (the test prints the hashes it found). The three examples of the tooling
 /// track (`bot_peeks_wide`, `headshot_on_course`, `range_spawns`) are pinned by the CLI's tests.
 /// Every hash changed when the trainer met M3's runtime: the scene's `Environment` and the eye's
-/// camera are in the state (ADR-0113).
+/// camera are in the state (ADR-0113); and again with the game in a window: the eye's
+/// `AudioListener` (ADR-0179), the player's `Feedback` (ADR-0178) and the sounds' requests, which
+/// are events of the world (ADR-0063).
 const FINAL_HASHES: &[(&str, &str)] = &[
-    ("body_shot_does_not_kill", "7d5be0f13b458174"),
-    ("bot_dies_to_headshot", "1fd50a54f39c4b90"),
-    ("bot_kills_passive_player", "180ba642e824fffc"),
-    ("fire_interval_and_reload", "dcbb1d9ca8a722a8"),
-    ("peek_hold", "1410bba6555f19e6"),
-    ("peek_jiggle", "32ff6a77ae975bde"),
-    ("peek_shoulder", "e190435e2991ee21"),
-    ("peek_wide", "ce7c6a18812c521e"),
-    ("preset_easy", "47c5620754d7683f"),
-    ("preset_hard", "db5006223efafc87"),
-    ("preset_medium", "8ea53c0984416bca"),
-    ("preset_pro", "9242a1393053c8a4"),
-    ("round_first_tick", "14f9002b59d9ff33"),
-    ("stats_scripted_kill", "4d5daa506afc33c3"),
+    ("body_shot_does_not_kill", "27c0420179d7ca2b"),
+    ("bot_dies_to_headshot", "ed779d9c788dd1d8"),
+    ("bot_kills_passive_player", "0238f112e3c2e14c"),
+    ("fire_interval_and_reload", "395c75ae9cf2aa34"),
+    ("peek_hold", "f3872ed5e8b179ab"),
+    ("peek_jiggle", "8a725322d634b807"),
+    ("peek_shoulder", "38af5cea79b5e05c"),
+    ("peek_wide", "8b0d6a9efd7fe49a"),
+    ("preset_easy", "b09b40da9a384954"),
+    ("preset_hard", "62d673ef85f1490f"),
+    ("preset_medium", "80c233dcd65a1fcb"),
+    ("preset_pro", "8051258b50f81ced"),
+    ("round_first_tick", "c69a0fca8e3d4cfb"),
+    ("stats_scripted_kill", "d565e9b3d5f28072"),
 ];
 
 /// The multi-round session (ADR-0175), run twice by its own test.
 const SESSION: &str = "scenarios/standard_session.ron";
 
 /// State hash at the end of [`SESSION`]; Windows and Linux must agree.
-const SESSION_HASH: &str = "1fe5c813ee605578";
+const SESSION_HASH: &str = "09a22c62b5b9915b";
 
 /// Hash of the per-tick hashes of [`SESSION`]; Windows and Linux must agree.
-const SESSION_CHAIN: &str = "f15f4c46423fd593";
+const SESSION_CHAIN: &str = "1daf9da2470f6b1c";
 
 /// Every scenario file of the trainer, in path order.
 fn scenario_files() -> Vec<String> {
