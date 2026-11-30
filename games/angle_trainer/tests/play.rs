@@ -262,7 +262,7 @@ fn the_hud_shows_the_round_then_the_results_and_the_history_of_the_session() {
     assert_eq!(session.menus().current(), Some("results"));
     assert_eq!(session.app().current_tick(), Tick(176));
     let history = out.path().join("sessions/2026-11-29_12-00-01.json");
-    assert_eq!(session.game_files(), [history.clone()]);
+    assert_eq!(session.game_files(), std::slice::from_ref(&history));
     let summary: SessionSummary =
         serde_json::from_str(&fs::read_to_string(&history).expect("written")).expect("a summary");
     assert_eq!(

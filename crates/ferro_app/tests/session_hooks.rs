@@ -423,7 +423,7 @@ fn the_results_open_at_the_session_end_and_the_game_files_get_unique_names() {
     assert_eq!(session.app().current_tick(), Tick(LAST_TICK + 1));
     assert_eq!(session.menus().current(), Some("results"));
     let first = dir.path().join("out/sessions/2026-11-29_12-00-00.txt");
-    assert_eq!(session.game_files(), [first.clone()]);
+    assert_eq!(session.game_files(), std::slice::from_ref(&first));
     assert_eq!(
         fs::read_to_string(&first).expect("written"),
         "SessionEnded at 5\n",
