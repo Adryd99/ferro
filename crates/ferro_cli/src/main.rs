@@ -6,7 +6,8 @@
 //! Each command lives in its own module under `commands/` (ADR-0014); the content commands of
 //! M2 (`validate`, `schema`, `inspect`, `query`, `diff`, scene files in `sim`) follow ADR-0099;
 //! the offscreen render commands of M3 (`render`, `shot`, `sheet`) follow ADR-0111, the window
-//! commands (`run`, `record`) ADR-0112, the light probe bake (`bake`) ADR-0192.
+//! commands (`run`, `record`) ADR-0112, the light probe bake (`bake`) ADR-0192, the live client
+//! (`live`) and `--live` ADR-0210.
 
 mod cli;
 mod commands;

@@ -37,6 +37,9 @@
 //!   settings, recording, the run files ([`RunRecorder`]) and hot reload, all driven by the
 //!   caller's clock; `window` (feature `window`) opens the winit window of `ferro run`
 //!   around it.
+//! - [`live`] is the live protocol of a session (ADR-0210): JSON-RPC 2.0 on `127.0.0.1` with a
+//!   per-run token in `live.json`, served by the session between two ticks; [`assign`] is the
+//!   `--set` syntax that its `state.set` shares with the CLI.
 //!
 //! ```
 //! use ferro_app::{App, Phase, RunOptions, run_headless};
@@ -56,6 +59,7 @@
 //! ```
 
 mod app;
+pub mod assign;
 mod builder;
 #[doc(hidden)]
 pub mod demo;
@@ -64,6 +68,7 @@ mod fixed_step;
 mod game;
 pub mod gameplay;
 mod headless;
+pub mod live;
 pub mod output;
 mod phase;
 mod recorder;

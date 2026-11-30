@@ -6,6 +6,7 @@
 - Precisata da: [ADR-0110](0110-camera-luci-ed-estrazione.md) (ricarica nel renderer: `reload` e
   `world_rebuilt` dell'estrazione)
 - Precisata da: [ADR-0112](0112-runner-con-finestra.md) (ricarica in `ferro run`: schermate della UI, avvisi a schermo, nessuna ricostruzione mentre si registra)
+- Precisata da: [ADR-0211](0211-arresto-con-motivo-e-file-di-collisione.md) (un `*.collision.ron` che la scena usa ricostruisce il mondo)
 
 ## Contesto
 

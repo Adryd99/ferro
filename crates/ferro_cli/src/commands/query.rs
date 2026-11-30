@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use clap::Args;
+use ferro_app::live::QueryFailure;
 use ferro_core::Diagnostic;
 use ferro_ecs::{Entity, Snapshot, canonical_json};
 use ferro_testkit::expr::{EvalError, EvalErrorKind, Expr, ParseError};
@@ -85,6 +86,27 @@ pub fn run(args: &QueryArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
         output::print_text(&human(&data, args.tick))?;
     }
     Ok(Exit::Ok)
+}
+
+/// The evaluator of `state.query` in a live session (ADR-0210): the result of `ferro query`
+/// (`expression`, `paths`, `entities`, `count`, `matches`) on the snapshot of the state, with
+/// the same rules and diagnostics.
+// Only the windowed `ferro run --live` serves the protocol; a headless build has no window.
+#[cfg_attr(not(feature = "window"), allow(dead_code))]
+pub(crate) fn live_query(snapshot: &Snapshot, expression: &str) -> Result<Value, QueryFailure> {
+    let into = |failure: Failure| QueryFailure {
+        message: failure.message,
+        diagnostics: failure.diagnostics,
+    };
+    let expr = Expr::parse(expression).map_err(|error| into(parse_failure(expression, &error)))?;
+    let matches = matches(&expr, snapshot).map_err(into)?;
+    Ok(serde_json::json!({
+        "expression": expr.source(),
+        "paths": expr.paths(),
+        "entities": snapshot.entities.len(),
+        "count": matches.len(),
+        "matches": matches,
+    }))
 }
 
 /// Whether `error` means the entity simply does not match: missing data (a component, field or
@@ -248,6 +270,25 @@ mod tests {
         let found = matches(&expr, &snapshot()).expect("evaluates");
         assert_eq!(found[0].values["Health.max"], json!(150));
         assert_eq!(found[0].id.to_string(), "0v0");
+    }
+
+    #[test]
+    fn the_live_evaluator_answers_like_ferro_query() {
+        let found = super::live_query(&snapshot(), "Health.max >= 100").expect("evaluates");
+        assert_eq!(found["count"], 2);
+        assert_eq!(found["entities"], 3);
+        assert_eq!(found["paths"], json!(["Health.max"]));
+        assert_eq!(found["matches"][0]["name"], "bot_1");
+        assert_eq!(found["matches"][1]["values"]["Health.max"], 100);
+        let syntax = super::live_query(&snapshot(), "Health.max <").expect_err("incomplete");
+        assert!(syntax.message.contains("column 13"), "{}", syntax.message);
+        assert_eq!(syntax.diagnostics[0].column, Some(13));
+        let types = super::live_query(&snapshot(), "Health.max == 'a'").expect_err("types");
+        assert!(
+            types.message.contains("entity `bot_1`"),
+            "{}",
+            types.message
+        );
     }
 
     #[test]

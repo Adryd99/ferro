@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M7
+- Precisata da: [ADR-0211](0211-arresto-con-motivo-e-file-di-collisione.md) (`CollisionFiles` in `Game::scene_app_with`, regola del `ReloadPlan`)
 
 ## Contesto
 

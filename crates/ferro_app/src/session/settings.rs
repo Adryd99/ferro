@@ -91,17 +91,33 @@ impl PlayerSettings {
     /// Applies the change the menu proposes (`MenuEvent::Changed`): which setting changed, or
     /// why the value cannot be used.
     pub fn apply(&mut self, key: &str, value: &Value) -> Result<SettingChange, String> {
+        self.apply_named(key, key, value)
+    }
+
+    /// Applies the setting `name`, the key without its `settings.` prefix (`volume`, as the
+    /// live `settings.set` takes it, ADR-0210); the messages name it so.
+    pub fn apply_setting(&mut self, name: &str, value: &Value) -> Result<SettingChange, String> {
+        self.apply_named(&format!("settings.{name}"), name, value)
+    }
+
+    /// [`PlayerSettings::apply`] of `key`, called `shown` in the messages.
+    fn apply_named(
+        &mut self,
+        key: &str,
+        shown: &str,
+        value: &Value,
+    ) -> Result<SettingChange, String> {
         let number = || {
             value
                 .as_number()
                 .filter(|number| number.is_finite())
-                .ok_or_else(|| format!("setting `{key}` expects a number, found {value}"))
+                .ok_or_else(|| format!("setting `{shown}` expects a number, found {value}"))
         };
         match key {
             SENSITIVITY => {
                 let sens = number()?;
                 self.sensitivity = Sensitivity::valorant(sens).map_err(|error| {
-                    format!("setting `{key}`: {error} (Valorant sensitivity, found {sens})")
+                    format!("setting `{shown}`: {error} (Valorant sensitivity, found {sens})")
                 })?;
                 Ok(SettingChange::Sensitivity)
             }
@@ -109,7 +125,7 @@ impl PlayerSettings {
                 let fov = number()?;
                 if !(fov > 0.0 && fov < 180.0) {
                     return Err(format!(
-                        "setting `{key}` expects degrees between 0 and 180 (exclusive), found \
+                        "setting `{shown}` expects degrees between 0 and 180 (exclusive), found \
                          {fov}"
                     ));
                 }
@@ -120,7 +136,7 @@ impl PlayerSettings {
                 let volume = number()?;
                 if !(0.0..=100.0).contains(&volume) {
                     return Err(format!(
-                        "setting `{key}` expects a volume from 0 to 100, found {volume}"
+                        "setting `{shown}` expects a volume from 0 to 100, found {volume}"
                     ));
                 }
                 self.volume = volume as f32;
@@ -130,8 +146,8 @@ impl PlayerSettings {
                 let cap = number()?;
                 if !(0.0..=f64::from(u32::MAX)).contains(&cap) || cap.fract() != 0.0 {
                     return Err(format!(
-                        "setting `{key}` expects whole frames per second (0 for no cap), found \
-                         {cap}"
+                        "setting `{shown}` expects whole frames per second (0 for no cap), \
+                         found {cap}"
                     ));
                 }
                 self.frame_cap = cap as u32;
@@ -142,13 +158,15 @@ impl PlayerSettings {
                     Value::Bool(on) => *on,
                     Value::Number(number) => *number != 0.0,
                     Value::Text(_) => {
-                        return Err(format!("setting `{key}` expects a boolean, found {value}"));
+                        return Err(format!(
+                            "setting `{shown}` expects a boolean, found {value}"
+                        ));
                     }
                 };
                 Ok(SettingChange::Vsync)
             }
             _ => Err(format!(
-                "unknown setting `{key}`: the runner applies {}",
+                "unknown setting `{shown}`: the runner applies {}",
                 KEYS.join(", ")
             )),
         }
@@ -227,5 +245,20 @@ mod tests {
             .apply("settings.gamma", &Value::Number(1.0))
             .expect_err("unknown");
         assert!(unknown.contains("settings.sensitivity"), "{unknown}");
+    }
+
+    #[test]
+    fn a_setting_by_name_is_the_same_change_named_as_written() {
+        let mut settings = PlayerSettings::default();
+        assert_eq!(
+            settings.apply_setting("volume", &Value::Number(40.0)),
+            Ok(SettingChange::Volume)
+        );
+        assert_eq!(settings.volume, 40.0);
+        assert_eq!(
+            settings.apply_setting("volume", &Value::Number(120.0)),
+            Err("setting `volume` expects a volume from 0 to 100, found 120".to_owned())
+        );
+        assert_eq!(settings.volume, 40.0);
     }
 }

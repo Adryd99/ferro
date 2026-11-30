@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::time::Duration;
 
-use ferro_core::{AssetPath, ContentRoot};
+use ferro_core::{AssetPath, COLLISION_SUFFIX, ContentRoot};
 use ferro_scene::Dependency;
 use notify::{RecommendedWatcher, RecursiveMode};
 use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
@@ -161,7 +161,8 @@ impl std::fmt::Debug for ContentWatcher {
 /// (`SceneData::dependencies`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ReloadPlan {
-    /// Changed scene and prefab files: the scene is loaded again and the app rebuilt.
+    /// Changed scene, prefab and collision files (`*.collision.ron`, simulated content,
+    /// ADR-0130, ADR-0211): the scene is loaded again and the app rebuilt.
     pub world: Vec<AssetPath>,
     /// Changed materials, style and other assets the scene uses: the renderer reloads them,
     /// the world does not change.
@@ -177,7 +178,9 @@ impl ReloadPlan {
         let mut plan = Self::default();
         for change in unique(changes) {
             match dependencies.get(&change) {
-                Some(kind) if kind.rebuilds_world() => plan.world.push(change),
+                Some(kind) if kind.rebuilds_world() || is_collision_file(&change) => {
+                    plan.world.push(change);
+                }
                 Some(_) => plan.renderer.push(change),
                 None => plan.unused.push(change),
             }
@@ -209,6 +212,12 @@ impl ReloadPlan {
 /// `changes` without `#label`, sorted and without duplicates.
 fn unique(changes: &[AssetPath]) -> BTreeSet<AssetPath> {
     changes.iter().map(AssetPath::without_label).collect()
+}
+
+/// Whether `path` is a collision file (`*.collision.ron`): its shapes are simulated content,
+/// read once per world (ADR-0130), so a change rebuilds the world like a scene or a prefab.
+fn is_collision_file(path: &AssetPath) -> bool {
+    path.path().ends_with(COLLISION_SUFFIX)
 }
 
 #[cfg(test)]
@@ -257,6 +266,34 @@ mod tests {
         assert_eq!(rebuild.renderer, [path("style/default.ron")]);
         let nothing = ReloadPlan::new(&[path("notes.ron")], &dependencies);
         assert!(nothing.is_empty());
+    }
+
+    #[test]
+    fn a_collision_file_the_scene_uses_rebuilds_the_world() {
+        let dependencies = BTreeMap::from([
+            (path("scenes/props.ron"), Dependency::Scene),
+            (
+                path("processed/props/crate.collision.ron"),
+                Dependency::Asset,
+            ),
+            (path("processed/props/crate.glb"), Dependency::Asset),
+        ]);
+        let plan = ReloadPlan::new(
+            &[
+                path("processed/props/crate.collision.ron"),
+                path("processed/props/crate.glb"),
+                path("processed/props/barrel.collision.ron"),
+            ],
+            &dependencies,
+        );
+        assert!(plan.rebuilds_world());
+        assert_eq!(plan.world, [path("processed/props/crate.collision.ron")]);
+        assert_eq!(plan.renderer, [path("processed/props/crate.glb")]);
+        assert_eq!(
+            plan.unused,
+            [path("processed/props/barrel.collision.ron")],
+            "one the scene does not use changes nothing"
+        );
     }
 
     #[test]

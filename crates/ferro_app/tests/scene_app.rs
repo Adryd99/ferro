@@ -423,6 +423,57 @@ fn the_registry_lists_engine_and_game_types() {
     );
 }
 
+/// A 1 m cube with its base at the origin, as `ferro import` writes it (ADR-0034).
+const CUBE: &str = "CollisionAsset(\n    shapes: [\n        ConvexHull(points: [(-0.5, 0, -0.5), (0.5, 0, -0.5), (-0.5, 1, -0.5), (0.5, 1, -0.5), (-0.5, 0, 0.5), (0.5, 0, 0.5), (-0.5, 1, 0.5), (0.5, 1, 0.5)]),\n    ],\n)\n";
+
+#[test]
+fn collision_files_have_their_bodies_before_tick_0_and_rebuild_the_world_when_changed() {
+    let dir = tempfile::tempdir().expect("temporary folder");
+    for (file, text) in [
+        ("processed/props/crate.collision.ron", CUBE),
+        (
+            "prefabs/crate.ron",
+            "Prefab(components: {\"CollisionFile\": (collision: \
+             \"processed/props/crate.collision.ron\")})\n",
+        ),
+        (
+            "scenes/props.ron",
+            "Scene(entities: [(name: \"crate\", prefab: \"prefabs/crate.ron\", transform: \
+             (pos: (2, 0, 0)))])\n",
+        ),
+    ] {
+        let path = dir.path().join(file);
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("folders");
+        std::fs::write(path, text).expect("write");
+    }
+    let scene = AssetPath::parse("scenes/props.ron").expect("a path");
+    let built = GAME
+        .scene_app(&ContentRoot::new(dir.path()), &scene, None)
+        .expect("the scene loads");
+    let world = built.app.world();
+    // Read through the content folder given to `scene_app_with` (ADR-0211): no issue, and a
+    // query before the first tick (as the gameplay of tick 0 makes) hits the prop.
+    let issues = world.resource::<ferro_physics::PhysicsWorld>().issues();
+    assert!(issues.is_empty(), "{issues:?}");
+    let prop = world.find_by_name("crate").expect("the prop");
+    let hit = ferro_physics::ecs::raycast(
+        world,
+        ferro_physics::Ray::new(Vec3::new(-5.0, 0.5, 0.0), Vec3::X),
+        100.0,
+        &ferro_physics::QueryFilter::default(),
+    );
+    assert_eq!(
+        hit.map(|(entity, ray)| (entity, ray.collider)),
+        Some((prop, 0))
+    );
+    // The file is a dependency of the scene, and a change of it rebuilds the world.
+    let collision = AssetPath::parse("processed/props/crate.collision.ron").expect("a path");
+    assert!(built.scene.dependencies.contains_key(&collision));
+    let plan =
+        ferro_app::ReloadPlan::new(std::slice::from_ref(&collision), &built.scene.dependencies);
+    assert_eq!(plan.world, [collision]);
+}
+
 #[test]
 fn builtin_scenes_keep_their_own_systems_without_the_gameplay() {
     // The demo arena has its own private `Shot` event: the engine's gameplay (ADR-0121) is only

@@ -5,6 +5,7 @@
 - Milestone: M2
 - Precisata da: [ADR-0131](0131-comandi-della-cli-per-gli-asset.md) (`ferro validate` su `*.meta.ron`, `*.collision.ron` e `import.ron`, con i budget; i tre formati in `ferro schema`)
 - Precisata da: [ADR-0140](0140-sottosistemi-nelle-app-dei-giochi.md) (`ferro sim --input`, `--ticks` facoltativo con una registrazione)
+- Precisata da: [ADR-0210](0210-modalita-live.md) (`--set` in `ferro_app::assign`, condiviso con `state.set` della modalità live)
 
 ## Contesto
 
