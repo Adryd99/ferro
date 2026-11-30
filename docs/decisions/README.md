@@ -124,5 +124,10 @@ Cosa cambia per il codice, i test, la CI e il lavoro dell'agente.
 | [0190](0190-bake-dei-light-probe.md) | Bake dei light probe — path tracer CPU deterministico | Accettata |
 | [0191](0191-file-dei-probe-cotti.md) | File dei light probe cotti (`.probes`) | Accettata |
 | [0192](0192-ferro-bake-e-probe-nelle-scene.md) | `ferro bake <scena>`, volume dei probe e probe cotti nel renderer e in `ferro validate` | Accettata |
+| [0200](0200-screenshot-degli-scenari.md) | Screenshot degli scenari e loro golden | Accettata |
+| [0201](0201-comando-ferro-golden.md) | `ferro golden` — manifest, scoperta dei riferimenti, esecuzione e uscita | Accettata |
+| [0202](0202-scena-di-riferimento-come-file.md) | La scena di riferimento dello stile come file di contenuti | Accettata |
+| [0203](0203-comando-ferro-bench.md) | `ferro bench` — misura, `bench.json` e baseline per adapter | Accettata |
+| [0204](0204-validazione-dei-file-di-stile.md) | File di stile in `ferro validate` e `ferro schema` | Accettata |
 | [0210](0210-modalita-live.md) | Modalità live — socket JSON-RPC locale nella partita con finestra | Accettata |
 | [0211](0211-arresto-con-motivo-e-file-di-collisione.md) | Arresto con motivo di `HeadlessRun` e file di collisione nelle app dei giochi | Accettata |

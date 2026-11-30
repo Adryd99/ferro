@@ -1,12 +1,13 @@
 # CI for Ferro (design §10, ADR-0001, ADR-0003, ADR-0008).
 #
 # * linux / windows: fmt, clippy -D warnings, build and non-graphical tests, for both variants
-#   (window = default features, headless = --no-default-features).
+#   (window = default features, headless = --no-default-features); the linux jobs also run
+#   every scenario of the trainer (`ferro scenario --all`, ADR-0160, ADR-0200).
 # * golden: GPU golden-image tests on Mesa lavapipe with everything pinned (container digest +
 #   Ubuntu archive snapshot), so runner-image updates cannot change rendered pixels.
 #   Golden tests are #[ignore] by default and have "golden" in their name; this job runs them
-#   with `-- --ignored golden`. Renders and diffs go to target/golden-output/;
-#   FERRO_GOLDEN_BLESS=1 rewrites the references.
+#   with `-- --ignored golden`, then `ferro golden` (the content manifest, ADR-0201). Renders
+#   and diffs go to target/golden-output/; FERRO_GOLDEN_BLESS=1 rewrites the references.
 #
 # Action refs are pinned to full commit SHAs (tags in the comments), verified 2026-11-28.
 
@@ -116,6 +117,13 @@ jobs:
           WGPU_BACKEND: vulkan
           # A missing adapter fails the GPU tests instead of skipping them (ADR-0023).
           FERRO_GPU_REQUIRE: "1"
+
+      - name: scenarios (ferro scenario --all, ADR-0160, ADR-0200)
+        # Every scenario of the trainer, its screenshots taken on the runner's lavapipe.
+        run: cargo run --locked -p ferro_cli ${{ matrix.features }} -- scenario --all --out target/ci-out
+        env:
+          VK_DRIVER_FILES: /usr/share/vulkan/icd.d/lvp_icd.json
+          WGPU_BACKEND: vulkan
 
       - name: gamepad feature (ferro_input)
         if: matrix.variant == 'window'
@@ -283,10 +291,18 @@ jobs:
       - name: Golden-image tests (headless)
         run: cargo test --workspace --locked --no-default-features -- --ignored golden
 
+      - name: ferro golden (content goldens and scenario screenshots, ADR-0201)
+        # The job env sets the pinned lavapipe, FERRO_GOLDEN_REQUIRE=1 and FERRO_GOLDEN_BLESS
+        # (which acts like --update), so a bless run also rewrites the content references.
+        run: cargo run --locked -p ferro_cli --no-default-features -- golden --out target/ci-out
+
       - name: Upload renders / diffs
         if: failure() || env.FERRO_GOLDEN_BLESS == '1'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: golden-output
-          path: target/golden-output/
+          # The renders and diffs, and the games' content references a bless run rewrote.
+          path: |
+            target/golden-output/
+            games/*/content/golden/
           if-no-files-found: ignore

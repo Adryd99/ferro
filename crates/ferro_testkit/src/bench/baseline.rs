@@ -588,7 +588,9 @@ mod tests {
 
     #[test]
     fn new_and_missing_series_and_counters_are_reported_but_never_fail() {
-        let baseline = report();
+        // A baseline saved before the renderer counted the live particles (the effects of M8).
+        let mut baseline = report();
+        baseline.counters.remove("live_particles");
         let mut current = baseline.clone();
         let mut system = current.cpu.systems[0].clone();
         system.name = "bot_peek".to_owned();

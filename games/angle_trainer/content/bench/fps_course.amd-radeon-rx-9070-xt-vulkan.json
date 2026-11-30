@@ -35,27 +35,27 @@
   "cpu": {
     "tick_ms": {
       "samples": 300,
-      "min": 0.0334,
-      "median": 0.0487,
-      "p95": 0.1422,
-      "max": 0.1911,
-      "mean": 0.062976
+      "min": 0.0356,
+      "median": 0.0534,
+      "p95": 0.1027,
+      "max": 0.1369,
+      "mean": 0.059098
     },
     "extract_ms": {
       "samples": 300,
-      "min": 0.007,
-      "median": 0.01,
-      "p95": 0.019,
-      "max": 0.031,
-      "mean": 0.0114
+      "min": 0.01,
+      "median": 0.014,
+      "p95": 0.022,
+      "max": 0.041,
+      "mean": 0.015673
     },
     "capture_ms": {
       "samples": 300,
-      "min": 11.461,
-      "median": 11.929,
-      "p95": 13.094,
-      "max": 20.41,
-      "mean": 12.109433
+      "min": 11.649,
+      "median": 12.22,
+      "p95": 13.809,
+      "max": 17.47,
+      "mean": 12.355133
     },
     "systems": [
       {
@@ -63,11 +63,11 @@
         "phase": "Input",
         "ms": {
           "samples": 300,
-          "min": 0.0022,
-          "median": 0.003,
-          "p95": 0.0113,
-          "max": 0.0197,
-          "mean": 0.004382
+          "min": 0.0015,
+          "median": 0.0026,
+          "p95": 0.0048,
+          "max": 0.01,
+          "mean": 0.002959
         }
       },
       {
@@ -75,11 +75,11 @@
         "phase": "Input",
         "ms": {
           "samples": 300,
-          "min": 0.0005,
+          "min": 0.0003,
           "median": 0.0007,
-          "p95": 0.0035,
-          "max": 0.0059,
-          "mean": 0.001216
+          "p95": 0.0013,
+          "max": 0.0026,
+          "mean": 0.000757
         }
       },
       {
@@ -89,9 +89,9 @@
           "samples": 300,
           "min": 0.0,
           "median": 0.0001,
-          "p95": 0.0004,
-          "max": 0.001,
-          "mean": 0.000148
+          "p95": 0.0001,
+          "max": 0.0003,
+          "mean": 0.000083
         }
       },
       {
@@ -99,11 +99,11 @@
         "phase": "Input",
         "ms": {
           "samples": 300,
-          "min": 0.0011,
-          "median": 0.0015,
-          "p95": 0.006,
-          "max": 0.0125,
-          "mean": 0.0022
+          "min": 0.0007,
+          "median": 0.0013,
+          "p95": 0.0029,
+          "max": 0.0059,
+          "mean": 0.001501
         }
       },
       {
@@ -111,11 +111,11 @@
         "phase": "Input",
         "ms": {
           "samples": 300,
-          "min": 0.0009,
-          "median": 0.0013,
-          "p95": 0.0055,
-          "max": 0.007,
-          "mean": 0.002031
+          "min": 0.0006,
+          "median": 0.0012,
+          "p95": 0.0025,
+          "max": 0.0037,
+          "mean": 0.001371
         }
       },
       {
@@ -123,11 +123,11 @@
         "phase": "Input",
         "ms": {
           "samples": 300,
-          "min": 0.0005,
-          "median": 0.0009,
-          "p95": 0.0035,
-          "max": 0.005,
-          "mean": 0.001254
+          "min": 0.0003,
+          "median": 0.0007,
+          "p95": 0.0012,
+          "max": 0.0018,
+          "mean": 0.00076
         }
       },
       {
@@ -135,11 +135,35 @@
         "phase": "PreUpdate",
         "ms": {
           "samples": 300,
-          "min": 0.0006,
-          "median": 0.0008,
-          "p95": 0.0026,
-          "max": 0.0039,
-          "mean": 0.001114
+          "min": 0.0005,
+          "median": 0.0009,
+          "p95": 0.0018,
+          "max": 0.0034,
+          "mean": 0.000984
+        }
+      },
+      {
+        "name": "trainer_session",
+        "phase": "PreUpdate",
+        "ms": {
+          "samples": 300,
+          "min": 0.0004,
+          "median": 0.0013,
+          "p95": 0.0024,
+          "max": 0.0155,
+          "mean": 0.001447
+        }
+      },
+      {
+        "name": "trainer_trigger",
+        "phase": "PreUpdate",
+        "ms": {
+          "samples": 300,
+          "min": 0.0019,
+          "median": 0.0033,
+          "p95": 0.0066,
+          "max": 0.0102,
+          "mean": 0.003681
         }
       },
       {
@@ -147,11 +171,23 @@
         "phase": "Gameplay",
         "ms": {
           "samples": 300,
-          "min": 0.0008,
-          "median": 0.0011,
-          "p95": 0.0034,
-          "max": 0.0128,
-          "mean": 0.001509
+          "min": 0.0007,
+          "median": 0.001,
+          "p95": 0.0015,
+          "max": 0.0035,
+          "mean": 0.001099
+        }
+      },
+      {
+        "name": "trainer_damage",
+        "phase": "Gameplay",
+        "ms": {
+          "samples": 300,
+          "min": 0.0001,
+          "median": 0.0004,
+          "p95": 0.0007,
+          "max": 0.0012,
+          "mean": 0.000405
         }
       },
       {
@@ -159,11 +195,59 @@
         "phase": "Gameplay",
         "ms": {
           "samples": 300,
-          "min": 0.0011,
-          "median": 0.0015,
-          "p95": 0.0061,
-          "max": 0.0188,
-          "mean": 0.002347
+          "min": 0.0013,
+          "median": 0.0021,
+          "p95": 0.0034,
+          "max": 0.0057,
+          "mean": 0.002302
+        }
+      },
+      {
+        "name": "bot_sight",
+        "phase": "Gameplay",
+        "ms": {
+          "samples": 300,
+          "min": 0.0001,
+          "median": 0.0003,
+          "p95": 0.0009,
+          "max": 0.0012,
+          "mean": 0.000403
+        }
+      },
+      {
+        "name": "bot_fire",
+        "phase": "Gameplay",
+        "ms": {
+          "samples": 300,
+          "min": 0.0001,
+          "median": 0.0002,
+          "p95": 0.0004,
+          "max": 0.001,
+          "mean": 0.000224
+        }
+      },
+      {
+        "name": "trainer_stats",
+        "phase": "Gameplay",
+        "ms": {
+          "samples": 300,
+          "min": 0.0001,
+          "median": 0.0002,
+          "p95": 0.0005,
+          "max": 0.0014,
+          "mean": 0.000252
+        }
+      },
+      {
+        "name": "trainer_round_end",
+        "phase": "Gameplay",
+        "ms": {
+          "samples": 300,
+          "min": 0.0001,
+          "median": 0.0002,
+          "p95": 0.0004,
+          "max": 0.0013,
+          "mean": 0.000228
         }
       },
       {
@@ -171,11 +255,11 @@
         "phase": "Physics",
         "ms": {
           "samples": 300,
-          "min": 0.0038,
-          "median": 0.0053,
-          "p95": 0.018,
-          "max": 0.0251,
-          "mean": 0.00739
+          "min": 0.0025,
+          "median": 0.0045,
+          "p95": 0.0091,
+          "max": 0.0206,
+          "mean": 0.005079
         }
       },
       {
@@ -183,11 +267,11 @@
         "phase": "Physics",
         "ms": {
           "samples": 300,
-          "min": 0.0068,
-          "median": 0.0099,
-          "p95": 0.0304,
-          "max": 0.0417,
-          "mean": 0.013086
+          "min": 0.0057,
+          "median": 0.0089,
+          "p95": 0.0181,
+          "max": 0.0886,
+          "mean": 0.01023
         }
       },
       {
@@ -195,11 +279,11 @@
         "phase": "Physics",
         "ms": {
           "samples": 300,
-          "min": 0.0066,
-          "median": 0.0096,
-          "p95": 0.0275,
-          "max": 0.0406,
-          "mean": 0.012485
+          "min": 0.0076,
+          "median": 0.0106,
+          "p95": 0.0169,
+          "max": 0.0197,
+          "mean": 0.011499
         }
       },
       {
@@ -207,11 +291,23 @@
         "phase": "Physics",
         "ms": {
           "samples": 300,
-          "min": 0.0006,
-          "median": 0.0008,
-          "p95": 0.0014,
-          "max": 0.0029,
-          "mean": 0.000875
+          "min": 0.0004,
+          "median": 0.0007,
+          "p95": 0.0012,
+          "max": 0.0022,
+          "mean": 0.000805
+        }
+      },
+      {
+        "name": "trainer_round_start",
+        "phase": "Physics",
+        "ms": {
+          "samples": 300,
+          "min": 0.0001,
+          "median": 0.0003,
+          "p95": 0.0005,
+          "max": 0.0012,
+          "mean": 0.00028
         }
       },
       {
@@ -220,10 +316,22 @@
         "ms": {
           "samples": 300,
           "min": 0.0021,
-          "median": 0.003,
-          "p95": 0.0062,
-          "max": 0.0183,
-          "mean": 0.003492
+          "median": 0.0028,
+          "p95": 0.0041,
+          "max": 0.0074,
+          "mean": 0.003081
+        }
+      },
+      {
+        "name": "gameplay_shot_effects",
+        "phase": "PostUpdate",
+        "ms": {
+          "samples": 300,
+          "min": 0.0001,
+          "median": 0.0003,
+          "p95": 0.0005,
+          "max": 0.0009,
+          "mean": 0.000295
         }
       },
       {
@@ -232,10 +340,10 @@
         "ms": {
           "samples": 300,
           "min": 0.0008,
-          "median": 0.0011,
-          "p95": 0.0021,
-          "max": 0.0033,
-          "mean": 0.001272
+          "median": 0.0014,
+          "p95": 0.0018,
+          "max": 0.0165,
+          "mean": 0.001445
         }
       },
       {
@@ -243,11 +351,11 @@
         "phase": "PostUpdate",
         "ms": {
           "samples": 300,
-          "min": 0.0005,
-          "median": 0.0007,
-          "p95": 0.0017,
-          "max": 0.0042,
-          "mean": 0.000851
+          "min": 0.0004,
+          "median": 0.0008,
+          "p95": 0.0019,
+          "max": 0.0035,
+          "mean": 0.001007
         }
       },
       {
@@ -255,11 +363,11 @@
         "phase": "PostUpdate",
         "ms": {
           "samples": 300,
-          "min": 0.0006,
-          "median": 0.0008,
-          "p95": 0.0018,
-          "max": 0.0034,
-          "mean": 0.000937
+          "min": 0.0004,
+          "median": 0.0007,
+          "p95": 0.0012,
+          "max": 0.003,
+          "mean": 0.000753
         }
       },
       {
@@ -269,9 +377,9 @@
           "samples": 300,
           "min": 0.0002,
           "median": 0.0003,
-          "p95": 0.001,
-          "max": 0.0018,
-          "mean": 0.000459
+          "p95": 0.0007,
+          "max": 0.001,
+          "mean": 0.000399
         }
       },
       {
@@ -281,9 +389,9 @@
           "samples": 300,
           "min": 0.0001,
           "median": 0.0002,
-          "p95": 0.0005,
-          "max": 0.0011,
-          "mean": 0.000238
+          "p95": 0.0004,
+          "max": 0.0008,
+          "mean": 0.000186
         }
       }
     ]
@@ -291,24 +399,24 @@
   "gpu": {
     "frame_ms": {
       "samples": 300,
-      "min": 0.89564,
-      "median": 0.90316,
-      "p95": 0.90864,
-      "max": 1.09816,
-      "mean": 0.905626
+      "min": 1.06328,
+      "median": 1.06956,
+      "p95": 1.07624,
+      "max": 1.49212,
+      "mean": 1.078898
     },
-    "fps_median": 1107.2,
-    "fps_p95": 1100.5,
+    "fps_median": 935.0,
+    "fps_p95": 929.2,
     "passes": [
       {
         "name": "shadow",
         "ms": {
           "samples": 300,
-          "min": 0.0562,
-          "median": 0.05876,
-          "p95": 0.06088,
-          "max": 0.07388,
-          "mean": 0.059036
+          "min": 0.05288,
+          "median": 0.05528,
+          "p95": 0.05828,
+          "max": 0.07448,
+          "mean": 0.05577
         },
         "draw_calls": 7,
         "triangles": 6852
@@ -317,11 +425,11 @@
         "name": "depth_prepass",
         "ms": {
           "samples": 300,
-          "min": 0.04224,
-          "median": 0.04304,
-          "p95": 0.04404,
-          "max": 0.05668,
-          "mean": 0.043351
+          "min": 0.03864,
+          "median": 0.03924,
+          "p95": 0.04028,
+          "max": 0.0596,
+          "mean": 0.039753
         },
         "draw_calls": 5,
         "triangles": 2268
@@ -330,11 +438,11 @@
         "name": "light_culling",
         "ms": {
           "samples": 300,
-          "min": 0.00104,
-          "median": 0.00112,
-          "p95": 0.00112,
-          "max": 0.00156,
-          "mean": 0.001106
+          "min": 0.00164,
+          "median": 0.00172,
+          "p95": 0.0018,
+          "max": 0.00248,
+          "mean": 0.001756
         },
         "draw_calls": 0,
         "triangles": 0
@@ -343,11 +451,11 @@
         "name": "ssao",
         "ms": {
           "samples": 300,
-          "min": 0.15548,
-          "median": 0.1572,
-          "p95": 0.15872,
-          "max": 0.2056,
-          "mean": 0.157873
+          "min": 0.1386,
+          "median": 0.14092,
+          "p95": 0.14232,
+          "max": 0.21328,
+          "mean": 0.142457
         },
         "draw_calls": 3,
         "triangles": 3
@@ -356,11 +464,11 @@
         "name": "opaque",
         "ms": {
           "samples": 300,
-          "min": 0.2304,
-          "median": 0.2342,
-          "p95": 0.23744,
-          "max": 0.27752,
-          "mean": 0.234787
+          "min": 0.41928,
+          "median": 0.4228,
+          "p95": 0.42612,
+          "max": 0.60252,
+          "mean": 0.42672
         },
         "draw_calls": 5,
         "triangles": 2268
@@ -369,37 +477,50 @@
         "name": "sky",
         "ms": {
           "samples": 300,
-          "min": 0.03088,
-          "median": 0.03284,
-          "p95": 0.03424,
-          "max": 0.03944,
-          "mean": 0.032875
+          "min": 0.03016,
+          "median": 0.03188,
+          "p95": 0.03304,
+          "max": 0.04228,
+          "mean": 0.032125
         },
         "draw_calls": 1,
         "triangles": 1
       },
       {
-        "name": "transparent",
+        "name": "particles",
         "ms": {
           "samples": 300,
-          "min": 0.13368,
-          "median": 0.13768,
-          "p95": 0.1412,
-          "max": 0.14376,
-          "mean": 0.137929
+          "min": 0.01768,
+          "median": 0.0182,
+          "p95": 0.01848,
+          "max": 0.02844,
+          "mean": 0.018414
         },
         "draw_calls": 0,
         "triangles": 0
       },
       {
+        "name": "transparent",
+        "ms": {
+          "samples": 300,
+          "min": 0.14204,
+          "median": 0.14604,
+          "p95": 0.15036,
+          "max": 0.1528,
+          "mean": 0.14633
+        },
+        "draw_calls": 1,
+        "triangles": 56
+      },
+      {
         "name": "bloom",
         "ms": {
           "samples": 300,
-          "min": 0.13804,
-          "median": 0.13908,
-          "p95": 0.13976,
-          "max": 0.18136,
-          "mean": 0.139603
+          "min": 0.12424,
+          "median": 0.12512,
+          "p95": 0.12568,
+          "max": 0.18668,
+          "mean": 0.126503
         },
         "draw_calls": 11,
         "triangles": 11
@@ -408,11 +529,11 @@
         "name": "tonemap",
         "ms": {
           "samples": 300,
-          "min": 0.09776,
-          "median": 0.09868,
-          "p95": 0.099,
-          "max": 0.12708,
-          "mean": 0.099066
+          "min": 0.0874,
+          "median": 0.08808,
+          "p95": 0.08836,
+          "max": 0.13276,
+          "mean": 0.089072
         },
         "draw_calls": 1,
         "triangles": 1
@@ -426,14 +547,24 @@
       "max": 0
     },
     "draw_calls": {
-      "min": 33,
-      "median": 33,
-      "max": 33
+      "min": 34,
+      "median": 34,
+      "max": 34
     },
     "instances": {
       "min": 6,
       "median": 6,
       "max": 6
+    },
+    "live_particles": {
+      "min": 26,
+      "median": 28,
+      "max": 31
+    },
+    "particle_draw_calls": {
+      "min": 1,
+      "median": 1,
+      "max": 1
     },
     "target_bytes": {
       "min": 349730304,
@@ -441,14 +572,19 @@
       "max": 349730304
     },
     "texture_bytes": {
-      "min": 327648,
-      "median": 327648,
-      "max": 327648
+      "min": 3145692,
+      "median": 3145692,
+      "max": 3145692
     },
     "triangles": {
-      "min": 11404,
-      "median": 11404,
-      "max": 11404
+      "min": 11456,
+      "median": 11460,
+      "max": 11466
+    },
+    "visible_decals": {
+      "min": 1,
+      "median": 1,
+      "max": 1
     },
     "visible_lights": {
       "min": 0,
