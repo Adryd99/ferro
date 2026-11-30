@@ -1,0 +1,9 @@
+// materials/style_reference/metal.ron: metal only where needed (sRGB 200, 200, 206): the pipe
+// along the north wall and the frame of the sign.
+Material(
+    model: StandardPbr,
+    albedo_tint: (0.5775805, 0.5775805, 0.61720663),
+    roughness_scale: 0.35,
+    metallic_scale: 1.0,
+    style: StyleParams(rim: 0.2, wrap: 0.25, specular_clamp: 0.6, saturation: 1.0),
+)

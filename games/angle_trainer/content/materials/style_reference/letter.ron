@@ -1,0 +1,9 @@
+// materials/style_reference/letter.ron: the painted site letter "A", a transparent decal in
+// the dark blue-grey of the wall band (about 4:1 luminance contrast on the cream).
+Material(
+    model: Transparent,
+    albedo: "processed/style_reference/letter_albedo.ktx2",
+    opacity: 0.92,
+    roughness_scale: 0.8,
+    style: StyleParams(rim: 0.15, wrap: 0.2, specular_clamp: 0.6, saturation: 0.9),
+)

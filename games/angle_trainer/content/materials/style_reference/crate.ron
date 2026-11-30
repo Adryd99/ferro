@@ -1,0 +1,8 @@
+// materials/style_reference/crate.ron: the planks of the crates, a rough dielectric with a
+// little more wrap and rim than the walls, so props read as objects.
+Material(
+    model: StandardPbr,
+    albedo: "processed/style_reference/crate_albedo.ktx2",
+    roughness_scale: 0.8,
+    style: StyleParams(rim: 0.2, wrap: 0.25, specular_clamp: 0.6, saturation: 1.0),
+)

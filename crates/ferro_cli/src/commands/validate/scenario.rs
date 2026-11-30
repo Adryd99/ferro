@@ -45,6 +45,7 @@ pub fn check_text(
         Ok(_) => match ferro_scene::load_scene(root, registry, &scenario.scene) {
             Ok(scene) => {
                 diagnostics.extend(entities(&document, &scenario, &scene));
+                diagnostics.extend(shot_camera(&document, &scenario, &scene));
                 diagnostics.extend(
                     check_scene_input(&scenario, &scene, file)
                         .into_iter()
@@ -155,4 +156,37 @@ fn entities(document: &RonSlice<'_>, scenario: &Scenario, scene: &SceneData) -> 
         }
     }
     diagnostics
+}
+
+/// An error when `shot_camera` (ADR-0200) is not an entity of the scene with a `Camera`.
+fn shot_camera(
+    document: &RonSlice<'_>,
+    scenario: &Scenario,
+    scene: &SceneData,
+) -> Option<Diagnostic> {
+    let name = scenario.shot_camera.as_deref()?;
+    let cameras: Vec<&str> = scene
+        .entities
+        .iter()
+        .filter(|entity| entity.components.contains_key("Camera"))
+        .map(|entity| entity.name.as_str())
+        .collect();
+    if cameras.contains(&name) {
+        return None;
+    }
+    let hint = suggest(name, cameras.iter().copied())
+        .map(|close| format!("; did you mean `{close}`?"))
+        .unwrap_or_default();
+    let listed = if cameras.is_empty() {
+        "the scene has none".to_owned()
+    } else {
+        cameras.join(", ")
+    };
+    let diagnostic = Diagnostic::error(format!(
+        "no camera `{name}` in the scene `{}`{hint}",
+        scenario.scene
+    ))
+    .expected(format!("a camera entity of the scene: {listed}"))
+    .found(format!("`{name}`"));
+    Some(at_value(document, diagnostic, "shot_camera"))
 }

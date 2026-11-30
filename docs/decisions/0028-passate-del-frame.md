@@ -9,6 +9,8 @@
   `transparent`, prepass anche per soft particles e collisioni)
 - Precisata da: [ADR-0153](0153-decals-proiettati-nei-cluster.md) (decals nello slot della opaque
   senza leggere il prepass, risorsa `DecalClusters` scritta da `light_culling`)
+- Precisata da: [ADR-0203](0203-comando-ferro-bench.md) (`ferro bench`: statistiche dei tempi GPU
+  per passata e dei contatori del frame, baseline per adapter)
 
 ## Contesto
 

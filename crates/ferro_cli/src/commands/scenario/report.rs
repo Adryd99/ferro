@@ -4,7 +4,10 @@
 
 use ferro_core::Diagnostic;
 use ferro_testkit::ScenarioResult;
-use ferro_testkit::scenario::{ErrorSource, Expectation, Outcome, OutcomeCounts, ScenarioOutcome};
+use ferro_testkit::golden::{GoldenStatus, GoldenSummary};
+use ferro_testkit::scenario::{
+    ErrorSource, Expectation, Outcome, OutcomeCounts, ScenarioOutcome, ShotStatus,
+};
 use serde::Serialize;
 
 use super::select::Selected;
@@ -121,8 +124,14 @@ pub struct Summary {
     pub errors: usize,
     /// Outcomes of every expectation of the scenarios that ran.
     pub expectations: OutcomeCounts,
+    /// Screenshots that were taken (ADR-0200).
+    pub shots_taken: usize,
     /// Screenshots that were skipped.
     pub shots_skipped: usize,
+    /// Screenshots whose capture failed.
+    pub shots_failed: usize,
+    /// The golden comparisons of the screenshots, by status.
+    pub goldens: GoldenSummary,
 }
 
 impl Summary {
@@ -143,14 +152,27 @@ impl Summary {
                 summary.expectations.passed += report.counts.passed;
                 summary.expectations.failed += report.counts.failed;
                 summary.expectations.errors += report.counts.errors;
+                summary.shots_taken += report.count_shots(ShotStatus::Taken);
                 summary.shots_skipped += report.skipped_shots();
+                summary.shots_failed += report.count_shots(ShotStatus::Failed);
+                for golden in report.shots.iter().filter_map(|shot| shot.golden.as_ref()) {
+                    let goldens = &mut summary.goldens;
+                    *match golden.status {
+                        GoldenStatus::Passed => &mut goldens.passed,
+                        GoldenStatus::Failed => &mut goldens.failed,
+                        GoldenStatus::Missing => &mut goldens.missing,
+                        GoldenStatus::Blessed => &mut goldens.blessed,
+                        GoldenStatus::Skipped => &mut goldens.skipped,
+                    } += 1;
+                }
             }
         }
         summary
     }
 
     /// `2 scenarios: 1 passed, 1 failed, 0 errors; 5 expectations: 4 passed, 1 failed, 0
-    /// errors; 1 screenshot skipped`.
+    /// errors; 1 screenshot taken; 1 screenshot skipped`, then the failed screenshots and the
+    /// goldens when there are any.
     pub fn line(&self) -> String {
         let e = &self.expectations;
         let mut line = format!(
@@ -164,11 +186,18 @@ impl Summary {
             e.failed,
             count(e.errors, "error")
         );
-        if self.shots_skipped > 0 {
-            line.push_str(&format!(
-                "; {} skipped",
-                count(self.shots_skipped, "screenshot")
-            ));
+        for (shots, status) in [
+            (self.shots_taken, "taken"),
+            (self.shots_skipped, "skipped"),
+            (self.shots_failed, "failed"),
+        ] {
+            if shots > 0 {
+                line.push_str(&format!("; {} {status}", count(shots, "screenshot")));
+            }
+        }
+        let g = &self.goldens;
+        if g.passed + g.failed + g.missing + g.blessed + g.skipped > 0 {
+            line.push_str(&format!("; goldens: {g}"));
         }
         line
     }
@@ -267,23 +296,37 @@ fn first_problem(entry: &Entry) -> String {
         .iter()
         .find(|e| e.outcome == Outcome::Failed);
     match (failed, &report.stopped, report.failures().next()) {
-        (Some(e), _, _) | (None, None, Some(e)) => format!("[{}] {}", e.index, e.message),
+        (Some(e), _, _) => format!("[{}] {}", e.index, e.message),
         (None, Some(stop), _) => match stop.tick {
             Some(tick) => format!("the run stopped at tick {tick}: {}", stop.message),
             None => format!("the run stopped: {}", stop.message),
         },
-        (None, None, None) => "no problem found".to_owned(),
+        (None, None, failure) => match report.shots.iter().find(|shot| shot.is_failure()) {
+            Some(shot) => match (&shot.reason, &shot.golden) {
+                (Some(reason), _) => format!("screenshot at tick {}: {reason}", shot.tick),
+                (None, Some(golden)) => format!(
+                    "screenshot at tick {}: golden {}: {}",
+                    shot.tick, golden.status, golden.message
+                ),
+                (None, None) => format!("screenshot at tick {} failed", shot.tick),
+            },
+            None => match failure {
+                Some(e) => format!("[{}] {}", e.index, e.message),
+                None => "no problem found".to_owned(),
+            },
+        },
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use ferro_testkit::golden::GoldenSummary;
     use ferro_testkit::scenario::OutcomeCounts;
 
     use super::{Summary, count};
 
     #[test]
-    fn the_summary_line_counts_scenarios_expectations_and_skipped_screenshots() {
+    fn the_summary_line_counts_scenarios_expectations_and_screenshots() {
         let summary = Summary {
             scenarios: 2,
             passed: 1,
@@ -295,6 +338,7 @@ mod tests {
                 errors: 0,
             },
             shots_skipped: 1,
+            ..Summary::default()
         };
         assert_eq!(
             summary.line(),
@@ -307,6 +351,24 @@ mod tests {
             none.line(),
             "0 scenarios: 0 passed, 0 failed, 0 errors; 0 expectations: 0 passed, 0 failed, \
              0 errors"
+        );
+        let shots = Summary {
+            scenarios: 1,
+            passed: 1,
+            shots_taken: 3,
+            shots_failed: 1,
+            goldens: GoldenSummary {
+                passed: 2,
+                skipped: 1,
+                ..GoldenSummary::default()
+            },
+            ..Summary::default()
+        };
+        assert_eq!(
+            shots.line(),
+            "1 scenario: 1 passed, 0 failed, 0 errors; 0 expectations: 0 passed, 0 failed, 0 \
+             errors; 3 screenshots taken; 1 screenshot failed; goldens: 2 passed, 0 failed, 0 \
+             missing, 0 blessed, 1 skipped"
         );
     }
 }

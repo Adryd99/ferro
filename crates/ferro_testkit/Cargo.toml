@@ -15,6 +15,9 @@ ferro_core.workspace = true
 ferro_ecs.workspace = true
 ferro_input.workspace = true
 ferro_physics.workspace = true
+# Screenshots of the scenarios through the runtime's offscreen capture (ADR-0200): the adapter
+# request and the adapter identity of the golden gate; headless, no features to forward.
+ferro_render.workspace = true
 ferro_scene.workspace = true
 image.workspace = true
 # The angles of `look_at` with the same bits on every platform (they become mouse counts).

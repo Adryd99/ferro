@@ -8,6 +8,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::compare::ImageComparison;
+use crate::golden::GoldenStatus;
+
 /// Everything the evaluation looks at.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -27,6 +30,13 @@ pub struct RunRecord {
     /// Ticks of `Scenario::shot_ticks` the runner could not take, with the reason.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skipped_shots: BTreeMap<u64, String>,
+    /// Ticks of `Scenario::shot_ticks` whose capture was attempted and failed, with the reason
+    /// (a camera that is gone, a content problem, a GPU error; ADR-0200).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub failed_shots: BTreeMap<u64, String>,
+    /// The comparison of a screenshot with its golden reference, by tick (ADR-0200).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub shot_goldens: BTreeMap<u64, ShotGolden>,
     /// Tick at which the run stopped early (a system panicked, the event log or the state hash
     /// failed): that tick and the later ones have no state. The reason is the last error.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -59,6 +69,22 @@ pub struct EventRecord {
     /// Every other field of the line.
     #[serde(flatten)]
     pub fields: BTreeMap<String, Value>,
+}
+
+/// The comparison of a screenshot with its golden reference (ADR-0200): what the scenario
+/// report shows, without absolute paths (the full `GoldenReport` is in `target/golden-output`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ShotGolden {
+    /// Outcome (ADR-0070): `passed`, `failed`, `missing`, `blessed` or `skipped`.
+    pub status: GoldenStatus,
+    /// The reference image as a content path (`golden/scenario-x/player-eye_16.png`).
+    pub reference: String,
+    /// What happened and what to do next.
+    pub message: String,
+    /// The numbers of the comparison, when the images were compared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<ImageComparison>,
 }
 
 /// An error logged during a run.

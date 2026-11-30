@@ -9,6 +9,7 @@ mod files;
 mod particles;
 mod probes;
 pub mod scenario;
+mod style;
 
 use clap::Args;
 use ferro_app::Game;
@@ -250,6 +251,10 @@ fn check_file(
             .unwrap_or_default(),
         Format::Scenario => scenario::check(root, registry, file, text),
         Format::Particles => particles::check(root, file, text),
+        // The manifest with the game's content and the references it must produce (ADR-0201).
+        Format::GoldenManifest => crate::commands::golden::validate_manifest(root, registry),
+        // The look and the LUT it names (ADR-0204).
+        Format::Style => style::check(root, file, text),
         // Checked together (sounds), by `AssetChecks` or as bytes (probes); snapshots are not
         // content.
         Format::Sound

@@ -9,7 +9,7 @@ use ferro_app::{AppBuilder, Game, Phase};
 use ferro_core::{ContentRoot, SimTime};
 use ferro_ecs::{Component, Entity, Event, World};
 use ferro_testkit::runner::{
-    self, REPORT_JSON, RunnerError, RunnerOptions, SHOTS_UNAVAILABLE, ScenarioResult, ScenarioRun,
+    self, REPORT_JSON, RunnerError, RunnerOptions, SHOTS_NOT_REQUESTED, ScenarioResult, ScenarioRun,
 };
 use ferro_testkit::scenario::{Outcome, Scenario, ScenarioOutcome, ShotStatus};
 use schemars::JsonSchema;
@@ -253,7 +253,7 @@ fn screenshots_are_skipped_with_the_reason_never_taken() {
     let shots = &run.result.report.shots;
     assert_eq!(shots.len(), 1);
     assert_eq!((shots[0].tick, shots[0].status), (5, ShotStatus::Skipped));
-    assert_eq!(shots[0].reason.as_deref(), Some(SHOTS_UNAVAILABLE));
+    assert_eq!(shots[0].reason.as_deref(), Some(SHOTS_NOT_REQUESTED));
     assert!(run.record.shots.is_empty());
     assert_eq!(run.result.report.skipped_shots(), 1);
     let text = run.result.report.to_string();

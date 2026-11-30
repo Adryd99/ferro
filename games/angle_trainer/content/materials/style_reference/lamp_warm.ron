@@ -1,0 +1,6 @@
+// materials/style_reference/lamp_warm.ron: the glowing fixture of the warm lamp on the west
+// wall (its light is the point light next to it in the scene).
+Material(
+    model: Emissive,
+    emissive: (9.0, 6.5, 3.5),
+)

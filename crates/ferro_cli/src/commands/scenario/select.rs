@@ -115,17 +115,13 @@ pub fn all(project: &Project) -> Result<Selection, Failure> {
     Ok(selection)
 }
 
-/// The scenario at the content path `path` with text `text`.
+/// The scenario at the content path `path` with text `text`, named by the runner's rule
+/// (`runner::scenario_name`, which also names its golden folder, ADR-0200).
 fn content_file(path: &AssetPath, text: String) -> Selected {
     let file = path.path();
-    let under = file
-        .strip_prefix(SCENARIOS)
-        .and_then(|rest| rest.strip_prefix('/'))
-        .unwrap_or(file);
-    let name = under.strip_suffix(".ron").unwrap_or(under).to_owned();
     Selected {
         file: file.to_owned(),
-        name,
+        name: ferro_testkit::runner::scenario_name(file),
         text,
     }
 }

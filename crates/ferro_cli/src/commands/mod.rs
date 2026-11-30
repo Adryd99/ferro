@@ -3,7 +3,9 @@
 
 pub mod assets;
 pub mod bake;
+pub mod bench;
 pub mod diff;
+pub mod golden;
 pub mod import;
 pub mod inspect;
 pub mod live;
@@ -34,6 +36,8 @@ pub fn run(command: &Command, global: &GlobalArgs) -> Result<Exit, Failure> {
         Command::Diff(args) => diff::run(args, global),
         Command::Replay(args) => replay::run(args, global),
         Command::Scenario(args) => scenario::run(args, global),
+        Command::Golden(args) => golden::run(args, global),
+        Command::Bench(args) => bench::run(args, global),
         Command::New(args) => new::run(args, global),
         Command::Import(args) => import::run(args, global),
         Command::Assets(args) => assets::run(args, global),

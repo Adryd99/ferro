@@ -17,8 +17,9 @@ use crate::output::{self, Exit, Failure};
 #[derive(Debug, Args)]
 pub struct SchemaArgs {
     /// A format (`scene`, `prefab`, `material`, `particles`, `bindings`, `input_recording`,
-    /// `sound`, `screen`, `scenario`, `asset_meta`, `collision`, `import_config`, `snapshot`,
-    /// `probes`) or a component, resource or event (`Health`); without it, list them all.
+    /// `sound`, `screen`, `scenario`, `asset_meta`, `collision`, `import_config`,
+    /// `golden_manifest`, `style`, `snapshot`, `probes`) or a component, resource or event
+    /// (`Health`); without it, list them all.
     #[arg(value_name = "TYPE")]
     pub name: Option<String>,
 }

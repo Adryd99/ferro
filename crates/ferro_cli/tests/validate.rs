@@ -96,38 +96,37 @@ fn formats(data: &Value) -> Vec<(String, Value)> {
 fn the_trainer_content_is_valid() {
     let data = success("validate", &[]);
     assert_eq!(data["errors"], 0);
-    assert_eq!(data["warnings"], 1, "{data}");
+    assert_eq!(data["warnings"], 0, "{data}");
     // Scenes, prefabs and materials, the example scenarios (ADR-0160), the particle effects and
-    // the gunshot (ADR-0156) and the baked probes of the course (ADR-0192).
+    // the gunshot (ADR-0156), the baked probes of the course (ADR-0192) and the style
+    // (ADR-0204): every file is validated.
     assert_eq!(
         (data["validated"].as_u64(), data["not_validated"].as_u64()),
-        (Some(68), Some(1))
+        (Some(82), Some(0))
     );
     assert!(formats(&data).contains(&("baked/fps_course.probes".to_owned(), "probes".into())));
     assert!(
         formats(&data).contains(&("scenarios/bot_peeks_wide.ron".to_owned(), "scenario".into()))
     );
+    assert!(formats(&data).contains(&("style/default.ron".to_owned(), "style".into())));
     let lines = diagnostic_lines(&data["diagnostics"]);
-    assert_eq!(lines.len(), 1);
-    assert!(
-        lines[0].starts_with("style/default.ron: warning: not validated:"),
-        "{lines:?}"
-    );
+    assert!(lines.is_empty(), "{lines:?}");
     assert!(formats(&data).contains(&("scenes/range_a.ron".to_owned(), "scene".into())));
     assert!(formats(&data).contains(&("ui/hud.ron".to_owned(), "screen".into())));
+    // The style reference scene with its eleven materials, and the golden manifest (ADR-0201,
+    // ADR-0202).
+    assert!(formats(&data).contains(&("golden/golden.ron".to_owned(), "golden_manifest".into())));
+    assert!(formats(&data).contains(&("scenes/style_reference.ron".to_owned(), "scene".into())));
 
     let out = ferro(&["validate"]);
     assert_eq!(code(&out), Some(0), "{}", stderr(&out));
     let text = stdout(&out);
-    assert!(
-        text.contains("style/default.ron: warning: not validated"),
-        "{text}"
-    );
+    assert!(!text.contains(": warning: "), "{text}");
     assert!(
         text.lines()
             .last()
-            .is_some_and(|l| l.starts_with("checked 69 files in ")
-                && l.ends_with(": 68 validated, 1 not validated; no errors, 1 warning")),
+            .is_some_and(|l| l.starts_with("checked 82 files in ")
+                && l.ends_with(": 82 validated, 0 not validated; no errors, 0 warnings")),
         "{text}"
     );
 }
@@ -157,10 +156,11 @@ fn every_format_is_validated() {
     ] {
         assert_eq!(format_of(file), format, "{file}");
     }
-    assert_eq!(format_of("style/default.ron"), Value::Null);
+    assert_eq!(format_of("style/default.ron"), "style");
     assert_eq!(
-        data["validated"], 72,
-        "the example scenarios, the trainer's three UI screens, effects, sound and probes included"
+        data["validated"], 86,
+        "the example scenarios, the trainer's three UI screens, effects, sound, probes and its \
+         style included"
     );
 }
 
@@ -338,7 +338,8 @@ fn problems_of_every_format_point_into_their_files() {
         "{}",
         scenario[2]
     );
-    assert_eq!(lines.len(), 10, "{lines:#?}");
+    // Nothing else: the trainer's style is validated too (ADR-0204), without a warning.
+    assert_eq!(lines.len(), 9, "{lines:#?}");
 }
 
 #[test]
@@ -506,11 +507,77 @@ fn files_of_the_content_folders_are_validated_even_with_a_wrong_root() {
             std::slice::from_ref(error)
         );
     }
-    // A file outside the three folders with an unknown root is still only a warning.
-    let data = success("validate", &["--content", arg(&dir), "style/default.ron"]);
+    // A file outside the folders of the formats with an unknown root is only a warning.
+    write(&dir, "notes/todo.ron", "Todo(items: [])\n");
+    let data = success("validate", &["--content", arg(&dir), "notes/todo.ron"]);
     assert_eq!(
         (data["errors"].as_u64(), data["warnings"].as_u64()),
         (Some(0), Some(1))
+    );
+    let lines = diagnostic_lines(&data["diagnostics"]);
+    assert!(
+        lines[0].starts_with("notes/todo.ron: warning: not validated: ")
+            && lines[0].contains("style/"),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn style_files_are_validated_with_the_lut_they_name() {
+    let dir = temp_dir("ferro_validate", "styles");
+    copy_dir(&trainer_content(), &dir);
+    write(
+        &dir,
+        "style/dusk.ron",
+        "// A look with a grading LUT.\nStyle(\n    exposure_ev: -0.5,\n    lut: \"luts/dusk.cube\",\n)\n",
+    );
+    write(
+        &dir,
+        "luts/dusk.cube",
+        "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n",
+    );
+    let data = success("validate", &["--content", arg(&dir), "style/"]);
+    assert_eq!(
+        formats(&data),
+        [
+            ("style/default.ron".to_owned(), Value::from("style")),
+            ("style/dusk.ron".to_owned(), Value::from("style"))
+        ]
+    );
+    assert_eq!(
+        (data["errors"].as_u64(), data["warnings"].as_u64()),
+        (Some(0), Some(0))
+    );
+
+    write(
+        &dir,
+        "style/broken.ron",
+        "Style(\n    bloom: (intensity: 9.0),\n    vignete: 0.1,\n)\n",
+    );
+    write(
+        &dir,
+        "style/no_lut.ron",
+        "Style(\n    lut: \"luts/dsuk.cube\",\n)\n",
+    );
+    write(&dir, "style/bad_lut.ron", "Style(lut: \"luts/bad.cube\")\n");
+    write(&dir, "luts/bad.cube", "LUT_3D_SIZE 2\n0 0 0\n");
+    let error = failure(1, &["validate", "--content", arg(&dir), "style/"]);
+    assert_eq!(error["kind"], "validation");
+    let lines = diagnostic_lines(&error["diagnostics"]);
+    assert_eq!(lines.len(), 3, "{lines:#?}");
+    assert!(
+        lines[0].starts_with("luts/bad.cube:"),
+        "the LUT's own problem: {lines:#?}"
+    );
+    assert!(
+        lines[1].starts_with("style/broken.ron:3:5: error: ") && lines[1].contains("vignete"),
+        "the first problem of the file, at its position: {lines:#?}"
+    );
+    assert_eq!(
+        lines[2],
+        "style/no_lut.ron:2:5: error: the color grading LUT `luts/dsuk.cube` does not exist in \
+         the content folder; did you mean `luts/dusk.cube`? (field `lut`, expected an existing \
+         file, e.g. `luts/dusk.cube`, found nothing)"
     );
 }
 
@@ -542,6 +609,7 @@ fn folder_arguments_may_end_with_a_separator_or_be_the_content_folder() {
             "scenes/drills/wide.ron",
             "scenes/fps_course.ron",
             "scenes/range_a.ron",
+            "scenes/style_reference.ron",
             "scenes/trainer_map.ron"
         ]
     );
@@ -550,8 +618,9 @@ fn folder_arguments_may_end_with_a_separator_or_be_the_content_folder() {
     let itself = data_of(&["validate", "--content", arg(&dir), arg(&dir)]);
     assert_eq!(formats(&itself), formats(&all));
     assert_eq!(
-        itself["validated"], 68,
-        "with the example scenarios, the three UI screens, the effects, the sound and the probes"
+        itself["validated"], 82,
+        "with the example scenarios, the three UI screens, the effects, the sound, the probes, \
+         the style reference scene with its materials, the golden manifest and the style"
     );
     let out = Command::new(env!("CARGO_BIN_EXE_ferro"))
         .args(common::with_game(&[

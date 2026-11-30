@@ -1,5 +1,7 @@
 //! Golden images (design §9, ADR-0008, ADR-0070): reference layout, environment gate,
-//! comparison, bless and reports.
+//! comparison, bless and reports; [`manifest`] is what `ferro golden` renders (ADR-0201), and
+//! the screenshots of scenarios have their references under `golden/scenario-<name>/`
+//! ([`scenario_scene`], ADR-0200).
 //!
 //! A golden test asks the [`GoldenContext`] whether this machine can compare goldens, renders
 //! only if so, and asserts the report:
@@ -26,6 +28,7 @@
 mod check;
 pub mod gate;
 mod layout;
+pub mod manifest;
 
 use std::path::PathBuf;
 
@@ -37,9 +40,10 @@ use crate::image_io::ImageIoError;
 pub use check::{GoldenContext, GoldenReport, GoldenStatus, GoldenSummary};
 pub use gate::{AdapterIdentity, GateDecision, GoldenEnvironment};
 pub use layout::{
-    GOLDEN_DIR, GoldenId, OUTPUT_DIR, OutputFile, default_output_root, discover_references,
-    find_target_dir, target_dir,
+    GOLDEN_DIR, GoldenId, OUTPUT_DIR, OutputFile, SCENARIO_PREFIX, default_output_root,
+    discover_references, find_target_dir, scenario_scene, scene_name, target_dir,
 };
+pub use manifest::{GoldenManifest, MANIFEST_FILE, SceneCase};
 
 /// Environment variable that makes golden checks write new references.
 pub const BLESS_VAR: &str = "FERRO_GOLDEN_BLESS";

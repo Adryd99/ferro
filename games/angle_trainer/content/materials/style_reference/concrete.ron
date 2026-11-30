@@ -1,0 +1,8 @@
+// materials/style_reference/concrete.ron: the rough grey concrete of the low cover block
+// (sRGB 156, 150, 140).
+Material(
+    model: StandardPbr,
+    albedo_tint: (0.33245158, 0.30498737, 0.26225072),
+    roughness_scale: 0.95,
+    style: StyleParams(rim: 0.15, wrap: 0.2, specular_clamp: 0.6, saturation: 0.9),
+)

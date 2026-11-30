@@ -41,6 +41,8 @@ fn without_a_type_every_format_and_registered_type_is_listed() {
             "asset_meta",
             "collision",
             "import_config",
+            "golden_manifest",
+            "style",
             "snapshot",
             "probes"
         ]
@@ -147,6 +149,13 @@ fn the_scene_format_and_a_component_have_their_schema() {
         let data = success("schema", &[name]);
         assert_eq!(data["kind"], "component", "{name}");
         assert!(data["schema"]["properties"][field].is_object(), "{name}");
+    }
+
+    // The style of ADR-0105, generated from `ferro_render::Style` (ADR-0204).
+    let style = success("schema", &["style"]);
+    assert_eq!(style["schema"]["title"], "Style");
+    for field in ["exposure_ev", "tonemapper", "bloom", "lut", "vignette"] {
+        assert!(style["schema"]["properties"][field].is_object(), "{field}");
     }
 }
 

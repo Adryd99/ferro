@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M4
+- Precisata da: [ADR-0202](0202-scena-di-riferimento-come-file.md) (la scena come file dei contenuti del trainer, con le sue golden)
 
 ## Contesto
 

@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: test kit (onda 3, secondo passo; precisa ADR-0072, ADR-0160 e ADR-0052)
+- Precisata da: [ADR-0200](0200-screenshot-degli-scenari.md) (l'occhio di `look_at` prova prima il figlio con `Camera`)
 
 ## Contesto
 

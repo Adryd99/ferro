@@ -5,6 +5,8 @@
 - Milestone: M4
 - Precisata da: [ADR-0106](0106-scena-di-riferimento-e-golden.md) (`default.ron` è il look delle
   golden della scena di riferimento; i suoi valori sono stati provati e confermati lì)
+- Precisata da: [ADR-0204](0204-validazione-dei-file-di-stile.md) (formato `style` di
+  `ferro validate` per i file di `style/`, con il controllo della LUT)
 
 ## Contesto
 

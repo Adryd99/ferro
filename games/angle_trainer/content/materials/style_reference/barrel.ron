@@ -1,0 +1,8 @@
+// materials/style_reference/barrel.ron: painted blue barrels (sRGB 78, 110, 150), the least
+// rough dielectric of the scene.
+Material(
+    model: StandardPbr,
+    albedo_tint: (0.07618539, 0.15592647, 0.30498737),
+    roughness_scale: 0.55,
+    style: StyleParams(rim: 0.2, wrap: 0.25, specular_clamp: 0.6, saturation: 1.0),
+)

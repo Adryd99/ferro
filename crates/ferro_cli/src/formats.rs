@@ -35,6 +35,10 @@ pub enum Format {
     Collision,
     /// `import.ron` at the content root, the import budgets and settings (`ferro_assets`).
     ImportConfig,
+    /// `golden/golden.ron`, what `ferro golden` renders (`ferro_testkit`, ADR-0201).
+    GoldenManifest,
+    /// `style/**/*.ron`, the global look of a game (`ferro_render`, ADR-0105, ADR-0204).
+    Style,
     /// A state snapshot (`ferro inspect --out`, `snapshot.json` of a run); not content.
     Snapshot,
     /// `*.probes`, baked light probes (`ferro_render::bake`, ADR-0191): binary with a RON
@@ -44,7 +48,7 @@ pub enum Format {
 
 impl Format {
     /// Every format, in the order `ferro schema` lists them.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 16] = [
         Self::Scene,
         Self::Prefab,
         Self::Material,
@@ -57,6 +61,8 @@ impl Format {
         Self::AssetMeta,
         Self::Collision,
         Self::ImportConfig,
+        Self::GoldenManifest,
+        Self::Style,
         Self::Snapshot,
         Self::Probes,
     ];
@@ -76,6 +82,8 @@ impl Format {
             Self::AssetMeta => "asset_meta",
             Self::Collision => "collision",
             Self::ImportConfig => "import_config",
+            Self::GoldenManifest => "golden_manifest",
+            Self::Style => "style",
             Self::Snapshot => "snapshot",
             Self::Probes => "probes",
         }
@@ -96,6 +104,10 @@ impl Format {
             Self::AssetMeta => "import manifest: *.meta.ron next to every imported asset",
             Self::Collision => "collision shapes of an imported model: *.collision.ron",
             Self::ImportConfig => "import budgets and settings: import.ron at the content root",
+            Self::GoldenManifest => "goldens to render: golden/golden.ron (ferro golden)",
+            Self::Style => {
+                "global look of the game: Style(exposure_ev, bloom, lut, ...), in style/"
+            }
             Self::Snapshot => "state snapshot: ferro inspect --out, snapshot.json of a run",
             Self::Probes => "baked light probes: baked/<scene>.probes (ferro bake), the RON header",
         }
@@ -121,6 +133,10 @@ impl Format {
             Self::AssetMeta => schemars::schema_for!(ferro_assets::AssetMeta),
             Self::Collision => schemars::schema_for!(ferro_core::CollisionAsset),
             Self::ImportConfig => schemars::schema_for!(ferro_assets::pipeline::ImportConfig),
+            Self::GoldenManifest => {
+                schemars::schema_for!(ferro_testkit::golden::GoldenManifest)
+            }
+            Self::Style => schemars::schema_for!(ferro_render::Style),
             Self::Snapshot => schemars::schema_for!(ferro_ecs::Snapshot),
             Self::Probes => schemars::schema_for!(ferro_render::bake::ProbeHeader),
         }
@@ -128,10 +144,10 @@ impl Format {
 
     /// The format of the content file `path` whose text is `text`, if `ferro validate` knows
     /// it: by name `*.probes` (binary: `text` is not used), `*.meta.ron`, `*.collision.ron`,
-    /// `import.ron` (at the root), `input/bindings.ron` and `*.input.ron`, a scene, prefab or
-    /// material ([`ContentKind::detect`]: the struct name, otherwise the folder, even when the
-    /// file names another struct or has no value), then by folder: `particles/`, `sounds/`, `ui/`,
-    /// `scenarios/`.
+    /// `import.ron` (at the root), `golden/golden.ron`, `input/bindings.ron` and `*.input.ron`,
+    /// a scene, prefab or material ([`ContentKind::detect`]: the struct name, otherwise the
+    /// folder, even when the file names another struct or has no value), then by folder:
+    /// `particles/`, `sounds/`, `ui/`, `scenarios/`, `style/`.
     pub fn detect(path: &AssetPath, text: &str) -> Option<Self> {
         if path.extension().as_deref() == Some(PROBE_FILE_EXTENSION) {
             return Some(Self::Probes);
@@ -145,6 +161,9 @@ impl Format {
         }
         if path_text == ferro_assets::pipeline::CONFIG_FILE {
             return Some(Self::ImportConfig);
+        }
+        if path_text == ferro_testkit::golden::MANIFEST_FILE {
+            return Some(Self::GoldenManifest);
         }
         if path_text == "input/bindings.ron" {
             return Some(Self::Bindings);
@@ -164,6 +183,7 @@ impl Format {
             Some("sounds") => Some(Self::Sound),
             Some("ui") => Some(Self::Screen),
             Some("scenarios") => Some(Self::Scenario),
+            Some("style") => Some(Self::Style),
             _ => None,
         }
     }
@@ -213,7 +233,12 @@ mod tests {
             detect("scenarios/t.ron", "Scenario()"),
             Some(Format::Scenario)
         );
-        assert_eq!(detect("style/default.ron", "()"), None);
+        assert_eq!(detect("style/default.ron", "()"), Some(Format::Style));
+        assert_eq!(
+            detect("style/maps/dusk.ron", "Style()"),
+            Some(Format::Style)
+        );
+        assert_eq!(detect("looks/dusk.ron", "Style()"), None, "by folder");
         assert_eq!(detect("input/other.ron", "()"), None);
         assert_eq!(
             detect(
@@ -230,6 +255,11 @@ mod tests {
         assert_eq!(detect("props/import.ron", "()"), None, "only at the root");
         assert_eq!(detect("baked/range_a.probes", ""), Some(Format::Probes));
         assert_eq!(detect("scenes/x.PROBES", ""), Some(Format::Probes));
+        assert_eq!(
+            detect("golden/golden.ron", "Golden()"),
+            Some(Format::GoldenManifest)
+        );
+        assert_eq!(detect("golden/other.ron", "()"), None);
         // A mistyped struct name or an empty file in scenes/, prefabs/ or materials/ is
         // validated (and fails), not skipped.
         assert_eq!(detect("scenes/typo.ron", "Scen()"), Some(Format::Scene));

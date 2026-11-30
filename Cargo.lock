@@ -989,6 +989,7 @@ dependencies = [
  "ferro_ecs",
  "ferro_input",
  "ferro_physics",
+ "ferro_render",
  "ferro_scene",
  "image",
  "libm",
