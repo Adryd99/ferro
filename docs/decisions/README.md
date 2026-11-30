@@ -129,6 +129,8 @@ Cosa cambia per il codice, i test, la CI e il lavoro dell'agente.
 | [0190](0190-bake-dei-light-probe.md) | Bake dei light probe — path tracer CPU deterministico | Accettata |
 | [0191](0191-file-dei-probe-cotti.md) | File dei light probe cotti (`.probes`) | Accettata |
 | [0192](0192-ferro-bake-e-probe-nelle-scene.md) | `ferro bake <scena>`, volume dei probe e probe cotti nel renderer e in `ferro validate` | Accettata |
+| [0193](0193-precaricamento-degli-effetti-e-pipeline-pronte.md) | Precaricamento degli effetti e pipeline pronte prima del primo sparo | Accettata |
+| [0194](0194-divergenza-tipizzata-arresto-degli-scenari-e-file-del-gioco-headless.md) | Divergenza tipizzata, arresto degli scenari con motivo e file del gioco nelle esecuzioni headless | Accettata |
 | [0200](0200-screenshot-degli-scenari.md) | Screenshot degli scenari e loro golden | Accettata |
 | [0201](0201-comando-ferro-golden.md) | `ferro golden` — manifest, scoperta dei riferimenti, esecuzione e uscita | Accettata |
 | [0202](0202-scena-di-riferimento-come-file.md) | La scena di riferimento dello stile come file di contenuti | Accettata |

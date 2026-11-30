@@ -14,7 +14,11 @@
 //!   with its LUT, applied to the render settings with [`Look::settings`]. GPU resources are
 //!   cached by asset path (particle effects too); [`RenderExtract::reload`] and
 //!   [`RenderExtract::world_rebuilt`] follow hot reload (ADR-0098). A problem of one entity or
-//!   resource is an [`ExtractIssue`] naming it and its field; the rest is still drawn.
+//!   resource is an [`ExtractIssue`] naming it and its field; the rest is still drawn. The first
+//!   frame of every world first preloads its effects ([`RenderExtract::preload`], [`Preload`]):
+//!   the effect files of its emitters and shot effects, the decal atlas and the pipelines the
+//!   renderer draws them with, so the first shot reads no file and compiles nothing
+//!   (ADR-0193).
 //! - [`Offscreen`] captures images without a window ([`ShotSpec`], [`Shot`]), with the file names
 //!   ([`shot_stem`]) and the JSON sidecar ([`ShotSidecar`]) of `ferro render`, `ferro shot` and
 //!   `ferro sheet`.
@@ -45,6 +49,7 @@ mod offscreen;
 mod overlay;
 mod particles;
 mod poses;
+mod preload;
 mod view;
 
 pub use backend::RenderBackend;
@@ -61,4 +66,5 @@ pub use offscreen::{
 };
 pub use overlay::UiOverlay;
 pub use particles::check_particle_effect;
+pub use preload::{Preload, PreloadFailure};
 pub use view::{UnknownView, View};

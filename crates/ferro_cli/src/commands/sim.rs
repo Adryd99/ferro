@@ -1,13 +1,17 @@
 //! `ferro sim <scene> --ticks N`: runs a scene headless at full speed and writes the run
-//! files (design §9, ADR-0013, ADR-0014); with `--from` it continues from a snapshot, with
-//! `--set` it changes fields first (ADR-0099), with `--input` it replays a recording
-//! (ADR-0140).
+//! files (design §9, ADR-0013, ADR-0014) and the game's files, such as the trainer's session
+//! history (`<out>/<folder>/tick-<N>.<extension>`, ADR-0176, ADR-0194); with `--from` it
+//! continues from a snapshot, with `--set` it changes fields first (ADR-0099), with `--input`
+//! it replays a recording (ADR-0140).
 
 use std::num::NonZeroU64;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
-use ferro_app::{BUILTIN_PREFIX, EngineInput, EngineOptions, RunOptions, RunReport, run_headless};
+use ferro_app::{
+    App, BUILTIN_PREFIX, EngineInput, EngineOptions, HeadlessRun, OutputReason, RunOptions,
+    RunReport,
+};
 use ferro_core::Hash64;
 use serde::Serialize;
 
@@ -49,8 +53,8 @@ pub struct SimArgs {
     #[arg(long = "set", value_name = "[ENTITY:]PATH=VALUE")]
     pub set: Vec<Assignment>,
 
-    /// Output directory for run.json, events.jsonl, metrics.jsonl, hashes.jsonl and
-    /// snapshot.json.
+    /// Output directory for run.json, events.jsonl, metrics.jsonl, hashes.jsonl,
+    /// snapshot.json and the game's files (`sessions/tick-<N>.json` for the trainer).
     #[arg(long, value_name = "DIR", default_value = "out")]
     pub out: PathBuf,
 
@@ -122,8 +126,7 @@ pub fn run(args: &SimArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
         command: command_line(),
         scene: loaded.id.clone(),
     };
-    let report =
-        run_headless(&mut loaded.app, &options).map_err(|err| Failure::io(err.to_string()))?;
+    let report = run_with_game_files(&mut loaded.app, &options)?;
     let final_hash = completed_hash(&report, &args.out)?;
 
     let summary = SimOutput {
@@ -148,6 +151,29 @@ pub fn run(args: &SimArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
         output::print_text(&human_summary(&summary))?;
     }
     Ok(Exit::Ok)
+}
+
+/// Runs `app` like `run_headless` and writes the game's files in the output folder as a played
+/// session would (ADR-0176, ADR-0194): after every tick in which one of the game's sessions
+/// ended, and what is still open when the run ends, listed in `run.json`. A game whose files
+/// cannot be written is logged; the run goes on.
+fn run_with_game_files(app: &mut App, options: &RunOptions) -> Result<RunReport, Failure> {
+    let io = |error: ferro_app::OutputError| Failure::io(error.to_string());
+    let mut run = HeadlessRun::new(app, options).map_err(io)?;
+    while run.step().map_err(io)?.is_some() {
+        if run.game_session_ended() {
+            write_game_files(&mut run, OutputReason::SessionEnded);
+        }
+    }
+    write_game_files(&mut run, OutputReason::RunEnded);
+    run.finish().map_err(io)
+}
+
+/// The game's files of `reason`, logged when they cannot be written.
+fn write_game_files(run: &mut HeadlessRun<'_>, reason: OutputReason) {
+    if let Err(error) = run.write_game_files(reason) {
+        tracing::error!("the game's files are not written: {error}");
+    }
 }
 
 /// The final hash of a completed run, or the internal failure that stopped it.

@@ -22,7 +22,9 @@
 //! in the transparent one (ADR-0150, ADR-0151); box-projected [`decals`] (the scene's and a ring
 //! of bullet holes) are assigned to the light clusters and applied by the opaque pass
 //! (ADR-0153); the [`effects`] scene shows the reference effects and decals at frozen times
-//! (ADR-0152).
+//! (ADR-0152). Pipelines are created by the first frame that draws with them (ADR-0028), or
+//! ahead of it for the particle effects a world can show ([`Renderer::warm_up`], ADR-0193), so
+//! that the first shot compiles nothing; [`Renderer::pipeline_count`] tells whether a frame did.
 //!
 //! ```no_run
 //! use ferro_render::{AdapterRequest, Gpu, RenderSettings, Renderer, demo};

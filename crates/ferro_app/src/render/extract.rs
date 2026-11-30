@@ -6,6 +6,7 @@
 //! time of the frame. It reads the world and never writes it.
 
 use std::collections::BTreeMap;
+use std::time::Instant;
 
 use ferro_assets::AssetDb;
 use ferro_core::math::Quat;
@@ -24,6 +25,7 @@ use crate::render::error::{ExtractError, ExtractIssue};
 use crate::render::lights::lights;
 use crate::render::look::Look;
 use crate::render::poses::Poses;
+use crate::render::preload::{self, Preload};
 
 /// Ancestors followed at most when looking for the highlight of an entity.
 const MAX_ATTACHMENT_DEPTH: usize = 64;
@@ -80,13 +82,15 @@ impl RenderFrame {
 
 /// The renderer's view of a world: assets, GPU resources by asset path and the poses of the
 /// previous tick (ADR-0110). One per renderer; [`RenderExtract::world_rebuilt`] after the world
-/// is replaced.
+/// is replaced. The first frame of every world preloads what its effects need (ADR-0193).
 #[derive(Debug)]
 pub struct RenderExtract {
     content: ContentRoot,
     assets: AssetDb,
     cache: GpuCache,
     poses: Poses,
+    /// The current world was preloaded: false after `new` and `world_rebuilt`.
+    preloaded: bool,
 }
 
 impl RenderExtract {
@@ -98,7 +102,31 @@ impl RenderExtract {
             assets,
             cache: GpuCache::default(),
             poses: Poses::default(),
+            preloaded: false,
         }
+    }
+
+    /// Loads now what `world` can draw with (ADR-0193): the particle effects of its emitters
+    /// and of its shot effects, with their textures and meshes, the decal atlas when it has
+    /// decals or shots that leave holes; then asks `gpu` to create the pipelines of those
+    /// effects. Nothing is drawn and nothing is reported to a frame: an effect that does not
+    /// load stays cached as a failure, which the frames that use it report.
+    ///
+    /// [`RenderExtract::extract`] calls it on the first frame of every world (after
+    /// [`RenderExtract::new`] and [`RenderExtract::world_rebuilt`]); an offscreen command calls
+    /// it before its first capture, so the capture's times do not include it. What it could not
+    /// do is logged.
+    pub fn preload(&mut self, world: &World, gpu: &mut dyn RenderBackend) -> Preload {
+        let started = Instant::now();
+        self.preloaded = true;
+        let mut load = Loading {
+            content: &self.content,
+            assets: &mut self.assets,
+            gpu,
+        };
+        let report = preload::preload(world, &mut self.cache, &mut load);
+        preload::log(&report, started.elapsed());
+        report
     }
 
     /// The content folder.
@@ -113,14 +141,19 @@ impl RenderExtract {
     }
 
     /// The frame of `world` seen by `request.camera`, uploading what it needs to `gpu` the
-    /// first time. Fails only without a usable camera; entities and resources with problems
-    /// are left out (or drawn with their defaults) and listed in [`RenderFrame::issues`].
+    /// first time; the first frame of a world preloads its effects first
+    /// ([`RenderExtract::preload`]). Fails only without a usable camera; entities and resources
+    /// with problems are left out (or drawn with their defaults) and listed in
+    /// [`RenderFrame::issues`].
     pub fn extract(
         &mut self,
         world: &World,
         gpu: &mut dyn RenderBackend,
         request: &FrameRequest,
     ) -> Result<RenderFrame, ExtractError> {
+        if !self.preloaded {
+            self.preload(world, gpu);
+        }
         let camera = select_camera(world, &request.camera)?;
         let camera_name = display_name(world, camera);
         let view = self.camera(world, camera, &camera_name, request)?;
@@ -269,9 +302,11 @@ impl RenderExtract {
     }
 
     /// Call after the world was replaced (a scene or prefab changed, `ReloadPlan::world`):
-    /// forgets the previous poses and drops the resources `world` no longer uses.
+    /// forgets the previous poses, drops the resources `world` no longer uses and preloads the
+    /// new world with its first frame (ADR-0193).
     pub fn world_rebuilt(&mut self, world: &World) {
         self.poses.clear();
+        self.preloaded = false;
         let environment = world.get_resource::<Environment>();
         let mut used = Used {
             effects: used_effects(world),

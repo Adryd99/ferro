@@ -641,7 +641,15 @@ fn a_look_at_that_cannot_be_applied_stops_the_run() {
         NoErrors,
     ],
 )"#;
-    let run = run("stopped", text).expect("the scenario runs");
+    let dir = temp_dir("stopped");
+    let out = dir.join("out");
+    let run = runner::run(
+        &GAME,
+        &content(&dir.join("content")),
+        &scenario(text),
+        &options(Some(out.clone())),
+    )
+    .expect("the scenario runs");
     let result = &run.result;
     assert_eq!(result.outcome, ScenarioOutcome::Failed);
     assert_eq!((result.completed_ticks, result.final_hash), (5, None));
@@ -663,10 +671,24 @@ fn a_look_at_that_cannot_be_applied_stops_the_run() {
         result.report.expectations[1].message,
         format!("no state at tick 6: the run stopped at tick 5: {reason}")
     );
-    // `run.json` keeps what `ferro_app` saw: a run finished before its end.
+    // The runner stopped the run with the input's reason (`HeadlessRun::stop_with`, ADR-0211):
+    // it is the last error of `run.json`, an `unfinished` run, and the only one.
+    let last = run.run.errors.last().expect("why the run stopped");
     assert_eq!(
-        run.run.errors.last().map(|issue| issue.kind),
-        Some(IssueKind::Unfinished)
+        (last.kind, last.tick, last.message.as_str()),
+        (IssueKind::Unfinished, Some(Tick(5)), reason)
+    );
+    assert_eq!(run.run.errors.len(), 1, "{:?}", run.run.errors);
+    let written: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(out.join("run.json")).expect("run.json"))
+            .expect("json");
+    assert_eq!(written["errors"][0]["message"], reason);
+    assert_eq!(written["errors"][0]["kind"], "unfinished");
+    let hashes = std::fs::read_to_string(out.join("hashes.jsonl")).expect("hashes.jsonl");
+    assert_eq!(
+        hashes.lines().count(),
+        5,
+        "every tick that ran, the last one included"
     );
     let session = run.session.as_ref().expect("the ticks that ran");
     assert_eq!(session.ticks, 5);

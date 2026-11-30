@@ -174,6 +174,20 @@ fn emitters(
     instances
 }
 
+/// Whether `world` draws with the decal atlas: it has static decals, bullet holes, or shooters
+/// whose shots leave holes (ADR-0154; the preload of ADR-0193 loads it before the first frame).
+pub(crate) fn uses_atlas(world: &World) -> bool {
+    let has_decals = {
+        let mut decals = world.query::<&Decal>();
+        decals.iter().next().is_some()
+    };
+    has_decals
+        || world
+            .get_resource::<ShotEffectsState>()
+            .is_some_and(|state| !state.holes().is_empty())
+        || makes_holes(world)
+}
+
 /// Whether an entity of `world` has shot effects that leave bullet holes.
 fn makes_holes(world: &World) -> bool {
     let mut query = world.query::<&ShotEffects>();

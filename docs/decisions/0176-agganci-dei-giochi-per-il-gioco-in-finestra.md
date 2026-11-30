@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-29
 - Milestone: M9
+- Precisata da: [ADR-0194](0194-divergenza-tipizzata-arresto-degli-scenari-e-file-del-gioco-headless.md) (i file del gioco scritti da `ferro sim` e dagli scenari, `tick-<N>`)
 - Precisa: [ADR-0112](0112-runner-con-finestra.md) (menu di avvio e dei risultati, ritorno all'avvio,
   sensibilità dalla partita dopo, mirino del giocatore, nuove chiavi `settings.*` e `run.*`),
   [ADR-0173](0173-statistiche-del-trainer.md) (lo storico JSON scritto dal runner),

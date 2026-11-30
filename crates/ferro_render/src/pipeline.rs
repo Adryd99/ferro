@@ -474,6 +474,12 @@ impl Pipelines {
     pub(crate) fn tonemap(&self, index: usize) -> &wgpu::RenderPipeline {
         &self.tonemap[index].1
     }
+
+    /// Number of pipelines created so far: the sky and light culling ones, the tonemap ones and
+    /// the mesh and effect pipelines created on first use (ADR-0193).
+    pub(crate) fn count(&self) -> usize {
+        2 + self.tonemap.len() + self.meshes.len() + self.effects.len()
+    }
 }
 
 /// Everything that tells one render pipeline from another.

@@ -148,8 +148,11 @@ pub fn run(
         scene: options.scene.clone(),
     };
     let mut run = HeadlessRun::new(app, &run_options)?;
-    // The extract may hold the resources of an earlier world of the same renderer.
+    // The extract may hold the resources of an earlier world of the same renderer; the world's
+    // effects and their pipelines are ready before the first frame (ADR-0193), so no frame,
+    // warmup or measured, pays for them.
     offscreen.extract_mut().world_rebuilt(run.app().world());
+    offscreen.preload(run.app().world());
     let mut frames = Measured::default();
     let mut failure = None;
     let mut index = 0_u64;

@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-29
 - Milestone: M8 (parte render)
+- Precisata da: [ADR-0193](0193-precaricamento-degli-effetti-e-pipeline-pronte.md) (pipeline delle particelle create prima del primo frame che le disegna, `Renderer::warm_up`)
 
 ## Contesto
 

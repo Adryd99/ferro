@@ -440,36 +440,14 @@ impl ParticleSystem {
                 )?;
             }
         }
+        let sources = TextureSources {
+            layout: &self.layouts.texture,
+            sampler: &self.sampler,
+            sprite: &self.sprite,
+            textures,
+        };
         for draw in &self.frame.draws {
-            if self.texture_groups.contains_key(&draw.texture) {
-                continue;
-            }
-            let view = match draw.texture {
-                Some(handle) => match textures.get(handle.slot()) {
-                    Some(texture) => &texture.view,
-                    None => continue,
-                },
-                None => &self.sprite.view,
-            };
-            // A scope of its own: a group that fails is never cached, so a later frame tries
-            // again and reports the error again instead of drawing with an invalid group.
-            let group = catch_errors(device, "binding a particle texture", || {
-                device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("particle texture"),
-                    layout: &self.layouts.texture,
-                    entries: &[
-                        wgpu::BindGroupEntry {
-                            binding: 0,
-                            resource: wgpu::BindingResource::TextureView(view),
-                        },
-                        wgpu::BindGroupEntry {
-                            binding: 1,
-                            resource: wgpu::BindingResource::Sampler(&self.sampler),
-                        },
-                    ],
-                })
-            })?;
-            self.texture_groups.insert(draw.texture, group);
+            sources.ensure_group(device, &mut self.texture_groups, draw.texture)?;
         }
         if self.params_dirty || self.params_buffer.is_none() {
             // In effect order, as `first_params` counts them.
@@ -513,6 +491,80 @@ impl ParticleSystem {
         queue.write_buffer(&buffers.counts, 0, bytemuck::bytes_of(&counts));
         self.buffers = Some(buffers);
         Ok(())
+    }
+
+    /// Prepares now what drawing the effects `handles` needs (ADR-0193): the simulation
+    /// pipeline, the sort pipeline when an emitter blends `Alpha`, the draw pipeline of every
+    /// render mode the emitters use (sprites, meshes) for the final image, and the bind groups
+    /// of their textures. Returns whether an emitter needs the depth prepass (a soft fade or
+    /// collisions); `textures` are the renderer's.
+    pub(crate) fn warm_up(
+        &mut self,
+        device: &wgpu::Device,
+        layouts: &Layouts,
+        textures: &[GpuTexture],
+        handles: &[ParticleEffectHandle],
+    ) -> Result<bool, RenderError> {
+        let loaded = self.effects.len();
+        let (mut sort, mut sprites, mut meshes, mut needs_depth) = (false, false, false, false);
+        for handle in handles {
+            let effect = self
+                .effects
+                .get(handle.slot())
+                .ok_or(RenderError::UnknownHandle {
+                    kind: "particle effect",
+                    index: handle.index(),
+                    loaded,
+                })?;
+            for emitter in &effect.emitters {
+                sort |= emitter.sorted;
+                needs_depth |= emitter.needs_depth;
+                if emitter.mesh.is_some() {
+                    meshes = true;
+                } else {
+                    sprites = true;
+                }
+            }
+        }
+        if !(sprites || meshes) {
+            return Ok(needs_depth);
+        }
+        catch_errors(device, "preparing the particle pipelines", || {
+            self.pipelines
+                .ensure_compute(device, layouts, &self.layouts, sort)?;
+            for (mesh, used) in [(false, sprites), (true, meshes)] {
+                if used {
+                    let key = DrawKey {
+                        mesh,
+                        overdraw: false,
+                    };
+                    self.pipelines
+                        .ensure_draw(device, layouts, &self.layouts, key)?;
+                }
+            }
+            let sources = TextureSources {
+                layout: &self.layouts.texture,
+                sampler: &self.sampler,
+                sprite: &self.sprite,
+                textures,
+            };
+            for handle in handles {
+                let emitters = self
+                    .effects
+                    .get(handle.slot())
+                    .map_or(&[][..], |effect| &effect.emitters[..]);
+                for emitter in emitters {
+                    sources.ensure_group(device, &mut self.texture_groups, emitter.texture)?;
+                }
+            }
+            Ok::<(), RenderError>(())
+        })??;
+        Ok(needs_depth)
+    }
+
+    /// Number of particle pipelines created so far (ADR-0193).
+    pub(crate) fn pipeline_count(&self) -> usize {
+        self.pipelines.count()
     }
 
     /// Creates the frame's bind groups with the prepass of the targets it renders into.
@@ -669,6 +721,57 @@ impl ParticleSystem {
     #[cfg(test)]
     pub(crate) fn slots(&self) -> &[GpuParticleSlot] {
         &self.frame.slots
+    }
+}
+
+/// What the texture bind groups of the particles are made of: their layout and sampler, the
+/// default sprite and the renderer's textures.
+struct TextureSources<'a> {
+    layout: &'a wgpu::BindGroupLayout,
+    sampler: &'a wgpu::Sampler,
+    sprite: &'a GpuTexture,
+    textures: &'a [GpuTexture],
+}
+
+impl TextureSources<'_> {
+    /// Creates the bind group of `texture` (the default sprite for `None`) in `groups` if it is
+    /// not there; a handle without a texture is left for the frame's checks.
+    fn ensure_group(
+        &self,
+        device: &wgpu::Device,
+        groups: &mut BTreeMap<Option<TextureHandle>, wgpu::BindGroup>,
+        texture: Option<TextureHandle>,
+    ) -> Result<(), RenderError> {
+        if groups.contains_key(&texture) {
+            return Ok(());
+        }
+        let view = match texture {
+            Some(handle) => match self.textures.get(handle.slot()) {
+                Some(texture) => &texture.view,
+                None => return Ok(()),
+            },
+            None => &self.sprite.view,
+        };
+        // A scope of its own: a group that fails is never cached, so a later frame tries again
+        // and reports the error again instead of drawing with an invalid group.
+        let group = catch_errors(device, "binding a particle texture", || {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("particle texture"),
+                layout: self.layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(self.sampler),
+                    },
+                ],
+            })
+        })?;
+        groups.insert(texture, group);
+        Ok(())
     }
 }
 

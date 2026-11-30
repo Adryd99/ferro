@@ -23,7 +23,8 @@
 //!   marked `Eye`, else its weapon's eye), and its session recorded ([`ScenarioRun::session`],
 //!   [`SESSION_INPUT`]); the warnings
 //!   of the checks before the run are in [`ScenarioRun::warnings`].
-//! - A run that stops early fails the scenario, a `look_at` that cannot be applied stops it.
+//! - A run that stops early fails the scenario; a `look_at` that cannot be applied stops it
+//!   with `HeadlessRun::stop_with`, so its reason is the last error of `run.json` (ADR-0211).
 //! - Screenshots (ADR-0200): [`run_with_shots`] captures the ticks of `shots` with the
 //!   runtime's offscreen capture into `shots/` (PNG and JSON sidecar) and compares them with
 //!   their golden references (`golden/scenario-<name>/`) when the caller gives a golden context;
@@ -31,7 +32,10 @@
 //! - With an output directory the files of the run are written there (`events.jsonl`,
 //!   `hashes.jsonl` with the hash of every tick, `metrics.jsonl`, `run.json`, `snapshot.json`),
 //!   plus `snapshot_<tick>.json` for every tick of `Scenario::snapshot_ticks`, the session of a
-//!   script, the screenshots and [`REPORT_JSON`], the deterministic [`ScenarioResult`].
+//!   script, the screenshots and [`REPORT_JSON`], the deterministic [`ScenarioResult`]. The
+//!   game's files (its `GameHooks::output`, ADR-0176) are written there too, after a tick in
+//!   which one of its sessions ended and when the run ends, as `<folder>/tick-<N>.<extension>`
+//!   (`N` the ticks run, never overwriting; ADR-0194), and `run.json` lists them.
 
 mod aim;
 mod capture;
@@ -45,8 +49,8 @@ use std::num::NonZeroU64;
 use std::path::PathBuf;
 
 use ferro_app::{
-    App, EngineError, EngineOptions, Game, HeadlessRun, IssueKind, OutputError, RunOptions,
-    RunReport, SceneAppError,
+    App, EngineError, EngineOptions, Game, HeadlessRun, IssueKind, OutputError, OutputReason,
+    RunIssue, RunOptions, RunReport, SceneAppError,
 };
 use ferro_core::{AssetPath, ContentRoot, Diagnostic, Hash64, Tick};
 use ferro_ecs::World;
@@ -440,6 +444,14 @@ fn execute(
         if let Some(driver) = driver {
             let next = headless.app().current_tick().0;
             if let Err(stop) = driver.feed(headless.app().world(), next) {
+                // The run files say why it stopped (ADR-0211): the input's reason is the last
+                // error of `run.json`, and the last tick that ran ends `hashes.jsonl`.
+                headless.stop_with(RunIssue {
+                    tick: stop.tick.map(Tick),
+                    kind: IssueKind::Unfinished,
+                    system: None,
+                    message: stop.message.clone(),
+                })?;
                 input_stop = Some(stop);
                 break;
             }
@@ -447,6 +459,9 @@ fn execute(
         let Some(tick) = headless.step()? else {
             break;
         };
+        if headless.game_session_ended() {
+            write_game_files(&mut headless, OutputReason::SessionEnded, &options.file);
+        }
         let world = headless.app().world();
         let capture_error = |message: String| RunnerError::Capture {
             tick: tick.0,
@@ -494,28 +509,13 @@ fn execute(
             }
         }
     }
-    if let Some(stop) = &input_stop {
-        // `HeadlessRun::finish` logs only that the run ended early: the input is why.
-        tracing::error!(
-            scenario = %options.file,
-            tick = stop.tick,
-            "the input of the scenario stopped the run: {}",
-            stop.message
-        );
-    }
+    // What the game still has open when the world ends (ADR-0176, ADR-0194).
+    write_game_files(&mut headless, OutputReason::RunEnded, &options.file);
     let run = headless.finish()?;
+    // The input's reason, when it stopped the run, is the last of the run's errors.
     record.errors = run.errors.iter().map(capture::run_error).collect();
     if let Some(stop) = input_stop {
-        // The runner ended the run: `HeadlessRun` saw it finished early, the input is why.
-        if run
-            .errors
-            .last()
-            .is_some_and(|issue| issue.kind == IssueKind::Unfinished)
-        {
-            record.errors.pop();
-        }
         record.stopped_at = stop.tick;
-        record.errors.push(stop);
     } else if let Some(failure) = run.failure() {
         record.stopped_at = Some(failure.tick.map_or(run.completed_ticks, |tick| tick.0));
     }
@@ -553,6 +553,16 @@ fn execute(
         warnings: Vec::new(),
         goldens,
     })
+}
+
+/// Writes the game's files of `reason` in the run's output folder (`HeadlessRun::write_game_files`:
+/// `<folder>/tick-<N>.<extension>`, listed in `run.json`; nothing without an output folder,
+/// ADR-0194). A game that cannot give or write them is logged: the scenario goes on, its
+/// expectations do not read those files.
+fn write_game_files(run: &mut HeadlessRun<'_>, reason: OutputReason, scenario: &str) {
+    if let Err(error) = run.write_game_files(reason) {
+        tracing::error!(scenario, "the game's files are not written: {error}");
+    }
 }
 
 /// Ends the recording of a script's session: the recording, or `None` with a warning if the

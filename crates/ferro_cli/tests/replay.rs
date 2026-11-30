@@ -266,9 +266,26 @@ fn the_first_differing_tick_exits_2_with_both_hashes_and_the_state_of_that_tick(
     );
     let why = run["errors"].as_array().and_then(|errors| errors.last());
     let why = why.expect("why the run stopped");
+    // A typed divergence (ADR-0194): the kind, the tick and the two hashes.
     assert_eq!(
         (&why["kind"], &why["tick"]),
-        (&Value::from("unfinished"), &Value::from(100))
+        (&Value::from("diverged"), &Value::from(100))
+    );
+    assert_eq!(
+        (&why["expected"], &why["found"]),
+        (
+            &Value::from("0123456789abcdef"),
+            &Value::from(original.to_string())
+        )
+    );
+    let report: ferro_app::RunReport =
+        serde_json::from_str(&read(&out.join("run.json"))).expect("run.json reads back");
+    assert_eq!(
+        report.failure().map(|issue| issue.kind),
+        Some(ferro_app::IssueKind::Diverged {
+            expected: "0123456789abcdef".parse().expect("a hash"),
+            found: original,
+        })
     );
     let why = why["message"].as_str().expect("a message");
     for part in [

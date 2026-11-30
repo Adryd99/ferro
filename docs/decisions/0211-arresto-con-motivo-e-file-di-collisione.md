@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-29
 - Milestone: M10 (richieste dell'engine di onde precedenti)
+- Precisata da: [ADR-0194](0194-divergenza-tipizzata-arresto-degli-scenari-e-file-del-gioco-headless.md) (`IssueKind::Diverged` aggiunta, gli scenari fermati con `stop_with`)
 
 ## Contesto
 

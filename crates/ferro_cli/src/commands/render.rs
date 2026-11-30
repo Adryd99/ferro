@@ -154,6 +154,8 @@ pub(crate) fn shoot(
     let project = Project::select(global)?;
     let mut loaded = scenes::load_with_input(&project, scene, seed, set, input)?;
     let mut offscreen = offscreen::open(&project)?;
+    // Effects and their pipelines before the first capture (ADR-0193).
+    offscreen.preload(loaded.app.world());
     let id = loaded.id.clone();
     let mut warnings = Warnings::default();
     let mut lines = Vec::new();

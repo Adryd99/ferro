@@ -43,6 +43,35 @@ impl Renderer {
         self.particles.replace(handle, loaded)
     }
 
+    /// Creates now the GPU pipelines that drawing the particle effects `effects` needs
+    /// (ADR-0193), so that the first frame with their particles compiles none: the simulation
+    /// pipeline, the sort pipeline when an emitter blends `Alpha`, the draw pipeline of each
+    /// render mode the emitters use (sprites, meshes) for the final image, and the bind groups
+    /// of their textures. When an emitter reads the depth (a soft fade or collisions), the
+    /// following frames also create the depth prepass pipelines of their opaque batches before
+    /// the prepass has to draw them. Pipelines that exist are kept; nothing is drawn. Returns
+    /// the number of pipelines created.
+    ///
+    /// # Errors
+    ///
+    /// [`RenderError::UnknownHandle`] for a handle this renderer did not upload, or a GPU error
+    /// creating a pipeline.
+    pub fn warm_up(&mut self, effects: &[ParticleEffectHandle]) -> Result<usize, RenderError> {
+        let before = self.pipeline_count();
+        let device = self.gpu.device().clone();
+        let needs_depth =
+            self.particles
+                .warm_up(&device, &self.layouts, &self.textures, effects)?;
+        self.warm_depth |= needs_depth;
+        Ok(self.pipeline_count().saturating_sub(before))
+    }
+
+    /// Number of GPU pipelines this renderer created so far, the fixed ones included: a frame
+    /// that leaves it unchanged compiled no pipeline (ADR-0193).
+    pub fn pipeline_count(&self) -> usize {
+        self.pipelines.count() + self.particles.pipeline_count() + self.baker.pipeline_count()
+    }
+
     /// The particles of the renderer, to read the last frame's back (tests).
     #[cfg(test)]
     pub(crate) fn particle_system(&self) -> &crate::particles::ParticleSystem {

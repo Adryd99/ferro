@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-29
 - Milestone: M8 (parte ECS)
+- Precisata da: [ADR-0193](0193-precaricamento-degli-effetti-e-pipeline-pronte.md) (effetti e atlas caricati al primo frame del mondo, non al primo uso)
 
 ## Contesto
 

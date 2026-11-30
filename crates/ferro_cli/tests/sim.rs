@@ -296,3 +296,78 @@ fn ten_thousand_ticks_twice_give_the_same_final_hash() {
         "seed 43 must change what happens, not only the hash"
     );
 }
+
+#[test]
+fn the_game_writes_its_session_history_in_the_output_folder() {
+    // The duel drill: one round, and a bot that kills a passive player in tick 175; the session
+    // ends then and the trainer writes its summary (ADR-0176, ADR-0194).
+    let dir = out_dir("game_files");
+    let data = sim_json("scenes/drills/duel.ron", &dir, &["--ticks", "400"]);
+    let files: Vec<&str> = data["files"]
+        .as_array()
+        .expect("files")
+        .iter()
+        .map(|f| f.as_str().expect("file name"))
+        .collect();
+    let history: Vec<&str> = files
+        .iter()
+        .copied()
+        .filter(|file| file.starts_with("sessions/"))
+        .collect();
+    assert_eq!(history.len(), 1, "one session, one summary: {files:?}");
+    let name = history[0];
+    let ticks: u64 = name
+        .strip_prefix("sessions/tick-")
+        .and_then(|rest| rest.strip_suffix(".json"))
+        .and_then(|ticks| ticks.parse().ok())
+        .unwrap_or_else(|| panic!("named by the ticks run: {name}"));
+    assert!((176..400).contains(&ticks), "{name}");
+    let summary: Value =
+        serde_json::from_str(&fs::read_to_string(dir.join(name)).expect("the summary is written"))
+            .expect("a JSON summary");
+    assert_eq!(
+        summary["rounds"].as_array().map(Vec::len),
+        Some(1),
+        "{summary}"
+    );
+    let run: Value =
+        serde_json::from_str(&fs::read_to_string(dir.join("run.json")).expect("run.json"))
+            .expect("json");
+    assert!(
+        run["files"]
+            .as_array()
+            .expect("files")
+            .iter()
+            .any(|file| file == name),
+        "run.json lists it: {run}"
+    );
+
+    // Run again into the same folder: the history keeps the first summary, never overwritten.
+    let again = sim_json("scenes/drills/duel.ron", &dir, &["--ticks", "400"]);
+    let second = format!("sessions/tick-{ticks}-2.json");
+    assert!(
+        again["files"]
+            .as_array()
+            .expect("files")
+            .iter()
+            .any(|file| file == second.as_str()),
+        "{again}"
+    );
+    assert_eq!(
+        fs::read(dir.join(name)).expect("first"),
+        fs::read(dir.join(&second)).expect("second"),
+        "the same session, the same summary"
+    );
+
+    // A scene of a game without sessions writes no file of its own.
+    let arena = out_dir("game_files_arena");
+    let data = sim_json("builtin:arena", &arena, &["--ticks", "10"]);
+    assert!(
+        data["files"]
+            .as_array()
+            .expect("files")
+            .iter()
+            .all(|file| !file.as_str().unwrap_or_default().contains('/')),
+        "{data}"
+    );
+}

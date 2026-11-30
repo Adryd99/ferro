@@ -126,6 +126,8 @@ fn render_scene(
     let io = |error: ferro_app::OutputError| Failure::io(error.to_string());
     let mut run = HeadlessRun::new(&mut loaded.app, &options).map_err(io)?;
     offscreen.extract_mut().world_rebuilt(run.app().world());
+    // Effects and their pipelines before the first image (ADR-0193).
+    offscreen.preload(run.app().world());
     let (width, height) = case.size();
     let tolerance = case.tolerance();
     let mut rendered = Vec::new();

@@ -239,6 +239,8 @@ pub fn run(args: &SheetArgs, global: &GlobalArgs) -> Result<Exit, Failure> {
         args.input.as_deref(),
     )?;
     let mut offscreen = offscreen::open(&project)?;
+    // Effects and their pipelines before the first capture (ADR-0193).
+    offscreen.preload(loaded.app.world());
     let layout = Layout {
         cameras: &args.cameras,
         views: &args.views,
