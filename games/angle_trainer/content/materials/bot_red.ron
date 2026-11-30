@@ -2,8 +2,8 @@
 // character shows no decals (ADR-0153): a bullet hole on the wall behind a bot never lands on it.
 Material(
     model: StandardPbr,
-    albedo_tint: (0.8, 0.12, 0.1),
+    albedo_tint: (0.8, 0.05, 0.03),
     roughness_scale: 0.6,
     receive_decals: false,
-    style: StyleParams(rim: 0.3, wrap: 0.2, specular_clamp: 0.6, saturation: 1.1),
+    style: StyleParams(rim: 0.4, wrap: 0.3, specular_clamp: 0.6, saturation: 1.2),
 )

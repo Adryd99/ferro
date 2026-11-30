@@ -115,5 +115,11 @@ Scene(
         (name: "player", prefab: "prefabs/player.ron", transform: (pos: (-12, 0, 0))),
         (name: "bot_1", prefab: "prefabs/bot.ron", transform: (pos: (-14.75, 0, -5.2), yaw_deg: 180)),
         (name: "session", prefab: "sessions/standard.ron"),
+
+        // The player's eye is the primary camera (prefabs/player.ron); this one sees the four
+        // lanes from above the back wall, for screenshots (`ferro shot ... --camera
+        // cam_overview`, ADR-0110).
+        (name: "cam_overview", components: { "Camera": () },
+         transform: (pos: (0, 17, 13), pitch_deg: -48)),
     ],
 )

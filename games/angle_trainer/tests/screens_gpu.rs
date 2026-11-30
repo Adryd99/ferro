@@ -1,22 +1,25 @@
 //! The trainer's screens drawn offscreen over its map (ADR-0112, ADR-0178), through the path a
 //! window session takes to the screen (`Offscreen::capture_with_ui` with the session's extract
 //! and overlay): the start menu, a live round, the round's panel after the player died, the
-//! pause and settings menus, and the results of a drill. The images go to
+//! pause and settings menus, the results of a drill, and a kill: the hit marker, the kill banner
+//! and the bot falling, then lying on the floor (ADR-0180). The images go to
 //! `target/tmp/angle_trainer_screens/` (1920 x 1080, the HUD's reference size) to look at them;
 //! pixel probes check the player's crosshair and the backdrops of the menus. Without a usable
 //! adapter the test writes `skipped ...` on stderr and passes; with `FERRO_GPU_REQUIRE=1` it
 //! fails instead (ADR-0023). No window is opened, and the player's settings file is not touched.
+
+mod aim;
 
 use std::fs;
 use std::io::Write as _;
 use std::path::PathBuf;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use angle_trainer::GAME;
+use angle_trainer::{Fallen, GAME};
 use ferro_app::render::Offscreen;
 use ferro_app::session::{PlayerSettings, Session, SessionInput, SessionOptions};
 use ferro_core::{AssetPath, ContentRoot};
-use ferro_input::{Key, RawInput};
+use ferro_input::{Key, MouseButton, RawInput};
 use ferro_render::{AdapterRequest, Image};
 use ferro_ui::{ScreenSize, Value};
 
@@ -118,6 +121,16 @@ fn play(
         session.advance(now).expect("advance");
     }
     assert!(done(session), "not reached in {frames} frames");
+    now
+}
+
+/// `count` frames of eight ticks from `from`; the clock time after them.
+fn frames(session: &mut Session, from: Duration, count: u32) -> Duration {
+    let mut now = from;
+    for _ in 0..count {
+        now += Duration::from_nanos(FRAME_NS);
+        session.advance(now).expect("advance");
+    }
     now
 }
 
@@ -234,5 +247,57 @@ fn the_trainer_screens_over_the_map() {
         "the results' backdrop: {:?}",
         results.pixel(8, 8)
     );
+    session.finish().expect("finish");
+}
+
+#[test]
+fn a_kill_shows_its_feedback_and_the_bot_falls_over_the_map() {
+    let root = GAME.content_root();
+    let Some(mut offscreen) = offscreen(&root) else {
+        return;
+    };
+    let out = tempfile::tempdir().expect("folder");
+    let settings = PlayerSettings::for_game(&GAME, &root).expect("the trainer's settings");
+    let look = settings.look();
+    let mut session = Session::start(
+        GAME,
+        root.clone(),
+        SessionOptions {
+            settings,
+            out_dir: Some(out.path().to_path_buf()),
+            started_at: Some(noon()),
+            ..SessionOptions::new(AssetPath::parse("scenes/trainer_map.ron").expect("a path"))
+        },
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    session.advance(Duration::ZERO).expect("advance");
+    let now = play(&mut session, Duration::from_millis(1), 400, |session| {
+        flag(session, "session.live") && flag(session, "round.visible")
+    });
+    // Turn to the head and click in the same tick: the shot takes the aim at the click, with the
+    // motion before it (ADR-0009).
+    let [x, y] = aim::counts_to_head(session.world(), &look);
+    session.input(
+        now + Duration::from_millis(1),
+        SessionInput::Raw(RawInput::motion(x, y)),
+    );
+    session.input(
+        now + Duration::from_millis(2),
+        SessionInput::Raw(RawInput::mouse_down(MouseButton::Left)),
+    );
+    let now = play(&mut session, now + Duration::from_millis(3), 4, |session| {
+        flag(session, "feedback.kill")
+    });
+    assert!(flag(&session, "feedback.headshot"), "one headshot kills");
+    let bot = session.world().find_by_name("bot_1").expect("the bot");
+    assert!(session.world().contains::<Fallen>(bot), "the bot falls");
+    // Three frames (24 ticks) into the fall of 52: the hit marker, the banner, the bot tipping.
+    let now = frames(&mut session, now, 3);
+    let falling = shot(&mut session, &mut offscreen, "kill_falling");
+    assert_crosshair(&falling, "kill_falling");
+    // Flat on the floor, the round's panel with the kill.
+    frames(&mut session, now, 5);
+    assert!(flag(&session, "round.kill"));
+    shot(&mut session, &mut offscreen, "kill_down");
     session.finish().expect("finish");
 }

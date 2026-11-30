@@ -8,9 +8,10 @@
 Screen(
     nodes: [
         // Under everything: a red flash when a bot hits the player, a dark veil while the player
-        // is dead (until the next round).
+        // is dead (a neutral dark gray, not red: the dead player stands still until the next
+        // round, ADR-0180).
         Rect(id: "hurt_flash", color: "#FF20202E", visible: "feedback.hurt"),
-        Rect(id: "dead_veil", color: "#3A0000A6", visible: "player.dead"),
+        Rect(id: "dead_veil", color: "#06080CB4", visible: "player.dead"),
 
         // Top left: frames per second, small.
         Text(id: "fps", anchor: TopLeft, offset: (24, 20), text: Bind(key: "frame.fps", format: "{:.0} FPS"),
