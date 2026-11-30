@@ -138,3 +138,4 @@ Cosa cambia per il codice, i test, la CI e il lavoro dell'agente.
 | [0204](0204-validazione-dei-file-di-stile.md) | File di stile in `ferro validate` e `ferro schema` | Accettata |
 | [0210](0210-modalita-live.md) | Modalità live — socket JSON-RPC locale nella partita con finestra | Accettata |
 | [0211](0211-arresto-con-motivo-e-file-di-collisione.md) | Arresto con motivo di `HeadlessRun` e file di collisione nelle app dei giochi | Accettata |
+| [0235](0235-repository-pubblico-e-ci.md) | Repository pubblico su GitHub, pubblicazione di `main` con l'email nascosta e CI | Accettata |

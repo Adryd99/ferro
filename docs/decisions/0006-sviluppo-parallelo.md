@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-28
 - Milestone: M0
+- Precisata da: [ADR-0235](0235-repository-pubblico-e-ci.md) (repository pubblico su GitHub, pubblicazione di `main` con l'email nascosta, CI)
 
 ## Contesto
 
