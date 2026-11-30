@@ -109,6 +109,9 @@ Cosa cambia per il codice, i test, la CI e il lavoro dell'agente.
 | [0151](0151-particelle-nel-frame.md) | Particelle nel frame — passata `particles`, disegno nel `transparent`, soft particles, luce e metriche | Accettata |
 | [0152](0152-effetti-di-riferimento-e-golden.md) | Effetti di riferimento, scena degli effetti e golden delle particelle e dei decals | Accettata |
 | [0153](0153-decals-proiettati-nei-cluster.md) | Decals proiettati nei cluster — formato, anello dei fori, atlas e applicazione nella opaque | Accettata |
+| [0154](0154-emettitori-e-decals-nelle-scene.md) | Emettitori e decals nelle scene — componenti, tempo della scena, estrazione, atlas e validazione delle particelle | Accettata |
+| [0155](0155-effetti-e-suono-dello-sparo.md) | Effetti e suono dello sparo — `ShotEffects`, stato di presentazione degli spari, fori e richiesta del suono | Accettata |
+| [0156](0156-effetti-del-trainer-e-dod-di-m8.md) | Effetti dello sparo nel trainer e verifica della DoD di M8 | Accettata |
 | [0160](0160-runner-degli-scenari.md) | Runner degli scenari e comando `ferro scenario` | Accettata |
 | [0161](0161-comando-ferro-new.md) | `ferro new <gioco>` — crate del gioco e registrazione nella CLI | Accettata |
 | [0162](0162-input-degli-scenari.md) | Input degli scenari — registrazioni, script, `look_at` e sessione registrata | Accettata |
