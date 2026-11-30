@@ -704,6 +704,59 @@ fn hits_on_characters_bleed_and_every_shot_has_its_seed() {
 }
 
 #[test]
+fn out_of_range_holes_and_speeds_are_reported_and_every_frame_stays_drawable() {
+    // Values that bypass the loader's limits (`ferro render --set`): a hole of 0.1 mm, whose
+    // box the renderer would refuse, and rounds so slow that they would arrive at an infinite
+    // time. The shots fall back to what is safe and the frame passes the renderer's checks.
+    let dir = content();
+    let mut world = world();
+    let effects = ShotEffects {
+        impact: vec![asset("particles/sparks.ron")],
+        tracer_speed: 1e-40,
+        hole: Some(BulletHole {
+            size: 1e-4,
+            ..BulletHole::default()
+        }),
+        ..ShotEffects::default()
+    };
+    let player = world
+        .spawn((Name::new("player"), Transform::IDENTITY, effects))
+        .expect("shooter");
+    let impact = wall_hit(&mut world);
+    fire(&mut world, player, (1, 0.0), Some(impact));
+    let state = world.resource::<ShotEffectsState>().clone();
+    assert!(
+        state.holes().is_empty(),
+        "no hole the renderer would refuse"
+    );
+    let arrival = state
+        .shots()
+        .next()
+        .and_then(|record| record.arrival)
+        .expect("a hit");
+    assert!(
+        arrival.is_finite() && arrival < 1.0,
+        "at 250 m/s: {arrival}"
+    );
+    after(&mut world, 16);
+    let mut gpu = Recorder::default();
+    let mut extract = RenderExtract::new(ContentRoot::new(dir.path()));
+    let drawn = frame(&mut extract, &world, &mut gpu);
+    let targets: Vec<&str> = drawn.issues.iter().map(|i| i.target.as_str()).collect();
+    assert_eq!(
+        targets,
+        ["player:ShotEffects.tracer_speed"],
+        "the first field out of range, named as written"
+    );
+    assert_eq!(effects_of(&drawn, &gpu), ["particles/sparks.ron"]);
+    assert!(drawn.scene.bullet_holes.is_empty());
+    drawn
+        .scene
+        .validate()
+        .unwrap_or_else(|error| panic!("the renderer would refuse the frame: {error}"));
+}
+
+#[test]
 fn looping_or_broken_shot_effects_are_errors_once_per_frame() {
     let dir = content();
     let mut world = world();

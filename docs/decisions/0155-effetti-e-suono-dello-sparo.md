@@ -42,10 +42,14 @@ tick prima), dove sta la bocca dell'arma, i tempi, i seed e come si libera lo st
 - Default: nessun effetto, `muzzle_offset` (0, 0, 0) (la bocca è l'occhio), `tracer_speed` 250 (la
   velocità di `particles/tracer.ron`), nessun foro, nessun suono. Al più 8 file per lista.
 - `BulletHole { image: Cell(BulletHole), size: 0.07, color, opacity, roughness: None,
-  normal_strength: 1, fade }`: gli stessi campi e limiti di `Decal` (ADR-0154), con un box cubico di
-  lato `size`; senza `lifetime` un foro resta finché l'anello non lo sovrascrive.
-- Limiti: `muzzle_offset` finito, `tracer_speed` finito e positivo, quelli del foro; il caricatore
-  li segnala nel punto del file, l'estrazione li ricontrolla.
+  normal_strength: 1, fade }`: gli stessi campi di `Decal` (ADR-0154), con un box cubico di lato
+  `size`; senza `lifetime` un foro resta finché l'anello non lo sovrascrive.
+- Limiti, scelti perché ogni valore accettato si disegni: `muzzle_offset` finito; `tracer_speed`
+  finito e di almeno 1 m/s (`MIN_TRACER_SPEED`: ogni distanza finita si percorre in un tempo
+  finito); `size` del foro da 1 mm a 1 m (`MIN_HOLE_SIZE`, `MAX_HOLE_SIZE`: il box ha un volume
+  fra 1e-9 e 1 m³, sopra il minimo di 1e-12 sotto cui il renderer rifiuta l'intero frame, e un
+  metro basta al segno di un colpo, bruciatura compresa); gli altri del foro come `Decal`. Il
+  caricatore li segnala nel punto del file, l'estrazione li ricontrolla, nell'ordine dei campi.
 
 **Il sistema `gameplay_shot_effects`** (`ferro_app::gameplay`, fase `PostUpdate`, subito dopo
 `propagate_transforms`: lo aggiunge `add_gameplay`, quindi viene prima dei sistemi `PostUpdate` del
@@ -66,11 +70,16 @@ il cui tiratore ha `ShotEffects`:
   non c'è se il bersaglio è più vicino della bocca;
 - **arrivo** `a = s + |bersaglio − bocca| / tracer_speed` per un colpo andato a segno (anche senza
   file di tracciante): lì il tracciante si toglie e partono impatti, sangue e foro; un colpo mancato
-  non ha arrivo e il tracciante vive il suo effetto;
-- **mondo** (`entity` senza `part`): gli effetti `impact` sulla superficie (normale nulla, raggio
-  partito dentro un volume: −`direction`) e il foro nell'anello con `start_time = a`, ruotato di
-  `n × 137,5°` attorno alla normale perché i fori non siano tutti uguali; **hitbox** (`part`): gli
-  effetti `blood`; i personaggi non ricevono decals (`receive_decals: false`, ADR-0153);
+  non ha arrivo e il tracciante vive il suo effetto. Una `tracer_speed` fuori dai limiti vale 250
+  (`ShotEffects::round_speed`), e un volo che non è un numero finito (una distanza oltre gli `f32`)
+  arriva subito;
+- **mondo** (`entity` senza `part`): gli effetti `impact` sulla superficie (normale nulla o non
+  finita, raggio partito dentro un volume: −`direction`) e il foro nell'anello con `start_time = a`,
+  ruotato di `n × 137,5°` attorno alla normale perché i fori non siano tutti uguali. Il foro entra
+  nell'anello solo con i campi nei limiti e se il renderer lo accetta (box finito con volume sopra
+  1e-12, `start_time` finito: con i limiti sempre, salvo un punto colpito non finito), perché un
+  foro rifiutato farebbe fallire ogni frame finché l'anello non lo sovrascrive; **hitbox** (`part`):
+  gli effetti `blood`; i personaggi non ricevono decals (`receive_decals: false`, ADR-0153);
 - **suono**: `PlaySound(sound).with_emitter(tiratore).at(origin)` nello stesso tick, quindi
   `audio_requests` lo esegue e il log ha la riga `PlaySound` e la riga sonora `SoundPlayed` del
   tick dello sparo (ADR-0063). È una richiesta della simulazione come quelle del gioco: prende un
@@ -82,9 +91,13 @@ hash, ADR-0007): i record degli ultimi `MAX_SHOT_RECORDS` (64) spari (numero, ti
 direzioni, impatto e file degli effetti, copiati al momento dello sparo), l'anello dei fori
 (`DecalRing` da 256, ADR-0153) e il contatore. Lo scrive solo il sistema, lo legge l'estrazione;
 lo stato è lo stesso con o senza frame disegnati, quindi una cattura al tick T vede gli spari dei
-tick prima. Si svuota quando il tempo torna indietro (un tick non successivo all'ultimo visto: un
-`App::restore` a uno snapshot precedente; gli spari di un'altra linea del tempo non si mostrano) e
-un mondo ricostruito (ricarica a caldo, ADR-0098) ne ha uno nuovo e vuoto.
+tick prima. Lo toglie l'**hook di ripristino** `gameplay_shot_effects_reset`
+(`gameplay::SHOT_EFFECTS_RESET`, `reset_shot_effects`), che `add_gameplay` aggiunge con
+`AppBuilder::add_restore` (ADR-0097): dopo ogni `App::restore`, a uno snapshot precedente o
+successivo, gli spari di un'altra linea del tempo non si mostrano e il numero degli spari riparte
+da 0. La risorsa non è registrata, quindi l'hook non cambia l'hash dello stato e passa il
+controllo degli hook di `App::restore`. Un mondo ricostruito (ricarica a caldo, ADR-0098) ne ha
+uno nuovo e vuoto.
 
 **Estrazione** (ADR-0154): per ogni record, dal più vecchio, le istanze cominciate e non finite,
 ognuna `with_seed(n)`: `muzzle` lungo lo sparo dalla bocca da `s`, il tracciante lungo il suo
@@ -92,7 +105,8 @@ raggio da `s` fino all'arrivo (o fino al suo `end_time` per un colpo mancato), `
 sulla superficie da `a`, tolte dopo `ParticleEffect::end_time`. Un effetto di sparo in ciclo (senza
 fine) è un errore `tiratore:ShotEffects.campo` e non si disegna; un file che non si carica è un
 errore con le diagnostiche, segnalato una volta per frame. L'anello va in
-`RenderScene::bullet_holes` così com'è; il primo foro carica l'atlas (ADR-0154).
+`RenderScene::bullet_holes` così com'è (ogni foro che contiene il renderer lo accetta); il primo
+foro carica l'atlas (ADR-0154).
 
 ## Alternative considerate
 
@@ -125,8 +139,15 @@ errore con le diagnostiche, segnalato una volta per frame. L'anello va in
 - Seed dal tick e dall'indice dello sparo nel tick: uguale anche dopo un ripristino, ma il
   "numero dello sparo" di ADR-0150 e ADR-0152 è un contatore e basta a rendere ripetibili due
   esecuzioni.
-- Hook di ripristino che svuota lo stato: un'API in più per lo stesso effetto; il tempo che torna
-  indietro si vede già dal tick.
+- Stato svuotato quando il tempo torna indietro (un tick non successivo all'ultimo visto), senza
+  hook: non vede un ripristino a uno snapshot più avanti, che terrebbe gli spari dell'altra linea
+  del tempo, e se ne accorge solo al tick dopo; l'API degli hook c'è già (ADR-0097, la usa
+  `physics_rebuild`) e copre ogni `App::restore`.
+- `size` del foro e `tracer_speed` solo finiti e positivi, con l'estrazione che scarta i fori
+  rifiutati: un valore accettato dal caricatore (un foro di 0,1 mm, 1e-40 m/s) farebbe fallire
+  ogni frame dopo il primo colpo al muro con un errore su un campo del renderer
+  (`bullet_holes.decals[0].transform`), non su quello del contenuto; con i limiti il caricatore e
+  `ferro validate` lo segnalano nel punto del file.
 - Record di tutti gli spari della sessione: crescerebbero senza fine; 64 coprono più di sei secondi
   a dieci colpi al secondo, oltre la vita di ogni effetto di sparo (meno di 1,5 s per quelli di
   riferimento).
@@ -135,12 +156,15 @@ errore con le diagnostiche, segnalato una volta per frame. L'anello va in
 
 - `gameplay::SYSTEMS` ha quattro sistemi e l'ordine di `PostUpdate` di ogni app di gioco diventa
   `propagate_transforms`, `gameplay_shot_effects`, i sistemi del gioco, quelli dell'audio (precisa
-  ADR-0120, ADR-0121 e ADR-0140).
+  ADR-0120, ADR-0121 e ADR-0140). Gli hook di ripristino di ogni app di gioco sono
+  `gameplay_shot_effects_reset`, `physics_rebuild`, poi quelli del gioco.
 - Le scene senza `ShotEffects` hanno gli stessi hash: il sistema scrive solo la risorsa non
   registrata. Con un suono di sparo cambiano gli hash delle sessioni che sparano (le richieste nel
   log): quando il trainer darà `ShotEffects` al giocatore, gli hash del percorso e di
   `course_session.hashes.jsonl` andranno rimisurati (docs/milestones/M6.md).
 - Test: record, istanze, tempi, seed e fori di spari scritti a mano e di uno sparo da input
-  scritto, identici in due esecuzioni; snapshot e hash uguali con lo stato svuotato o no; tempo che
-  torna indietro; righe `PlaySound` e `SoundPlayed` in `events.jsonl` nel tick dello sparo; il
-  frame estratto con le istanze attese e i fori.
+  scritto, identici in due esecuzioni; snapshot e hash uguali con lo stato svuotato o no; i limiti
+  del foro e della velocità (un foro di 0,1 mm non entra nell'anello, 1e-40 m/s vola a 250 m/s);
+  `App::restore` a uno snapshot precedente e a uno successivo, senza record né fori dopo e con
+  l'hash dello snapshot; righe `PlaySound` e `SoundPlayed` in `events.jsonl` nel tick dello
+  sparo; il frame estratto con le istanze attese e i fori.

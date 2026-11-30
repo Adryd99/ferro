@@ -160,8 +160,16 @@ fn every_shot_has_its_sound_request_and_sound_line_in_its_tick() {
     assert_eq!(bot["part"], "head", "a hitbox: blood");
 }
 
-/// The JSON envelope of a render, or `None` (after reporting the skip) without a GPU.
+/// The data of a render that succeeded, or `None` (after reporting the skip) without a GPU.
 fn render(args: &[&str]) -> Option<Value> {
+    let (out, doc) = try_render(args)?;
+    assert_eq!(code(&out), Some(0), "{args:?}\nstderr: {}", stderr(&out));
+    Some(doc["data"].clone())
+}
+
+/// The process output and the JSON envelope of `ferro render <args> --json`, or `None` (after
+/// reporting the skip) without a GPU.
+fn try_render(args: &[&str]) -> Option<(std::process::Output, Value)> {
     let mut line = vec!["render"];
     line.extend_from_slice(args);
     line.push("--json");
@@ -186,8 +194,42 @@ fn render(args: &[&str]) -> Option<Value> {
         );
         return None;
     }
-    assert_eq!(code(&out), Some(0), "{line:?}\nstderr: {}", stderr(&out));
-    Some(doc["data"].clone())
+    Some((out, doc))
+}
+
+#[test]
+fn shot_effects_out_of_range_are_errors_at_their_field_from_the_first_frame() {
+    // `--set` writes past the loader's limits (ADR-0099): a hole of 0.1 mm, whose box the
+    // renderer would refuse in every frame after the first hit on the wall (an internal error on
+    // `bullet_holes.decals[0].transform`). The shots leave no such hole, and every frame names
+    // the content field instead (ADR-0155), before any shot.
+    let out = temp_dir("ferro_shot_effects", "small_hole");
+    let Some((process, doc)) = try_render(&[
+        COURSE,
+        "--shot",
+        "0",
+        "--set",
+        "player:ShotEffects.hole.size=0.0001",
+        "--out",
+        arg(&out),
+    ]) else {
+        return;
+    };
+    assert_eq!(code(&process), Some(1), "{doc}");
+    let error = &doc["error"];
+    assert_eq!(error["kind"], "validation", "{doc}");
+    let fields: Vec<&str> = error["diagnostics"]
+        .as_array()
+        .expect("diagnostics")
+        .iter()
+        .filter_map(|diagnostic| diagnostic["field"].as_str())
+        .collect();
+    assert_eq!(fields, ["player:ShotEffects.hole.size"], "{doc}");
+    let message = error["message"].as_str().expect("a message");
+    assert!(
+        message.contains("expected a size in meters from 0.001 (1 mm) to 1, found 0.0001"),
+        "{message}"
+    );
 }
 
 /// One rendered frame: its image and its sidecar.

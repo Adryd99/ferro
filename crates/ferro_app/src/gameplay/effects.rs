@@ -11,7 +11,7 @@ use ferro_core::{AssetPath, SimTime, Tick, TickRate};
 use ferro_ecs::{Entity, Resource, World};
 use ferro_render::DecalDesc;
 use ferro_render::decals::DecalRing;
-use ferro_scene::{DEFAULT_TRACER_SPEED, ShotEffects};
+use ferro_scene::ShotEffects;
 
 use super::event::Shot;
 use super::weapon::Hitscan;
@@ -19,6 +19,9 @@ use crate::render::convert;
 
 /// Name of [`shot_effects`] in the schedule.
 pub const SHOT_EFFECTS: &str = "gameplay_shot_effects";
+
+/// Name of the restore hook [`reset_shot_effects`] (`AppBuilder::add_restore`, ADR-0097).
+pub const SHOT_EFFECTS_RESET: &str = "gameplay_shot_effects_reset";
 
 /// Shots whose effects the state keeps for the extract: more than six seconds at ten shots per
 /// second, longer than every shot effect lasts.
@@ -59,7 +62,8 @@ pub struct HitEffect {
     pub kind: HitKind,
     /// The impact point.
     pub point: Vec3,
-    /// Unit normal of the surface (the way back along the shot when the shot had none).
+    /// Unit normal of the surface (the way back along the shot when the shot had none, or one
+    /// that is zero or not finite).
     pub normal: Vec3,
 }
 
@@ -98,13 +102,12 @@ pub struct ShotRecord {
 /// The presentation state of the shots (ADR-0155): the records of the last
 /// [`MAX_SHOT_RECORDS`] shots with effects, the ring of bullet holes and the count of shots. A
 /// resource that is never registered: in no snapshot and no state hash. Only [`shot_effects`]
-/// writes it; the extract reads it.
+/// writes it, the extract reads it and [`reset_shot_effects`] removes it after a restore.
 #[derive(Debug, Clone, Default)]
 pub struct ShotEffectsState {
     shots: VecDeque<ShotRecord>,
     holes: DecalRing,
     fired: u32,
-    last_tick: Option<Tick>,
 }
 
 impl Resource for ShotEffectsState {
@@ -125,15 +128,6 @@ impl ShotEffectsState {
     /// Shots with effects seen so far (wrapping): the number of the next one.
     pub fn fired(&self) -> u32 {
         self.fired
-    }
-
-    /// Forgets everything when `tick` does not come after the last tick seen: the world went
-    /// back in time (a restore), and the shots of the other timeline must not show.
-    fn begin_tick(&mut self, tick: Tick) {
-        if self.last_tick.is_some_and(|last| last >= tick) {
-            *self = Self::default();
-        }
-        self.last_tick = Some(tick);
     }
 
     fn push(&mut self, record: ShotRecord) {
@@ -158,9 +152,6 @@ pub fn shot_effects(world: &mut World) {
     let Some(time) = world.get_resource::<SimTime>().map(|time| *time) else {
         return;
     };
-    if let Some(mut state) = world.get_resource_mut::<ShotEffectsState>() {
-        state.begin_tick(time.tick);
-    }
     let shots: Vec<Shot> = world.events::<Shot>().to_vec();
     let mut fired = Vec::new();
     for shot in shots {
@@ -181,9 +172,7 @@ pub fn shot_effects(world: &mut World) {
         return;
     }
     if !world.contains_resource::<ShotEffectsState>() {
-        let mut state = ShotEffectsState::default();
-        state.begin_tick(time.tick);
-        world.insert_resource(state);
+        world.insert_resource(ShotEffectsState::default());
     }
     let sounds = world.contains_event::<PlaySound>();
     let mut requests = Vec::new();
@@ -211,8 +200,16 @@ pub fn shot_effects(world: &mut World) {
     }
 }
 
+/// `gameplay_shot_effects_reset`, the restore hook of [`SHOT_EFFECTS_RESET`]: removes the
+/// [`ShotEffectsState`], so that after `App::restore` (to an earlier or a later snapshot) no
+/// shot of the other timeline shows and the next shot is number 0 again (ADR-0155). The state is
+/// not registered, so the state hash does not change.
+pub fn reset_shot_effects(world: &mut World) {
+    world.remove_resource::<ShotEffectsState>();
+}
+
 /// The record of `shot` with `effects` (the shooter's weapon reaching `range` meters) and its
-/// bullet hole, if it leaves one.
+/// bullet hole, if it leaves one the renderer can draw.
 fn record(
     shot: &Shot,
     effects: &ShotEffects,
@@ -231,8 +228,7 @@ fn record(
         };
         let normal = shot
             .normal
-            .filter(|normal| normal.length_squared() > 1e-12)
-            .map_or(-direction, Vec3::normalize);
+            .map_or(-direction, |normal| normal.normalize_or(-direction));
         Some(HitEffect {
             kind,
             point,
@@ -242,13 +238,9 @@ fn record(
     let target = hit.map_or(shot.origin + direction * range, |hit| hit.point);
     let way = target - muzzle;
     let tracer_way = (way.length_squared() > 1e-8 && way.dot(direction) > 0.0).then_some(way);
-    let speed = if effects.tracer_speed.is_finite() && effects.tracer_speed > 0.0 {
-        effects.tracer_speed
-    } else {
-        DEFAULT_TRACER_SPEED
-    };
-    let flight = tracer_way.map_or(0.0, |way| f64::from(way.length() / speed));
-    let arrival = hit.map(|_| time + flight);
+    // A way too long for an `f32` length has no finite flight: the round arrives at once.
+    let flight = tracer_way.map_or(0.0, |way| f64::from(way.length() / effects.round_speed()));
+    let arrival = hit.map(|_| time + if flight.is_finite() { flight } else { 0.0 });
     let hit_effects = match hit.map(|hit| hit.kind) {
         Some(HitKind::World) => effects.impact.clone(),
         Some(HitKind::Character) => effects.blood.clone(),
@@ -259,9 +251,7 @@ fn record(
             if hit.kind == HitKind::World && hole.issues().is_empty() =>
         {
             let spin = (number % 360) as f32 * HOLE_SPIN_DEGREES % 360.0;
-            Some(convert::bullet_hole(
-                hole, hit.point, hit.normal, arrival, spin,
-            ))
+            convert::bullet_hole(hole, hit.point, hit.normal, arrival, spin)
         }
         _ => None,
     };
@@ -301,7 +291,7 @@ mod tests {
     use ferro_core::{AssetPath, Tick, TickRate};
     use ferro_ecs::Entity;
     use ferro_input::Aim;
-    use ferro_scene::{BulletHole, ShotEffects};
+    use ferro_scene::{BulletHole, DEFAULT_TRACER_SPEED, ShotEffects};
 
     use super::{HitKind, MAX_SHOT_RECORDS, ShotEffectsState, event_time, muzzle, record};
     use crate::gameplay::Shot;
@@ -442,10 +432,9 @@ mod tests {
     }
 
     #[test]
-    fn the_state_keeps_the_last_records_and_forgets_another_timeline() {
+    fn the_state_keeps_the_last_records() {
         let mut state = ShotEffectsState::default();
         for tick in 0..(MAX_SHOT_RECORDS as u64 + 5) {
-            state.begin_tick(Tick(tick));
             let (shot_record, _) = record(&shot(None), &rifle(), 50.0, 0, TickRate::DEFAULT);
             state.push(super::ShotRecord {
                 tick: Tick(tick),
@@ -457,10 +446,69 @@ mod tests {
             state.shots().next().map(|record| record.tick),
             Some(Tick(5))
         );
-        state.begin_tick(Tick(1000));
-        assert_eq!(state.shots().len(), MAX_SHOT_RECORDS, "time goes on");
-        state.begin_tick(Tick(20));
-        assert_eq!(state.shots().len(), 0, "back in time: a restore");
-        assert_eq!(state.fired(), 0);
+    }
+
+    /// A hit on the wall 25 m ahead of the eye.
+    fn wall() -> ShotImpact {
+        ShotImpact {
+            entity: Entity::from_raw(4, 0),
+            part: None,
+            point: wall_point(),
+            normal: Vec3::Z,
+            distance: 25.0,
+        }
+    }
+
+    #[test]
+    fn a_hole_too_small_to_draw_is_out_of_range_and_not_made() {
+        // 0.1 mm: a box of volume 1e-12, which the renderer would refuse in every frame.
+        let effects = ShotEffects {
+            hole: Some(BulletHole {
+                size: 1e-4,
+                ..BulletHole::default()
+            }),
+            ..rifle()
+        };
+        let fields: Vec<&str> = effects.issues().iter().map(|issue| issue.field).collect();
+        assert_eq!(fields, ["hole.size"]);
+        let (shot_record, hole) =
+            record(&shot(Some(wall())), &effects, 200.0, 0, TickRate::DEFAULT);
+        assert!(hole.is_none(), "no hole in the ring");
+        assert_eq!(
+            shot_record.hit_effects,
+            [path("particles/sparks.ron")],
+            "the rest of the shot shows"
+        );
+    }
+
+    #[test]
+    fn a_round_too_slow_flies_at_the_default_speed() {
+        // 1e-40 m/s would make the flight, and the hole's start, an infinite time.
+        let effects = ShotEffects {
+            tracer_speed: 1e-40,
+            ..rifle()
+        };
+        let fields: Vec<&str> = effects.issues().iter().map(|issue| issue.field).collect();
+        assert_eq!(fields, ["tracer_speed"]);
+        let (shot_record, hole) =
+            record(&shot(Some(wall())), &effects, 200.0, 0, TickRate::DEFAULT);
+        let way = shot_record.tracer_way.expect("a tracer");
+        let arrival = shot_record.arrival.expect("a hit");
+        let expected = shot_record.time + f64::from(way.length() / DEFAULT_TRACER_SPEED);
+        assert!((arrival - expected).abs() < 1e-9, "{arrival} != {expected}");
+        let hole = hole.expect("a hole at a finite time");
+        assert_eq!(hole.start_time, arrival);
+    }
+
+    #[test]
+    fn a_normal_that_is_not_finite_points_back_along_the_shot() {
+        let tilted = ShotImpact {
+            normal: Vec3::new(f32::INFINITY, 0.0, 1.0),
+            ..wall()
+        };
+        let (shot_record, hole) =
+            record(&shot(Some(tilted)), &rifle(), 200.0, 0, TickRate::DEFAULT);
+        assert_eq!(shot_record.hit.map(|hit| hit.normal), Some(Vec3::Z));
+        assert!(hole.is_some());
     }
 }

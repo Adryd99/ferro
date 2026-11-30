@@ -86,10 +86,13 @@ l'immagine `shot_1` di ADR-0152. Decals statici ed emettitori contano da 0, l'in
   una mesh cambiate si ricaricano (handle nuovi) e gli effetti che le usano si aggiornano sul posto;
   un file che non si carica più lascia l'ultima versione buona e torna in `ReloadReport::failed`.
   I PNG dell'atlas cambiati, aggiunti o tolti fanno ridecidere e ricaricare l'atlas al frame dopo.
-  Gli effetti e le loro texture non sono dipendenze della scena (le texture di un effetto non le
-  conosce il caricatore), quindi arrivano fra gli `unused` del piano, che la sessione passa già
-  all'estrazione. `world_rebuilt` tiene gli effetti che il mondo nuovo usa (emettitori ed
-  effetti degli spari), le loro texture e mesh e l'atlas.
+  I file degli effetti nominati da `ParticleEmitter.effect` e da `ShotEffects` sono dipendenze
+  della scena (`Dependency::Asset`, come ogni percorso di un componente) e si ricaricano nel
+  renderer (`ReloadPlan::renderer`); le texture e le mesh di un effetto e le immagini dell'atlas
+  non lo sono (il caricatore non legge i file degli effetti, e l'atlas ha un percorso fisso),
+  quindi arrivano fra gli `unused` del piano, che la sessione passa anch'essi all'estrazione.
+  `world_rebuilt` tiene gli effetti che il mondo nuovo usa (emettitori ed effetti degli spari),
+  le loro texture e mesh e l'atlas.
 - `RenderBackend` ha `add_particle_effect` e `update_particle_effect` (le firme di `Renderer`).
 
 **Validazione e schema**: `ferro validate` riconosce il formato `particles` (ogni `.ron` sotto

@@ -5,6 +5,7 @@
 - Milestone: M6
 - Precisata da: [ADR-0121](0121-controller-fps-da-file-di-scena.md) (collegamento in ogni app di gioco, occhio del controller FPS, hitbox dei bot del trainer)
 - Precisata da: [ADR-0170](0170-arma-danni-e-uccisioni-del-trainer.md) (cadenza, munizioni e danni del trainer: il grilletto toglie dal frame le pressioni che l'arma non può sparare)
+- Precisata da: [ADR-0155](0155-effetti-e-suono-dello-sparo.md) (gli `Shot` di chi ha `ShotEffects` diventano fiammata, tracciante, impatti, sangue, fori e la richiesta del suono; il quarto sistema `gameplay_shot_effects` e l'hook di ripristino `gameplay_shot_effects_reset`)
 
 ## Contesto
 

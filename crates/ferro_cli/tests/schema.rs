@@ -150,6 +150,27 @@ fn the_scene_format_and_a_component_have_their_schema() {
 }
 
 #[test]
+fn the_help_names_every_format() {
+    // The help is how a user discovers the formats (design §9): it names each one listed.
+    let data = success("schema", &[]);
+    let out = ferro(&["schema", "--help"]);
+    assert_eq!(code(&out), Some(0));
+    let help = stdout(&out);
+    let formats = data["types"]
+        .as_array()
+        .expect("types")
+        .iter()
+        .filter(|t| t["kind"] == "format");
+    for format in formats {
+        let name = format["name"].as_str().expect("name");
+        assert!(
+            help.contains(&format!("`{name}`")),
+            "`ferro schema --help` names `{name}`:\n{help}"
+        );
+    }
+}
+
+#[test]
 fn an_unknown_type_suggests_the_closest_one() {
     let error = failure(1, &["schema", "Helth"]);
     assert_eq!(error["kind"], "not_found");

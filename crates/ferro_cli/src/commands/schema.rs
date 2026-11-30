@@ -16,9 +16,9 @@ use crate::output::{self, Exit, Failure};
 /// Arguments of `ferro schema`.
 #[derive(Debug, Args)]
 pub struct SchemaArgs {
-    /// A format (`scene`, `prefab`, `material`, `bindings`, `input_recording`, `sound`,
-    /// `screen`, `scenario`, `snapshot`) or a component, resource or event (`Health`); without
-    /// it, list them all.
+    /// A format (`scene`, `prefab`, `material`, `particles`, `bindings`, `input_recording`,
+    /// `sound`, `screen`, `scenario`, `asset_meta`, `collision`, `import_config`, `snapshot`) or
+    /// a component, resource or event (`Health`); without it, list them all.
     #[arg(value_name = "TYPE")]
     pub name: Option<String>,
 }

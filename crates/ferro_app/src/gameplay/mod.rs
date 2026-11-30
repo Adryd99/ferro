@@ -16,7 +16,8 @@
 //!   input-controlled entity and sends a [`Shot`] event, logged in `events.jsonl`;
 //! - [`shot_effects`] turns the shots of shooters with a `ShotEffects` (muzzle flash, tracer,
 //!   impact or blood, bullet hole) into presentation records the renderer's extract shows
-//!   ([`ShotEffectsState`], never simulated state) and requests their sound (`PlaySound`).
+//!   ([`ShotEffectsState`], never simulated state, forgotten by the restore hook
+//!   [`reset_shot_effects`]) and requests their sound (`PlaySound`).
 //!
 //! The FPS controller is data: a scene or prefab gives the player a `CharacterController`,
 //! `InputControlled`, `ViewAngles`, a [`Hitscan`] and a child marked [`Eye`] at the weapon's
@@ -46,6 +47,7 @@
 //!         "apply_commands"
 //!     ]
 //! );
+//! assert_eq!(app.restore_hooks(), ["gameplay_shot_effects_reset"]);
 //! assert!(app.world().registry().contains("PoseHistory"));
 //! # Ok::<(), ferro_app::BuildError>(())
 //! ```
@@ -61,8 +63,8 @@ mod weapon;
 use ferro_ecs::{EcsError, World};
 
 pub use self::effects::{
-    HitEffect, HitKind, MAX_SHOT_RECORDS, SHOT_EFFECTS, ShotEffectsState, ShotRecord, event_time,
-    muzzle, shot_effects,
+    HitEffect, HitKind, MAX_SHOT_RECORDS, SHOT_EFFECTS, SHOT_EFFECTS_RESET, ShotEffectsState,
+    ShotRecord, event_time, muzzle, reset_shot_effects, shot_effects,
 };
 pub use self::event::Shot;
 pub use self::eye::{EYE_PITCH, Eye, eye_pitch, eye_rotation};
@@ -139,9 +141,10 @@ pub fn register(world: &mut World) -> Result<(), EcsError> {
     Ok(())
 }
 
-/// Adds the gameplay to an app: [`register`] and the [`SYSTEMS`]. Call it before other systems
-/// are added to the `Input`, `PreUpdate` and `Gameplay` phases, so that the gameplay systems
-/// come first, and after the scene content (`propagate_transforms` before the shot effects):
+/// Adds the gameplay to an app: [`register`], the [`SYSTEMS`] and the restore hook
+/// [`SHOT_EFFECTS_RESET`] ([`reset_shot_effects`], ADR-0155). Call it before other systems are
+/// added to the `Input`, `PreUpdate` and `Gameplay` phases, so that the gameplay systems come
+/// first, and after the scene content (`propagate_transforms` before the shot effects):
 /// `Game::builder` calls it right after the engine's scene content and before the engine's
 /// subsystems (ADR-0121).
 pub fn add_gameplay(builder: &mut AppBuilder) {
@@ -149,6 +152,7 @@ pub fn add_gameplay(builder: &mut AppBuilder) {
     for system in SYSTEMS {
         builder.add_system(system.phase, system.name, system.run);
     }
+    builder.add_restore(SHOT_EFFECTS_RESET, reset_shot_effects);
 }
 
 #[cfg(test)]

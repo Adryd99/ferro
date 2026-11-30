@@ -81,5 +81,8 @@ pub use mesh::{MeshRenderer, Primitive};
 pub use particle::ParticleEmitter;
 pub use register::{RESERVED_COMPONENTS, register};
 pub use scene_data::{Dependency, EntityData, SceneData};
-pub use shot::{BulletHole, DEFAULT_TRACER_SPEED, MAX_SHOT_EFFECT_FILES, ShotEffects};
+pub use shot::{
+    BulletHole, DEFAULT_TRACER_SPEED, MAX_HOLE_SIZE, MAX_SHOT_EFFECT_FILES, MIN_HOLE_SIZE,
+    MIN_TRACER_SPEED, ShotEffects,
+};
 pub use transform::{Scale, TransformDesc, TransformError};

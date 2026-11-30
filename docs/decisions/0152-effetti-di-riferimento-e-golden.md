@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-29
 - Milestone: M8 (parte render)
+- Precisata da: [ADR-0155](0155-effetti-e-suono-dello-sparo.md) (le convenzioni dello sparo nel mondo: un'istanza per sparo con `with_seed(numero dello sparo)` tolta dopo `end_time`, tracciante dalla bocca fino all'arrivo del proiettile, impatti, sangue e foro da quel momento)
 
 ## Contesto
 
