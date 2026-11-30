@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-29
 - Milestone: M8 (definition of done)
+- Precisata da: [ADR-0200](0200-screenshot-degli-scenari.md) (`ferro scenario` prende gli screenshot di `shots`)
 
 ## Contesto
 

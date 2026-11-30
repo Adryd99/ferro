@@ -3,6 +3,7 @@
 - Stato: Accettata
 - Data: 2026-11-29
 - Milestone: M9
+- Precisata da: [ADR-0200](0200-screenshot-degli-scenari.md) (il runner cattura gli screenshot di `shots`)
 
 ## Contesto
 

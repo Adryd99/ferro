@@ -10,10 +10,10 @@
 // tick of the shot (270, 7.8 ms after the click); the sparks and the bullet hole once the round
 // has crossed the 2.8 m to the wall and the flash has faded (276); the sparks flying and the
 // chips of the dust (300); the hole alone once the dust has settled (460); the bot before its
-// shot (499), the flash (500) and the blood on its head (508). Until the scenario runner
-// captures screenshots (ADR-0160), `ferro render scenes/fps_course.ron --input
-// <out>/session.input.ron --shot 0,269,270,...` renders them from the input this run records
-// (ADR-0162), as `crates/ferro_cli/tests/shot_effects.rs` does.
+// shot (499), the flash (500) and the blood on its head (508). `ferro scenario` takes them into
+// `shots/` of the scenario's output folder `<out>` (ADR-0200); `ferro render
+// scenes/fps_course.ron --input <out>/session.input.ron --shot 0,269,270,...` renders them too,
+// from the input this run records (ADR-0162), as `crates/ferro_cli/tests/shot_effects.rs` does.
 Scenario(
     scene: "scenes/fps_course.ron",
     seed: 7,
