@@ -113,6 +113,7 @@ fn every_content_file_is_valid() {
             "prefab:prefabs/player.ron",
             "prefab:prefabs/rifle.ron",
             "recording:recordings/course_session.input.ron",
+            "recording:recordings/window_session.input.ron",
             "scene:scenes/drills/duel.ron",
             "scene:scenes/drills/hold.ron",
             "scene:scenes/drills/jiggle.ron",
@@ -164,12 +165,14 @@ fn every_content_file_is_used() {
     // Every difficulty preset is used by a drill. The scenes name the particle effects and the
     // sound of the shots (ADR-0154, ADR-0155); the decal atlas is read by the extract at its
     // fixed paths (ADR-0154) and the gunshot's audio file by its definition,
-    // `sounds/gunshot.ron`.
+    // `sounds/gunshot.ron`. The session recorded in the window session is replayed by its
+    // scenario (`tests/window_session.rs`).
     used.extend(
         [
             "input/bindings.ron",
             "recordings/course_session.hashes.jsonl",
             "recordings/course_session.input.ron",
+            "recordings/window_session.input.ron",
             "settings.ron",
             "sounds/gunshot.wav",
             "textures/decal_atlas.png",
@@ -534,15 +537,16 @@ fn the_broken_examples_give_the_expected_diagnostics() {
              prefabs/loop_b.ron -> prefabs/loop_a.ron (field `children[0].prefab`, expected a \
              prefab that does not contain itself, found prefabs/loop_a.ron -> \
              prefabs/loop_b.ron -> prefabs/loop_a.ron)",
-            // The trainer's components (ADR-0170..0174, `Feedback` of ADR-0178) and those of the
-            // engine's subsystems (ADR-0140, with the collision files of ADR-0130), gameplay
-            // (ADR-0121) and content (ADR-0110, ADR-0113, ADR-0154, ADR-0155).
+            // The trainer's components (ADR-0170..0174, `Feedback` of ADR-0178, `Fallen` of
+            // ADR-0180) and those of the engine's subsystems (ADR-0140, with the collision files
+            // of ADR-0130), gameplay (ADR-0121) and content (ADR-0110, ADR-0113, ADR-0154,
+            // ADR-0155).
             "scenes/broken.ron:5:24: error: unknown component `BotBrian`; did you mean \
              `BotBrain`? (field `entities[0].components.BotBrian`, expected one of `Angle`, \
              `AudioEmitter`, `AudioListener`, `BodyVelocity`, `BotBrain`, `BotRound`, `Camera`, \
              `CharacterController`, `Collider`, `CollisionFile`, `CollisionLayers`, `Decal`, \
-             `Difficulty`, `Eye`, `Feedback`, `Health`, `Highlight`, `Hitboxes`, `Hitscan`, \
-             `InputControlled`, `MeshRenderer`, `MoveIntent`, `MoveState`, `MovementParams`, \
+             `Difficulty`, `Eye`, `Fallen`, `Feedback`, `Health`, `Highlight`, `Hitboxes`, \
+             `Hitscan`, `InputControlled`, `MeshRenderer`, `MoveIntent`, `MoveState`, `MovementParams`, \
              `ParticleEmitter`, `PeekMotion`, `PointLight`, `PoseHistory`, `RigidBody`, \
              `SessionPlan`, `SessionState`, `SessionStats`, `Settings`, `ShotEffects`, \
              `SpawnPoint`, `SpotLight`, `TickStartView`, `ViewAngles`, `Weapon`, `WeaponState`, \

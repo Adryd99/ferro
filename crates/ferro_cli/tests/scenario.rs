@@ -20,12 +20,12 @@ use serde_json::{Value, json};
 /// and Linux (with the engine's subsystems of ADR-0140 and the gameplay of ADR-0120 in every
 /// game's app, the scene's `Environment` in the state, ADR-0113, the trainer's player with its
 /// rifle and health, ADR-0170, its shot effects with the gunshot, ADR-0156, and its eye's
-/// `AudioListener` with the sounds of the hits, ADR-0179). `headshot_on_course` is driven by a
-/// script.
+/// `AudioListener` with the sounds of the hits, ADR-0179; the bots with their highlight and their
+/// fall, ADR-0180). `headshot_on_course` is driven by a script.
 const EXAMPLES: [(&str, &str); 3] = [
-    ("bot_peeks_wide", "96216a766005cdc8"),
-    ("headshot_on_course", "6662a2d4fb9a1e47"),
-    ("range_spawns", "6fed315333455d27"),
+    ("bot_peeks_wide", "51c1b1f022de0a4f"),
+    ("headshot_on_course", "d465a875fea99020"),
+    ("range_spawns", "1f8a5cf4b7983577"),
 ];
 
 /// The scripted example of the trainer.

@@ -119,7 +119,13 @@ fn every_shot_has_its_sound_request_and_sound_line_in_its_tick() {
             (WALL_SHOT, "SoundPlayed", "player"),
             (BOT_SHOT, "Shot", "bot_1"),
             (BOT_SHOT, "Kill", "bot_1"),
+            // The trainer's headshot and kill sounds (ADR-0179), asked for in `Gameplay`, then the
+            // gunshot of the shot effects.
             (BOT_SHOT, "PlaySound", "player"),
+            (BOT_SHOT, "PlaySound", "player"),
+            (BOT_SHOT, "PlaySound", "player"),
+            (BOT_SHOT, "SoundPlayed", "player"),
+            (BOT_SHOT, "SoundPlayed", "player"),
             (BOT_SHOT, "SoundPlayed", "player"),
         ]
     );
@@ -131,10 +137,17 @@ fn every_shot_has_its_sound_request_and_sound_line_in_its_tick() {
     }
     for tick in [WALL_SHOT, BOT_SHOT] {
         let shot = shot_at(&events, tick);
+        // The gunshot's lines among the trainer's other sounds of the tick.
         let of_tick = |kind: &str| {
             events
                 .iter()
-                .find(|event| event["kind"] == kind && event["tick"] == tick)
+                .find(|event| {
+                    event["kind"] == kind
+                        && event["tick"] == tick
+                        && [&event["data"]["sound"], &event["data"]["file"]]
+                            .iter()
+                            .any(|name| name.as_str().is_some_and(|name| name.contains("gunshot")))
+                })
                 .map(|event| event["data"].clone())
                 .unwrap_or_else(|| panic!("no {kind} at tick {tick}"))
         };
@@ -357,12 +370,13 @@ fn the_rendered_session_shows_the_flash_the_sparks_the_hole_and_the_blood() {
     assert!(sparks.metric("live_particles") > flash.metric("live_particles"));
 
     // Once the dust has settled the hole stays: a dark crater where the round hit, on a wall
-    // that was evenly lit there; only the smoke column still draws.
+    // that was evenly lit there (about 178 with the trainer's exposure of -0.8 EV); only the
+    // smoke column still draws.
     let darkest = |pixels: &[[i32; 3]]| pixels.iter().map(|p| luma(*p)).fold(255.0, f32::min);
     let crater = hole.around(hole.project(point), 2);
     let plain = before_wall.around(before_wall.project(point), 2);
     assert!(
-        darkest(&crater) < 160.0 && darkest(&plain) > 185.0,
+        darkest(&crater) < 130.0 && darkest(&plain) > 165.0,
         "the hole: {crater:?}, the wall before: {plain:?}"
     );
     assert_eq!(hole.metric("visible_decals"), 1);
