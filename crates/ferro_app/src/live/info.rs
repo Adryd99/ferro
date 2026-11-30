@@ -28,7 +28,9 @@ pub struct LiveInfo {
     pub pid: u32,
     /// The game (`--game`).
     pub game: String,
-    /// The scene played.
+    /// The scene the game started with (`ferro run <scene>`). The file is not written again:
+    /// after `Play` on the game's start menu builds another scene (`start.scene`, ADR-0176),
+    /// `handshake` gives the scene played now.
     pub scene: String,
 }
 

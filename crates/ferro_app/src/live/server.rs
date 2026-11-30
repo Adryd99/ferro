@@ -229,7 +229,7 @@ impl std::fmt::Debug for LiveServer {
 }
 
 impl LiveServer {
-    /// Listens on `127.0.0.1:port` (0: a free port the system chooses) for `game` playing
+    /// Listens on `127.0.0.1:port` (0: a free port the system chooses) for `game` started on
     /// `scene`, and writes `live.json` (address, port, a new token) into `folder`, the output
     /// folder of the run.
     ///

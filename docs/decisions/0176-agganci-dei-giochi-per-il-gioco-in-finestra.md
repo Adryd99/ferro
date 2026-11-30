@@ -8,7 +8,8 @@
   [ADR-0173](0173-statistiche-del-trainer.md) (lo storico JSON scritto dal runner),
   [ADR-0174](0174-impostazioni-del-giocatore.md) (le impostazioni del gioco come base di quelle
   del giocatore) e, all'integrazione in `main`, [ADR-0210](0210-modalita-live.md) (le
-  impostazioni, `resume` e `step` del protocollo live seguono il menu, l'avvio e i risultati)
+  impostazioni, `resume` e `step` del protocollo live seguono il menu, l'avvio e i risultati;
+  `live.json` nomina la scena dell'avvio, `handshake` quella giocata)
 
 ## Contesto
 

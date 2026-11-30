@@ -92,6 +92,19 @@ const START_MENU: &str = r#"Screen(menu: (items: [Button(id: "play", label: "PLA
 const RESULTS_MENU: &str = r#"Screen(menu: (items: [Button(id: "again", label: "AGAIN", action: Play)]))
 "#;
 
+/// A start menu that chooses the scene `Play` builds (ADR-0176): [`SCENE`] or `OTHER_SCENE`.
+const SCENE_MENU: &str = r#"Screen(menu: (items: [
+    Choice(id: "scene", label: "SCENE", key: "start.scene", options: [
+        (label: "RANGE", value: Text("scenes/range.ron")),
+        (label: "OTHER", value: Text("scenes/other.ron")),
+    ]),
+    Button(id: "play", label: "PLAY", action: Play),
+]))
+"#;
+
+/// The second scene of [`SCENE_MENU`], a copy of [`RANGE`].
+const OTHER_SCENE: &str = "scenes/other.ron";
+
 const SCENE: &str = "scenes/range.ron";
 
 /// A floor, a player whose eye is the primary camera, and an overview camera; the style file
@@ -784,6 +797,33 @@ fn the_start_menu_and_the_results_stay_and_a_step_stops_where_a_game_ends() {
         2,
         "and the world's end at the finish"
     );
+}
+
+#[test]
+fn the_handshake_names_the_scene_the_start_menu_built_and_live_json_the_first_one() {
+    let mut live = Live::with_files(
+        GAME,
+        &[("ui/start.ron", SCENE_MENU), (OTHER_SCENE, RANGE)],
+        |options, _| SessionOptions {
+            start_menu: true,
+            ..options
+        },
+    );
+    live.advance();
+    assert_eq!(live.session().menus().current(), Some(START));
+    // OTHER, then PLAY: the session builds the other scene (ADR-0176).
+    for key in [Key::ArrowRight, Key::ArrowDown, Key::Enter] {
+        live.now += Duration::from_millis(1);
+        let now = live.now;
+        live.session()
+            .input(now, SessionInput::Raw(RawInput::key_down(key)));
+    }
+    assert!(!live.session().is_paused(), "playing");
+    assert_eq!(live.session().scene().to_string(), OTHER_SCENE);
+    let handshake = live.ok("handshake", json!({}));
+    assert_eq!(handshake["scene"], OTHER_SCENE, "the scene played now");
+    // `live.json` is written once, when the server starts (ADR-0210): the scene it started with.
+    assert_eq!(LiveInfo::read(&live.out).expect("live.json").scene, SCENE);
 }
 
 #[test]

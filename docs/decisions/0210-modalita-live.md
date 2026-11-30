@@ -10,7 +10,9 @@
   `fov_horizontal` e `crosshair_*`; il file del giocatore, ADR-0177, si scrive solo dal menu;
   `resume` è rifiutato, `-32003`, mentre il menu di avvio o i risultati sono la radice dei menu;
   uno `step` il cui tick chiude una sessione del gioco scrive i file del gioco, apre i risultati e
-  si ferma lì)
+  si ferma lì; `live.json` non si riscrive, quindi il suo `scene` resta la scena con cui la partita
+  è partita anche dopo che `Play` del menu di avvio ne ha costruita un'altra, `start.scene`: la
+  scena giocata ora la dice `handshake`)
 
 ## Contesto
 

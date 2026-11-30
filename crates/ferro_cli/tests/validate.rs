@@ -167,7 +167,8 @@ fn every_format_is_validated() {
     assert_eq!(format_of("style/default.ron"), "style");
     assert_eq!(
         data["validated"], 98,
-        "the example scenarios but the recorded session's, the trainer's five UI screens, effects, \n         eight sounds, probes and its style included"
+        "the example scenarios but the recorded session's, the trainer's five UI screens, \
+         effects, eight sounds, probes and its style included"
     );
 }
 
@@ -627,7 +628,9 @@ fn folder_arguments_may_end_with_a_separator_or_be_the_content_folder() {
     assert_eq!(formats(&itself), formats(&all));
     assert_eq!(
         itself["validated"], 95,
-        "with the example scenarios, the five UI screens, the effects, the eight sounds, the \n         recorded session, the probes, the style reference scene with its materials, the golden \n         manifest and the style"
+        "with the example scenarios, the five UI screens, the effects, the eight sounds, the \
+         recorded session, the probes, the style reference scene with its materials, the golden \
+         manifest and the style"
     );
     let out = Command::new(env!("CARGO_BIN_EXE_ferro"))
         .args(common::with_game(&[
