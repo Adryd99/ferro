@@ -1,0 +1,1 @@
+SoundDef(files: ["sounds/finish.wav"], volume: (0.88, 0.94), pitch: (1.0, 1.0), bus: Sfx)

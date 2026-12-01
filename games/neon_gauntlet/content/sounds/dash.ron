@@ -1,0 +1,6 @@
+SoundDef(
+    files: ["sounds/dash.wav"],
+    volume: (0.78, 0.85),
+    pitch: (0.96, 1.05),
+    bus: Sfx,
+)

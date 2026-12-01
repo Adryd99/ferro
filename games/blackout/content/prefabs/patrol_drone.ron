@@ -1,0 +1,62 @@
+// prefabs/patrol_drone.ron: hovering corridor patrol drone with sweeping forward SpotLight & 3D sonar.
+Prefab(
+    components: {
+        "PatrolDrone": (
+            point_a: (0.0, 3.0, 0.0),
+            point_b: (0.0, 3.0, -8.0),
+            speed: 2.5,
+            pitch_deg: -26.0,
+            detect_range: 13.5,
+            detect_angle_deg: 27.0,
+            light_intensity: 165.0,
+        ),
+        "Highlight": (color: (3.0, 1.4, 0.25), tint: 0.0, outline_px: 1.6),
+        "Hitboxes": (parts: [
+            (name: "chassis", shape: Sphere(radius: 0.56), damage_multiplier: 1.0),
+        ]),
+    },
+    children: [
+        (
+            name: "hull",
+            transform: (scale: (0.86, 0.44, 0.96)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/camera_chassis.ron") },
+        ),
+        (
+            name: "wing_l",
+            transform: (pos: (-0.56, 0.08, 0.0), scale: (0.34, 0.12, 0.62)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/camera_chassis.ron") },
+        ),
+        (
+            name: "wing_r",
+            transform: (pos: (0.56, 0.08, 0.0), scale: (0.34, 0.12, 0.62)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/camera_chassis.ron") },
+        ),
+        (
+            name: "eye",
+            transform: (pos: (0, -0.04, -0.50), scale: (0.32, 0.26, 0.14)),
+            components: { "MeshRenderer": (primitive: Sphere, material: "materials/lens_amber.ron") },
+        ),
+        (
+            name: "cone",
+            transform: (pos: (0, -0.08, -0.56)),
+            components: {
+                "SpotLight": (
+                    color: (1.0, 0.90, 0.72),
+                    intensity: 165.0,
+                    range: 17.0,
+                    inner_angle_degrees: 16.0,
+                    outer_angle_degrees: 28.0,
+                ),
+            },
+        ),
+        (
+            name: "led",
+            transform: (pos: (0, -0.22, -0.35)),
+            components: { "PointLight": (color: (1.0, 0.65, 0.14), intensity: 12.0, range: 5.0) },
+        ),
+        (
+            name: "sparks",
+            components: { "ParticleEmitter": (effect: "particles/emp_disable_sparks.ron", autoplay: false) },
+        ),
+    ],
+)

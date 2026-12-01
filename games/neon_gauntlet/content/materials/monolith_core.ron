@@ -1,0 +1,6 @@
+// materials/monolith_core.ron: vibrant violet-magenta central power core crystal.
+Material(
+    model: Emissive,
+    albedo_tint: (0.85, 0.25, 1.0),
+    emissive: (5.2, 0.85, 8.8),
+)

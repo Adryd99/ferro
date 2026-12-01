@@ -1,0 +1,1 @@
+SoundDef(files: ["sounds/pistol_shot.wav"], volume: (0.76, 0.84), pitch: (0.97, 1.03), bus: Sfx)

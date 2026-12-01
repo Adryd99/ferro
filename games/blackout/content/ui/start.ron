@@ -1,0 +1,35 @@
+// ui/start.ron: Blackout stealth start menu selecting between both infiltration sectors.
+Screen(
+    nodes: [
+        Rect(id: "backdrop", color: "#05080DF2"),
+        Rect(id: "accent_bar", anchor: Center, offset: (0, -345), size: (780, 5), color: "#22FF88"),
+        Text(id: "title", anchor: Center, offset: (0, -285), text: Literal("BLACKOUT"), font_size: 84,
+             bold: true, color: "#FFFFFF", shadow: "#22FF8888"),
+        Text(id: "subtitle", anchor: Center, offset: (0, -214),
+             text: Literal("infiltrazione stealth  ·  coni SpotLight mobili, pistola EMP silenziata, terminali e audio 3D"),
+             font_size: 19, color: "#B8D0C8"),
+        Rect(id: "accent_sub", anchor: Center, offset: (0, -172), size: (460, 2), color: "#FF9500"),
+        Text(id: "tip_1", anchor: Center, offset: (0, 265),
+             text: Literal("RESTA NELL'OMBRA, DISATTIVA TELECAMERE/DRONI CON EMP (LMB), HACKERA I TERMINALI (E) E DISTRUGGI I NUCLEI!"),
+             font_size: 16, bold: true, color: "#22FF88"),
+        Text(id: "tip_2", anchor: Center, offset: (0, 304),
+             text: Literal("CTRL / C accovacciati   ·   F / RMB torcia tattica   ·   E hackera   ·   LMB colpo EMP   ·   R riprova"),
+             font_size: 16, color: "#9CB2C4"),
+    ],
+    menu: (
+        anchor: Center,
+        offset: (0, 40),
+        item_size: (780, 60),
+        spacing: 10,
+        font_size: 25,
+        items: [
+            Choice(id: "scene", label: "Settore di Infiltrazione", key: "start.scene", options: [
+                (label: "Settore 01 — Caveau Centrale (2 Telecamere, 2 Droni, 4 Obiettivi)", value: Text("scenes/vault_sector.ron")),
+                (label: "Settore 02 — Ala Server (Infiltrazione Rapida, 2 Obiettivi)", value: Text("scenes/server_wing.ron")),
+            ]),
+            Button(id: "play", label: "INIZIA INFILTRAZIONE", action: Play),
+            Button(id: "settings", label: "IMPOSTAZIONI", action: Open("settings")),
+            Button(id: "quit", label: "ESCI", action: Quit),
+        ],
+    ),
+)

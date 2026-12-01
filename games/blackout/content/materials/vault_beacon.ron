@@ -1,0 +1,6 @@
+Material(
+    model: Emissive,
+    albedo_tint: (1.0, 0.22, 0.16),
+    emissive: (10.0, 1.4, 0.8),
+    receive_decals: false,
+)

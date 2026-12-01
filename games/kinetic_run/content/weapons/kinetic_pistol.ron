@@ -1,0 +1,8 @@
+// weapons/kinetic_pistol.ron: snappy infinite-ammo energy pistol for target shooting mid-run.
+Prefab(
+    components: {
+        "KineticPistol": (
+            fire_interval_ticks: 16,
+        ),
+    },
+)

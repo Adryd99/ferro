@@ -1,0 +1,29 @@
+// input/bindings.ron: Ricochet Lab dual-mode launcher and gravity chamber controls.
+Bindings(
+    actions: [
+        (name: "Fire", kind: Button),
+        (name: "Impulse", kind: Button),
+        (name: "ToggleGravity", kind: Button),
+        (name: "Restart", kind: Button),
+        (name: "Jump", kind: Button),
+        (name: "Crouch", kind: Button),
+        (name: "Walk", kind: Button),
+        (name: "MoveForward", kind: Axis1),
+        (name: "MoveRight", kind: Axis1),
+        (name: "Look", kind: Axis2),
+    ],
+    bindings: [
+        (action: "Fire", input: MouseButton(Left)),
+        (action: "Impulse", input: MouseButton(Right)),
+        (action: "ToggleGravity", input: Key("KeyG")),
+        (action: "Restart", input: Key("KeyR")),
+        (action: "Jump", input: Key("Space")),
+        (action: "Crouch", input: Key("ControlLeft")),
+        (action: "Walk", input: Key("ShiftLeft")),
+        (action: "MoveForward", input: Key("KeyW")),
+        (action: "MoveForward", input: Key("KeyS"), scale: -1.0),
+        (action: "MoveRight", input: Key("KeyD")),
+        (action: "MoveRight", input: Key("KeyA"), scale: -1.0),
+        (action: "Look", input: MouseMotion),
+    ],
+)

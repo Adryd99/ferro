@@ -1,0 +1,6 @@
+// materials/enemy_core.ron: blazing hot critical weak-point eye/core on enemies.
+Material(
+    model: Emissive,
+    albedo_tint: (1.0, 0.85, 0.25),
+    emissive: (15.0, 2.2, 5.5),
+)

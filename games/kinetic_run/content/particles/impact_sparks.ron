@@ -1,0 +1,22 @@
+// particles/impact_sparks.ron: warm amber sparks when shots hit concrete/metal.
+ParticleEffect(
+    emitters: [
+        (
+            max_particles: 18,
+            seed: 203,
+            duration: 0.01,
+            spawn: (bursts: [(time: 0.0, count: 14)]),
+            lifetime: (0.22, 0.55),
+            shape: Cone(axis: (0, 1, 0), half_angle_degrees: 60.0),
+            speed: (2.2, 6.5),
+            gravity: (0.0, -9.81, 0.0),
+            drag: 1.0,
+            size: [(0.0, 0.015), (1.0, 0.007)],
+            opacity: [(0.0, 1.0), (1.0, 0.0)],
+            color: [(0.0, (22.0, 14.0, 4.0)), (1.0, (8.0, 2.0, 0.4))],
+            render: Stretched(scale: 0.02),
+            blend: Additive,
+            collision: (restitution: 0.4, friction: 0.3),
+        ),
+    ],
+)

@@ -1,0 +1,53 @@
+// prefabs/player.ron: fast arena FPS player with cyber-dash and electric cyan pulse rifle.
+Prefab(
+    components: {
+        "CharacterController": (
+            radius: 0.32,
+            height: 1.8,
+            step_height: 0.42,
+            max_slope_degrees: 48.0,
+            snap_to_ground: 0.35,
+            skin: 0.01,
+        ),
+        "MovementParams": (
+            run_speed: 9.0,
+            walk_speed: 5.0,
+            ground_acceleration: 9.0,
+            friction: 5.0,
+            stop_speed: 2.2,
+            air_acceleration: 20.0,
+            air_speed_cap: 1.4,
+            jump_velocity: 7.2,
+            gravity: 17.5,
+            counter_strafe_stop: true,
+        ),
+        "CollisionLayers": (membership: [Player], filter: [World, Trigger, Debris]),
+        "InputControlled": (),
+        "ViewAngles": (yaw: 0.0, pitch: 0.0),
+        "Hitscan": (range_m: 160.0, fire_action: "Fire", eye_height: 1.62),
+        "ShotEffects": (
+            muzzle: ["particles/pulse_muzzle.ron"],
+            muzzle_offset: (0.18, -0.14, -0.62),
+            tracer: "particles/pulse_tracer.ron",
+            tracer_speed: 260.0,
+            impact: ["particles/neon_sparks.ron"],
+            blood: ["particles/plasma_hit.ron"],
+            hole: (size: 0.11, roughness: 0.9, fade: (lifetime: 35.0, fade_out: 10.0)),
+            sound: "sounds/pulse_shot.ron",
+        ),
+        "Health": (max: 100),
+        "DashAbility": (speed: 16.5, lift: 2.2, cooldown_ms: 1600, action: "Dash"),
+    },
+    children: [
+        (
+            name: "eye",
+            transform: (pos: (0, 1.62, 0)),
+            components: {
+                "Eye": (),
+                "Camera": (fov_y_degrees: 73.7, primary: true),
+                "AudioListener": (),
+            },
+        ),
+        (name: "weapon", prefab: "weapons/pulse_rifle.ron"),
+    ],
+)

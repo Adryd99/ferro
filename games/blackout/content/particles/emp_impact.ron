@@ -1,0 +1,22 @@
+// particles/emp_impact.ron: crisp blue electric spark burst on surface impact.
+ParticleEffect(
+    emitters: [
+        (
+            max_particles: 24,
+            seed: 503,
+            duration: 0.02,
+            spawn: (bursts: [(time: 0.0, count: 16)]),
+            lifetime: (0.18, 0.42),
+            shape: Sphere(radius: 0.08),
+            speed: (2.2, 6.4),
+            gravity: (0.0, -7.0, 0.0),
+            drag: 1.5,
+            size: [(0.0, 0.022), (1.0, 0.006)],
+            opacity: [(0.0, 1.0), (1.0, 0.0)],
+            color: [(0.0, (4.0, 18.0, 32.0)), (1.0, (2.0, 6.0, 18.0))],
+            render: Stretched(scale: 0.02),
+            blend: Additive,
+            collision: (restitution: 0.5, friction: 0.25),
+        ),
+    ],
+)

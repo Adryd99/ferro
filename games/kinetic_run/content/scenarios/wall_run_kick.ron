@@ -1,0 +1,27 @@
+// scenarios/wall_run_kick.ron: sprints beside the vermilion RunnerWall, jumps airborne against
+// it to engage wall-running, and presses Jump again to perform a Wall-Jump kick.
+Scenario(
+    scene: "scenes/sprint_trial.ron",
+    seed: 777,
+    input: Script([
+        // Unlock the gate first so the corridor to wall_run_side is clear.
+        (tick: 10, look_at: "target_lock_l/crystal"),
+        (tick: 12, look_at: "target_lock_l/crystal", action: Fire),
+        (tick: 30, look_at: "target_lock_r/crystal"),
+        (tick: 32, look_at: "target_lock_r/crystal", action: Fire),
+        // Run diagonally to the front of wall_run_side, jump airborne beside it, then wall-jump!
+        (tick: 40, look_at: "wall_run_side"),
+        (tick: 42, action: MoveForward, hold_ticks: 360),
+        (tick: 300, action: Jump),
+        (tick: 318, action: Jump),
+        (tick: 334, action: Jump),
+        (tick: 350, action: Jump),
+    ]),
+    run_ticks: 410,
+    expect: [
+        Event(kind: "GateUnlocked", entity: "gate_sprint", within_ticks: (32, 32)),
+        Event(kind: "WallJumped", by: "player", within_ticks: (295, 390)),
+        Event(kind: "SoundPlayed", entity: "player", within_ticks: (295, 395)),
+        NoErrors,
+    ],
+)

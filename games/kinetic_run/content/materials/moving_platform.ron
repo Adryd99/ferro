@@ -1,0 +1,13 @@
+// materials/moving_platform.ron: crisp kinetic slate-cobalt moving kinematic block.
+Material(
+    model: StandardPbr,
+    albedo: "textures/citadel_deck_albedo.png",
+    albedo_tint: (0.28, 0.54, 0.88),
+    normal: "textures/citadel_deck_normal.png",
+    normal_strength: 0.6,
+    orm: "textures/citadel_deck_orm.png",
+    roughness_scale: 0.75,
+    metallic_scale: 0.35,
+    style: StyleParams(rim: 0.28, wrap: 0.2, specular_clamp: 0.7, saturation: 1.1),
+    uv_scale: (1.5, 1.5),
+)

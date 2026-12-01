@@ -1,0 +1,64 @@
+// ui/results.ron: post-run summary screen (Victory / Defeat).
+Screen(
+    nodes: [
+        Rect(id: "backdrop", color: "#070912FF"),
+        Text(id: "victory_title", anchor: Center, offset: (0, -370), text: Literal("ARENA COMPLETATA!"),
+             font_size: 64, bold: true, color: "#2BFF88", shadow: "#00F5FF80", visible: "arena.victory"),
+        Text(id: "defeat_title", anchor: Center, offset: (0, -370), text: Literal("ELIMINATO"),
+             font_size: 64, bold: true, color: "#FF2A9D", shadow: "#000000B3", visible: "arena.defeat"),
+
+        // Primary score & wave row.
+        Text(id: "score_lbl", anchor: Center, offset: (-260, -275), text: Literal("PUNTEGGIO FINALE"),
+             font_size: 16, color: "#8B98B2"),
+        Text(id: "score_val", anchor: Center, offset: (-260, -238), text: Bind(key: "arena.score", format: "{}"),
+             font_size: 42, bold: true, color: "#00F5FF"),
+        Text(id: "wave_lbl", anchor: Center, offset: (0, -275), text: Literal("ONDATA RAGGIUNTA"),
+             font_size: 16, color: "#8B98B2"),
+        Text(id: "wave_val", anchor: Center, offset: (0, -238), text: Bind(key: "arena.wave", format: "{}"),
+             font_size: 42, bold: true, color: "#FFFFFF"),
+        Text(id: "time_lbl", anchor: Center, offset: (260, -275), text: Literal("TEMPO TOTALE"),
+             font_size: 16, color: "#8B98B2"),
+        Text(id: "time_val", anchor: Center, offset: (260, -238), text: Bind(key: "arena.time_secs", format: "{:.1} s"),
+             font_size: 42, bold: true, color: "#FFFFFF"),
+
+        // Combat breakdown row.
+        Text(id: "kills_lbl", anchor: Center, offset: (-300, -165), text: Literal("UCCISIONI"),
+             font_size: 15, color: "#8B98B2"),
+        Text(id: "kills_val", anchor: Center, offset: (-300, -130), text: Bind(key: "arena.kills", format: "{}"),
+             font_size: 34, bold: true, color: "#2BFF88"),
+        Text(id: "crit_lbl", anchor: Center, offset: (-100, -165), text: Literal("CRITICI"),
+             font_size: 15, color: "#8B98B2"),
+        Text(id: "crit_val", anchor: Center, offset: (-100, -130), text: Bind(key: "arena.crit_rate", format: "{:.0}%"),
+             font_size: 34, bold: true, color: "#FF2A9D"),
+        Text(id: "blast_lbl", anchor: Center, offset: (100, -165), text: Literal("KILL BARILI"),
+             font_size: 15, color: "#8B98B2"),
+        Text(id: "blast_val", anchor: Center, offset: (100, -130), text: Bind(key: "arena.barrel_kills", format: "{}"),
+             font_size: 34, bold: true, color: "#FFB830"),
+        Text(id: "combo_lbl", anchor: Center, offset: (300, -165), text: Literal("COMBO MAX"),
+             font_size: 15, color: "#8B98B2"),
+        Text(id: "combo_val", anchor: Center, offset: (300, -130), text: Bind(key: "arena.max_combo", format: "x{}"),
+             font_size: 34, bold: true, color: "#00F5FF"),
+
+        Text(id: "acc_lbl", anchor: Center, offset: (0, -68), text: Literal("PRECISIONE COLPI"),
+             font_size: 15, color: "#8B98B2"),
+        Text(id: "acc_val", anchor: Center, offset: (0, -34), text: Bind(key: "arena.accuracy", format: "{:.0}%"),
+             font_size: 32, bold: true, color: "#FFFFFF"),
+
+        Text(id: "saved_lbl", anchor: Center, offset: (0, 26), text: Literal("RIEPILOGO SALVATO IN"),
+             font_size: 14, color: "#8B98B2", visible: "run.saved"),
+        Text(id: "saved_val", anchor: Center, offset: (0, 50), text: Bind(key: "run.saved_file", format: "{}"),
+             font_size: 18, color: "#B8C7E0", visible: "run.saved"),
+    ],
+    menu: (
+        anchor: Center,
+        offset: (0, 225),
+        item_size: (520, 60),
+        spacing: 10,
+        font_size: 28,
+        items: [
+            Button(id: "again", label: "GIOCA ANCORA", action: Play),
+            Button(id: "start", label: "TORNA AL MENU", action: Custom("start")),
+            Button(id: "quit", label: "ESCI", action: Quit),
+        ],
+    ),
+)

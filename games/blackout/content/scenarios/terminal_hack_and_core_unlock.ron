@@ -1,0 +1,23 @@
+// scenarios/terminal_hack_and_core_unlock.ron: hacks term_alpha with [E] (+2 EMP charges) and
+// destroys exposed core_alpha with a silenced EMP shot, unlocking and sliding open vault_door!
+Scenario(
+    scene: "scenes/server_wing.ron",
+    seed: 402,
+    input: Script([
+        // Walk toward term_alpha at (2.8, 0, 0.5) from spawn (0, 0, 5.0).
+        (tick: 5, look_at: "term_alpha/screen", action: MoveForward, hold_ticks: 85),
+        (tick: 96, look_at: "term_alpha/screen", action: Interact),
+        // Aim at exposed core_alpha above the vault door and shatter it with an EMP bolt.
+        (tick: 112, look_at: "core_alpha/crystal"),
+        (tick: 116, look_at: "core_alpha/crystal", action: Fire),
+    ]),
+    run_ticks: 240,
+    expect: [
+        Event(kind: "TerminalHacked", by: "player", entity: "term_alpha", within_ticks: (96, 96)),
+        Event(kind: "CoreDestroyed", by: "player", entity: "core_alpha", within_ticks: (116, 116)),
+        Event(kind: "VaultUnlocked", entity: "vault_door", within_ticks: (116, 118)),
+        At(tick: 230, entity: "mission", check: "MissionState.door_open == true && MissionState.objectives_done == 2"),
+        NoErrors,
+    ],
+    shots: [118, 225],
+)

@@ -1,0 +1,13 @@
+// materials/arena_cover.ron: dark brushed titanium for pillars, cover blocks and ramps.
+Material(
+    model: StandardPbr,
+    albedo: "textures/arena_wall_albedo.png",
+    albedo_tint: (0.72, 0.78, 0.92),
+    normal: "textures/arena_wall_normal.png",
+    normal_strength: 0.55,
+    orm: "textures/arena_wall_orm.png",
+    roughness_scale: 0.8,
+    metallic_scale: 0.65,
+    style: StyleParams(rim: 0.14, wrap: 0.15, specular_clamp: 0.65, saturation: 0.92),
+    uv_scale: (1.5, 1.5),
+)

@@ -1,0 +1,22 @@
+// particles/jump_pad_stream.ron: looping upward emerald energy streaks above jump pads.
+ParticleEffect(
+    emitters: [
+        (
+            max_particles: 28,
+            seed: 113,
+            duration: 1.0,
+            looping: true,
+            spawn: (rate: 18.0),
+            lifetime: (0.7, 1.25),
+            shape: Sphere(radius: 0.75),
+            speed: (0.2, 0.5),
+            gravity: (0.0, 3.8, 0.0),
+            drag: 0.4,
+            size: [(0.0, 0.028), (0.5, 0.042), (1.0, 0.01)],
+            opacity: [(0.0, 0.0), (0.2, 1.0), (1.0, 0.0)],
+            color: [(0.0, (0.8, 16.0, 6.5)), (1.0, (0.4, 8.0, 12.0))],
+            render: Stretched(scale: 0.055),
+            blend: Additive,
+        ),
+    ],
+)

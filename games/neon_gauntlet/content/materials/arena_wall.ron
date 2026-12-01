@@ -1,0 +1,13 @@
+// materials/arena_wall.ron: calm dark slate-indigo composite panels for arena perimeter walls.
+Material(
+    model: StandardPbr,
+    albedo: "textures/arena_wall_albedo.png",
+    albedo_tint: (0.82, 0.86, 0.98),
+    normal: "textures/arena_wall_normal.png",
+    normal_strength: 0.65,
+    orm: "textures/arena_wall_orm.png",
+    roughness_scale: 0.95,
+    metallic_scale: 0.35,
+    style: StyleParams(rim: 0.06, wrap: 0.14, specular_clamp: 0.55, saturation: 0.9),
+    uv_scale: (4.0, 2.0),
+)

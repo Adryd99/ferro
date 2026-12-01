@@ -1,0 +1,17 @@
+// scenarios/cyber_dash.ron: triggers the player's cyber-dash forward down the neon runway
+// and verifies DashUsed, audio feedback and rapid forward displacement.
+Scenario(
+    scene: "scenes/neon_arena.ron",
+    seed: 2077,
+    input: Script([
+        (tick: 10, action: MoveForward, hold_ticks: 30),
+        (tick: 12, action: Dash),
+    ]),
+    run_ticks: 70,
+    expect: [
+        Event(kind: "DashUsed", by: "player", within_ticks: (12, 12)),
+        Event(kind: "SoundPlayed", entity: "player", within_ticks: (12, 13)),
+        At(tick: 45, entity: "player", check: "Transform.translation[2] < 6.8"),
+        NoErrors,
+    ],
+)

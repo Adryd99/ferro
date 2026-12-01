@@ -1,0 +1,28 @@
+// prefabs/boost_pad.ron: vermilion runway speed-boost strip.
+Prefab(
+    components: {
+        "BoostPad": (direction: (0.0, 0.0, -1.0), boost_speed: 19.0, upward: 1.4, radius: 1.8, cooldown_ms: 420),
+    },
+    children: [
+        (
+            name: "frame",
+            transform: (pos: (0, 0.04, 0), scale: (2.6, 0.08, 3.6)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/carbon_beam.ron") },
+        ),
+        (
+            name: "strip_l",
+            transform: (pos: (-0.65, 0.09, 0), scale: (0.45, 0.04, 3.2)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/signal_vermilion.ron") },
+        ),
+        (
+            name: "strip_r",
+            transform: (pos: (0.65, 0.09, 0), scale: (0.45, 0.04, 3.2)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/signal_vermilion.ron") },
+        ),
+        (
+            name: "light",
+            transform: (pos: (0, 0.55, 0)),
+            components: { "PointLight": (color: (1.0, 0.28, 0.14), intensity: 12.0, range: 6.5) },
+        ),
+    ],
+)

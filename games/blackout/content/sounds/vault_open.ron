@@ -1,0 +1,1 @@
+SoundDef(files: ["sounds/vault_open.wav"], volume: (0.94, 1.0), pitch: (0.98, 1.02), spatial: (min_distance: 6.0, max_distance: 65.0, rolloff: Inverse), bus: Sfx)

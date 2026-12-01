@@ -1,0 +1,89 @@
+// ui/hud.ron: crisp speedrun HUD with millisecond net timer, speedometer, targets, dash & wall-run.
+Screen(
+    nodes: [
+        // Top left: FPS & recording badge.
+        Text(id: "fps", anchor: TopLeft, offset: (24, 20), text: Bind(key: "frame.fps", format: "{:.0} FPS"),
+             font_size: 16, color: "#E8F0FA", shadow: "#000000AA"),
+        Text(id: "recording", anchor: TopLeft, offset: (24, 44), text: Literal("REC"), font_size: 16,
+             bold: true, color: "#FF3B30", shadow: "#000000B3", visible: "run.recording"),
+
+        // Top center: Speedrun cronometro & medal target.
+        Rect(id: "timer_panel", anchor: Top, offset: (0, 16), size: (520, 96), color: "#0D1320C8",
+             visible: "course.active"),
+        Rect(id: "timer_accent", anchor: Top, offset: (0, 16), size: (520, 4), color: "#FF3B30",
+             visible: "course.active"),
+        Text(id: "ready_label", anchor: Top, offset: (0, 32), text: Literal("ATTRAVERSA IL VIA PER PARTIRE"),
+             font_size: 22, bold: true, color: "#FFB800", visible: "course.ready"),
+        Text(id: "ready_target", anchor: Top, offset: (0, 68),
+             text: Bind(key: "course.ferro_secs", format: "Medaglia FERRO < {:.1} s"),
+             font_size: 16, color: "#D4DCE8", visible: "course.ready"),
+
+        Text(id: "net_time", anchor: Top, offset: (0, 26),
+             text: Bind(key: "course.net_secs", format: "{:.2} s"),
+             font_size: 46, bold: true, color: "#FFFFFF", shadow: "#000000B3", visible: "course.running"),
+        Text(id: "bonus_badge", anchor: Top, offset: (185, 38),
+             text: Bind(key: "course.bonus_secs", format: "-{:.1} s"),
+             font_size: 22, bold: true, color: "#2AD4FF", visible: "course.has_bonus"),
+        Text(id: "ferro_goal", anchor: Top, offset: (0, 82),
+             text: Bind(key: "course.ferro_secs", format: "OBIETTIVO FERRO {:.1} s"),
+             font_size: 14, color: "#FFB800", visible: "course.running"),
+
+        // Top right: Energy targets counter.
+        Rect(id: "targets_panel", anchor: TopRight, offset: (-20, 16), size: (220, 84), color: "#0D1320C8",
+             visible: "course.active"),
+        Rect(id: "targets_accent", anchor: TopRight, offset: (-20, 16), size: (220, 4), color: "#2AD4FF",
+             visible: "course.active"),
+        Text(id: "targets_lbl", anchor: TopRight, offset: (-36, 26), text: Literal("BERSAGLI"),
+             font_size: 13, color: "#B8C4D4", visible: "course.active"),
+        Text(id: "targets_hit", anchor: TopRight, offset: (-88, 46),
+             text: Bind(key: "course.targets_hit", format: "{}"),
+             font_size: 36, bold: true, color: "#2AD4FF", visible: "course.active"),
+        Text(id: "targets_total", anchor: TopRight, offset: (-36, 54),
+             text: Bind(key: "course.targets_total", format: "/ {}"),
+             font_size: 22, color: "#D4DCE8", visible: "course.active"),
+
+        // Center dynamic parkour banners.
+        Text(id: "bonus_popup", anchor: Center, offset: (0, -82),
+             text: Bind(key: "feedback.bonus_secs", format: "-{:.1} s  ·  DASH PRONTO!"),
+             font_size: 26, bold: true, color: "#2AD4FF", shadow: "#000000CC", visible: "feedback.bonus"),
+        Text(id: "gate_popup", anchor: Center, offset: (0, -124),
+             text: Literal("PORTALE LASER SBLOCCATO"),
+             font_size: 28, bold: true, color: "#FFB800", shadow: "#000000CC", visible: "feedback.gate"),
+        Text(id: "split_popup", anchor: Center, offset: (0, -162),
+             text: Bind(key: "feedback.split_secs", format: "CHECKPOINT  ·  {:.2} s"),
+             font_size: 24, bold: true, color: "#FFFFFF", shadow: "#000000CC", visible: "feedback.split"),
+        Text(id: "wallrun_badge", anchor: Center, offset: (0, 84),
+             text: Literal("WALL-RUN  ·  SPAZIO PER WALL-JUMP"),
+             font_size: 20, bold: true, color: "#FF3B30", shadow: "#000000CC", visible: "wallrun.active"),
+
+        // Bottom left: Live Speedometer (m/s).
+        Rect(id: "speed_panel", anchor: BottomLeft, offset: (24, -24), size: (250, 92), color: "#0D1320C8",
+             visible: "course.active"),
+        Text(id: "speed_lbl", anchor: BottomLeft, offset: (42, -88), text: Literal("VELOCITÀ"),
+             font_size: 13, color: "#B8C4D4", visible: "course.active"),
+        Text(id: "speed_val", anchor: BottomLeft, offset: (42, -38),
+             text: Bind(key: "course.speed", format: "{:.1}"),
+             font_size: 42, bold: true, color: "#FFFFFF", visible: "course.active"),
+        Text(id: "speed_unit", anchor: BottomLeft, offset: (154, -46), text: Literal("m/s"),
+             font_size: 20, color: "#FF3B30", bold: true, visible: "course.active"),
+
+        // Bottom right: Air-Dash charge bar.
+        Rect(id: "dash_panel", anchor: BottomRight, offset: (-24, -24), size: (310, 76), color: "#0D1320C8",
+             visible: "dash.active"),
+        Text(id: "dash_lbl", anchor: BottomRight, offset: (-42, -74), text: Literal("AIR-DASH"),
+             font_size: 14, bold: true, color: "#2AD4FF", visible: "dash.active"),
+        Bar(id: "dash_bar", anchor: BottomRight, offset: (-42, -42), size: (270, 14),
+            value: "dash.charge", min: 0, max: 100, fill: "#2AD4FF", background: "#FFFFFF26",
+            visible: "dash.active"),
+        Text(id: "dash_ready_lbl", anchor: BottomRight, offset: (-240, -74), text: Literal("PRONTO"),
+             font_size: 14, bold: true, color: "#FFB800", visible: "dash.ready"),
+
+        // Bottom center hint.
+        Text(id: "hint", anchor: Bottom, offset: (0, -20),
+             text: Literal("SHIFT / RMB air-dash   ·   R riavvio rapido   ·   ESC pausa"),
+             font_size: 15, color: "#FFFFFFDD", shadow: "#000000CC"),
+
+        Crosshair(id: "crosshair", style: (color: "#FF3B30", thickness: 2, length: 5, gap: 4, dot: true,
+                  outline: (thickness: 1, opacity: 0.8))),
+    ],
+)

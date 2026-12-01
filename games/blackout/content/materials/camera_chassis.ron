@@ -1,0 +1,7 @@
+Material(
+    model: StandardPbr,
+    albedo_tint: (0.14, 0.17, 0.22),
+    roughness_scale: 0.34,
+    metallic_scale: 0.85,
+    style: (rim: 0.3, wrap: 0.05, specular_clamp: 1.5, saturation: 1.0),
+)

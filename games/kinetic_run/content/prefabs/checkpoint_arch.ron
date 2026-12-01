@@ -1,0 +1,28 @@
+// prefabs/checkpoint_arch.ron: sunlit architectural checkpoint gate with golden beacon bar.
+Prefab(
+    components: {
+        "Checkpoint": (index: 1, spawn_yaw_deg: 0.0, half_extents: (3.4, 2.8, 1.5)),
+    },
+    children: [
+        (
+            name: "post_l",
+            transform: (pos: (-3.2, 2.2, 0), scale: (0.42, 4.4, 0.48)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/carbon_beam.ron") },
+        ),
+        (
+            name: "post_r",
+            transform: (pos: (3.2, 2.2, 0), scale: (0.42, 4.4, 0.48)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/carbon_beam.ron") },
+        ),
+        (
+            name: "header",
+            transform: (pos: (0, 4.3, 0), scale: (6.8, 0.42, 0.52)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/carbon_beam.ron") },
+        ),
+        (
+            name: "beacon",
+            transform: (pos: (0, 4.02, 0), scale: (6.0, 0.16, 0.22)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/finish_gold.ron") },
+        ),
+    ],
+)

@@ -1,0 +1,40 @@
+// prefabs/laser_gate.ron: Kinematic locked energy barrier that slides open once its targets fall.
+Prefab(
+    components: {
+        "RigidBody": (kind: Kinematic),
+        "Collider": (shape: Box(half_extents: (3.2, 2.1, 0.22)), offset: (translation: (0, 2.1, 0))),
+        "TargetGate": (gate_id: "gate_1", open_offset: (0.0, -5.2, 0.0)),
+    },
+    children: [
+        (
+            name: "beam_1",
+            transform: (pos: (0, 0.9, 0), scale: (6.2, 0.16, 0.16)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/laser_gate.ron") },
+        ),
+        (
+            name: "beam_2",
+            transform: (pos: (0, 1.9, 0), scale: (6.2, 0.16, 0.16)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/laser_gate.ron") },
+        ),
+        (
+            name: "beam_3",
+            transform: (pos: (0, 2.9, 0), scale: (6.2, 0.16, 0.16)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/laser_gate.ron") },
+        ),
+        (
+            name: "panel_center",
+            transform: (pos: (0, 1.9, 0), scale: (1.4, 2.6, 0.26)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/carbon_beam.ron") },
+        ),
+        (
+            name: "lock_glow",
+            transform: (pos: (0, 1.9, 0.16), scale: (0.65, 0.65, 0.08)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/laser_gate.ron") },
+        ),
+        (
+            name: "light",
+            transform: (pos: (0, 2.0, 0.5)),
+            components: { "PointLight": (color: (1.0, 0.2, 0.35), intensity: 16.0, range: 8.5) },
+        ),
+    ],
+)

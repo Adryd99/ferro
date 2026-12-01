@@ -1,0 +1,63 @@
+// ui/results.ron: finish arch results screen with net time, bonus breakdown and medal.
+Screen(
+    nodes: [
+        Rect(id: "backdrop", color: "#0D1320FA"),
+        Text(id: "title", anchor: Center, offset: (0, -370), text: Literal("TRAGUARDO TAGLIATO!"),
+             font_size: 62, bold: true, color: "#FFFFFF", shadow: "#FF3B3088"),
+
+        // Medal badge.
+        Text(id: "medal_ferro", anchor: Center, offset: (0, -295), text: Literal("MEDAGLIA FERRO"),
+             font_size: 36, bold: true, color: "#2AD4FF", visible: "course.medal_ferro"),
+        Text(id: "medal_gold", anchor: Center, offset: (0, -295), text: Literal("MEDAGLIA D'ORO"),
+             font_size: 36, bold: true, color: "#FFB800", visible: "course.medal_gold"),
+        Text(id: "medal_silver", anchor: Center, offset: (0, -295), text: Literal("MEDAGLIA D'ARGENTO"),
+             font_size: 36, bold: true, color: "#DCE4F0", visible: "course.medal_silver"),
+        Text(id: "medal_bronze", anchor: Center, offset: (0, -295), text: Literal("MEDAGLIA DI BRONZO"),
+             font_size: 36, bold: true, color: "#E08B52", visible: "course.medal_bronze"),
+
+        // Timing breakdown row.
+        Text(id: "net_lbl", anchor: Center, offset: (-260, -210), text: Literal("TEMPO FINALE"),
+             font_size: 16, color: "#9AA8BE"),
+        Text(id: "net_val", anchor: Center, offset: (-260, -172), text: Bind(key: "course.net_secs", format: "{:.2} s"),
+             font_size: 46, bold: true, color: "#2AD4FF"),
+        Text(id: "raw_lbl", anchor: Center, offset: (0, -210), text: Literal("TEMPO GREZZO"),
+             font_size: 16, color: "#9AA8BE"),
+        Text(id: "raw_val", anchor: Center, offset: (0, -172), text: Bind(key: "course.raw_secs", format: "{:.2} s"),
+             font_size: 38, bold: true, color: "#FFFFFF"),
+        Text(id: "bonus_lbl", anchor: Center, offset: (260, -210), text: Literal("BONUS BERSAGLI"),
+             font_size: 16, color: "#9AA8BE"),
+        Text(id: "bonus_val", anchor: Center, offset: (260, -172), text: Bind(key: "course.bonus_secs", format: "-{:.1} s"),
+             font_size: 38, bold: true, color: "#FFB800"),
+
+        // Parkour stats row.
+        Text(id: "targets_lbl", anchor: Center, offset: (-240, -86), text: Literal("BERSAGLI COLPITI"),
+             font_size: 15, color: "#9AA8BE"),
+        Text(id: "targets_val", anchor: Center, offset: (-240, -50), text: Bind(key: "course.targets_hit", format: "{}"),
+             font_size: 34, bold: true, color: "#2AD4FF"),
+        Text(id: "peak_lbl", anchor: Center, offset: (0, -86), text: Literal("VELOCITÀ MAX"),
+             font_size: 15, color: "#9AA8BE"),
+        Text(id: "peak_val", anchor: Center, offset: (0, -50), text: Bind(key: "course.peak_speed", format: "{:.1} m/s"),
+             font_size: 34, bold: true, color: "#FF3B30"),
+        Text(id: "falls_lbl", anchor: Center, offset: (240, -86), text: Literal("CADUTE"),
+             font_size: 15, color: "#9AA8BE"),
+        Text(id: "falls_val", anchor: Center, offset: (240, -50), text: Bind(key: "course.falls", format: "{}"),
+             font_size: 34, bold: true, color: "#FFFFFF"),
+
+        Text(id: "saved_lbl", anchor: Center, offset: (0, 26), text: Literal("TEMPI SALVATI IN"),
+             font_size: 14, color: "#9AA8BE", visible: "run.saved"),
+        Text(id: "saved_val", anchor: Center, offset: (0, 50), text: Bind(key: "run.saved_file", format: "{}"),
+             font_size: 18, color: "#D4DCE8", visible: "run.saved"),
+    ],
+    menu: (
+        anchor: Center,
+        offset: (0, 220),
+        item_size: (520, 60),
+        spacing: 10,
+        font_size: 28,
+        items: [
+            Button(id: "again", label: "CORRI ANCORA", action: Play),
+            Button(id: "start", label: "CAMBIA PERCORSO", action: Custom("start")),
+            Button(id: "quit", label: "ESCI", action: Quit),
+        ],
+    ),
+)

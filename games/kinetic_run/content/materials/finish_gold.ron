@@ -1,0 +1,6 @@
+// materials/finish_gold.ron: radiant golden finish arch and checkpoint beacon.
+Material(
+    model: Emissive,
+    albedo_tint: (1.0, 0.82, 0.2),
+    emissive: (11.5, 7.2, 0.9),
+)

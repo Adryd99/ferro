@@ -1,0 +1,6 @@
+SoundDef(
+    files: ["sounds/run_end.wav"],
+    volume: (0.85, 0.9),
+    pitch: (1.0, 1.0),
+    bus: Sfx,
+)

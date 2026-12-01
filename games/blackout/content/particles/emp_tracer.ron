@@ -1,0 +1,19 @@
+// particles/emp_tracer.ron: sleek silenced electric blue EMP dart tracer.
+ParticleEffect(
+    emitters: [
+        (
+            max_particles: 4,
+            seed: 502,
+            duration: 0.02,
+            spawn: (bursts: [(time: 0.0, count: 2)]),
+            lifetime: (0.06, 0.12),
+            shape: Point,
+            speed: (0.1, 0.3),
+            size: [(0.0, 0.025), (1.0, 0.008)],
+            opacity: [(0.0, 1.0), (1.0, 0.0)],
+            color: [(0.0, (3.0, 18.0, 32.0)), (1.0, (2.0, 8.0, 22.0))],
+            render: Stretched(scale: 0.03),
+            blend: Additive,
+        ),
+    ],
+)

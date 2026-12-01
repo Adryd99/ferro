@@ -1,0 +1,35 @@
+// scenarios/sprint_full_run_ferro.ron: full start-to-finish speedrun of Sprint Express!
+// Crosses start arch, hits boost strip, shoots both lock targets to drop the laser gate,
+// crosses the checkpoint split, dashes across the moving kinematic bridge, hits the second
+// boost pad and crosses the golden finish arch earning the FERRO medal.
+Scenario(
+    scene: "scenes/sprint_trial.ron",
+    seed: 777,
+    input: Script([
+        (tick: 0, action: MoveForward, hold_ticks: 680),
+        // Shoot both laser gate lock targets while sprinting down the runway.
+        (tick: 42, look_at: "target_lock_l/crystal"),
+        (tick: 44, look_at: "target_lock_l/crystal", action: Fire),
+        (tick: 64, look_at: "target_lock_r/crystal"),
+        (tick: 66, look_at: "target_lock_r/crystal", action: Fire),
+        // Re-center forward down the runway toward the finish arch.
+        (tick: 76, look_at: "finish_arch/gold_bar"),
+        // Jump from runway edge (z ~ -31.5) onto moving_bridge, then Dash cleanly onto deck_finish!
+        (tick: 356, action: Jump),
+        (tick: 398, action: Dash),
+    ]),
+    run_ticks: 700,
+    expect: [
+        Event(kind: "RunStarted", within_ticks: (20, 120)),
+        Event(kind: "BoostTriggered", by: "player", entity: "boost_1", within_ticks: (60, 200)),
+        Event(kind: "TargetDestroyed", by: "player", entity: "target_lock_l", within_ticks: (44, 44)),
+        Event(kind: "TargetDestroyed", by: "player", entity: "target_lock_r", within_ticks: (66, 66)),
+        Event(kind: "GateUnlocked", entity: "gate_sprint", within_ticks: (66, 66)),
+        Event(kind: "CheckpointReached", by: "player", entity: "checkpoint_mid", within_ticks: (160, 420)),
+        Event(kind: "DashTriggered", by: "player", within_ticks: (398, 398)),
+        Event(kind: "RunFinished", within_ticks: (420, 680)),
+        At(tick: 690, entity: "course", check: "CourseState.phase == \"Finished\" && CourseState.targets_hit >= 2 && CourseState.bonus_ms >= 3000"),
+        NoErrors,
+    ],
+    shots: [66, 405, 540],
+)

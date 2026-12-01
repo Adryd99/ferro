@@ -1,0 +1,18 @@
+// settings.ron: default Blackout stealth settings (100 deg FOV, tactical Splinter Cell green crosshair).
+Prefab(
+    components: {
+        "Settings": (
+            sensitivity: Valorant(0.38),
+            invert_y: false,
+            fov_horizontal: 100.0,
+            crosshair: (
+                color: "#22FF88",
+                thickness: 2,
+                length: 5,
+                gap: 4,
+                dot: true,
+                outline: (thickness: 1, opacity: 0.9),
+            ),
+        ),
+    },
+)

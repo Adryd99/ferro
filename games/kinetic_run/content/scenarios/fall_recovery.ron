@@ -1,0 +1,16 @@
+// scenarios/fall_recovery.ron: steps off the side of the sky deck into the abyss and verifies
+// out-of-bounds recovery snaps the runner back to the checkpoint cleanly without errors.
+Scenario(
+    scene: "scenes/sprint_trial.ron",
+    seed: 777,
+    input: Script([
+        (tick: 0, action: MoveRight, hold_ticks: 90),
+    ]),
+    run_ticks: 260,
+    expect: [
+        Event(kind: "PlayerRespawned", by: "player", within_ticks: (90, 250)),
+        At(tick: 255, entity: "course", check: "CourseState.falls >= 1"),
+        At(tick: 255, entity: "player", check: "Transform.translation[1] >= -0.2"),
+        NoErrors,
+    ],
+)

@@ -1,0 +1,20 @@
+// scenarios/barrel_explosion.ron: runs briefly past the south cover and shoots barrel_nw
+// to detonate it, verifying BarrelExploded, 3D spatial explosion audio and GPU blast particles.
+Scenario(
+    scene: "scenes/neon_arena.ron",
+    seed: 2077,
+    input: Script([
+        (tick: 0, action: MoveForward, hold_ticks: 45),
+        (tick: 48, look_at: "barrel_nw/ring"),
+        (tick: 52, look_at: "barrel_nw/ring", action: Fire),
+    ]),
+    run_ticks: 110,
+    expect: [
+        Event(kind: "Shot", by: "player", entity: "barrel_nw", within_ticks: (52, 52)),
+        Event(kind: "BarrelExploded", by: "player", entity: "barrel_nw", within_ticks: (52, 52)),
+        Event(kind: "SoundPlayed", entity: "barrel_nw", within_ticks: (52, 53)),
+        At(tick: 58, entity: "barrel_nw", check: "ExplosiveBarrel.exploded == true && Health.current == 0"),
+        NoErrors,
+    ],
+    shots: [51, 56, 68],
+)

@@ -1,0 +1,24 @@
+// style/citadel.ron: crisp sunlit Mirror's Edge-inspired look with warm shadows and gentle bloom.
+Style(
+    exposure_ev: -0.95,
+    tonemapper: agx,
+    indirect_intensity: 1.05,
+    shadows: (
+        color: (0.04, 0.08, 0.16),
+        intensity: 0.92,
+        softness: 1.2,
+    ),
+    ssao: (
+        radius: 0.6,
+        intensity: 1.0,
+    ),
+    bloom: (
+        intensity: 0.28,
+        threshold: 1.05,
+        knee: 0.5,
+    ),
+    lut: None,
+    lut_strength: 1.0,
+    vignette: 0.14,
+    sharpening: 0.18,
+)

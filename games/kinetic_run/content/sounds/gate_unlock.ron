@@ -1,0 +1,1 @@
+SoundDef(files: ["sounds/gate_unlock.wav"], volume: (0.9, 1.0), pitch: (0.98, 1.02), spatial: (min_distance: 4.0, max_distance: 65.0, rolloff: Inverse), bus: Sfx)

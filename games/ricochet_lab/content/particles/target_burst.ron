@@ -1,0 +1,22 @@
+// particles/target_burst.ron: emerald-gold surge burst when an Energy Core activates.
+ParticleEffect(
+    emitters: [
+        (
+            max_particles: 44,
+            seed: 403,
+            duration: 0.02,
+            spawn: (bursts: [(time: 0.0, count: 38)]),
+            lifetime: (0.35, 0.85),
+            shape: Sphere(radius: 0.32),
+            speed: (3.8, 10.5),
+            gravity: (0.0, -4.5, 0.0),
+            drag: 1.5,
+            size: [(0.0, 0.04), (1.0, 0.01)],
+            opacity: [(0.0, 1.0), (0.7, 1.0), (1.0, 0.0)],
+            color: [(0.0, (3.0, 28.0, 14.0)), (0.55, (18.0, 26.0, 6.0)), (1.0, (2.0, 10.0, 6.0))],
+            render: Stretched(scale: 0.025),
+            blend: Additive,
+            collision: (restitution: 0.5, friction: 0.25),
+        ),
+    ],
+)

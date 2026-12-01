@@ -1,0 +1,6 @@
+SoundDef(
+    files: ["sounds/player_hurt.wav"],
+    volume: (0.85, 0.92),
+    pitch: (0.95, 1.05),
+    bus: Sfx,
+)

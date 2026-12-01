@@ -1,0 +1,9 @@
+// materials/bastion_chassis.ron: heavy gunmetal-amber turret armor of Bastion units.
+Material(
+    model: StandardPbr,
+    albedo_tint: (0.32, 0.24, 0.18),
+    roughness_scale: 0.42,
+    metallic_scale: 0.75,
+    receive_decals: false,
+    style: StyleParams(rim: 0.4, wrap: 0.2, specular_clamp: 0.8, saturation: 1.05),
+)

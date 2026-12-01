@@ -1,0 +1,24 @@
+// scenarios/air_dash_target_refresh.ron: uses AirDash immediately, then destroys a floating
+// cobalt target on Sky Citadel to verify instant AirDash cooldown refresh and -1.5 s time bonus.
+Scenario(
+    scene: "scenes/sky_gauntlet.ron",
+    seed: 1024,
+    input: Script([
+        (tick: 5, action: MoveForward, hold_ticks: 90),
+        (tick: 12, action: Dash),
+        // Shoot target_s1_left while AirDash is still on its 1.8 s cooldown -> instant refresh!
+        (tick: 36, look_at: "target_s1_left/crystal"),
+        (tick: 40, look_at: "target_s1_left/crystal", action: Fire),
+        // Dash a second time just 10 ticks later (impossible without the instant refresh!).
+        (tick: 50, action: Dash),
+    ]),
+    run_ticks: 110,
+    expect: [
+        Event(kind: "DashTriggered", by: "player", within_ticks: (12, 12)),
+        Event(kind: "TargetDestroyed", by: "player", entity: "target_s1_left", within_ticks: (40, 40)),
+        Event(kind: "DashTriggered", by: "player", within_ticks: (50, 50)),
+        At(tick: 55, entity: "course", check: "CourseState.targets_hit == 1 && CourseState.bonus_ms == 1500"),
+        NoErrors,
+    ],
+    shots: [40, 46],
+)

@@ -1,0 +1,22 @@
+// scenarios/low_gravity_toggle_and_reset.ron: engages Moon/Low-Gravity mode (G), blasts the
+// crate fortress airborne in slow-motion, then triggers full chamber physics reset (R).
+Scenario(
+    scene: "scenes/chamber_demolition.ron",
+    seed: 301,
+    input: Script([
+        (tick: 10, action: ToggleGravity),
+        (tick: 24, look_at: "crate_f5"),
+        (tick: 26, look_at: "crate_f5", action: Impulse),
+        (tick: 110, action: Restart),
+    ]),
+    run_ticks: 135,
+    expect: [
+        Event(kind: "GravityToggled", by: "player", within_ticks: (10, 10)),
+        Event(kind: "ImpulseFired", by: "player", within_ticks: (26, 26)),
+        At(tick: 60, entity: "chamber", check: "ChamberState.low_gravity == true && ChamberState.impulses_fired == 1"),
+        Event(kind: "ChamberReset", by: "player", within_ticks: (110, 110)),
+        At(tick: 120, entity: "chamber", check: "ChamberState.low_gravity == false && ChamberState.impulses_fired == 0 && ChamberState.resets == 1"),
+        NoErrors,
+    ],
+    shots: [62, 120],
+)

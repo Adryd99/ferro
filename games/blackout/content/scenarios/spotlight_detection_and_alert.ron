@@ -1,0 +1,19 @@
+// scenarios/spotlight_detection_and_alert.ron: turns on the tactical flashlight and steps into
+// the sweeping spotlight cone in Server Wing, verifying LoS detection raises suspicion to 100% alert.
+Scenario(
+    scene: "scenes/server_wing.ron",
+    seed: 402,
+    input: Script([
+        (tick: 6, action: ToggleFlashlight),
+        // Walk into the exposed central intersection directly under cam_alpha & drone_alpha's cones.
+        (tick: 10, action: MoveForward, hold_ticks: 225),
+    ]),
+    run_ticks: 620,
+    expect: [
+        Event(kind: "FlashlightToggled", by: "player", within_ticks: (6, 6)),
+        Event(kind: "AlertTriggered", within_ticks: (40, 610)),
+        At(tick: 615, entity: "mission", check: "MissionState.alerts >= 1 && MissionState.flashlight_on == true"),
+        NoErrors,
+    ],
+    shots: [480, 560],
+)

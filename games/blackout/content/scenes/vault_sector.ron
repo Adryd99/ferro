@@ -1,0 +1,319 @@
+// scenes/vault_sector.ron: Settore 01 — Caveau Centrale.
+// Dark Splinter-Cell inspired stealth facility with 2 sweeping SpotLight security cameras,
+// 2 corridor patrol drones with moving SpotLights & 3D sonar pings, datacenter server rack cover,
+// 2 hackable terminals, 2 exposed power cores, a kinematic VaultDoor and emerald ExtractionZone.
+Scene(
+    seed: 401,
+    style: "style/noir.ron",
+    environment: Environment(
+        sky: Sky(
+            zenith: (0.025, 0.045, 0.095),
+            horizon: (0.06, 0.10, 0.17),
+            ground: (0.015, 0.022, 0.036),
+            intensity: 0.65,
+        ),
+        sun: Sun(
+            direction: (-0.28, -0.86, -0.42),
+            color: (0.55, 0.72, 1.0),
+            intensity: 0.65,
+        ),
+        probes: "baked/vault_sector.probes",
+        probe_volume: ProbeVolume(
+            min: (-13.0, 0.0, -34.0),
+            max: (13.0, 7.0, 8.0),
+            spacing: 2.5,
+        ),
+    ),
+    entities: [
+        // ── Mission controller & stealth operative ───────────────────────────────────────
+        (
+            name: "mission",
+            components: {
+                "MissionConfig": (
+                    title: "SETTORE 01 — CAVEAU CENTRALE",
+                    start_pos: (0.0, 0.02, 5.5),
+                    start_yaw_deg: 0.0,
+                    par_secs: 75.0,
+                ),
+            },
+        ),
+        (
+            name: "player",
+            prefab: "prefabs/player.ron",
+            transform: (pos: (0.0, 0.02, 5.5)),
+        ),
+
+        // ── Inspection & showcase cameras ────────────────────────────────────────────────
+        (
+            name: "cam_atrium",
+            transform: (pos: (-9.2, 4.8, 5.8), yaw_deg: -32.0, pitch_deg: -18.0),
+            components: { "Camera": (fov_y_degrees: 66.0, primary: false) },
+        ),
+        (
+            name: "cam_servers",
+            transform: (pos: (9.5, 4.6, -10.5), yaw_deg: 42.0, pitch_deg: -18.0),
+            components: { "Camera": (fov_y_degrees: 66.0, primary: false) },
+        ),
+
+        // ── Facility Shell (26 x 7 x 42 m) ───────────────────────────────────────────────
+        (
+            name: "floor",
+            transform: (pos: (0.0, -0.5, -13.0), scale: (28.0, 1.0, 44.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/noir_floor.ron"),
+                "RigidBody": (kind: Static),
+                "Collider": (shape: Box(half_extents: (14.0, 0.5, 22.0))),
+                "CollisionLayers": (membership: [World], filter: [Player, Debris]),
+            },
+        ),
+        (
+            name: "wall_south",
+            transform: (pos: (0.0, 3.5, 8.5), scale: (28.0, 7.0, 1.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/noir_wall.ron"),
+                "RigidBody": (kind: Static),
+                "Collider": (shape: Box(half_extents: (14.0, 3.5, 0.5))),
+                "CollisionLayers": (membership: [World], filter: [Player, Debris]),
+            },
+        ),
+        (
+            name: "wall_north",
+            transform: (pos: (0.0, 3.5, -34.5), scale: (28.0, 7.0, 1.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/noir_wall.ron"),
+                "RigidBody": (kind: Static),
+                "Collider": (shape: Box(half_extents: (14.0, 3.5, 0.5))),
+                "CollisionLayers": (membership: [World], filter: [Player, Debris]),
+            },
+        ),
+        (
+            name: "wall_west",
+            transform: (pos: (-13.5, 3.5, -13.0), scale: (1.0, 7.0, 44.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/noir_wall.ron"),
+                "RigidBody": (kind: Static),
+                "Collider": (shape: Box(half_extents: (0.5, 3.5, 22.0))),
+                "CollisionLayers": (membership: [World], filter: [Player, Debris]),
+            },
+        ),
+        (
+            name: "wall_east",
+            transform: (pos: (13.5, 3.5, -13.0), scale: (1.0, 7.0, 44.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/noir_wall.ron"),
+                "RigidBody": (kind: Static),
+                "Collider": (shape: Box(half_extents: (0.5, 3.5, 22.0))),
+                "CollisionLayers": (membership: [World], filter: [Player, Debris]),
+            },
+        ),
+        // Dark industrial ceiling with narrow moonlight louvers for atmospheric silhouettes.
+        (
+            name: "ceiling_south",
+            transform: (pos: (0.0, 7.25, 1.0), scale: (28.0, 0.5, 15.0)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/noir_wall.ron") },
+        ),
+        (
+            name: "ceiling_mid",
+            transform: (pos: (0.0, 7.25, -16.0), scale: (28.0, 0.5, 13.0)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/noir_wall.ron") },
+        ),
+        (
+            name: "ceiling_north",
+            transform: (pos: (0.0, 7.25, -30.0), scale: (28.0, 0.5, 9.0)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/noir_wall.ron") },
+        ),
+        // Dim cold-blue architectural emergency accent lights (keep corridors dark so SpotLights dominate!).
+        (
+            name: "dim_entry",
+            transform: (pos: (0.0, 5.5, 4.5)),
+            components: { "PointLight": (color: (0.20, 0.40, 0.72), intensity: 12.0, range: 14.0) },
+        ),
+        (
+            name: "dim_mid",
+            transform: (pos: (0.0, 6.2, -16.5)),
+            components: { "PointLight": (color: (0.16, 0.34, 0.66), intensity: 13.0, range: 16.0) },
+        ),
+
+        // ── Zone 1: Entry Atrium Cover Pillars, 2 Sweeping Cameras & Exposed Core ────────
+        (
+            name: "pillar_sw",
+            transform: (pos: (-4.8, 2.2, 0.2), scale: (1.5, 4.4, 1.5)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/cover_pillar.ron"),
+                "RigidBody": (kind: Static),
+                "Collider": (shape: Box(half_extents: (0.75, 2.2, 0.75))),
+                "CollisionLayers": (membership: [World], filter: [Player, Debris]),
+            },
+        ),
+        (
+            name: "pillar_se",
+            transform: (pos: (4.8, 2.2, 0.2), scale: (1.5, 4.4, 1.5)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/cover_pillar.ron"),
+                "RigidBody": (kind: Static),
+                "Collider": (shape: Box(half_extents: (0.75, 2.2, 0.75))),
+                "CollisionLayers": (membership: [World], filter: [Player, Debris]),
+            },
+        ),
+        (
+            name: "pillar_center",
+            transform: (pos: (0.0, 1.4, -5.5), scale: (2.2, 2.8, 1.4)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/cover_pillar.ron"),
+                "RigidBody": (kind: Static),
+                "Collider": (shape: Box(half_extents: (1.1, 1.4, 0.7))),
+                "CollisionLayers": (membership: [World], filter: [Player, Debris]),
+            },
+        ),
+        (
+            name: "cam_west",
+            prefab: "prefabs/security_camera.ron",
+            transform: (pos: (-11.8, 4.6, -4.5)),
+            overrides: {
+                "SecurityCamera": (
+                    base_yaw_deg: -76.0,
+                    pitch_deg: -31.0,
+                    sweep_deg: 34.0,
+                    sweep_speed: 0.65,
+                    phase: 0.0,
+                    detect_range: 15.5,
+                    detect_angle_deg: 26.0,
+                    light_intensity: 170.0,
+                ),
+            },
+        ),
+        (
+            name: "cam_east",
+            prefab: "prefabs/security_camera.ron",
+            transform: (pos: (11.8, 4.6, -7.5)),
+            overrides: {
+                "SecurityCamera": (
+                    base_yaw_deg: 76.0,
+                    pitch_deg: -31.0,
+                    sweep_deg: 34.0,
+                    sweep_speed: 0.65,
+                    phase: 2.0,
+                    detect_range: 15.5,
+                    detect_angle_deg: 26.0,
+                    light_intensity: 170.0,
+                ),
+            },
+        ),
+        (
+            name: "core_atrium",
+            prefab: "prefabs/security_core.ron",
+            transform: (pos: (0.0, 4.2, -9.2)),
+        ),
+
+        // ── Zone 2: Server Hall (Cover Racks, 2 Patrol Drones, 2 Terminals, 2nd Core) ────
+        (name: "rack_w1", prefab: "prefabs/server_rack.ron", transform: (pos: (-4.2, 1.55, -13.5))),
+        (name: "rack_w2", prefab: "prefabs/server_rack.ron", transform: (pos: (-4.2, 1.55, -17.5))),
+        (name: "rack_w3", prefab: "prefabs/server_rack.ron", transform: (pos: (-4.2, 1.55, -21.5))),
+        (name: "rack_e1", prefab: "prefabs/server_rack.ron", transform: (pos: (4.2, 1.55, -13.5))),
+        (name: "rack_e2", prefab: "prefabs/server_rack.ron", transform: (pos: (4.2, 1.55, -17.5))),
+        (name: "rack_e3", prefab: "prefabs/server_rack.ron", transform: (pos: (4.2, 1.55, -21.5))),
+
+        (
+            name: "drone_west",
+            prefab: "prefabs/patrol_drone.ron",
+            transform: (pos: (-8.5, 3.0, -13.0)),
+            overrides: {
+                "PatrolDrone": (
+                    point_a: (-8.5, 3.0, -13.0),
+                    point_b: (-8.5, 3.0, -22.5),
+                    speed: 2.6,
+                    phase: 0.0,
+                    pitch_deg: -26.0,
+                    detect_range: 13.5,
+                    detect_angle_deg: 27.0,
+                    light_intensity: 170.0,
+                ),
+            },
+        ),
+        (
+            name: "drone_east",
+            prefab: "prefabs/patrol_drone.ron",
+            transform: (pos: (8.5, 3.0, -22.5)),
+            overrides: {
+                "PatrolDrone": (
+                    point_a: (8.5, 3.0, -13.0),
+                    point_b: (8.5, 3.0, -22.5),
+                    speed: 2.6,
+                    phase: 0.5,
+                    pitch_deg: -26.0,
+                    detect_range: 13.5,
+                    detect_angle_deg: 27.0,
+                    light_intensity: 170.0,
+                ),
+            },
+        ),
+
+        (
+            name: "term_west",
+            prefab: "prefabs/hack_terminal.ron",
+            transform: (pos: (-6.0, 0.0, -17.5), yaw_deg: -90.0),
+        ),
+        (
+            name: "term_east",
+            prefab: "prefabs/hack_terminal.ron",
+            transform: (pos: (6.0, 0.0, -17.5), yaw_deg: 90.0),
+        ),
+        (
+            name: "core_vault",
+            prefab: "prefabs/security_core.ron",
+            transform: (pos: (0.0, 4.6, -24.6)),
+        ),
+
+        // ── Zone 3: Armored Vault Bulkhead, Kinematic VaultDoor & Extraction Bay ─────────
+        (
+            name: "vault_wall_west",
+            transform: (pos: (-7.6, 3.5, -26.0), scale: (10.8, 7.0, 1.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/noir_wall.ron"),
+                "RigidBody": (kind: Static),
+                "Collider": (shape: Box(half_extents: (5.4, 3.5, 0.5))),
+                "CollisionLayers": (membership: [World], filter: [Player, Debris]),
+            },
+        ),
+        (
+            name: "vault_wall_east",
+            transform: (pos: (7.6, 3.5, -26.0), scale: (10.8, 7.0, 1.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/noir_wall.ron"),
+                "RigidBody": (kind: Static),
+                "Collider": (shape: Box(half_extents: (5.4, 3.5, 0.5))),
+                "CollisionLayers": (membership: [World], filter: [Player, Debris]),
+            },
+        ),
+        (
+            name: "vault_lintel",
+            transform: (pos: (0.0, 5.4, -26.0), scale: (4.4, 3.2, 1.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/noir_wall.ron"),
+                "RigidBody": (kind: Static),
+                "Collider": (shape: Box(half_extents: (2.2, 1.6, 0.5))),
+                "CollisionLayers": (membership: [World], filter: [Player, Debris]),
+            },
+        ),
+        (
+            name: "vault_door",
+            prefab: "prefabs/vault_door.ron",
+            transform: (pos: (0.0, 1.9, -26.0)),
+        ),
+        (
+            name: "extract_pad",
+            transform: (pos: (0.0, 0.04, -30.5), scale: (4.8, 0.08, 4.4)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/extract_pad.ron") },
+        ),
+        (
+            name: "extract_light",
+            transform: (pos: (0.0, 4.2, -30.5)),
+            components: { "PointLight": (color: (0.12, 1.0, 0.52), intensity: 28.0, range: 12.0) },
+        ),
+        (
+            name: "extract_zone",
+            transform: (pos: (0.0, 1.5, -30.5)),
+            components: { "ExtractionZone": (half_extents: (2.5, 2.0, 2.3)) },
+        ),
+    ],
+)

@@ -1,0 +1,6 @@
+// materials/neon_magenta.ron: hot synthwave magenta emissive neon strip.
+Material(
+    model: Emissive,
+    albedo_tint: (1.0, 0.15, 0.65),
+    emissive: (10.5, 0.65, 6.2),
+)

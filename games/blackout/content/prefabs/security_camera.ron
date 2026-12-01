@@ -1,0 +1,52 @@
+// prefabs/security_camera.ron: sweeping wall/ceiling security camera with live moving SpotLight.
+Prefab(
+    components: {
+        "SecurityCamera": (
+            base_yaw_deg: 0.0,
+            pitch_deg: -32.0,
+            sweep_deg: 36.0,
+            sweep_speed: 0.68,
+            detect_range: 15.5,
+            detect_angle_deg: 26.0,
+            light_intensity: 165.0,
+        ),
+        "Highlight": (color: (2.8, 1.8, 0.4), tint: 0.0, outline_px: 1.5),
+        "Hitboxes": (parts: [
+            (name: "camera", shape: Box(half_extents: (0.36, 0.30, 0.48)), damage_multiplier: 1.0),
+        ]),
+    },
+    children: [
+        (
+            name: "body",
+            transform: (scale: (0.42, 0.34, 0.68)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/camera_chassis.ron") },
+        ),
+        (
+            name: "lens",
+            transform: (pos: (0, 0, -0.36), scale: (0.24, 0.24, 0.10)),
+            components: { "MeshRenderer": (primitive: Sphere, material: "materials/lens_amber.ron") },
+        ),
+        (
+            name: "cone",
+            transform: (pos: (0, 0, -0.42)),
+            components: {
+                "SpotLight": (
+                    color: (1.0, 0.90, 0.72),
+                    intensity: 165.0,
+                    range: 18.0,
+                    inner_angle_degrees: 16.0,
+                    outer_angle_degrees: 27.0,
+                ),
+            },
+        ),
+        (
+            name: "led",
+            transform: (pos: (0, -0.12, -0.35)),
+            components: { "PointLight": (color: (1.0, 0.65, 0.14), intensity: 10.0, range: 4.5) },
+        ),
+        (
+            name: "sparks",
+            components: { "ParticleEmitter": (effect: "particles/emp_disable_sparks.ron", autoplay: false) },
+        ),
+    ],
+)

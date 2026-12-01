@@ -1,0 +1,36 @@
+// prefabs/pressure_plate.ron: recessed floor pressure switch activated by any dynamic LabProp.
+Prefab(
+    components: {
+        "PressurePlate": (half_extents: (1.5, 1.4, 1.5), light_intensity: 16.0),
+    },
+    children: [
+        (
+            name: "base",
+            transform: (pos: (0, 0.06, 0), scale: (2.8, 0.12, 2.8)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/plate_frame.ron"),
+            },
+        ),
+        (
+            name: "ring",
+            transform: (pos: (0, 0.125, 0), scale: (2.3, 0.04, 2.3)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/plate_glow.ron"),
+            },
+        ),
+        (
+            name: "glow",
+            transform: (pos: (0, 0.55, 0)),
+            components: {
+                "PointLight": (color: (1.0, 0.42, 0.10), intensity: 16.0, range: 8.5),
+            },
+        ),
+        (
+            name: "burst",
+            transform: (pos: (0, 0.25, 0)),
+            components: {
+                "ParticleEmitter": (effect: "particles/plate_burst.ron", autoplay: false),
+            },
+        ),
+    ],
+)

@@ -1,0 +1,6 @@
+SoundDef(
+    files: ["sounds/pulse_shot.wav"],
+    volume: (0.78, 0.88),
+    pitch: (0.96, 1.04),
+    bus: Sfx,
+)

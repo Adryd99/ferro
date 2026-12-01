@@ -1,0 +1,1 @@
+SoundDef(files: ["sounds/speed_boost.wav"], volume: (0.85, 0.92), pitch: (0.97, 1.04), spatial: (min_distance: 2.5, max_distance: 40.0, rolloff: Inverse), bus: Sfx)

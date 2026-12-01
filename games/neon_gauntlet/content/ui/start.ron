@@ -1,0 +1,41 @@
+// ui/start.ron: Neon Gauntlet start menu with mode and difficulty selection.
+Screen(
+    nodes: [
+        Rect(id: "backdrop", color: "#070912F2"),
+        Rect(id: "accent_top", anchor: Center, offset: (0, -345), size: (760, 4), color: "#00F5FF"),
+        Text(id: "title", anchor: Center, offset: (0, -285), text: Literal("NEON GAUNTLET"), font_size: 78,
+             bold: true, color: "#00F5FF", shadow: "#FF2A9D88"),
+        Text(id: "subtitle", anchor: Center, offset: (0, -214),
+             text: Literal("arena FPS al neon  ·  ondate di droni, jump-pad, dash e barili esplosivi"),
+             font_size: 20, color: "#B8C7E0"),
+        Rect(id: "accent_mid", anchor: Center, offset: (0, -172), size: (420, 2), color: "#FF2A9D"),
+        Text(id: "controls_hint", anchor: Center, offset: (0, 290),
+             text: Literal("WASD muovi   SPAZIO salta   SHIFT / TASTO DESTRO dash   R ricarica"),
+             font_size: 18, color: "#00F5FFCC"),
+        Text(id: "nav_hint", anchor: Center, offset: (0, 330),
+             text: Literal("SU / GIÙ scegli   SINISTRA / DESTRA cambia   INVIO conferma"),
+             font_size: 16, color: "#8B98B2"),
+    ],
+    menu: (
+        anchor: Center,
+        offset: (0, 50),
+        item_size: (760, 58),
+        spacing: 10,
+        font_size: 25,
+        items: [
+            Choice(id: "mode", label: "Modalità", key: "start.mode", options: [
+                (label: "Gauntlet Standard (5 Ondate)", value: Text("standard")),
+                (label: "Corsa Rapida Blitz (3 Ondate)", value: Text("blitz")),
+                (label: "Sopravvivenza Infinita", value: Text("endless")),
+            ]),
+            Choice(id: "difficulty", label: "Difficoltà", key: "start.difficulty", options: [
+                (label: "Veterano", value: Text("veteran")),
+                (label: "Cadetto", value: Text("cadet")),
+                (label: "Overdrive", value: Text("overdrive")),
+            ]),
+            Button(id: "play", label: "ENTRA NELL'ARENA", action: Play),
+            Button(id: "settings", label: "IMPOSTAZIONI", action: Open("settings")),
+            Button(id: "quit", label: "ESCI", action: Quit),
+        ],
+    ),
+)

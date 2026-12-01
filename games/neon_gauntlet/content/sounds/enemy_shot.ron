@@ -1,0 +1,7 @@
+SoundDef(
+    files: ["sounds/enemy_shot.wav"],
+    volume: (0.85, 0.96),
+    pitch: (0.92, 1.08),
+    spatial: (min_distance: 2.5, max_distance: 48.0, rolloff: Inverse),
+    bus: Sfx,
+)

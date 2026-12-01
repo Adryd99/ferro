@@ -1,0 +1,6 @@
+// materials/neon_emerald.ron: glowing emerald energy trim for jump pads and pickups.
+Material(
+    model: Emissive,
+    albedo_tint: (0.15, 1.0, 0.5),
+    emissive: (0.45, 9.5, 3.6),
+)

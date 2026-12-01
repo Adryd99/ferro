@@ -1,0 +1,1 @@
+SoundDef(files: ["sounds/wall_jump.wav"], volume: (0.8, 0.88), pitch: (0.95, 1.05), bus: Sfx)

@@ -1,0 +1,29 @@
+// prefabs/domino_slab.ron: tall dark precision domino monolith for deterministic chain reactions.
+Prefab(
+    components: {
+        "RigidBody": (kind: Dynamic, gravity_scale: 1.0, ccd: false),
+        "Collider": (
+            shape: Box(half_extents: (0.14, 1.05, 0.52)),
+            friction: 0.58,
+            restitution: 0.25,
+        ),
+        "CollisionLayers": (membership: [Debris], filter: [World, Player, Debris]),
+        "LabProp": (weighted: false),
+    },
+    children: [
+        (
+            name: "slab",
+            transform: (scale: (0.28, 2.1, 1.04)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/domino_slab.ron"),
+            },
+        ),
+        (
+            name: "cap",
+            transform: (pos: (0, 1.06, 0), scale: (0.3, 0.08, 1.06)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/orb_cyan.ron"),
+            },
+        ),
+    ],
+)

@@ -1,0 +1,9 @@
+// materials/sentinel_chassis.ron: crimson-graphite armor of ground Sentinel stalkers.
+Material(
+    model: StandardPbr,
+    albedo_tint: (0.42, 0.1, 0.18),
+    roughness_scale: 0.45,
+    metallic_scale: 0.45,
+    receive_decals: false,
+    style: StyleParams(rim: 0.45, wrap: 0.22, specular_clamp: 0.75, saturation: 1.15),
+)

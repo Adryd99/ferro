@@ -1,0 +1,33 @@
+// prefabs/launch_pad.ron: vertical / arcing jump pad with updraft GPU energy streaks.
+Prefab(
+    components: {
+        "LaunchPad": (boost_velocity: (0.0, 14.2, -7.0), radius: 1.7, cooldown_ms: 480),
+    },
+    children: [
+        (
+            name: "base",
+            transform: (pos: (0, 0.08, 0), scale: (2.5, 0.16, 2.5)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/carbon_beam.ron") },
+        ),
+        (
+            name: "pad_core",
+            transform: (pos: (0, 0.17, 0), scale: (1.75, 0.06, 1.75)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/signal_vermilion.ron") },
+        ),
+        (
+            name: "pad_inner",
+            transform: (pos: (0, 0.185, 0), yaw_deg: 45, scale: (1.1, 0.06, 1.1)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/finish_gold.ron") },
+        ),
+        (
+            name: "light",
+            transform: (pos: (0, 0.8, 0)),
+            components: { "PointLight": (color: (1.0, 0.42, 0.12), intensity: 16.0, range: 7.5) },
+        ),
+        (
+            name: "updraft",
+            transform: (pos: (0, 0.25, 0)),
+            components: { "ParticleEmitter": (effect: "particles/pad_updraft.ron", looping: true, start_delay: -2.0) },
+        ),
+    ],
+)

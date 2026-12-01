@@ -1,0 +1,18 @@
+// scenarios/impulse_tower_demolition.ron: fires a radial kinetic shockwave (RMB) at the 10-crate
+// pyramid fortress in Chamber 01, blasting crates airborne and activating target_fortress.
+Scenario(
+    scene: "scenes/chamber_demolition.ron",
+    seed: 301,
+    input: Script([
+        (tick: 10, look_at: "crate_f5"),
+        (tick: 12, look_at: "crate_f5", action: Impulse),
+    ]),
+    run_ticks: 180,
+    expect: [
+        Event(kind: "ImpulseFired", by: "player", within_ticks: (12, 12)),
+        Event(kind: "TargetActivated", entity: "target_fortress", within_ticks: (12, 170)),
+        At(tick: 175, entity: "chamber", check: "ChamberState.impulses_fired == 1 && ChamberState.objectives_done >= 1"),
+        NoErrors,
+    ],
+    shots: [28, 65],
+)

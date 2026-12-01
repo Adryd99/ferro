@@ -1,0 +1,1 @@
+SoundDef(files: ["sounds/plate_press.wav"], volume: (0.90, 0.98), pitch: (0.98, 1.02), spatial: (min_distance: 4.0, max_distance: 55.0, rolloff: Inverse), bus: Sfx)

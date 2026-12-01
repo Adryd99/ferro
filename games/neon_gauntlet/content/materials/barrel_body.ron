@@ -1,0 +1,9 @@
+// materials/barrel_body.ron: matte hazard crimson-charcoal explosive plasma barrel.
+Material(
+    model: StandardPbr,
+    albedo_tint: (0.55, 0.14, 0.08),
+    roughness_scale: 0.58,
+    metallic_scale: 0.25,
+    receive_decals: false,
+    style: StyleParams(rim: 0.32, wrap: 0.22, specular_clamp: 0.6, saturation: 1.15),
+)

@@ -1,0 +1,1 @@
+SoundDef(files: ["sounds/emp_disable.wav"], volume: (0.88, 0.96), pitch: (0.95, 1.04), spatial: (min_distance: 3.0, max_distance: 45.0, rolloff: Inverse), bus: Sfx)

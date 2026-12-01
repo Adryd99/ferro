@@ -1,0 +1,13 @@
+Material(
+    model: StandardPbr,
+    albedo: Some("textures/bounce_panel_albedo.png"),
+    albedo_tint: (1.0, 1.0, 1.0),
+    normal: Some("textures/bounce_panel_normal.png"),
+    normal_strength: 1.0,
+    orm: Some("textures/bounce_panel_orm.png"),
+    roughness_scale: 0.72,
+    metallic_scale: 0.65,
+    emissive: (0.55, 0.22, 0.03),
+    uv_scale: (2.0, 1.5),
+    style: (rim: 0.22, wrap: 0.12, specular_clamp: 1.2, saturation: 1.1),
+)

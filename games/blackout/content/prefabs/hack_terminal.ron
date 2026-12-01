@@ -1,0 +1,33 @@
+// prefabs/hack_terminal.ron: glowing cyan security console hacked with [E] (+2 EMP charges).
+Prefab(
+    components: {
+        "HackTerminal": (interact_radius: 2.9, emp_refill: 2, light_intensity: 18.0),
+    },
+    children: [
+        (
+            name: "stand",
+            transform: (pos: (0, 0.62, 0), scale: (0.85, 1.24, 0.58)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/terminal_frame.ron"),
+                "RigidBody": (kind: Static),
+                "Collider": (shape: Box(half_extents: (0.425, 0.62, 0.29))),
+                "CollisionLayers": (membership: [World], filter: [Player, Debris]),
+            },
+        ),
+        (
+            name: "screen",
+            transform: (pos: (0, 1.38, 0.08), pitch_deg: -22.0, scale: (0.76, 0.48, 0.08)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/terminal_screen.ron") },
+        ),
+        (
+            name: "glow",
+            transform: (pos: (0, 1.5, 0.35)),
+            components: { "PointLight": (color: (0.08, 0.82, 1.0), intensity: 18.0, range: 8.0) },
+        ),
+        (
+            name: "burst",
+            transform: (pos: (0, 1.45, 0.2)),
+            components: { "ParticleEmitter": (effect: "particles/hack_burst.ron", autoplay: false) },
+        ),
+    ],
+)

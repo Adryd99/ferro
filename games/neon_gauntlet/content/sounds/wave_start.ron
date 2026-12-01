@@ -1,0 +1,6 @@
+SoundDef(
+    files: ["sounds/wave_start.wav"],
+    volume: (0.78, 0.84),
+    pitch: (1.0, 1.0),
+    bus: Sfx,
+)

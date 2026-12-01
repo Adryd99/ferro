@@ -1,0 +1,24 @@
+// style/neon.ron: stylized twilight neon look with vibrant bloom and clean AgX tonemapping.
+Style(
+    exposure_ev: -0.35,
+    tonemapper: agx,
+    indirect_intensity: 1.2,
+    shadows: (
+        color: (0.04, 0.05, 0.12),
+        intensity: 0.85,
+        softness: 1.4,
+    ),
+    ssao: (
+        radius: 0.65,
+        intensity: 1.15,
+    ),
+    bloom: (
+        intensity: 0.42,
+        threshold: 0.85,
+        knee: 0.55,
+    ),
+    lut: None,
+    lut_strength: 1.0,
+    vignette: 0.24,
+    sharpening: 0.15,
+)

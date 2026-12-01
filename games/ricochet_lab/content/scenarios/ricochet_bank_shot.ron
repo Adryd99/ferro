@@ -1,0 +1,19 @@
+// scenarios/ricochet_bank_shot.ron: fires a high-restitution orb at the right amber bounce
+// wall in Chamber 02 and banks it around the central shield into target_bank (require_bounces: 1).
+Scenario(
+    scene: "scenes/chamber_ricochet.ron",
+    seed: 302,
+    input: Script([
+        (tick: 10, look_at: "bounce_wall_east"),
+        (tick: 12, look_at: "bounce_wall_east", action: Fire),
+    ]),
+    run_ticks: 220,
+    expect: [
+        Event(kind: "OrbLaunched", by: "player", within_ticks: (12, 12)),
+        Event(kind: "OrbBounced", within_ticks: (55, 130)),
+        Event(kind: "TargetActivated", entity: "target_bank", within_ticks: (95, 210)),
+        At(tick: 215, entity: "chamber", check: "ChamberState.total_bounces >= 1 && ChamberState.objectives_done >= 1"),
+        NoErrors,
+    ],
+    shots: [92, 145],
+)

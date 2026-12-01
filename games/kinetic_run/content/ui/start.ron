@@ -1,0 +1,35 @@
+// ui/start.ron: Kinetic Run start menu selecting between Sky Citadel and Sprint Express courses.
+Screen(
+    nodes: [
+        Rect(id: "backdrop", color: "#0D1320ED"),
+        Rect(id: "accent_bar", anchor: Center, offset: (0, -345), size: (760, 5), color: "#FF3B30"),
+        Text(id: "title", anchor: Center, offset: (0, -285), text: Literal("KINETIC RUN"), font_size: 80,
+             bold: true, color: "#FFFFFF", shadow: "#FF3B3099"),
+        Text(id: "subtitle", anchor: Center, offset: (0, -214),
+             text: Literal("parkour FPS & speedrun time-trial  ·  wall-run, air-dash, piattaforme mobili e bersagli"),
+             font_size: 20, color: "#D4DCE8"),
+        Rect(id: "accent_sub", anchor: Center, offset: (0, -172), size: (460, 2), color: "#FFB800"),
+        Text(id: "tip_1", anchor: Center, offset: (0, 265),
+             text: Literal("COLPISCI I BERSAGLI BLU:  -1.5 s sul cronometro + RICARICA ISTANTANEA DELL'AIR-DASH!"),
+             font_size: 18, bold: true, color: "#2AD4FF"),
+        Text(id: "tip_2", anchor: Center, offset: (0, 304),
+             text: Literal("WASD corri   SPAZIO salta / wall-jump sui muri rossi   SHIFT / RMB air-dash   R riavvio rapido"),
+             font_size: 16, color: "#B8C4D4"),
+    ],
+    menu: (
+        anchor: Center,
+        offset: (0, 40),
+        item_size: (760, 60),
+        spacing: 10,
+        font_size: 26,
+        items: [
+            Choice(id: "scene", label: "Percorso", key: "start.scene", options: [
+                (label: "Sky Citadel — Percorso Completo (140 m)", value: Text("scenes/sky_gauntlet.ron")),
+                (label: "Sprint Express — Corsa Breve (65 m)", value: Text("scenes/sprint_trial.ron")),
+            ]),
+            Button(id: "play", label: "AVVIA CORSA", action: Play),
+            Button(id: "settings", label: "IMPOSTAZIONI", action: Open("settings")),
+            Button(id: "quit", label: "ESCI", action: Quit),
+        ],
+    ),
+)

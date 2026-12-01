@@ -1,0 +1,23 @@
+// prefabs/health_pickup.ron: floating spinning emerald healing crystal orb.
+Prefab(
+    components: {
+        "HealthPickup": (heal_amount: 35, radius: 1.4, respawn_ms: 14000, base_y: 1.15, light_intensity: 14.0),
+    },
+    children: [
+        (
+            name: "crystal",
+            transform: (pos: (0, 0, 0), pitch_deg: 35, roll_deg: 35, scale: 0.44),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_emerald.ron") },
+        ),
+        (
+            name: "core",
+            transform: (pos: (0, 0, 0), scale: 0.36),
+            components: { "MeshRenderer": (primitive: Sphere, material: "materials/neon_cyan.ron") },
+        ),
+        (
+            name: "light",
+            transform: (pos: (0, 0.1, 0)),
+            components: { "PointLight": (color: (0.12, 1.0, 0.58), intensity: 14.0, range: 6.5) },
+        ),
+    ],
+)

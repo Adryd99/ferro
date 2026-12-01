@@ -1,0 +1,108 @@
+// ui/hud.ron: Splinter-Cell inspired stealth HUD with light/shadow meter, suspicion bar, EMP cells & prompts.
+Screen(
+    nodes: [
+        // Top left: FPS & recording badge.
+        Text(id: "fps", anchor: TopLeft, offset: (24, 20), text: Bind(key: "frame.fps", format: "{:.0} FPS"),
+             font_size: 16, color: "#C8E8D8", shadow: "#000000AA"),
+        Text(id: "recording", anchor: TopLeft, offset: (24, 44), text: Literal("REC"), font_size: 16,
+             bold: true, color: "#FF3B30", shadow: "#000000B3", visible: "run.recording"),
+
+        // Top center: Sector & objectives / vault status.
+        Rect(id: "header_panel", anchor: Top, offset: (0, 16), size: (580, 88), color: "#050A10CC",
+             visible: "mission.active"),
+        Rect(id: "header_accent", anchor: Top, offset: (0, 16), size: (580, 4), color: "#22FF88",
+             visible: "mission.active"),
+        Text(id: "mission_title", anchor: Top, offset: (0, 26),
+             text: Bind(key: "mission.title", format: "{}"),
+             font_size: 15, bold: true, color: "#9CB2C4", visible: "mission.active"),
+        Text(id: "obj_done", anchor: Top, offset: (-46, 50),
+             text: Bind(key: "mission.objectives_done", format: "OBIETTIVI  {}"),
+             font_size: 30, bold: true, color: "#22FF88", visible: "mission.active"),
+        Text(id: "obj_total", anchor: Top, offset: (88, 56),
+             text: Bind(key: "mission.objectives_total", format: "/ {}"),
+             font_size: 22, color: "#FFFFFF", visible: "mission.active"),
+
+        // Vault open banner below header.
+        Rect(id: "door_panel", anchor: Top, offset: (0, 112), size: (420, 36), color: "#083A22E6",
+             visible: "mission.door_open"),
+        Text(id: "door_lbl", anchor: Top, offset: (0, 119),
+             text: Literal("CAVEAU SBLOCCATO  ·  RAGGIUNGI L'ESTRAZIONE"),
+             font_size: 16, bold: true, color: "#22FF88", visible: "mission.door_open"),
+
+        // Top right: Alerts & stealth status.
+        Rect(id: "stealth_panel", anchor: TopRight, offset: (-20, 16), size: (240, 84), color: "#050A10CC",
+             visible: "mission.active"),
+        Rect(id: "stealth_accent", anchor: TopRight, offset: (-20, 16), size: (240, 4), color: "#FF9500",
+             visible: "mission.active"),
+        Text(id: "alerts_lbl", anchor: TopRight, offset: (-36, 28),
+             text: Bind(key: "mission.alerts", format: "ALLARMI  {}"),
+             font_size: 19, bold: true, color: "#FF9500", visible: "mission.active"),
+        Text(id: "shadow_badge", anchor: TopRight, offset: (-36, 58),
+             text: Literal("●  IN OMBRA"),
+             font_size: 17, bold: true, color: "#22FF88", visible: "mission.in_shadow"),
+        Text(id: "light_badge", anchor: TopRight, offset: (-36, 58),
+             text: Literal("▲  ESPOSTO ALLA LUCE!"),
+             font_size: 17, bold: true, color: "#FF3B30", visible: "mission.in_light"),
+
+        // Center suspicion meter & interactive prompt.
+        Rect(id: "susp_panel", anchor: Center, offset: (0, -108), size: (320, 42), color: "#1A0808D8",
+             visible: "mission.has_suspicion"),
+        Text(id: "susp_lbl", anchor: Center, offset: (0, -124),
+             text: Bind(key: "mission.suspicion_pct", format: "RILEVAMENTO  {:.0}%"),
+             font_size: 15, bold: true, color: "#FF9500", visible: "mission.has_suspicion"),
+        Bar(id: "susp_bar", anchor: Center, offset: (0, -96), size: (280, 10),
+            value: "mission.suspicion_pct", min: 0, max: 100, fill: "#FF3B30", background: "#FFFFFF24",
+            visible: "mission.has_suspicion"),
+
+        Text(id: "hack_prompt", anchor: Center, offset: (0, 68),
+             text: Literal("[E]  HACKERA TERMINALE DI SICUREZZA"),
+             font_size: 22, bold: true, color: "#00D8FF", shadow: "#000000DD", visible: "mission.near_terminal"),
+
+        // Dynamic feedback banners.
+        Text(id: "emp_popup", anchor: Center, offset: (0, -158),
+             text: Literal("DISPOSITIVO DISATTIVATO CON EMP (8 s)"),
+             font_size: 24, bold: true, color: "#38C8FF", shadow: "#000000CC", visible: "feedback.emp"),
+        Text(id: "core_popup", anchor: Center, offset: (0, -196),
+             text: Literal("NUCLEO DI SICUREZZA DISTRUTTO"),
+             font_size: 25, bold: true, color: "#22FF88", shadow: "#000000CC", visible: "feedback.core"),
+        Text(id: "hack_popup", anchor: Center, offset: (0, -196),
+             text: Literal("TERMINALE HACKERATO  ·  +2 CARICHE EMP"),
+             font_size: 24, bold: true, color: "#22FF88", shadow: "#000000CC", visible: "feedback.hack"),
+        Text(id: "vault_popup", anchor: Center, offset: (0, -238),
+             text: Literal("PORTA DEL CAVEAU APERTA"),
+             font_size: 28, bold: true, color: "#22FF88", shadow: "#000000CC", visible: "feedback.vault"),
+        Text(id: "alert_popup", anchor: Center, offset: (0, -58),
+             text: Literal("ALLARME SICUREZZA ATTIVATO!"),
+             font_size: 28, bold: true, color: "#FF3B30", shadow: "#000000DD", visible: "feedback.alert"),
+
+        // Bottom left: Time & Flashlight badge.
+        Rect(id: "time_panel", anchor: BottomLeft, offset: (24, -24), size: (250, 82), color: "#050A10CC",
+             visible: "mission.active"),
+        Text(id: "time_val", anchor: BottomLeft, offset: (42, -52),
+             text: Bind(key: "mission.time_secs", format: "{:.1} s"),
+             font_size: 32, bold: true, color: "#FFFFFF", visible: "mission.active"),
+        Text(id: "flash_on", anchor: BottomLeft, offset: (42, -88),
+             text: Literal("TORCIA ACCESA (F)  ·  +VISIBILITÀ"),
+             font_size: 13, bold: true, color: "#FF9500", visible: "mission.flashlight_on"),
+
+        // Bottom right: Silenced EMP charges.
+        Rect(id: "emp_panel", anchor: BottomRight, offset: (-24, -24), size: (290, 82), color: "#050A10CC",
+             visible: "emp.active"),
+        Text(id: "emp_lbl", anchor: BottomRight, offset: (-42, -82), text: Literal("PISTOLA EMP SILENZIATA"),
+             font_size: 13, bold: true, color: "#38C8FF", visible: "emp.active"),
+        Text(id: "emp_val", anchor: BottomRight, offset: (-106, -38),
+             text: Bind(key: "emp.charges", format: "{}"),
+             font_size: 38, bold: true, color: "#38C8FF", visible: "emp.active"),
+        Text(id: "emp_max", anchor: BottomRight, offset: (-42, -44),
+             text: Bind(key: "emp.max_charges", format: "/ {}"),
+             font_size: 22, color: "#B8D0E0", visible: "emp.active"),
+
+        // Bottom center hint.
+        Text(id: "hint", anchor: Bottom, offset: (0, -20),
+             text: Literal("LMB EMP   ·   E hackera   ·   F / RMB torcia   ·   CTRL accovacciati   ·   R riprova   ·   ESC pausa"),
+             font_size: 14, color: "#D0E8DC", shadow: "#000000CC"),
+
+        Crosshair(id: "crosshair", style: (color: "#22FF88", thickness: 2, length: 5, gap: 4, dot: true,
+                  outline: (thickness: 1, opacity: 0.9))),
+    ],
+)

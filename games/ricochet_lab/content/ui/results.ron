@@ -1,0 +1,60 @@
+// ui/results.ron: test chamber completion summary with efficiency grade, bounces and time.
+Screen(
+    nodes: [
+        Rect(id: "backdrop", color: "#0B111AFA"),
+        Text(id: "title", anchor: Center, offset: (0, -370), text: Literal("CAMERA COMPLETATA!"),
+             font_size: 62, bold: true, color: "#FFFFFF", shadow: "#00D8FF88"),
+
+        Text(id: "grade_ferro", anchor: Center, offset: (0, -295), text: Literal("VALUTAZIONE FERRO"),
+             font_size: 36, bold: true, color: "#00D8FF", visible: "chamber.grade_ferro"),
+        Text(id: "grade_gold", anchor: Center, offset: (0, -295), text: Literal("VALUTAZIONE ORO"),
+             font_size: 36, bold: true, color: "#FF9500", visible: "chamber.grade_gold"),
+        Text(id: "grade_silver", anchor: Center, offset: (0, -295), text: Literal("VALUTAZIONE ARGENTO"),
+             font_size: 36, bold: true, color: "#D4E2F0", visible: "chamber.grade_silver"),
+
+        // Primary telemetry row.
+        Text(id: "actions_lbl", anchor: Center, offset: (-260, -210), text: Literal("AZIONI TOTALI"),
+             font_size: 16, color: "#9AAEC4"),
+        Text(id: "actions_val", anchor: Center, offset: (-260, -172), text: Bind(key: "chamber.total_actions", format: "{}"),
+             font_size: 46, bold: true, color: "#00D8FF"),
+        Text(id: "bounces_lbl", anchor: Center, offset: (0, -210), text: Literal("RIMBALZI TOTALI"),
+             font_size: 16, color: "#9AAEC4"),
+        Text(id: "bounces_val", anchor: Center, offset: (0, -172), text: Bind(key: "chamber.total_bounces", format: "{}"),
+             font_size: 46, bold: true, color: "#FF9500"),
+        Text(id: "time_lbl", anchor: Center, offset: (260, -210), text: Literal("TEMPO"),
+             font_size: 16, color: "#9AAEC4"),
+        Text(id: "time_val", anchor: Center, offset: (260, -172), text: Bind(key: "chamber.time_secs", format: "{:.1} s"),
+             font_size: 40, bold: true, color: "#FFFFFF"),
+
+        // Secondary stats row.
+        Text(id: "orbs_lbl", anchor: Center, offset: (-220, -86), text: Literal("SFERE LANCIATE"),
+             font_size: 15, color: "#9AAEC4"),
+        Text(id: "orbs_val", anchor: Center, offset: (-220, -50), text: Bind(key: "chamber.orbs_fired", format: "{}"),
+             font_size: 34, bold: true, color: "#00D8FF"),
+        Text(id: "imp_lbl", anchor: Center, offset: (0, -86), text: Literal("IMPULSI"),
+             font_size: 15, color: "#9AAEC4"),
+        Text(id: "imp_val", anchor: Center, offset: (0, -50), text: Bind(key: "chamber.impulses_fired", format: "{}"),
+             font_size: 34, bold: true, color: "#FF9500"),
+        Text(id: "maxb_lbl", anchor: Center, offset: (220, -86), text: Literal("MAX RIMBALZI / SFERA"),
+             font_size: 15, color: "#9AAEC4"),
+        Text(id: "maxb_val", anchor: Center, offset: (220, -50), text: Bind(key: "chamber.max_orb_bounces", format: "×{}"),
+             font_size: 34, bold: true, color: "#22FF88"),
+
+        Text(id: "saved_lbl", anchor: Center, offset: (0, 26), text: Literal("REPORT SALVATO IN"),
+             font_size: 14, color: "#9AAEC4", visible: "run.saved"),
+        Text(id: "saved_val", anchor: Center, offset: (0, 50), text: Bind(key: "run.saved_file", format: "{}"),
+             font_size: 18, color: "#D4E2F0", visible: "run.saved"),
+    ],
+    menu: (
+        anchor: Center,
+        offset: (0, 220),
+        item_size: (520, 60),
+        spacing: 10,
+        font_size: 28,
+        items: [
+            Button(id: "again", label: "RIPETI TEST", action: Play),
+            Button(id: "start", label: "CAMBIA CAMERA", action: Custom("start")),
+            Button(id: "quit", label: "ESCI", action: Quit),
+        ],
+    ),
+)

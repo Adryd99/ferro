@@ -1,0 +1,78 @@
+// prefabs/bastion_turret.ron: heavy armored turret with tracking amber SpotLight and crit core.
+Prefab(
+    components: {
+        "Health": (max: 240),
+        "Enemy": (
+            kind: Bastion,
+            wave: 2,
+            patrol_radius: 0.0,
+            move_speed: 0.0,
+            hover_height: 0.0,
+            fire_interval_ms: 920,
+            damage: 16,
+            accuracy: 0.48,
+            score_value: 250,
+            light_intensity: 18.0,
+        ),
+        "Highlight": (color: (2.6, 1.4, 0.15), tint: 0.0, outline_px: 2.2),
+        "Hitboxes": (parts: [
+            (name: "core", shape: Sphere(radius: 0.32), offset: (translation: (0, 1.48, -0.12)), damage_multiplier: 3.0),
+            (name: "body", shape: Box(half_extents: (0.62, 0.68, 0.56)), offset: (translation: (0, 0.72, 0)), damage_multiplier: 1.0),
+        ]),
+    },
+    children: [
+        // Heavy armored base pedestal.
+        (
+            name: "pedestal",
+            transform: (pos: (0, 0.42, 0), scale: (1.1, 0.84, 1.1)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/bastion_chassis.ron") },
+        ),
+        // Upper turret housing.
+        (
+            name: "turret_head",
+            transform: (pos: (0, 1.18, 0.05), scale: (0.92, 0.62, 0.86)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/bastion_chassis.ron") },
+        ),
+        // Twin plasma cannons.
+        (
+            name: "cannon_l",
+            transform: (pos: (-0.34, 1.15, -0.62), scale: (0.14, 0.14, 0.85)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_amber.ron") },
+        ),
+        (
+            name: "cannon_r",
+            transform: (pos: (0.34, 1.15, -0.62), scale: (0.14, 0.14, 0.85)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_amber.ron") },
+        ),
+        // Exposed glowing core dome on top.
+        (
+            name: "core",
+            transform: (pos: (0, 1.52, -0.08), scale: 0.54),
+            components: { "MeshRenderer": (primitive: Sphere, material: "materials/enemy_core.ron") },
+        ),
+        // Tracking amber searchlight cone sweeping toward the player.
+        (
+            name: "searchlight",
+            transform: (pos: (0, 1.28, -0.58), pitch_deg: -14),
+            components: {
+                "SpotLight": (
+                    color: (1.0, 0.48, 0.12),
+                    intensity: 0.0,
+                    range: 18.0,
+                    inner_angle_degrees: 14.0,
+                    outer_angle_degrees: 28.0,
+                ),
+            },
+        ),
+        (
+            name: "glow",
+            transform: (pos: (0, 1.6, -0.2)),
+            components: { "PointLight": (color: (1.0, 0.45, 0.1), intensity: 0.0, range: 8.0) },
+        ),
+        (
+            name: "burst",
+            transform: (pos: (0, 1.2, 0)),
+            components: { "ParticleEmitter": (effect: "particles/enemy_burst.ron", autoplay: false) },
+        ),
+    ],
+)

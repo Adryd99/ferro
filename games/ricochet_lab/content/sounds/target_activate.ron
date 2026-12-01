@@ -1,0 +1,1 @@
+SoundDef(files: ["sounds/target_activate.wav"], volume: (0.88, 0.96), pitch: (0.99, 1.03), spatial: (min_distance: 4.0, max_distance: 55.0, rolloff: Inverse), bus: Sfx)

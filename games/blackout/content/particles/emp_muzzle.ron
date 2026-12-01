@@ -1,0 +1,18 @@
+// particles/emp_muzzle.ron: subtle suppressed cyan-violet EMP dart muzzle flash.
+ParticleEffect(
+    emitters: [
+        (
+            max_particles: 6,
+            seed: 501,
+            duration: 0.02,
+            spawn: (bursts: [(time: 0.0, count: 4)]),
+            lifetime: (0.04, 0.08),
+            shape: Point,
+            speed: (0.5, 1.5),
+            size: [(0.0, 0.08), (1.0, 0.01)],
+            opacity: [(0.0, 0.9), (1.0, 0.0)],
+            color: [(0.0, (2.0, 14.0, 24.0)), (1.0, (4.0, 6.0, 18.0))],
+            blend: Additive,
+        ),
+    ],
+)

@@ -1,0 +1,755 @@
+// scenes/neon_arena.ron: multi-tier 32x32 m neon cyber-arena with Forward+ local lighting,
+// baked SH L2 light probes, central spinning energy monolith, 4 emerald jump pads,
+// 6 dynamic explosive plasma barrels, 4 health pickups and 5 escalating enemy waves.
+Scene(
+    seed: 2077,
+    style: "style/neon.ron",
+    environment: Environment(
+        sky: Sky(
+            zenith: (0.012, 0.018, 0.055),
+            horizon: (0.07, 0.035, 0.16),
+            ground: (0.015, 0.015, 0.03),
+            intensity: 0.55,
+        ),
+        sun: Sun(direction: (-0.35, -0.82, -0.45), color: (0.48, 0.62, 1.0), intensity: 1.5),
+        probes: "baked/neon_arena.probes",
+        probe_volume: ProbeVolume(min: (-15.5, -0.1, -15.5), max: (15.5, 6.9, 15.5), spacing: 2.0),
+    ),
+    entities: [
+        // ── Arena Floor (top at y = 0) ───────────────────────────────────────────
+        (
+            name: "arena_floor",
+            transform: (pos: (0, -0.2, 0), scale: (32, 0.4, 32)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/arena_floor.ron"),
+                "Collider": (shape: Box(half_extents: (16, 0.2, 16))),
+            },
+        ),
+
+        // ── Perimeter Walls (32x32 m, height 7.4 m) ──────────────────────────────
+        (
+            name: "wall_north",
+            transform: (pos: (0, 3.7, -16.4), scale: (33.6, 7.4, 0.8)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/arena_wall.ron"),
+                "Collider": (shape: Box(half_extents: (16.8, 3.7, 0.4))),
+            },
+        ),
+        (
+            name: "wall_south",
+            transform: (pos: (0, 3.7, 16.4), scale: (33.6, 7.4, 0.8)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/arena_wall.ron"),
+                "Collider": (shape: Box(half_extents: (16.8, 3.7, 0.4))),
+            },
+        ),
+        (
+            name: "wall_west",
+            transform: (pos: (-16.4, 3.7, 0), scale: (0.8, 7.4, 32.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/arena_wall.ron"),
+                "Collider": (shape: Box(half_extents: (0.4, 3.7, 16.0))),
+            },
+        ),
+        (
+            name: "wall_east",
+            transform: (pos: (16.4, 3.7, 0), scale: (0.8, 7.4, 32.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/arena_wall.ron"),
+                "Collider": (shape: Box(half_extents: (0.4, 3.7, 16.0))),
+            },
+        ),
+
+        // ── Perimeter Neon Skyline Strips ────────────────────────────────────────
+        (
+            name: "skyline_north",
+            transform: (pos: (0, 6.7, -15.92), scale: (28.0, 0.22, 0.14)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_cyan.ron") },
+        ),
+        (
+            name: "skyline_north_low",
+            transform: (pos: (0, 0.25, -15.92), scale: (26.0, 0.12, 0.12)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_cyan.ron") },
+        ),
+        (
+            name: "skyline_south",
+            transform: (pos: (0, 6.7, 15.92), scale: (28.0, 0.22, 0.14)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_magenta.ron") },
+        ),
+        (
+            name: "skyline_south_low",
+            transform: (pos: (0, 0.25, 15.92), scale: (26.0, 0.12, 0.12)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_magenta.ron") },
+        ),
+        (
+            name: "skyline_west",
+            transform: (pos: (-15.92, 6.7, 0), scale: (0.14, 0.22, 28.0)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_amber.ron") },
+        ),
+        (
+            name: "skyline_east",
+            transform: (pos: (15.92, 6.7, 0), scale: (0.14, 0.22, 28.0)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_amber.ron") },
+        ),
+
+        // ── Elevated High-Ground Ring (top at y = 3.6 m) ─────────────────────────
+        (
+            name: "deck_north",
+            transform: (pos: (0, 3.4, -13.8), scale: (23.2, 0.4, 4.4)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/arena_deck.ron"),
+                "Collider": (shape: Box(half_extents: (11.6, 0.2, 2.2))),
+            },
+        ),
+        (
+            name: "deck_north_trim",
+            transform: (pos: (0, 3.48, -11.55), scale: (23.2, 0.14, 0.12)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_cyan.ron") },
+        ),
+        (
+            name: "deck_south",
+            transform: (pos: (0, 3.4, 13.8), scale: (23.2, 0.4, 4.4)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/arena_deck.ron"),
+                "Collider": (shape: Box(half_extents: (11.6, 0.2, 2.2))),
+            },
+        ),
+        (
+            name: "deck_south_trim",
+            transform: (pos: (0, 3.48, 11.55), scale: (23.2, 0.14, 0.12)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_magenta.ron") },
+        ),
+        (
+            name: "deck_west",
+            transform: (pos: (-13.8, 3.4, 0), scale: (4.4, 0.4, 32.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/arena_deck.ron"),
+                "Collider": (shape: Box(half_extents: (2.2, 0.2, 16.0))),
+            },
+        ),
+        (
+            name: "deck_west_trim",
+            transform: (pos: (-11.55, 3.48, 0), scale: (0.12, 0.14, 23.0)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_amber.ron") },
+        ),
+        (
+            name: "deck_east",
+            transform: (pos: (13.8, 3.4, 0), scale: (4.4, 0.4, 32.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/arena_deck.ron"),
+                "Collider": (shape: Box(half_extents: (2.2, 0.2, 16.0))),
+            },
+        ),
+        (
+            name: "deck_east_trim",
+            transform: (pos: (11.55, 3.48, 0), scale: (0.12, 0.14, 23.0)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_amber.ron") },
+        ),
+
+        // ── Balcony Support Columns ──────────────────────────────────────────────
+        (
+            name: "support_nw",
+            transform: (pos: (-11.8, 1.6, -11.8), scale: (0.65, 3.2, 0.65)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/arena_cover.ron"),
+                "Collider": (shape: Box(half_extents: (0.325, 1.6, 0.325))),
+            },
+        ),
+        (
+            name: "support_ne",
+            transform: (pos: (11.8, 1.6, -11.8), scale: (0.65, 3.2, 0.65)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/arena_cover.ron"),
+                "Collider": (shape: Box(half_extents: (0.325, 1.6, 0.325))),
+            },
+        ),
+        (
+            name: "support_sw",
+            transform: (pos: (-11.8, 1.6, 11.8), scale: (0.65, 3.2, 0.65)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/arena_cover.ron"),
+                "Collider": (shape: Box(half_extents: (0.325, 1.6, 0.325))),
+            },
+        ),
+        (
+            name: "support_se",
+            transform: (pos: (11.8, 1.6, 11.8), scale: (0.65, 3.2, 0.65)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/arena_cover.ron"),
+                "Collider": (shape: Box(half_extents: (0.325, 1.6, 0.325))),
+            },
+        ),
+
+        // ── Central Power Core Dais (two steppable tiers) ────────────────────────
+        (
+            name: "dais_tier_1",
+            transform: (pos: (0, 0.175, 0), scale: (6.4, 0.35, 6.4)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/arena_deck.ron"),
+                "Collider": (shape: Box(half_extents: (3.2, 0.175, 3.2))),
+            },
+        ),
+        (
+            name: "dais_tier_2",
+            transform: (pos: (0, 0.525, 0), scale: (4.2, 0.35, 4.2)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/arena_cover.ron"),
+                "Collider": (shape: Box(half_extents: (2.1, 0.175, 2.1))),
+            },
+        ),
+        (
+            name: "dais_trim_n",
+            transform: (pos: (0, 0.72, -2.14), scale: (4.3, 0.08, 0.08)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_cyan.ron") },
+        ),
+        (
+            name: "dais_trim_s",
+            transform: (pos: (0, 0.72, 2.14), scale: (4.3, 0.08, 0.08)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_magenta.ron") },
+        ),
+        (
+            name: "dais_trim_w",
+            transform: (pos: (-2.14, 0.72, 0), scale: (0.08, 0.08, 4.3)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_cyan.ron") },
+        ),
+        (
+            name: "dais_trim_e",
+            transform: (pos: (2.14, 0.72, 0), scale: (0.08, 0.08, 4.3)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_magenta.ron") },
+        ),
+
+        // ── Floating Spinning Energy Monolith & Core Embers ──────────────────────
+        (
+            name: "core_monolith",
+            transform: (pos: (0, 3.6, 0), scale: (1.05, 1.9, 1.05)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/monolith_core.ron"),
+                "SpinProp": (yaw_deg_per_sec: 46.0, tilt_deg: 34.0, bob_amp: 0.24, bob_freq: 2.2, base_y: 3.6),
+            },
+        ),
+        (
+            name: "core_monolith_halo",
+            transform: (pos: (0, 3.6, 0), scale: (1.55, 0.14, 1.55)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/neon_cyan.ron"),
+                "SpinProp": (yaw_deg_per_sec: -68.0, tilt_deg: 18.0, bob_amp: 0.18, bob_freq: 2.2, base_y: 3.6),
+            },
+        ),
+        (
+            name: "core_embers",
+            transform: (pos: (0, 1.4, 0)),
+            components: { "ParticleEmitter": (effect: "particles/core_embers.ron", looping: true, start_delay: -3.0) },
+        ),
+
+        // ── 4 Tall Neon Arena Pillars ────────────────────────────────────────────
+        (
+            name: "pillar_nw",
+            transform: (pos: (-6.8, 3.4, -6.8), scale: (1.25, 6.8, 1.25)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/arena_cover.ron"),
+                "Collider": (shape: Box(half_extents: (0.625, 3.4, 0.625))),
+            },
+            children: [
+                (name: "strip_a", transform: (pos: (0, 0, 0.64), scale: (0.14, 0.9, 0.05)),
+                 components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_cyan.ron") }),
+                (name: "strip_b", transform: (pos: (0.64, 0, 0), scale: (0.05, 0.9, 0.14)),
+                 components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_cyan.ron") }),
+            ],
+        ),
+        (
+            name: "pillar_ne",
+            transform: (pos: (6.8, 3.4, -6.8), scale: (1.25, 6.8, 1.25)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/arena_cover.ron"),
+                "Collider": (shape: Box(half_extents: (0.625, 3.4, 0.625))),
+            },
+            children: [
+                (name: "strip_a", transform: (pos: (0, 0, 0.64), scale: (0.14, 0.9, 0.05)),
+                 components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_cyan.ron") }),
+                (name: "strip_b", transform: (pos: (-0.64, 0, 0), scale: (0.05, 0.9, 0.14)),
+                 components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_cyan.ron") }),
+            ],
+        ),
+        (
+            name: "pillar_sw",
+            transform: (pos: (-6.8, 3.4, 6.8), scale: (1.25, 6.8, 1.25)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/arena_cover.ron"),
+                "Collider": (shape: Box(half_extents: (0.625, 3.4, 0.625))),
+            },
+            children: [
+                (name: "strip_a", transform: (pos: (0, 0, -0.64), scale: (0.14, 0.9, 0.05)),
+                 components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_magenta.ron") }),
+                (name: "strip_b", transform: (pos: (0.64, 0, 0), scale: (0.05, 0.9, 0.14)),
+                 components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_magenta.ron") }),
+            ],
+        ),
+        (
+            name: "pillar_se",
+            transform: (pos: (6.8, 3.4, 6.8), scale: (1.25, 6.8, 1.25)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/arena_cover.ron"),
+                "Collider": (shape: Box(half_extents: (0.625, 3.4, 0.625))),
+            },
+            children: [
+                (name: "strip_a", transform: (pos: (0, 0, -0.64), scale: (0.14, 0.9, 0.05)),
+                 components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_magenta.ron") }),
+                (name: "strip_b", transform: (pos: (-0.64, 0, 0), scale: (0.05, 0.9, 0.14)),
+                 components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_magenta.ron") }),
+            ],
+        ),
+
+        // ── 4 Tactical Cover Barriers (open central vista + flanking cover) ──────
+        (
+            name: "cover_north",
+            transform: (pos: (0, 0.65, -8.4), scale: (3.6, 1.3, 0.55)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/arena_cover.ron"),
+                "Collider": (shape: Box(half_extents: (1.8, 0.65, 0.275))),
+            },
+            children: [
+                (name: "edge", transform: (pos: (0, 0.42, 0.52), scale: (0.94, 0.08, 0.12)),
+                 components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_cyan.ron") }),
+            ],
+        ),
+        (
+            name: "cover_south_l",
+            transform: (pos: (-3.4, 0.65, 7.8), scale: (2.6, 1.3, 0.55)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/arena_cover.ron"),
+                "Collider": (shape: Box(half_extents: (1.3, 0.65, 0.275))),
+            },
+            children: [
+                (name: "edge", transform: (pos: (0, 0.42, 0.52), scale: (0.92, 0.08, 0.12)),
+                 components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_magenta.ron") }),
+            ],
+        ),
+        (
+            name: "cover_south_r",
+            transform: (pos: (3.4, 0.65, 7.8), scale: (2.6, 1.3, 0.55)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/arena_cover.ron"),
+                "Collider": (shape: Box(half_extents: (1.3, 0.65, 0.275))),
+            },
+            children: [
+                (name: "edge", transform: (pos: (0, 0.42, 0.52), scale: (0.92, 0.08, 0.12)),
+                 components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_magenta.ron") }),
+            ],
+        ),
+        (
+            name: "cover_west",
+            transform: (pos: (-8.2, 0.65, 0), scale: (0.55, 1.3, 3.6)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/arena_cover.ron"),
+                "Collider": (shape: Box(half_extents: (0.275, 0.65, 1.8))),
+            },
+            children: [
+                (name: "edge", transform: (pos: (0.52, 0.42, 0), scale: (0.12, 0.08, 0.94)),
+                 components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_amber.ron") }),
+            ],
+        ),
+        (
+            name: "cover_east",
+            transform: (pos: (8.2, 0.65, 0), scale: (0.55, 1.3, 3.6)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/arena_cover.ron"),
+                "Collider": (shape: Box(half_extents: (0.275, 0.65, 1.8))),
+            },
+            children: [
+                (name: "edge", transform: (pos: (-0.52, 0.42, 0), scale: (0.12, 0.08, 0.94)),
+                 components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_amber.ron") }),
+            ],
+        ),
+
+        // ── Forward+ Clustered Neon Local Lighting (20+ Point & Spot Lights) ─────
+        // Central monolith violet-magenta core light + downward spotlight on dais.
+        (
+            name: "light_core_point",
+            transform: (pos: (0, 3.6, 0)),
+            components: { "PointLight": (color: (0.78, 0.22, 1.0), intensity: 46.0, range: 16.0) },
+        ),
+        (
+            name: "light_core_spot",
+            transform: (pos: (0, 6.6, 0), pitch_deg: -90),
+            components: {
+                "SpotLight": (
+                    color: (0.4, 0.85, 1.0),
+                    intensity: 75.0,
+                    range: 12.0,
+                    inner_angle_degrees: 18.0,
+                    outer_angle_degrees: 42.0,
+                ),
+            },
+        ),
+        // North Cyan Sector lights.
+        (
+            name: "light_north_left",
+            transform: (pos: (-6.5, 5.4, -13.2)),
+            components: { "PointLight": (color: (0.12, 0.88, 1.0), intensity: 36.0, range: 14.0) },
+        ),
+        (
+            name: "light_north_right",
+            transform: (pos: (6.5, 5.4, -13.2)),
+            components: { "PointLight": (color: (0.12, 0.88, 1.0), intensity: 36.0, range: 14.0) },
+        ),
+        (
+            name: "light_north_under",
+            transform: (pos: (0, 2.7, -13.2)),
+            components: { "PointLight": (color: (0.1, 0.78, 1.0), intensity: 26.0, range: 11.0) },
+        ),
+        (
+            name: "spot_north_arena",
+            transform: (pos: (0, 5.8, -11.8), pitch_deg: -32),
+            components: {
+                "SpotLight": (
+                    color: (0.15, 0.92, 1.0),
+                    intensity: 85.0,
+                    range: 18.0,
+                    inner_angle_degrees: 22.0,
+                    outer_angle_degrees: 44.0,
+                ),
+            },
+        ),
+        // South Magenta Sector lights.
+        (
+            name: "light_south_left",
+            transform: (pos: (-6.5, 5.4, 13.2)),
+            components: { "PointLight": (color: (1.0, 0.16, 0.62), intensity: 36.0, range: 14.0) },
+        ),
+        (
+            name: "light_south_right",
+            transform: (pos: (6.5, 5.4, 13.2)),
+            components: { "PointLight": (color: (1.0, 0.16, 0.62), intensity: 36.0, range: 14.0) },
+        ),
+        (
+            name: "light_south_under",
+            transform: (pos: (0, 2.7, 13.2)),
+            components: { "PointLight": (color: (1.0, 0.18, 0.58), intensity: 26.0, range: 11.0) },
+        ),
+        (
+            name: "spot_south_arena",
+            transform: (pos: (0, 5.8, 11.8), yaw_deg: 180, pitch_deg: -32),
+            components: {
+                "SpotLight": (
+                    color: (1.0, 0.18, 0.65),
+                    intensity: 85.0,
+                    range: 18.0,
+                    inner_angle_degrees: 22.0,
+                    outer_angle_degrees: 44.0,
+                ),
+            },
+        ),
+        // West & East Amber Sector lights.
+        (
+            name: "light_west_deck",
+            transform: (pos: (-13.2, 5.4, 0)),
+            components: { "PointLight": (color: (1.0, 0.56, 0.14), intensity: 34.0, range: 14.0) },
+        ),
+        (
+            name: "light_west_under",
+            transform: (pos: (-13.2, 2.7, 0)),
+            components: { "PointLight": (color: (1.0, 0.52, 0.12), intensity: 24.0, range: 11.0) },
+        ),
+        (
+            name: "light_east_deck",
+            transform: (pos: (13.2, 5.4, 0)),
+            components: { "PointLight": (color: (1.0, 0.56, 0.14), intensity: 34.0, range: 14.0) },
+        ),
+        (
+            name: "light_east_under",
+            transform: (pos: (13.2, 2.7, 0)),
+            components: { "PointLight": (color: (1.0, 0.52, 0.12), intensity: 24.0, range: 11.0) },
+        ),
+        // Pillar accent point lights.
+        (
+            name: "light_pillar_nw",
+            transform: (pos: (-5.5, 3.2, -5.5)),
+            components: { "PointLight": (color: (0.14, 0.88, 1.0), intensity: 22.0, range: 10.0) },
+        ),
+        (
+            name: "light_pillar_ne",
+            transform: (pos: (5.5, 3.2, -5.5)),
+            components: { "PointLight": (color: (0.14, 0.88, 1.0), intensity: 22.0, range: 10.0) },
+        ),
+        (
+            name: "light_pillar_sw",
+            transform: (pos: (-5.5, 3.2, 5.5)),
+            components: { "PointLight": (color: (1.0, 0.2, 0.65), intensity: 22.0, range: 10.0) },
+        ),
+        (
+            name: "light_pillar_se",
+            transform: (pos: (5.5, 3.2, 5.5)),
+            components: { "PointLight": (color: (1.0, 0.2, 0.65), intensity: 22.0, range: 10.0) },
+        ),
+
+        // ── 4 Emerald Jump Pads (launch onto the upper high-ground ring) ─────────
+        (
+            name: "pad_nw",
+            prefab: "prefabs/jump_pad.ron",
+            transform: (pos: (-9.2, 0, -9.2)),
+            overrides: { "JumpPad": (boost_velocity: (-3.2, 12.6, -3.2)) },
+        ),
+        (
+            name: "pad_ne",
+            prefab: "prefabs/jump_pad.ron",
+            transform: (pos: (9.2, 0, -9.2)),
+            overrides: { "JumpPad": (boost_velocity: (3.2, 12.6, -3.2)) },
+        ),
+        (
+            name: "pad_sw",
+            prefab: "prefabs/jump_pad.ron",
+            transform: (pos: (-9.2, 0, 9.2)),
+            overrides: { "JumpPad": (boost_velocity: (-3.2, 12.6, 3.2)) },
+        ),
+        (
+            name: "pad_se",
+            prefab: "prefabs/jump_pad.ron",
+            transform: (pos: (9.2, 0, 9.2)),
+            overrides: { "JumpPad": (boost_velocity: (3.2, 12.6, 3.2)) },
+        ),
+
+        // ── 4 Floating Health Pickups ────────────────────────────────────────────
+        (
+            name: "pickup_north_deck",
+            prefab: "prefabs/health_pickup.ron",
+            transform: (pos: (0, 4.75, -13.8)),
+            overrides: { "HealthPickup": (base_y: 4.75) },
+        ),
+        (
+            name: "pickup_south_deck",
+            prefab: "prefabs/health_pickup.ron",
+            transform: (pos: (0, 4.75, 13.8)),
+            overrides: { "HealthPickup": (base_y: 4.75) },
+        ),
+        (
+            name: "pickup_west_alcove",
+            prefab: "prefabs/health_pickup.ron",
+            transform: (pos: (-13.2, 1.15, 0)),
+            overrides: { "HealthPickup": (base_y: 1.15) },
+        ),
+        (
+            name: "pickup_east_alcove",
+            prefab: "prefabs/health_pickup.ron",
+            transform: (pos: (13.2, 1.15, 0)),
+            overrides: { "HealthPickup": (base_y: 1.15) },
+        ),
+
+        // ── 6 Dynamic Explosive Plasma Barrels ───────────────────────────────────
+        (
+            name: "barrel_nw",
+            prefab: "prefabs/explosive_barrel.ron",
+            transform: (pos: (-4.2, 0.02, -4.6)),
+            overrides: { "ExplosiveBarrel": (home: (-4.2, 0.02, -4.6)) },
+        ),
+        (
+            name: "barrel_ne",
+            prefab: "prefabs/explosive_barrel.ron",
+            transform: (pos: (4.2, 0.02, -4.6)),
+            overrides: { "ExplosiveBarrel": (home: (4.2, 0.02, -4.6)) },
+        ),
+        (
+            name: "barrel_sw",
+            prefab: "prefabs/explosive_barrel.ron",
+            transform: (pos: (-4.6, 0.02, 4.4)),
+            overrides: { "ExplosiveBarrel": (home: (-4.6, 0.02, 4.4)) },
+        ),
+        (
+            name: "barrel_se",
+            prefab: "prefabs/explosive_barrel.ron",
+            transform: (pos: (4.6, 0.02, 4.4)),
+            overrides: { "ExplosiveBarrel": (home: (4.6, 0.02, 4.4)) },
+        ),
+        (
+            name: "barrel_west",
+            prefab: "prefabs/explosive_barrel.ron",
+            transform: (pos: (-10.4, 0.02, -2.6)),
+            overrides: { "ExplosiveBarrel": (home: (-10.4, 0.02, -2.6)) },
+        ),
+        (
+            name: "barrel_east",
+            prefab: "prefabs/explosive_barrel.ron",
+            transform: (pos: (10.4, 0.02, -2.6)),
+            overrides: { "ExplosiveBarrel": (home: (10.4, 0.02, -2.6)) },
+        ),
+
+        // ── Player & Arena Orchestrator ──────────────────────────────────────────
+        (
+            name: "player",
+            prefab: "prefabs/player.ron",
+            transform: (pos: (0, 0, 10.6)),
+            overrides: { "ViewAngles": (yaw: 0.0, pitch: 0.0) },
+        ),
+        (
+            name: "arena",
+            components: {
+                "ArenaConfig": (
+                    mode: Standard,
+                    difficulty: Veteran,
+                    total_waves: 5,
+                    countdown_ms: 1200,
+                    intermission_ms: 2400,
+                    wave_clear_heal: 30,
+                ),
+            },
+        ),
+
+        // ── WAVE 1: 2 Hover Strikers + 1 Ground Sentinel ─────────────────────────
+        (
+            name: "w1_striker_left",
+            prefab: "prefabs/striker_drone.ron",
+            transform: (pos: (-5.5, 2.8, -6.5)),
+            overrides: { "Enemy": (wave: 1, home: (-5.5, 2.8, -6.5), phase_offset: 0.4) },
+        ),
+        (
+            name: "w1_striker_right",
+            prefab: "prefabs/striker_drone.ron",
+            transform: (pos: (5.5, 2.9, -6.5)),
+            overrides: { "Enemy": (wave: 1, home: (5.5, 2.9, -6.5), phase_offset: 2.3) },
+        ),
+        (
+            name: "w1_sentinel_mid",
+            prefab: "prefabs/sentinel.ron",
+            transform: (pos: (0, 0, -10.4)),
+            overrides: { "Enemy": (wave: 1, home: (0, 0, -10.4), phase_offset: 0.0) },
+        ),
+
+        // ── WAVE 2: 2 Strikers + 1 Sentinel + 1 North Balcony Bastion ────────────
+        (
+            name: "w2_striker_w",
+            prefab: "prefabs/striker_drone.ron",
+            transform: (pos: (-8.0, 3.0, -3.0)),
+            overrides: { "Enemy": (wave: 2, home: (-8.0, 3.0, -3.0), phase_offset: 1.1) },
+        ),
+        (
+            name: "w2_striker_e",
+            prefab: "prefabs/striker_drone.ron",
+            transform: (pos: (8.0, 3.0, -3.0)),
+            overrides: { "Enemy": (wave: 2, home: (8.0, 3.0, -3.0), phase_offset: 3.7) },
+        ),
+        (
+            name: "w2_sentinel_nw",
+            prefab: "prefabs/sentinel.ron",
+            transform: (pos: (-4.5, 0, -10.2)),
+            overrides: { "Enemy": (wave: 2, home: (-4.5, 0, -10.2), phase_offset: 1.5) },
+        ),
+        (
+            name: "w2_bastion_north",
+            prefab: "prefabs/bastion_turret.ron",
+            transform: (pos: (0, 3.6, -12.6)),
+            overrides: { "Enemy": (wave: 2, home: (0, 3.6, -12.6)) },
+        ),
+
+        // ── WAVE 3: 2 Strikers + 2 Sentinels + 1 West Deck Bastion ───────────────
+        (
+            name: "w3_striker_n",
+            prefab: "prefabs/striker_drone.ron",
+            transform: (pos: (0, 3.4, -7.5)),
+            overrides: { "Enemy": (wave: 3, home: (0, 3.4, -7.5), phase_offset: 0.8) },
+        ),
+        (
+            name: "w3_striker_e",
+            prefab: "prefabs/striker_drone.ron",
+            transform: (pos: (7.8, 3.1, 2.5)),
+            overrides: { "Enemy": (wave: 3, home: (7.8, 3.1, 2.5), phase_offset: 2.9) },
+        ),
+        (
+            name: "w3_sentinel_w",
+            prefab: "prefabs/sentinel.ron",
+            transform: (pos: (-9.6, 0, -4.5)),
+            overrides: { "Enemy": (wave: 3, home: (-9.6, 0, -4.5), phase_offset: 0.5) },
+        ),
+        (
+            name: "w3_sentinel_e",
+            prefab: "prefabs/sentinel.ron",
+            transform: (pos: (9.6, 0, -4.5)),
+            overrides: { "Enemy": (wave: 3, home: (9.6, 0, -4.5), phase_offset: 2.1) },
+        ),
+        (
+            name: "w3_bastion_west",
+            prefab: "prefabs/bastion_turret.ron",
+            transform: (pos: (-12.6, 3.6, 0)),
+            overrides: { "Enemy": (wave: 3, home: (-12.6, 3.6, 0)) },
+        ),
+
+        // ── WAVE 4: 2 Strikers + 1 Sentinel + 2 Bastions (East & South) ──────────
+        (
+            name: "w4_striker_nw",
+            prefab: "prefabs/striker_drone.ron",
+            transform: (pos: (-6.5, 3.3, -6.5)),
+            overrides: { "Enemy": (wave: 4, home: (-6.5, 3.3, -6.5), phase_offset: 1.4, move_speed: 4.8) },
+        ),
+        (
+            name: "w4_striker_se",
+            prefab: "prefabs/striker_drone.ron",
+            transform: (pos: (6.5, 3.3, 5.0)),
+            overrides: { "Enemy": (wave: 4, home: (6.5, 3.3, 5.0), phase_offset: 4.1, move_speed: 4.8) },
+        ),
+        (
+            name: "w4_sentinel_mid",
+            prefab: "prefabs/sentinel.ron",
+            transform: (pos: (3.5, 0, -10.5)),
+            overrides: { "Enemy": (wave: 4, home: (3.5, 0, -10.5), move_speed: 3.9) },
+        ),
+        (
+            name: "w4_bastion_east",
+            prefab: "prefabs/bastion_turret.ron",
+            transform: (pos: (12.6, 3.6, 0)),
+            overrides: { "Enemy": (wave: 4, home: (12.6, 3.6, 0)) },
+        ),
+        (
+            name: "w4_bastion_south",
+            prefab: "prefabs/bastion_turret.ron",
+            transform: (pos: (0, 3.6, 12.6)),
+            overrides: { "Enemy": (wave: 4, home: (0, 3.6, 12.6)) },
+        ),
+
+        // ── WAVE 5 (FINALE): 2 Fast Strikers + 2 Sentinels + Elevated Bastion ────
+        (
+            name: "w5_striker_a",
+            prefab: "prefabs/striker_drone.ron",
+            transform: (pos: (-7.0, 3.5, -5.0)),
+            overrides: { "Enemy": (wave: 5, home: (-7.0, 3.5, -5.0), phase_offset: 0.2, move_speed: 5.2, fire_interval_ms: 1050) },
+        ),
+        (
+            name: "w5_striker_b",
+            prefab: "prefabs/striker_drone.ron",
+            transform: (pos: (7.0, 3.5, -5.0)),
+            overrides: { "Enemy": (wave: 5, home: (7.0, 3.5, -5.0), phase_offset: 3.1, move_speed: 5.2, fire_interval_ms: 1050) },
+        ),
+        (
+            name: "w5_sentinel_a",
+            prefab: "prefabs/sentinel.ron",
+            transform: (pos: (-6.5, 0, -10.0)),
+            overrides: { "Enemy": (wave: 5, home: (-6.5, 0, -10.0), move_speed: 4.2, fire_interval_ms: 920) },
+        ),
+        (
+            name: "w5_sentinel_b",
+            prefab: "prefabs/sentinel.ron",
+            transform: (pos: (6.5, 0, -10.0)),
+            overrides: { "Enemy": (wave: 5, home: (6.5, 0, -10.0), move_speed: 4.2, fire_interval_ms: 920) },
+        ),
+        (
+            name: "w5_bastion_finale",
+            prefab: "prefabs/bastion_turret.ron",
+            transform: (pos: (0, 3.6, -12.6)),
+            overrides: { "Enemy": (wave: 5, home: (0, 3.6, -12.6), fire_interval_ms: 780, score_value: 350) },
+        ),
+
+        // ── Inspection & Showcase Cameras ────────────────────────────────────────
+        (
+            name: "cam_overview",
+            components: { "Camera": (fov_y_degrees: 66) },
+            transform: (pos: (14.4, 10.2, 10.6), yaw_deg: 55, pitch_deg: -31),
+        ),
+        (
+            name: "cam_center",
+            components: { "Camera": (fov_y_degrees: 72) },
+            transform: (pos: (0, 2.0, 10.8), yaw_deg: 0, pitch_deg: -2),
+        ),
+        (
+            name: "cam_balcony",
+            components: { "Camera": (fov_y_degrees: 70) },
+            transform: (pos: (-12.5, 5.2, -10.5), yaw_deg: -130, pitch_deg: -16),
+        ),
+    ],
+)

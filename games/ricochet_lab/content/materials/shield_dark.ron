@@ -1,0 +1,12 @@
+Material(
+    model: StandardPbr,
+    albedo: Some("textures/lab_wall_albedo.png"),
+    albedo_tint: (0.15, 0.18, 0.22),
+    normal: Some("textures/lab_wall_normal.png"),
+    normal_strength: 0.9,
+    orm: Some("textures/lab_wall_orm.png"),
+    roughness_scale: 0.72,
+    metallic_scale: 0.55,
+    uv_scale: (2.0, 1.5),
+    style: (rim: 0.14, wrap: 0.08, specular_clamp: 1.0, saturation: 1.0),
+)

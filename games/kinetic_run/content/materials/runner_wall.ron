@@ -1,0 +1,13 @@
+// materials/runner_wall.ron: vivid Signal Vermilion wall-run surface with diagonal chevrons.
+Material(
+    model: StandardPbr,
+    albedo: "textures/runner_wall_albedo.png",
+    albedo_tint: (1.0, 0.96, 0.95),
+    normal: "textures/runner_wall_normal.png",
+    normal_strength: 0.65,
+    orm: "textures/runner_wall_orm.png",
+    roughness_scale: 0.85,
+    metallic_scale: 0.12,
+    style: StyleParams(rim: 0.22, wrap: 0.25, specular_clamp: 0.65, saturation: 1.15),
+    uv_scale: (2.5, 1.0),
+)

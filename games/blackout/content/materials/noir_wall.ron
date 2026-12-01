@@ -1,0 +1,12 @@
+Material(
+    model: StandardPbr,
+    albedo: Some("textures/noir_wall_albedo.png"),
+    albedo_tint: (1.0, 1.0, 1.0),
+    normal: Some("textures/noir_wall_normal.png"),
+    normal_strength: 0.9,
+    orm: Some("textures/noir_wall_orm.png"),
+    roughness_scale: 0.92,
+    metallic_scale: 0.55,
+    uv_scale: (4.0, 2.0),
+    style: (rim: 0.1, wrap: 0.08, specular_clamp: 1.2, saturation: 1.0),
+)

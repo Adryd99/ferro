@@ -1,0 +1,1 @@
+SoundDef(files: ["sounds/chamber_reset.wav"], volume: (0.78, 0.86), pitch: (0.98, 1.02), bus: Sfx)

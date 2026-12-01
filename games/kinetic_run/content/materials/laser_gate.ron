@@ -1,0 +1,6 @@
+// materials/laser_gate.ron: translucent cobalt-red energy barrier field.
+Material(
+    model: Emissive,
+    albedo_tint: (1.0, 0.2, 0.35),
+    emissive: (10.0, 1.2, 2.8),
+)

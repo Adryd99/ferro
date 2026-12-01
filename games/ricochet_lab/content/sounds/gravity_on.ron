@@ -1,0 +1,1 @@
+SoundDef(files: ["sounds/gravity_on.wav"], volume: (0.82, 0.90), pitch: (0.98, 1.02), bus: Sfx)

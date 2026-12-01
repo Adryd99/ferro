@@ -1,0 +1,36 @@
+// scenarios/ghost_full_extraction.ron: full zero-alert GHOST infiltration of Server Wing:
+// disables cam_alpha with EMP, hacks term_alpha, destroys core_alpha to open vault_door,
+// disables drone_alpha with EMP, and reaches the emerald extraction bay with 0 alerts!
+Scenario(
+    scene: "scenes/server_wing.ron",
+    seed: 402,
+    input: Script([
+        // 1. EMP-disable cam_alpha before leaving spawn cover.
+        (tick: 8, look_at: "cam_alpha/body"),
+        (tick: 10, look_at: "cam_alpha/body", action: Fire),
+        // 2. Move to term_alpha and hack it with [E].
+        (tick: 16, look_at: "term_alpha/screen", action: MoveForward, hold_ticks: 84),
+        (tick: 105, look_at: "term_alpha/screen", action: Interact),
+        // 3. Shatter exposed core_alpha -> unlocks vault_door!
+        (tick: 120, look_at: "core_alpha/crystal"),
+        (tick: 124, look_at: "core_alpha/crystal", action: Fire),
+        // 4. EMP-disable patrolling drone_alpha before crossing the server hall.
+        (tick: 158, look_at: "drone_alpha/hull"),
+        (tick: 162, look_at: "drone_alpha/hull", action: Fire),
+        // 5. Sprint straight through the open vault door into extract_pad!
+        (tick: 170, look_at: "extract_pad"),
+        (tick: 174, look_at: "extract_pad", action: MoveForward, hold_ticks: 440),
+    ]),
+    run_ticks: 630,
+    expect: [
+        Event(kind: "DeviceDisabled", by: "player", entity: "cam_alpha", within_ticks: (10, 10)),
+        Event(kind: "TerminalHacked", by: "player", entity: "term_alpha", within_ticks: (105, 105)),
+        Event(kind: "CoreDestroyed", by: "player", entity: "core_alpha", within_ticks: (124, 124)),
+        Event(kind: "VaultUnlocked", entity: "vault_door", within_ticks: (124, 126)),
+        Event(kind: "DeviceDisabled", by: "player", entity: "drone_alpha", within_ticks: (162, 162)),
+        Event(kind: "MissionExtracted", entity: "mission", within_ticks: (350, 625)),
+        At(tick: 626, entity: "mission", check: "MissionState.phase == \"Extracted\" && MissionState.rating == \"Ghost\" && MissionState.alerts == 0"),
+        NoErrors,
+    ],
+    shots: [168, 480],
+)

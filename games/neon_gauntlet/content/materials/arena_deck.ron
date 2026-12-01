@@ -1,0 +1,13 @@
+// materials/arena_deck.ron: elevated catwalk metal-composite platform surface.
+Material(
+    model: StandardPbr,
+    albedo: "textures/arena_floor_albedo.png",
+    albedo_tint: (0.95, 1.0, 1.1),
+    normal: "textures/arena_floor_normal.png",
+    normal_strength: 0.6,
+    orm: "textures/arena_floor_orm.png",
+    roughness_scale: 0.78,
+    metallic_scale: 0.75,
+    style: StyleParams(rim: 0.12, wrap: 0.15, specular_clamp: 0.75, saturation: 0.95),
+    uv_scale: (3.0, 2.0),
+)

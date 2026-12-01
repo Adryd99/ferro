@@ -1,0 +1,38 @@
+// prefabs/jump_pad.ron: emerald gravity launch pad with rising GPU energy particles.
+Prefab(
+    components: {
+        "JumpPad": (boost_velocity: (0.0, 12.8, 0.0), radius: 1.55, cooldown_ms: 480),
+    },
+    children: [
+        (
+            name: "base",
+            transform: (pos: (0, 0.07, 0), scale: (2.3, 0.14, 2.3)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/jump_pad_base.ron") },
+        ),
+        (
+            name: "base_diag",
+            transform: (pos: (0, 0.08, 0), yaw_deg: 45, scale: (2.15, 0.14, 2.15)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/jump_pad_base.ron") },
+        ),
+        (
+            name: "pad_glow",
+            transform: (pos: (0, 0.15, 0), scale: (1.55, 0.06, 1.55)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_emerald.ron") },
+        ),
+        (
+            name: "pad_glow_diag",
+            transform: (pos: (0, 0.155, 0), yaw_deg: 45, scale: (1.45, 0.06, 1.45)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_emerald.ron") },
+        ),
+        (
+            name: "light",
+            transform: (pos: (0, 0.75, 0)),
+            components: { "PointLight": (color: (0.15, 1.0, 0.48), intensity: 18.0, range: 8.5) },
+        ),
+        (
+            name: "stream",
+            transform: (pos: (0, 0.25, 0)),
+            components: { "ParticleEmitter": (effect: "particles/jump_pad_stream.ron", looping: true, start_delay: -2.0) },
+        ),
+    ],
+)

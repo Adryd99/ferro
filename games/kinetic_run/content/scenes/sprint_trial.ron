@@ -1,0 +1,174 @@
+// scenes/sprint_trial.ron: Sprint Express — crisp 65 m high-speed sprint & shooting trial
+// with a boost pad, 1 moving platform, 2 lock targets opening a laser gate, 2 bonus targets
+// and a golden finish arch. Ideal for shaving tenths of a second and automated speedrun tests.
+Scene(
+    seed: 777,
+    style: "style/citadel.ron",
+    environment: Environment(
+        sky: Sky(
+            zenith: (0.14, 0.42, 0.88),
+            horizon: (0.68, 0.85, 1.0),
+            ground: (0.42, 0.52, 0.68),
+            intensity: 1.15,
+        ),
+        sun: Sun(direction: (-0.42, -0.78, -0.46), color: (1.0, 0.96, 0.88), intensity: 6.4),
+        probes: "baked/sprint_trial.probes",
+        probe_volume: ProbeVolume(min: (-8.0, -0.5, -68.0), max: (8.0, 8.5, 4.0), spacing: 3.0),
+    ),
+    entities: [
+        (
+            name: "course",
+            components: {
+                "CourseConfig": (
+                    title: "Sprint Express",
+                    ferro_ms: 4500,
+                    gold_ms: 7000,
+                    silver_ms: 10000,
+                    fall_y: -6.0,
+                    start_pos: (0.0, 0.0, 0.0),
+                    start_yaw_deg: 0.0,
+                ),
+            },
+        ),
+        (
+            name: "player",
+            prefab: "prefabs/player.ron",
+            transform: (pos: (0, 0, 0)),
+            overrides: { "ViewAngles": (yaw: 0.0, pitch: 0.0) },
+        ),
+
+        // Continuous high-speed runway + gap over moving platform + final plaza.
+        (
+            name: "deck_runway",
+            transform: (pos: (0, -0.4, -14.0), scale: (7.4, 0.8, 36.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/citadel_deck.ron"),
+                "Collider": (shape: Box(half_extents: (3.7, 0.4, 18.0))),
+            },
+        ),
+        (
+            name: "runway_trim_l",
+            transform: (pos: (-3.62, 0.05, -14.0), scale: (0.16, 0.1, 36.0)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/signal_vermilion.ron") },
+        ),
+        (
+            name: "runway_trim_r",
+            transform: (pos: (3.62, 0.05, -14.0), scale: (0.16, 0.1, 36.0)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/signal_vermilion.ron") },
+        ),
+        (
+            name: "start_arch",
+            prefab: "prefabs/checkpoint_arch.ron",
+            transform: (pos: (0, 0, -4.0)),
+            overrides: { "Checkpoint": (index: 0, is_start: true, half_extents: (3.8, 3.0, 1.2)) },
+        ),
+        (
+            name: "boost_1",
+            prefab: "prefabs/boost_pad.ron",
+            transform: (pos: (0, 0, -10.0)),
+            overrides: { "BoostPad": (direction: (0, 0, -1), boost_speed: 20.0, upward: 0.6) },
+        ),
+        (
+            name: "gate_sprint",
+            prefab: "prefabs/laser_gate.ron",
+            transform: (pos: (0, 0, -24.0)),
+            overrides: { "TargetGate": (gate_id: "sprint_gate", closed_pos: (0.0, 0.0, -24.0), open_offset: (0.0, -5.0, 0.0)) },
+        ),
+        (
+            name: "target_lock_l",
+            prefab: "prefabs/target.ron",
+            transform: (pos: (-2.5, 2.2, -16.0)),
+            overrides: { "CourseTarget": (gate_id: Some("sprint_gate"), home: (-2.5, 2.2, -16.0)) },
+        ),
+        (
+            name: "target_lock_r",
+            prefab: "prefabs/target.ron",
+            transform: (pos: (2.5, 2.2, -16.0)),
+            overrides: { "CourseTarget": (gate_id: Some("sprint_gate"), home: (2.5, 2.2, -16.0)) },
+        ),
+        (
+            name: "wall_run_side",
+            transform: (pos: (-3.6, 2.2, -29.0), scale: (0.5, 4.0, 9.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/runner_wall.ron"),
+                "Collider": (shape: Box(half_extents: (0.25, 2.0, 4.5))),
+                "RunnerWall": (),
+            },
+        ),
+        (
+            name: "checkpoint_mid",
+            prefab: "prefabs/checkpoint_arch.ron",
+            transform: (pos: (0, 0, -30.5)),
+            overrides: { "Checkpoint": (index: 1, spawn_yaw_deg: 0.0) },
+        ),
+
+        // Moving kinematic bridge spanning z = -32 to -43.
+        (
+            name: "moving_bridge",
+            transform: (pos: (0, -0.25, -37.5), scale: (5.6, 0.5, 6.2)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/moving_platform.ron"),
+                "RigidBody": (kind: Kinematic),
+                "Collider": (shape: Box(half_extents: (2.8, 0.25, 3.1))),
+                "MovingPlatform": (
+                    origin: (0.0, -0.25, -37.5),
+                    travel: (1.8, 0.0, 0.0),
+                    speed: 1.2,
+                    phase: 0.0,
+                    half_extents: (2.8, 0.25, 3.1),
+                ),
+            },
+        ),
+
+        // Finish deck & final bonus targets.
+        (
+            name: "deck_finish",
+            transform: (pos: (0, -0.4, -54.0), scale: (9.0, 0.8, 22.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/citadel_deck.ron"),
+                "Collider": (shape: Box(half_extents: (4.5, 0.4, 11.0))),
+            },
+        ),
+        (
+            name: "boost_2",
+            prefab: "prefabs/boost_pad.ron",
+            transform: (pos: (0, 0, -47.0)),
+            overrides: { "BoostPad": (direction: (0, 0, -1), boost_speed: 20.0, upward: 0.4) },
+        ),
+        (
+            name: "target_bonus_1",
+            prefab: "prefabs/target.ron",
+            transform: (pos: (-2.8, 2.4, -52.0)),
+            overrides: { "CourseTarget": (home: (-2.8, 2.4, -52.0)) },
+        ),
+        (
+            name: "target_bonus_2",
+            prefab: "prefabs/target.ron",
+            transform: (pos: (2.8, 2.4, -52.0)),
+            overrides: { "CourseTarget": (home: (2.8, 2.4, -52.0)) },
+        ),
+        (
+            name: "finish_arch",
+            prefab: "prefabs/finish_arch.ron",
+            transform: (pos: (0, 0, -60.0)),
+        ),
+
+        // Backdrop architectural towers.
+        (
+            name: "tower_left",
+            transform: (pos: (-16, 6, -34), scale: (6.0, 34.0, 8.0)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/citadel_deck.ron") },
+        ),
+        (
+            name: "tower_right",
+            transform: (pos: (16, 8, -46), scale: (6.5, 38.0, 8.5)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/citadel_deck.ron") },
+        ),
+
+        (
+            name: "cam_overview",
+            components: { "Camera": (fov_y_degrees: 68) },
+            transform: (pos: (11.5, 8.5, -10.0), yaw_deg: 24, pitch_deg: -16),
+        ),
+    ],
+)

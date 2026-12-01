@@ -1,0 +1,57 @@
+// ui/settings.ron: Neon Gauntlet settings menu.
+Screen(
+    nodes: [
+        Rect(id: "backdrop", color: "#070912FF"),
+        Rect(id: "panel", anchor: Center, offset: (0, 30), size: (900, 880), color: "#0F1526"),
+        Text(id: "title", anchor: Center, offset: (0, -440), text: Literal("IMPOSTAZIONI"), font_size: 48,
+             bold: true, color: "#00F5FF"),
+        Text(id: "note", anchor: Center, offset: (0, -388),
+             text: Literal("sensibilità e inversione si applicano alla prossima partita"), font_size: 18,
+             color: "#8B98B2"),
+    ],
+    menu: (
+        anchor: Center,
+        offset: (0, 40),
+        item_size: (820, 48),
+        spacing: 6,
+        font_size: 22,
+        items: [
+            Slider(id: "sensitivity", label: "Sensibilità (Valorant)", key: "settings.sensitivity",
+                   min: 0.05, max: 5, step: 0.01, format: "{:.2}"),
+            Slider(id: "sensitivity_cs2", label: "Sensibilità (CS2)", key: "settings.sensitivity_cs2",
+                   min: 0.1, max: 15, step: 0.01, format: "{:.2}"),
+            Choice(id: "invert_y", label: "Inverti asse verticale", key: "settings.invert_y", options: [
+                (label: "No", value: Bool(false)), (label: "Sì", value: Bool(true)),
+            ]),
+            Slider(id: "fov", label: "Campo visivo (16:9)", key: "settings.fov_horizontal",
+                   min: 80, max: 120, step: 1, format: "{:.0}°"),
+            Choice(id: "crosshair_color", label: "Colore mirino", key: "settings.crosshair_color", options: [
+                (label: "Ciano Neon", value: Text("#00F5FF")), (label: "Magenta", value: Text("#FF2A9D")),
+                (label: "Smeraldo", value: Text("#2BFF88")), (label: "Ambra", value: Text("#FFB830")),
+                (label: "Bianco", value: Text("#FFFFFF")),
+            ]),
+            Slider(id: "crosshair_thickness", label: "Spessore mirino", key: "settings.crosshair_thickness",
+                   min: 1, max: 6, step: 1, format: "{:.0}"),
+            Slider(id: "crosshair_length", label: "Lunghezza linee", key: "settings.crosshair_length",
+                   min: 0, max: 20, step: 1, format: "{:.0}"),
+            Slider(id: "crosshair_gap", label: "Spazio centrale", key: "settings.crosshair_gap",
+                   min: -5, max: 20, step: 1, format: "{:.0}"),
+            Choice(id: "crosshair_dot", label: "Punto centrale", key: "settings.crosshair_dot", options: [
+                (label: "Sì", value: Bool(true)), (label: "No", value: Bool(false)),
+            ]),
+            Choice(id: "crosshair_outline", label: "Contorno", key: "settings.crosshair_outline", options: [
+                (label: "Sì", value: Bool(true)), (label: "No", value: Bool(false)),
+            ]),
+            Slider(id: "volume", label: "Volume", key: "settings.volume", min: 0, max: 100, step: 5,
+                   format: "{:.0}%"),
+            Choice(id: "frame_cap", label: "Limite FPS", key: "settings.frame_cap", options: [
+                (label: "Nessuno", value: Number(0)), (label: "144", value: Number(144)),
+                (label: "240", value: Number(240)), (label: "360", value: Number(360)),
+            ]),
+            Choice(id: "vsync", label: "VSync", key: "settings.vsync", options: [
+                (label: "No", value: Bool(false)), (label: "Sì", value: Bool(true)),
+            ]),
+            Button(id: "back", label: "INDIETRO", action: Back),
+        ],
+    ),
+)

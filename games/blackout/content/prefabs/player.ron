@@ -1,0 +1,71 @@
+// prefabs/player.ron: stealth operative with silenced EMP sidearm and toggleable tactical flashlight.
+Prefab(
+    components: {
+        "CharacterController": (
+            radius: 0.32,
+            height: 1.8,
+            step_height: 0.36,
+            max_slope_degrees: 45.0,
+            snap_to_ground: 0.30,
+            skin: 0.01,
+        ),
+        "MovementParams": (
+            run_speed: 6.8,
+            walk_speed: 3.4,
+            ground_acceleration: 10.0,
+            friction: 6.0,
+            stop_speed: 1.8,
+            air_acceleration: 10.0,
+            air_speed_cap: 1.0,
+            jump_velocity: 5.8,
+            gravity: 16.5,
+            counter_strafe_stop: true,
+        ),
+        "CollisionLayers": (membership: [Player], filter: [World, Trigger, Debris]),
+        "InputControlled": (),
+        "ViewAngles": (yaw: 0.0, pitch: 0.0),
+        "EmpPistol": (
+            fire_interval_ticks: 24,
+            max_charges: 8,
+            charges: 6,
+        ),
+        "Hitscan": (range_m: 85.0, fire_action: "Fire", eye_height: 1.62),
+        "ShotEffects": (
+            muzzle: ["particles/emp_muzzle.ron"],
+            muzzle_offset: (0.16, -0.14, -0.55),
+            tracer: "particles/emp_tracer.ron",
+            tracer_speed: 260.0,
+            impact: ["particles/emp_impact.ron"],
+            blood: ["particles/emp_disable_sparks.ron"],
+            hole: (size: 0.07, roughness: 0.9, fade: (lifetime: 20.0, fade_out: 6.0)),
+            sound: "sounds/emp_shot.ron",
+        ),
+    },
+    children: [
+        (
+            name: "eye",
+            transform: (pos: (0, 1.62, 0)),
+            components: {
+                "Eye": (),
+                "Camera": (fov_y_degrees: 68.0, primary: true),
+                "AudioListener": (),
+            },
+            children: [
+                (
+                    name: "flashlight",
+                    transform: (pos: (0.12, -0.10, -0.18)),
+                    components: {
+                        "Flashlight": (on: false, intensity: 44.0),
+                        "SpotLight": (
+                            color: (0.88, 0.96, 1.0),
+                            intensity: 0.0,
+                            range: 18.0,
+                            inner_angle_degrees: 14.0,
+                            outer_angle_degrees: 26.0,
+                        ),
+                    },
+                ),
+            ],
+        ),
+    ],
+)

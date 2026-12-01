@@ -1,0 +1,32 @@
+// prefabs/target.ron: floating glowing cobalt energy diamond (-1.5s bonus & instant AirDash refresh).
+Prefab(
+    components: {
+        "CourseTarget": (bonus_ms: 1500, bob_amp: 0.22, bob_speed: 2.8, light_intensity: 14.0),
+        "Highlight": (color: (0.2, 2.2, 3.0), tint: 0.0, outline_px: 2.2),
+        "Hitboxes": (parts: [
+            (name: "core", shape: Sphere(radius: 0.65), offset: (translation: (0, 0, 0)), damage_multiplier: 1.0),
+        ]),
+    },
+    children: [
+        (
+            name: "crystal",
+            transform: (pos: (0, 0, 0), pitch_deg: 45, roll_deg: 45, scale: 0.72),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/target_cobalt.ron") },
+        ),
+        (
+            name: "ring",
+            transform: (pos: (0, 0, 0), scale: (1.12, 0.12, 1.12)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/carbon_beam.ron") },
+        ),
+        (
+            name: "glow",
+            transform: (pos: (0, 0, 0)),
+            components: { "PointLight": (color: (0.15, 0.82, 1.0), intensity: 14.0, range: 8.0) },
+        ),
+        (
+            name: "shatter",
+            transform: (pos: (0, 0, 0)),
+            components: { "ParticleEmitter": (effect: "particles/target_shatter.ron", autoplay: false) },
+        ),
+    ],
+)

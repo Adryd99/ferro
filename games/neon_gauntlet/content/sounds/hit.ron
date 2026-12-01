@@ -1,0 +1,6 @@
+SoundDef(
+    files: ["sounds/hit.wav"],
+    volume: (0.65, 0.72),
+    pitch: (0.97, 1.03),
+    bus: Sfx,
+)

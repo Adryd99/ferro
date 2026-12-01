@@ -1,0 +1,132 @@
+// ui/hud.ron: Neon Gauntlet in-game HUD with wave tracker, score, combo, health, dash & ammo.
+Screen(
+    nodes: [
+        // Full-screen damage flash & defeat veil.
+        Rect(id: "hurt_flash", color: "#FF1E5636", visible: "feedback.hurt"),
+        Rect(id: "dead_veil", color: "#060812B8", visible: "player.dead"),
+
+        // Top left: FPS counter & recording badge.
+        Text(id: "fps", anchor: TopLeft, offset: (24, 20), text: Bind(key: "frame.fps", format: "{:.0} FPS"),
+             font_size: 16, color: "#7CE8FF", shadow: "#000000AA"),
+        Text(id: "recording", anchor: TopLeft, offset: (24, 44), text: Literal("REC"), font_size: 16,
+             bold: true, color: "#FF2A9D", shadow: "#000000B3", visible: "run.recording"),
+
+        // Top center: Wave & enemy counter.
+        Rect(id: "wave_panel", anchor: Top, offset: (0, 16), size: (620, 88), color: "#090D18C8",
+             visible: "arena.active"),
+        Rect(id: "wave_line", anchor: Top, offset: (0, 16), size: (620, 3), color: "#00F5FF",
+             visible: "arena.active"),
+        Text(id: "wave_num", anchor: Top, offset: (-210, 28),
+             text: Bind(key: "arena.wave", format: "ONDATA {}"),
+             font_size: 28, bold: true, color: "#00F5FF", shadow: "#000000B3", visible: "arena.fighting"),
+        Text(id: "wave_total", anchor: Top, offset: (-210, 64),
+             text: Bind(key: "arena.total_waves", format: "di {}"),
+             font_size: 16, color: "#9AA8C4", visible: "arena.finite_waves"),
+        Text(id: "wave_endless", anchor: Top, offset: (-210, 64),
+             text: Literal("INFINITA"), font_size: 16, color: "#FF2A9D", visible: "arena.endless"),
+
+        // Center top status: enemies left OR countdown / wave clear timer.
+        Text(id: "enemies_left", anchor: Top, offset: (0, 26),
+             text: Bind(key: "arena.enemies_remaining", format: "{}"),
+             font_size: 40, bold: true, color: "#FFFFFF", shadow: "#000000B3", visible: "arena.fighting"),
+        Text(id: "enemies_label", anchor: Top, offset: (0, 74),
+             text: Literal("OSTILI RIMASTI"), font_size: 13, color: "#9AA8C4", visible: "arena.fighting"),
+        Text(id: "countdown_label", anchor: Top, offset: (0, 30),
+             text: Literal("PREPARATI"), font_size: 20, bold: true, color: "#00F5FF", visible: "arena.countdown"),
+        Text(id: "countdown_val", anchor: Top, offset: (0, 58),
+             text: Bind(key: "arena.next_in", format: "{:.1} s"),
+             font_size: 28, bold: true, visible: "arena.countdown"),
+        Text(id: "clear_label", anchor: Top, offset: (0, 30),
+             text: Literal("ONDATA COMPLETATA"), font_size: 20, bold: true, color: "#2BFF88", visible: "arena.wave_clear"),
+        Text(id: "clear_val", anchor: Top, offset: (0, 58),
+             text: Bind(key: "arena.next_in", format: "prossima tra {:.1} s"),
+             font_size: 22, color: "#D6E2F5", visible: "arena.wave_clear"),
+
+        // Right side of top panel: Run timer.
+        Text(id: "run_time_label", anchor: Top, offset: (210, 28),
+             text: Literal("TEMPO"), font_size: 13, color: "#9AA8C4", visible: "arena.active"),
+        Text(id: "run_time", anchor: Top, offset: (210, 48),
+             text: Bind(key: "arena.time_secs", format: "{:.1} s"),
+             font_size: 26, bold: true, color: "#FFFFFF", visible: "arena.active"),
+
+        // Top right: Score & Combo multiplier.
+        Rect(id: "score_panel", anchor: TopRight, offset: (-20, 16), size: (250, 114), color: "#090D18C8",
+             visible: "arena.active"),
+        Rect(id: "score_line", anchor: TopRight, offset: (-20, 16), size: (250, 3), color: "#FF2A9D",
+             visible: "arena.active"),
+        Text(id: "score_label", anchor: TopRight, offset: (-36, 26),
+             text: Literal("PUNTEGGIO"), font_size: 13, color: "#9AA8C4", visible: "arena.active"),
+        Text(id: "score_val", anchor: TopRight, offset: (-36, 44),
+             text: Bind(key: "arena.score", format: "{}"),
+             font_size: 36, bold: true, color: "#FFFFFF", shadow: "#000000B3", visible: "arena.active"),
+        Text(id: "combo_val", anchor: TopRight, offset: (-36, 90),
+             text: Bind(key: "arena.combo", format: "COMBO x{}"),
+             font_size: 22, bold: true, color: "#FF2A9D", shadow: "#000000B3", visible: "arena.combo_active"),
+
+        // Center wave announcement banner.
+        Text(id: "wave_banner", anchor: Center, offset: (0, -150),
+             text: Bind(key: "feedback.wave_number", format: "ONDATA {}"),
+             font_size: 52, bold: true, color: "#00F5FF", shadow: "#FF2A9D99", visible: "feedback.wave_banner"),
+
+        // Bottom left: Health & Cyber-Dash charge.
+        Rect(id: "health_panel", anchor: BottomLeft, offset: (24, -24), size: (400, 108), color: "#090D18C8",
+             visible: "player.active"),
+        Text(id: "health_label", anchor: BottomLeft, offset: (42, -104),
+             text: Literal("SALUTE"), font_size: 13, color: "#9AA8C4", visible: "player.active"),
+        Text(id: "health_val", anchor: BottomLeft, offset: (42, -66),
+             text: Bind(key: "player.health", format: "{}"),
+             font_size: 38, bold: true, color: "#2BFF88", visible: "player.active"),
+        Bar(id: "health_bar", anchor: BottomLeft, offset: (146, -84), size: (252, 14),
+            value: "player.health", min: 0, max: 100, fill: "#2BFF88", background: "#FFFFFF22",
+            visible: "player.active"),
+
+        Text(id: "dash_label", anchor: BottomLeft, offset: (42, -40),
+             text: Literal("DASH"), font_size: 14, bold: true, color: "#00F5FF", visible: "dash.active"),
+        Bar(id: "dash_bar", anchor: BottomLeft, offset: (146, -42), size: (252, 10),
+            value: "dash.charge", min: 0, max: 100, fill: "#00F5FF", background: "#FFFFFF22",
+            visible: "dash.active"),
+        Text(id: "dash_ready", anchor: BottomLeft, offset: (42, -22),
+             text: Literal("PRONTO"), font_size: 12, color: "#7CE8FF", visible: "dash.ready"),
+
+        // Bottom right: Pulse Rifle ammo & reload.
+        Rect(id: "ammo_panel", anchor: BottomRight, offset: (-24, -24), size: (280, 86), color: "#090D18C8",
+             visible: "weapon.active"),
+        Text(id: "weapon_label", anchor: BottomRight, offset: (-42, -84),
+             text: Literal("PULSE RIFLE"), font_size: 13, color: "#00F5FF", visible: "weapon.active"),
+        Text(id: "ammo_val", anchor: BottomRight, offset: (-128, -36),
+             text: Bind(key: "weapon.ammo", format: "{}"),
+             font_size: 42, bold: true, color: "#FFFFFF", visible: "weapon.active"),
+        Text(id: "mag_val", anchor: BottomRight, offset: (-44, -44),
+             text: Bind(key: "weapon.magazine", format: "/ {}"),
+             font_size: 22, color: "#9AA8C4", visible: "weapon.active"),
+        Text(id: "reloading", anchor: BottomRight, offset: (-88, -120),
+             text: Literal("RICARICA..."), font_size: 22, bold: true, color: "#FFB830",
+             shadow: "#000000B3", visible: "weapon.reloading"),
+
+        // Bottom center controls reminder.
+        Text(id: "hint", anchor: Bottom, offset: (0, -20),
+             text: Literal("SHIFT / RMB dash   ·   R ricarica   ·   ESC pausa"),
+             font_size: 15, color: "#9AA8C4CC", shadow: "#000000B3"),
+
+        // Crosshair hit & crit markers.
+        Rect(id: "hit_tl", anchor: Center, offset: (-13, -13), size: (5, 5), color: "#FFFFFF", visible: "feedback.hit"),
+        Rect(id: "hit_tr", anchor: Center, offset: (13, -13), size: (5, 5), color: "#FFFFFF", visible: "feedback.hit"),
+        Rect(id: "hit_bl", anchor: Center, offset: (-13, 13), size: (5, 5), color: "#FFFFFF", visible: "feedback.hit"),
+        Rect(id: "hit_br", anchor: Center, offset: (13, 13), size: (5, 5), color: "#FFFFFF", visible: "feedback.hit"),
+
+        Rect(id: "crit_tl", anchor: Center, offset: (-15, -15), size: (6, 6), color: "#FF2A9D", visible: "feedback.crit"),
+        Rect(id: "crit_tr", anchor: Center, offset: (15, -15), size: (6, 6), color: "#FF2A9D", visible: "feedback.crit"),
+        Rect(id: "crit_bl", anchor: Center, offset: (-15, 15), size: (6, 6), color: "#FF2A9D", visible: "feedback.crit"),
+        Rect(id: "crit_br", anchor: Center, offset: (15, 15), size: (6, 6), color: "#FF2A9D", visible: "feedback.crit"),
+
+        Text(id: "kill_banner", anchor: Center, offset: (0, 62), text: Literal("ELIMINATO"),
+             font_size: 24, bold: true, color: "#00F5FF", shadow: "#000000CC", visible: "feedback.kill"),
+        Text(id: "crit_banner", anchor: Center, offset: (0, 92), text: Literal("NUCLEO CRITICO  ×3"),
+             font_size: 18, bold: true, color: "#FF2A9D", shadow: "#000000CC", visible: "feedback.kill_crit"),
+        Text(id: "blast_banner", anchor: Center, offset: (0, 116), text: Literal("ESPLOSIONE PLASMA  +100"),
+             font_size: 18, bold: true, color: "#FFB830", shadow: "#000000CC", visible: "feedback.kill_blast"),
+
+        Crosshair(id: "crosshair", style: (color: "#00F5FF", thickness: 2, length: 6, gap: 4, dot: true,
+                  outline: (thickness: 1, opacity: 0.75))),
+    ],
+)

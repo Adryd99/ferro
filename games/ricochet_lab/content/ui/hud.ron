@@ -1,0 +1,90 @@
+// ui/hud.ron: clean-room laboratory HUD with objectives, shots, bounce counter, impulse bar & low-G alert.
+Screen(
+    nodes: [
+        // Top left: FPS & recording badge.
+        Text(id: "fps", anchor: TopLeft, offset: (24, 20), text: Bind(key: "frame.fps", format: "{:.0} FPS"),
+             font_size: 16, color: "#E8F4FF", shadow: "#000000AA"),
+        Text(id: "recording", anchor: TopLeft, offset: (24, 44), text: Literal("REC"), font_size: 16,
+             bold: true, color: "#FF9500", shadow: "#000000B3", visible: "run.recording"),
+
+        // Top center: Chamber header & objective progress.
+        Rect(id: "header_panel", anchor: Top, offset: (0, 16), size: (560, 88), color: "#0B111AC8",
+             visible: "chamber.active"),
+        Rect(id: "header_accent", anchor: Top, offset: (0, 16), size: (560, 4), color: "#00D8FF",
+             visible: "chamber.active"),
+        Text(id: "chamber_title", anchor: Top, offset: (0, 26),
+             text: Bind(key: "chamber.title", format: "{}"),
+             font_size: 16, bold: true, color: "#B8D4E8", visible: "chamber.active"),
+        Text(id: "obj_done", anchor: Top, offset: (-42, 50),
+             text: Bind(key: "chamber.objectives_done", format: "OBIETTIVI  {}"),
+             font_size: 32, bold: true, color: "#00D8FF", visible: "chamber.active"),
+        Text(id: "obj_total", anchor: Top, offset: (88, 56),
+             text: Bind(key: "chamber.objectives_total", format: "/ {}"),
+             font_size: 24, color: "#FFFFFF", visible: "chamber.active"),
+
+        // Top right: Shots, impulses & bounces telemetry.
+        Rect(id: "stats_panel", anchor: TopRight, offset: (-20, 16), size: (250, 96), color: "#0B111AC8",
+             visible: "chamber.active"),
+        Rect(id: "stats_accent", anchor: TopRight, offset: (-20, 16), size: (250, 4), color: "#FF9500",
+             visible: "chamber.active"),
+        Text(id: "orbs_lbl", anchor: TopRight, offset: (-36, 28),
+             text: Bind(key: "chamber.orbs_fired", format: "SFERE  {}"),
+             font_size: 17, bold: true, color: "#00D8FF", visible: "chamber.active"),
+        Text(id: "impulses_lbl", anchor: TopRight, offset: (-36, 54),
+             text: Bind(key: "chamber.impulses_fired", format: "IMPULSI  {}"),
+             font_size: 17, bold: true, color: "#FF9500", visible: "chamber.active"),
+        Text(id: "bounces_lbl", anchor: TopRight, offset: (-36, 80),
+             text: Bind(key: "chamber.total_bounces", format: "RIMBALZI  {}"),
+             font_size: 16, color: "#D4E2F0", visible: "chamber.active"),
+
+        // Low-gravity active indicator badge.
+        Rect(id: "lowg_panel", anchor: Top, offset: (0, 114), size: (330, 36), color: "#0B3A5AE6",
+             visible: "chamber.low_gravity"),
+        Text(id: "lowg_label", anchor: Top, offset: (0, 121),
+             text: Literal("GRAVITÀ LUNARE ATTIVA  (G)"),
+             font_size: 17, bold: true, color: "#68E8FF", visible: "chamber.low_gravity"),
+
+        // Center dynamic event banners.
+        Text(id: "bounce_popup", anchor: Center, offset: (0, -76),
+             text: Bind(key: "feedback.last_bounces", format: "RICOCHET  ×{}!"),
+             font_size: 28, bold: true, color: "#00D8FF", shadow: "#000000CC", visible: "feedback.bounce"),
+        Text(id: "target_popup", anchor: Center, offset: (0, -118),
+             text: Literal("NUCLEO ENERGETICO ATTIVATO"),
+             font_size: 26, bold: true, color: "#22FF88", shadow: "#000000CC", visible: "feedback.target"),
+        Text(id: "plate_popup", anchor: Center, offset: (0, -158),
+             text: Literal("PEDANA A PRESSIONE ATTIVATA"),
+             font_size: 26, bold: true, color: "#22FF88", shadow: "#000000CC", visible: "feedback.plate"),
+        Text(id: "impulse_popup", anchor: Center, offset: (0, 84),
+             text: Bind(key: "feedback.last_pushed", format: "ONDA D'URTO  ·  {} CORPI SPINTI"),
+             font_size: 20, bold: true, color: "#FF9500", shadow: "#000000CC", visible: "feedback.impulse"),
+
+        // Bottom left: Par & timer.
+        Rect(id: "par_panel", anchor: BottomLeft, offset: (24, -24), size: (250, 84), color: "#0B111AC8",
+             visible: "chamber.active"),
+        Text(id: "par_lbl", anchor: BottomLeft, offset: (42, -82),
+             text: Bind(key: "chamber.par_ferro", format: "PAR FERRO  ≤ {} AZIONI"),
+             font_size: 14, bold: true, color: "#FF9500", visible: "chamber.active"),
+        Text(id: "time_val", anchor: BottomLeft, offset: (42, -40),
+             text: Bind(key: "chamber.time_secs", format: "{:.1} s"),
+             font_size: 32, bold: true, color: "#FFFFFF", visible: "chamber.active"),
+
+        // Bottom right: Impulse shockwave charge bar.
+        Rect(id: "imp_panel", anchor: BottomRight, offset: (-24, -24), size: (310, 76), color: "#0B111AC8",
+             visible: "launcher.active"),
+        Text(id: "imp_lbl", anchor: BottomRight, offset: (-42, -74), text: Literal("IMPULSO CINETICO (RMB)"),
+             font_size: 14, bold: true, color: "#FF9500", visible: "launcher.active"),
+        Bar(id: "imp_bar", anchor: BottomRight, offset: (-42, -42), size: (270, 14),
+            value: "launcher.impulse_charge", min: 0, max: 100, fill: "#FF9500", background: "#FFFFFF26",
+            visible: "launcher.active"),
+        Text(id: "imp_ready", anchor: BottomRight, offset: (-245, -74), text: Literal("PRONTO"),
+             font_size: 14, bold: true, color: "#22FF88", visible: "launcher.impulse_ready"),
+
+        // Bottom center controls reminder.
+        Text(id: "hint", anchor: Bottom, offset: (0, -20),
+             text: Literal("LMB sfera   ·   RMB impulso   ·   G gravità lunare   ·   R reset camera   ·   ESC pausa"),
+             font_size: 15, color: "#FFFFFFDD", shadow: "#000000CC"),
+
+        Crosshair(id: "crosshair", style: (color: "#00D8FF", thickness: 2, length: 6, gap: 4, dot: true,
+                  outline: (thickness: 1, opacity: 0.85))),
+    ],
+)

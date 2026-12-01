@@ -1,0 +1,336 @@
+// scenes/chamber_demolition.ron: Camera 01 — Demolizione, Sponde & Gravità.
+// Clean-room Aperture-inspired Rapier 3D physics test chamber with a 10-crate demolition fortress,
+// angled amber high-restitution bank-shot bounce walls, localized LowGravityZone bay and weighted
+// Companion Cube pressure plate puzzle.
+Scene(
+    seed: 301,
+    style: "style/lab.ron",
+    environment: Environment(
+        sky: Sky(
+            zenith: (0.28, 0.56, 0.92),
+            horizon: (0.76, 0.86, 0.96),
+            ground: (0.14, 0.16, 0.20),
+            intensity: 1.05,
+        ),
+        sun: Sun(
+            direction: (-0.32, -0.84, -0.44),
+            color: (1.0, 0.96, 0.90),
+            intensity: 4.8,
+        ),
+        probes: "baked/chamber_demolition.probes",
+        probe_volume: ProbeVolume(
+            min: (-13.0, 0.0, -16.0),
+            max: (13.0, 9.5, 10.0),
+            spacing: 2.0,
+        ),
+    ),
+    entities: [
+        // ── Chamber controller & player ──────────────────────────────────────────────────
+        (
+            name: "chamber",
+            components: {
+                "ChamberConfig": (
+                    title: "CAMERA 01 — DEMOLIZIONE, SPONDE & GRAVITÀ",
+                    par_ferro: 5,
+                    par_gold: 8,
+                    start_pos: (0.0, 0.02, 7.5),
+                    start_yaw_deg: 0.0,
+                    low_gravity_y: -2.0,
+                ),
+            },
+        ),
+        (
+            name: "player",
+            prefab: "prefabs/player.ron",
+            transform: (pos: (0.0, 0.02, 7.5)),
+        ),
+
+        // ── Inspection & showcase cameras ────────────────────────────────────────────────
+        (
+            name: "cam_overview",
+            transform: (pos: (-9.8, 6.2, 8.2), yaw_deg: -37.0, pitch_deg: -21.0),
+            components: { "Camera": (fov_y_degrees: 66.0, primary: false) },
+        ),
+        (
+            name: "cam_towers",
+            transform: (pos: (7.5, 3.6, 5.2), yaw_deg: 34.0, pitch_deg: -14.0),
+            components: { "Camera": (fov_y_degrees: 64.0, primary: false) },
+        ),
+
+        // ── Impulse shockwave FX anchor ──────────────────────────────────────────────────
+        (
+            name: "impulse_fx",
+            transform: (pos: (0.0, -60.0, 0.0)),
+            children: [
+                (
+                    name: "wave",
+                    components: {
+                        "ParticleEmitter": (effect: "particles/impulse_wave.ron", autoplay: false),
+                    },
+                ),
+            ],
+        ),
+
+        // ── Clean-room chamber shell (26 x 9.5 x 26 m with dual skylight ceiling bays) ──
+        (
+            name: "floor",
+            transform: (pos: (0.0, -0.5, -3.0), scale: (28.0, 1.0, 28.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/lab_floor.ron"),
+                "RigidBody": (kind: Static),
+                "Collider": (shape: Box(half_extents: (14.0, 0.5, 14.0)), friction: 0.72, restitution: 0.88),
+                "CollisionLayers": (membership: [World], filter: [Player, Debris]),
+            },
+        ),
+        (
+            name: "wall_north",
+            transform: (pos: (0.0, 4.75, -16.5), scale: (28.0, 9.5, 1.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/lab_wall.ron"),
+                "RigidBody": (kind: Static),
+                "Collider": (shape: Box(half_extents: (14.0, 4.75, 0.5)), friction: 0.4, restitution: 0.92),
+                "CollisionLayers": (membership: [World], filter: [Player, Debris]),
+            },
+        ),
+        (
+            name: "wall_south",
+            transform: (pos: (0.0, 4.75, 10.5), scale: (28.0, 9.5, 1.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/lab_wall.ron"),
+                "RigidBody": (kind: Static),
+                "Collider": (shape: Box(half_extents: (14.0, 4.75, 0.5)), friction: 0.4, restitution: 0.92),
+                "CollisionLayers": (membership: [World], filter: [Player, Debris]),
+            },
+        ),
+        (
+            name: "wall_west",
+            transform: (pos: (-13.5, 4.75, -3.0), scale: (1.0, 9.5, 28.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/lab_wall.ron"),
+                "RigidBody": (kind: Static),
+                "Collider": (shape: Box(half_extents: (0.5, 4.75, 14.0)), friction: 0.4, restitution: 0.92),
+                "CollisionLayers": (membership: [World], filter: [Player, Debris]),
+            },
+        ),
+        (
+            name: "wall_east",
+            transform: (pos: (13.5, 4.75, -3.0), scale: (1.0, 9.5, 28.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/lab_wall.ron"),
+                "RigidBody": (kind: Static),
+                "Collider": (shape: Box(half_extents: (0.5, 4.75, 14.0)), friction: 0.4, restitution: 0.92),
+                "CollisionLayers": (membership: [World], filter: [Player, Debris]),
+            },
+        ),
+        // Ceiling beams framing open architectural skylight shafts for sunlit CSM shadows.
+        (
+            name: "ceiling_north",
+            transform: (pos: (0.0, 9.75, -13.0), scale: (28.0, 0.5, 7.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/lab_wall.ron"),
+                "RigidBody": (kind: Static),
+                "Collider": (shape: Box(half_extents: (14.0, 0.25, 3.5)), restitution: 0.9),
+                "CollisionLayers": (membership: [World], filter: [Player, Debris]),
+            },
+        ),
+        (
+            name: "ceiling_mid",
+            transform: (pos: (0.0, 9.75, -3.0), scale: (28.0, 0.5, 4.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/lab_wall.ron"),
+                "RigidBody": (kind: Static),
+                "Collider": (shape: Box(half_extents: (14.0, 0.25, 2.0)), restitution: 0.9),
+                "CollisionLayers": (membership: [World], filter: [Player, Debris]),
+            },
+        ),
+        (
+            name: "ceiling_south",
+            transform: (pos: (0.0, 9.75, 7.0), scale: (28.0, 0.5, 7.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/lab_wall.ron"),
+                "RigidBody": (kind: Static),
+                "Collider": (shape: Box(half_extents: (14.0, 0.25, 3.5)), restitution: 0.9),
+                "CollisionLayers": (membership: [World], filter: [Player, Debris]),
+            },
+        ),
+        // Clean-room overhead fluorescent fixtures + cool daylight point lights.
+        (
+            name: "lamp_nw",
+            transform: (pos: (-6.5, 9.35, -11.5), scale: (3.6, 0.16, 1.0)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/lab_lamp.ron") },
+        ),
+        (
+            name: "light_nw",
+            transform: (pos: (-6.5, 8.6, -11.5)),
+            components: { "PointLight": (color: (0.92, 0.96, 1.0), intensity: 28.0, range: 16.0) },
+        ),
+        (
+            name: "lamp_ne",
+            transform: (pos: (6.5, 9.35, -11.5), scale: (3.6, 0.16, 1.0)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/lab_lamp.ron") },
+        ),
+        (
+            name: "light_ne",
+            transform: (pos: (6.5, 8.6, -11.5)),
+            components: { "PointLight": (color: (0.92, 0.96, 1.0), intensity: 28.0, range: 16.0) },
+        ),
+        (
+            name: "lamp_center",
+            transform: (pos: (0.0, 9.35, -3.0), scale: (4.4, 0.16, 1.0)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/lab_lamp.ron") },
+        ),
+        (
+            name: "light_center",
+            transform: (pos: (0.0, 8.6, -3.0)),
+            components: { "PointLight": (color: (0.95, 0.98, 1.0), intensity: 30.0, range: 16.0) },
+        ),
+        (
+            name: "lamp_south",
+            transform: (pos: (0.0, 9.35, 5.8), scale: (4.4, 0.16, 1.0)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/lab_lamp.ron") },
+        ),
+        (
+            name: "light_south",
+            transform: (pos: (0.0, 8.6, 5.8)),
+            components: { "PointLight": (color: (0.94, 0.97, 1.0), intensity: 26.0, range: 15.0) },
+        ),
+
+        // ── Objective 1: Center 10-Crate Demolition Fortress + target_fortress ───────────
+        // Tier 1 (base row of 4 crates, y = 0.455)
+        (name: "crate_f0", prefab: "prefabs/lab_crate.ron", transform: (pos: (-1.42, 0.455, -5.2))),
+        (name: "crate_f1", prefab: "prefabs/lab_crate.ron", transform: (pos: (-0.47, 0.455, -5.2))),
+        (name: "crate_f2", prefab: "prefabs/lab_crate.ron", transform: (pos: (0.47, 0.455, -5.2))),
+        (name: "crate_f3", prefab: "prefabs/lab_crate.ron", transform: (pos: (1.42, 0.455, -5.2))),
+        // Tier 2 (middle row of 3 crates, y = 1.365)
+        (name: "crate_f4", prefab: "prefabs/lab_crate.ron", transform: (pos: (-0.95, 1.365, -5.2))),
+        (name: "crate_f5", prefab: "prefabs/lab_crate.ron", transform: (pos: (0.0, 1.365, -5.2))),
+        (name: "crate_f6", prefab: "prefabs/lab_crate.ron", transform: (pos: (0.95, 1.365, -5.2))),
+        // Tier 3 (upper row of 2 crates, y = 2.275)
+        (name: "crate_f7", prefab: "prefabs/lab_crate.ron", transform: (pos: (-0.47, 2.275, -5.2))),
+        (name: "crate_f8", prefab: "prefabs/lab_crate.ron", transform: (pos: (0.47, 2.275, -5.2))),
+        // Crown crate (y = 3.185)
+        (name: "crate_f9", prefab: "prefabs/lab_crate.ron", transform: (pos: (0.0, 3.185, -5.2))),
+        (
+            name: "target_fortress",
+            prefab: "prefabs/lab_target.ron",
+            transform: (pos: (0.0, 2.1, -6.9)),
+            overrides: { "LabTarget": (radius: 1.35, require_bounces: 0, light_intensity: 20.0) },
+        ),
+
+        // ── Objective 2: Left Bank-Shot Ricochet Bay (shield + angled orange bounce walls)
+        (
+            name: "shield_left",
+            transform: (pos: (-5.8, 2.2, -3.5), scale: (3.6, 4.4, 0.8)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/shield_dark.ron"),
+                "RigidBody": (kind: Static),
+                "Collider": (shape: Box(half_extents: (1.8, 2.2, 0.4)), friction: 0.4, restitution: 0.85),
+                "CollisionLayers": (membership: [World], filter: [Player, Debris]),
+            },
+        ),
+        (
+            name: "bounce_wall_west",
+            transform: (pos: (-11.6, 2.6, -5.0), yaw_deg: -28.0, scale: (0.6, 5.2, 7.6)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/bounce_panel.ron"),
+                "RigidBody": (kind: Static),
+                "Collider": (shape: Box(half_extents: (0.3, 2.6, 3.8)), friction: 0.04, restitution: 0.98),
+                "CollisionLayers": (membership: [World], filter: [Player, Debris]),
+            },
+        ),
+        (
+            name: "bounce_light_west",
+            transform: (pos: (-10.2, 2.8, -5.0)),
+            components: { "PointLight": (color: (1.0, 0.52, 0.10), intensity: 16.0, range: 9.0) },
+        ),
+        (
+            name: "bounce_wall_back",
+            transform: (pos: (-5.5, 2.6, -14.2), yaw_deg: 24.0, scale: (7.0, 5.2, 0.6)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/bounce_panel.ron"),
+                "RigidBody": (kind: Static),
+                "Collider": (shape: Box(half_extents: (3.5, 2.6, 0.3)), friction: 0.04, restitution: 0.98),
+                "CollisionLayers": (membership: [World], filter: [Player, Debris]),
+            },
+        ),
+        (
+            name: "target_bank",
+            prefab: "prefabs/lab_target.ron",
+            transform: (pos: (-7.6, 2.0, -9.8)),
+            overrides: { "LabTarget": (radius: 1.45, require_bounces: 1, light_intensity: 20.0) },
+        ),
+
+        // ── Objective 3: Right Localized Low-Gravity Test Bay + target_lowg ──────────────
+        (
+            name: "lowg_pad",
+            transform: (pos: (8.4, 0.04, -5.5), scale: (6.0, 0.08, 6.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/low_g_pad.ron"),
+            },
+        ),
+        (
+            name: "lowg_zone",
+            transform: (pos: (8.4, 3.4, -5.5)),
+            components: {
+                "LowGravityZone": (half_extents: (3.1, 3.8, 3.1), upward_accel: 8.5),
+            },
+            children: [
+                (
+                    name: "motes",
+                    transform: (pos: (0.0, -3.2, 0.0)),
+                    components: {
+                        "ParticleEmitter": (effect: "particles/low_g_motes.ron", autoplay: true),
+                    },
+                ),
+                (
+                    name: "glow",
+                    transform: (pos: (0.0, -1.2, 0.0)),
+                    components: {
+                        "PointLight": (color: (0.2, 0.72, 1.0), intensity: 22.0, range: 11.0),
+                    },
+                ),
+            ],
+        ),
+        (name: "crate_lg0", prefab: "prefabs/lab_crate.ron", transform: (pos: (7.5, 0.5, -5.5))),
+        (name: "crate_lg1", prefab: "prefabs/lab_crate.ron", transform: (pos: (9.2, 0.5, -5.5))),
+        (name: "crate_lg2", prefab: "prefabs/lab_crate.ron", transform: (pos: (8.4, 1.42, -5.5))),
+        (
+            name: "target_lowg",
+            prefab: "prefabs/lab_target.ron",
+            transform: (pos: (8.4, 4.2, -5.5)),
+            overrides: { "LabTarget": (radius: 1.35, require_bounces: 0, light_intensity: 20.0) },
+        ),
+
+        // ── Objective 4: Companion Cube Pedestal & Floor Pressure Plate ──────────────────
+        (
+            name: "cube_pedestal",
+            transform: (pos: (4.6, 0.65, 2.6), scale: (1.6, 1.3, 1.6)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/shield_dark.ron"),
+                "RigidBody": (kind: Static),
+                "Collider": (shape: Box(half_extents: (0.8, 0.65, 0.8)), friction: 0.55, restitution: 0.2),
+                "CollisionLayers": (membership: [World], filter: [Player, Debris]),
+            },
+        ),
+        (
+            name: "companion_cube",
+            prefab: "prefabs/companion_cube.ron",
+            transform: (pos: (4.6, 1.84, 2.35)),
+        ),
+        (
+            name: "plate_alpha",
+            prefab: "prefabs/pressure_plate.ron",
+            transform: (pos: (5.6, 0.0, 0.75)),
+        ),
+
+        // ── Pooled Ricochet Orbs (8 reusable CCD bouncing spheres stowed underground) ────
+        (name: "orb_0", prefab: "prefabs/ricochet_orb.ron", transform: (pos: (0.0, -80.0, 0.0)), overrides: { "RicochetOrb": (slot: 0) }),
+        (name: "orb_1", prefab: "prefabs/ricochet_orb.ron", transform: (pos: (2.0, -80.0, 0.0)), overrides: { "RicochetOrb": (slot: 1) }),
+        (name: "orb_2", prefab: "prefabs/ricochet_orb.ron", transform: (pos: (4.0, -80.0, 0.0)), overrides: { "RicochetOrb": (slot: 2) }),
+        (name: "orb_3", prefab: "prefabs/ricochet_orb.ron", transform: (pos: (6.0, -80.0, 0.0)), overrides: { "RicochetOrb": (slot: 3) }),
+        (name: "orb_4", prefab: "prefabs/ricochet_orb.ron", transform: (pos: (8.0, -80.0, 0.0)), overrides: { "RicochetOrb": (slot: 4) }),
+        (name: "orb_5", prefab: "prefabs/ricochet_orb.ron", transform: (pos: (10.0, -80.0, 0.0)), overrides: { "RicochetOrb": (slot: 5) }),
+        (name: "orb_6", prefab: "prefabs/ricochet_orb.ron", transform: (pos: (12.0, -80.0, 0.0)), overrides: { "RicochetOrb": (slot: 6) }),
+        (name: "orb_7", prefab: "prefabs/ricochet_orb.ron", transform: (pos: (14.0, -80.0, 0.0)), overrides: { "RicochetOrb": (slot: 7) }),
+    ],
+)

@@ -1,0 +1,1 @@
+SoundDef(files: ["sounds/impulse_blast.wav"], volume: (0.90, 0.98), pitch: (0.95, 1.04), bus: Sfx)

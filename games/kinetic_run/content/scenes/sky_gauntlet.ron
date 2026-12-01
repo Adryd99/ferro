@@ -1,0 +1,375 @@
+// scenes/sky_gauntlet.ron: Sky Citadel — full 140 m sunlit parkour speedrun course featuring
+// boost strips, kinematic moving platforms, launch pads, locked laser gate, vermilion wall-run
+// canyon, airborne bonus targets (-1.5s + instant AirDash refresh), CSM shadows & baked probes.
+Scene(
+    seed: 1024,
+    style: "style/citadel.ron",
+    environment: Environment(
+        sky: Sky(
+            zenith: (0.14, 0.42, 0.88),
+            horizon: (0.68, 0.85, 1.0),
+            ground: (0.42, 0.52, 0.68),
+            intensity: 1.15,
+        ),
+        sun: Sun(direction: (-0.42, -0.78, -0.46), color: (1.0, 0.96, 0.88), intensity: 6.4),
+        probes: "baked/sky_gauntlet.probes",
+        probe_volume: ProbeVolume(min: (-10.0, -0.5, -142.0), max: (10.0, 12.5, 4.0), spacing: 3.0),
+    ),
+    entities: [
+        // ── Course Orchestrator & Runner Player ──────────────────────────────────
+        (
+            name: "course",
+            components: {
+                "CourseConfig": (
+                    title: "Sky Citadel",
+                    ferro_ms: 14000,
+                    gold_ms: 19000,
+                    silver_ms: 26000,
+                    fall_y: -6.0,
+                    start_pos: (0.0, 0.0, 0.0),
+                    start_yaw_deg: 0.0,
+                ),
+            },
+        ),
+        (
+            name: "player",
+            prefab: "prefabs/player.ron",
+            transform: (pos: (0, 0, 0)),
+            overrides: { "ViewAngles": (yaw: 0.0, pitch: 0.0) },
+        ),
+
+        // ── SECTION 0: Start Deck (z = 4 to -14, top y = 0) ──────────────────────
+        (
+            name: "deck_start",
+            transform: (pos: (0, -0.4, -5.0), scale: (7.6, 0.8, 18.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/citadel_deck.ron"),
+                "Collider": (shape: Box(half_extents: (3.8, 0.4, 9.0))),
+            },
+        ),
+        (
+            name: "start_trim_l",
+            transform: (pos: (-3.72, 0.05, -5.0), scale: (0.16, 0.1, 18.0)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/signal_vermilion.ron") },
+        ),
+        (
+            name: "start_trim_r",
+            transform: (pos: (3.72, 0.05, -5.0), scale: (0.16, 0.1, 18.0)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/signal_vermilion.ron") },
+        ),
+        (
+            name: "start_arch",
+            prefab: "prefabs/checkpoint_arch.ron",
+            transform: (pos: (0, 0, -4.5)),
+            overrides: { "Checkpoint": (index: 0, is_start: true, half_extents: (3.8, 3.0, 1.2)) },
+        ),
+        (
+            name: "boost_start",
+            prefab: "prefabs/boost_pad.ron",
+            transform: (pos: (0, 0, -10.5)),
+            overrides: { "BoostPad": (direction: (0, 0, -1), boost_speed: 19.5, upward: 1.5) },
+        ),
+
+        // ── SECTION 1: Leap Runway & Airborne Targets (z = -19 to -33, top y = 0.4) ─
+        (
+            name: "deck_1",
+            transform: (pos: (0, 0.0, -26.0), scale: (7.0, 0.8, 14.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/citadel_deck.ron"),
+                "Collider": (shape: Box(half_extents: (3.5, 0.4, 7.0))),
+            },
+        ),
+        (
+            name: "deck_1_edge",
+            transform: (pos: (0, 0.44, -19.1), scale: (7.0, 0.08, 0.24)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/signal_vermilion.ron") },
+        ),
+        (
+            name: "target_s1_left",
+            prefab: "prefabs/target.ron",
+            transform: (pos: (-2.7, 2.7, -17.0)),
+            overrides: { "CourseTarget": (home: (-2.7, 2.7, -17.0)) },
+        ),
+        (
+            name: "target_s1_right",
+            prefab: "prefabs/target.ron",
+            transform: (pos: (2.7, 2.9, -27.5)),
+            overrides: { "CourseTarget": (home: (2.7, 2.9, -27.5)) },
+        ),
+
+        // ── SECTION 2: Kinetic Moving Kinematic Bridge (z = -33 to -53) ──────────
+        (
+            name: "moving_plat_1",
+            transform: (pos: (0, 0.7, -38.0), scale: (4.8, 0.5, 4.8)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/moving_platform.ron"),
+                "RigidBody": (kind: Kinematic),
+                "Collider": (shape: Box(half_extents: (2.4, 0.25, 2.4))),
+                "MovingPlatform": (
+                    origin: (0.0, 0.7, -38.0),
+                    travel: (3.2, 0.0, 0.0),
+                    speed: 1.55,
+                    phase: 0.0,
+                    half_extents: (2.4, 0.25, 2.4),
+                ),
+            },
+        ),
+        (
+            name: "moving_plat_2",
+            transform: (pos: (0, 1.1, -46.5), scale: (4.8, 0.5, 4.8)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/moving_platform.ron"),
+                "RigidBody": (kind: Kinematic),
+                "Collider": (shape: Box(half_extents: (2.4, 0.25, 2.4))),
+                "MovingPlatform": (
+                    origin: (0.0, 1.1, -46.5),
+                    travel: (3.2, 0.0, 0.0),
+                    speed: 1.55,
+                    phase: 3.14159,
+                    half_extents: (2.4, 0.25, 2.4),
+                ),
+            },
+        ),
+        (
+            name: "target_bridge",
+            prefab: "prefabs/target.ron",
+            transform: (pos: (0.0, 3.6, -42.2)),
+            overrides: { "CourseTarget": (home: (0.0, 3.6, -42.2)) },
+        ),
+
+        // ── SECTION 3: Checkpoint 1 & Tower Launch Pad (z = -52 to -64, top y = 1.5) ─
+        (
+            name: "deck_2",
+            transform: (pos: (0, 1.1, -58.0), scale: (7.4, 0.8, 12.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/citadel_deck.ron"),
+                "Collider": (shape: Box(half_extents: (3.7, 0.4, 6.0))),
+            },
+        ),
+        (
+            name: "checkpoint_1",
+            prefab: "prefabs/checkpoint_arch.ron",
+            transform: (pos: (0, 1.5, -54.0)),
+            overrides: { "Checkpoint": (index: 1, spawn_yaw_deg: 0.0) },
+        ),
+        (
+            name: "launch_tower",
+            prefab: "prefabs/launch_pad.ron",
+            transform: (pos: (0, 1.5, -61.5)),
+            overrides: { "LaunchPad": (boost_velocity: (0.0, 14.8, -8.8)) },
+        ),
+
+        // ── SECTION 4: Upper Sky Tower & Locked Laser Gate (z = -68 to -90, top y = 5.5) ─
+        (
+            name: "deck_tower",
+            transform: (pos: (0, 5.1, -79.0), scale: (7.6, 0.8, 22.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/citadel_deck.ron"),
+                "Collider": (shape: Box(half_extents: (3.8, 0.4, 11.0))),
+            },
+        ),
+        (
+            name: "tower_frame_l",
+            transform: (pos: (-3.7, 7.6, -85.0), scale: (0.6, 4.4, 0.8)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/carbon_beam.ron"),
+                "Collider": (shape: Box(half_extents: (0.3, 2.2, 0.4))),
+            },
+        ),
+        (
+            name: "tower_frame_r",
+            transform: (pos: (3.7, 7.6, -85.0), scale: (0.6, 4.4, 0.8)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/carbon_beam.ron"),
+                "Collider": (shape: Box(half_extents: (0.3, 2.2, 0.4))),
+            },
+        ),
+        (
+            name: "tower_frame_top",
+            transform: (pos: (0, 9.8, -85.0), scale: (8.0, 0.6, 0.8)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/carbon_beam.ron") },
+        ),
+        (
+            name: "gate_tower",
+            prefab: "prefabs/laser_gate.ron",
+            transform: (pos: (0, 5.5, -85.0)),
+            overrides: { "TargetGate": (gate_id: "tower_gate", closed_pos: (0.0, 5.5, -85.0), open_offset: (0.0, -5.0, 0.0)) },
+        ),
+        (
+            name: "target_gate_l",
+            prefab: "prefabs/target.ron",
+            transform: (pos: (-3.1, 8.0, -75.0)),
+            overrides: { "CourseTarget": (gate_id: Some("tower_gate"), home: (-3.1, 8.0, -75.0)) },
+        ),
+        (
+            name: "target_gate_r",
+            prefab: "prefabs/target.ron",
+            transform: (pos: (3.1, 8.0, -79.5)),
+            overrides: { "CourseTarget": (gate_id: Some("tower_gate"), home: (3.1, 8.0, -79.5)) },
+        ),
+        (
+            name: "checkpoint_2",
+            prefab: "prefabs/checkpoint_arch.ron",
+            transform: (pos: (0, 5.5, -88.2)),
+            overrides: { "Checkpoint": (index: 2, spawn_yaw_deg: 0.0) },
+        ),
+
+        // ── SECTION 5: Vermilion Wall-Run Canyon (z = -90 to -115, y = 5.5) ──────
+        (
+            name: "wall_run_left",
+            transform: (pos: (-3.5, 7.6, -97.5), scale: (0.6, 4.2, 12.5)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/runner_wall.ron"),
+                "Collider": (shape: Box(half_extents: (0.3, 2.1, 6.25))),
+                "RunnerWall": (),
+            },
+        ),
+        (
+            name: "wall_run_right",
+            transform: (pos: (3.5, 7.8, -108.5), scale: (0.6, 4.2, 12.5)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/runner_wall.ron"),
+                "Collider": (shape: Box(half_extents: (0.3, 2.1, 6.25))),
+                "RunnerWall": (),
+            },
+        ),
+        // Central stepping stones in the canyon so players can either wall-run OR bunny-hop.
+        (
+            name: "canyon_pad_1",
+            transform: (pos: (0, 5.0, -96.5), scale: (2.8, 0.6, 3.6)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/citadel_deck.ron"),
+                "Collider": (shape: Box(half_extents: (1.4, 0.3, 1.8))),
+            },
+        ),
+        (
+            name: "canyon_pad_2",
+            transform: (pos: (0, 5.1, -106.5), scale: (2.8, 0.6, 3.6)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/citadel_deck.ron"),
+                "Collider": (shape: Box(half_extents: (1.4, 0.3, 1.8))),
+            },
+        ),
+        (
+            name: "target_canyon",
+            prefab: "prefabs/target.ron",
+            transform: (pos: (0.0, 8.2, -102.5)),
+            overrides: { "CourseTarget": (home: (0.0, 8.2, -102.5)) },
+        ),
+
+        // ── SECTION 6: Final Super Launch & Grand Finish Plaza (z = -114 to -142) ─
+        (
+            name: "deck_pre_finish",
+            transform: (pos: (0, 5.1, -117.5), scale: (7.0, 0.8, 8.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/citadel_deck.ron"),
+                "Collider": (shape: Box(half_extents: (3.5, 0.4, 4.0))),
+            },
+        ),
+        (
+            name: "launch_finish",
+            prefab: "prefabs/launch_pad.ron",
+            transform: (pos: (0, 5.5, -119.5)),
+            overrides: { "LaunchPad": (boost_velocity: (0.0, 14.5, -9.5)) },
+        ),
+        (
+            name: "target_finale_l",
+            prefab: "prefabs/target.ron",
+            transform: (pos: (-2.8, 10.6, -124.5)),
+            overrides: { "CourseTarget": (home: (-2.8, 10.6, -124.5)) },
+        ),
+        (
+            name: "target_finale_r",
+            prefab: "prefabs/target.ron",
+            transform: (pos: (2.8, 10.6, -124.5)),
+            overrides: { "CourseTarget": (home: (2.8, 10.6, -124.5)) },
+        ),
+        (
+            name: "deck_finish",
+            transform: (pos: (0, 8.1, -134.0), scale: (10.5, 0.8, 16.0)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/citadel_deck.ron"),
+                "Collider": (shape: Box(half_extents: (5.25, 0.4, 8.0))),
+            },
+        ),
+        (
+            name: "finish_trim_l",
+            transform: (pos: (-5.15, 8.55, -134.0), scale: (0.2, 0.12, 16.0)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/finish_gold.ron") },
+        ),
+        (
+            name: "finish_trim_r",
+            transform: (pos: (5.15, 8.55, -134.0), scale: (0.2, 0.12, 16.0)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/finish_gold.ron") },
+        ),
+        (
+            name: "finish_arch",
+            prefab: "prefabs/finish_arch.ron",
+            transform: (pos: (0, 8.5, -135.5)),
+        ),
+
+        // ── Sunlit Sky-Citadel Skyline Architecture (visual depth & shadows) ─────
+        (
+            name: "monolith_w1",
+            transform: (pos: (-18, 4, -22), scale: (6.0, 32.0, 8.0)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/citadel_deck.ron") },
+        ),
+        (
+            name: "monolith_w1_stripe",
+            transform: (pos: (-14.9, 9, -22), scale: (0.25, 18.0, 1.4)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/signal_vermilion.ron") },
+        ),
+        (
+            name: "monolith_e1",
+            transform: (pos: (19, 6, -42), scale: (7.0, 38.0, 9.0)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/citadel_deck.ron") },
+        ),
+        (
+            name: "monolith_e1_cap",
+            transform: (pos: (19, 25.3, -42), scale: (7.4, 0.6, 9.4)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/carbon_beam.ron") },
+        ),
+        (
+            name: "monolith_w2",
+            transform: (pos: (-21, 10, -78), scale: (8.0, 44.0, 10.0)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/citadel_deck.ron") },
+        ),
+        (
+            name: "monolith_e2",
+            transform: (pos: (20, 11, -104), scale: (7.5, 42.0, 10.0)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/citadel_deck.ron") },
+        ),
+        (
+            name: "monolith_e2_stripe",
+            transform: (pos: (16.1, 14, -104), scale: (0.25, 22.0, 1.4)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/signal_vermilion.ron") },
+        ),
+        (
+            name: "citadel_spire_far",
+            transform: (pos: (0, 14, -158), scale: (14.0, 56.0, 10.0)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/citadel_deck.ron") },
+        ),
+        (
+            name: "citadel_spire_accent",
+            transform: (pos: (0, 22, -152.8), scale: (1.6, 36.0, 0.35)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/finish_gold.ron") },
+        ),
+
+        // ── Showcase Inspection Cameras ──────────────────────────────────────────
+        (
+            name: "cam_start_vista",
+            components: { "Camera": (fov_y_degrees: 72) },
+            transform: (pos: (0, 2.2, 2.0), yaw_deg: 0, pitch_deg: -2),
+        ),
+        (
+            name: "cam_bridge_hero",
+            components: { "Camera": (fov_y_degrees: 68) },
+            transform: (pos: (11.5, 9.5, -24.0), yaw_deg: 36, pitch_deg: -16),
+        ),
+        (
+            name: "cam_canyon_hero",
+            components: { "Camera": (fov_y_degrees: 68) },
+            transform: (pos: (10.5, 13.5, -86.0), yaw_deg: 28, pitch_deg: -16),
+        ),
+    ],
+)

@@ -285,6 +285,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "blackout"
+version = "0.1.0"
+dependencies = [
+ "ferro_app",
+ "ferro_audio",
+ "ferro_core",
+ "ferro_ecs",
+ "ferro_input",
+ "ferro_physics",
+ "ferro_render",
+ "ferro_scene",
+ "ferro_testkit",
+ "ferro_ui",
+ "image",
+ "libm",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "block2"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -848,6 +872,7 @@ name = "ferro_cli"
 version = "0.1.0"
 dependencies = [
  "angle_trainer",
+ "blackout",
  "clap",
  "ferro_app",
  "ferro_assets",
@@ -861,6 +886,9 @@ dependencies = [
  "ferro_testkit",
  "ferro_ui",
  "image",
+ "kinetic_run",
+ "neon_gauntlet",
+ "ricochet_lab",
  "schemars",
  "serde",
  "serde_json",
@@ -1616,6 +1644,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
+name = "kinetic_run"
+version = "0.1.0"
+dependencies = [
+ "ferro_app",
+ "ferro_audio",
+ "ferro_core",
+ "ferro_ecs",
+ "ferro_input",
+ "ferro_physics",
+ "ferro_render",
+ "ferro_scene",
+ "ferro_testkit",
+ "ferro_ui",
+ "image",
+ "libm",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "kira"
 version = "0.12.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1981,6 +2033,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee6cda3051665f1fb8d9e08fc35c96d5a244fb1be711a03b71118828afc9a873"
 dependencies = [
  "jni-sys 0.3.1",
+]
+
+[[package]]
+name = "neon_gauntlet"
+version = "0.1.0"
+dependencies = [
+ "ferro_app",
+ "ferro_audio",
+ "ferro_core",
+ "ferro_ecs",
+ "ferro_input",
+ "ferro_physics",
+ "ferro_render",
+ "ferro_scene",
+ "ferro_testkit",
+ "ferro_ui",
+ "image",
+ "libm",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
@@ -2931,6 +3007,30 @@ name = "renderdoc-sys"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
+
+[[package]]
+name = "ricochet_lab"
+version = "0.1.0"
+dependencies = [
+ "ferro_app",
+ "ferro_audio",
+ "ferro_core",
+ "ferro_ecs",
+ "ferro_input",
+ "ferro_physics",
+ "ferro_render",
+ "ferro_scene",
+ "ferro_testkit",
+ "ferro_ui",
+ "image",
+ "libm",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+]
 
 [[package]]
 name = "robust"

@@ -1,0 +1,6 @@
+// materials/neon_amber.ron: solar amber emissive trim and danger marker.
+Material(
+    model: Emissive,
+    albedo_tint: (1.0, 0.6, 0.1),
+    emissive: (10.5, 4.4, 0.4),
+)

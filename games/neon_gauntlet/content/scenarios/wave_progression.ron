@@ -1,0 +1,30 @@
+// scenarios/wave_progression.ron: clears all 3 enemies of Wave 1 with critical hits and
+// verifies WaveCleared, combo multiplier escalation and automatic activation of Wave 2
+// (including the elevated North Balcony Bastion turret).
+Scenario(
+    scene: "scenes/neon_arena.ron",
+    seed: 2077,
+    input: Script([
+        // Wave 1 activates around tick 154. Destroy both Strikers and the Sentinel quickly.
+        (tick: 165, look_at: "w1_striker_left/core"),
+        (tick: 168, look_at: "w1_striker_left/core", action: Fire),
+        (tick: 185, look_at: "w1_striker_right/core"),
+        (tick: 188, look_at: "w1_striker_right/core", action: Fire),
+        // Sentinel has 130 HP -> 2 shots to core (102 dmg each).
+        (tick: 205, look_at: "w1_sentinel_mid/core"),
+        (tick: 208, look_at: "w1_sentinel_mid/core", action: Fire),
+        (tick: 224, look_at: "w1_sentinel_mid/core", action: Fire),
+    ]),
+    run_ticks: 580,
+    expect: [
+        Event(kind: "WaveStarted", within_ticks: (150, 160)),
+        Event(kind: "Kill", by: "player", entity: "w1_striker_left", within_ticks: (168, 168)),
+        Event(kind: "Kill", by: "player", entity: "w1_striker_right", within_ticks: (188, 188)),
+        Event(kind: "Kill", by: "player", entity: "w1_sentinel_mid", within_ticks: (224, 224)),
+        Event(kind: "WaveCleared", within_ticks: (224, 226)),
+        At(tick: 230, entity: "arena", check: "ArenaState.kills == 3 && ArenaState.combo == 3 && ArenaState.score > 900"),
+        Event(kind: "WaveStarted", within_ticks: (520, 550)),
+        At(tick: 560, entity: "arena", check: "ArenaState.wave == 2 && ArenaState.enemies_remaining == 4"),
+        NoErrors,
+    ],
+)

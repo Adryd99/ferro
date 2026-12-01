@@ -1,0 +1,1 @@
+SoundDef(files: ["sounds/flashlight_click.wav"], volume: (0.72, 0.80), pitch: (0.98, 1.02), bus: Sfx)

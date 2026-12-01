@@ -328,7 +328,7 @@ mod tests {
         let global = GlobalArgs {
             json: false,
             log_level: LogLevel::Info,
-            game: None,
+            game: Some("angle_trainer".to_owned()),
             content: Some(dir.path().to_path_buf()),
         };
         let project = Project::select(&global).expect("the game");

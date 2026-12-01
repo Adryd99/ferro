@@ -1,0 +1,13 @@
+// materials/citadel_deck.ron: sunlit alpine-white architectural concrete/ceramic platform deck.
+Material(
+    model: StandardPbr,
+    albedo: "textures/citadel_deck_albedo.png",
+    albedo_tint: (0.98, 0.99, 1.0),
+    normal: "textures/citadel_deck_normal.png",
+    normal_strength: 0.55,
+    orm: "textures/citadel_deck_orm.png",
+    roughness_scale: 0.92,
+    metallic_scale: 0.05,
+    style: StyleParams(rim: 0.08, wrap: 0.22, specular_clamp: 0.5, saturation: 0.95),
+    uv_scale: (2.0, 2.0),
+)

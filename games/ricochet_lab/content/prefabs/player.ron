@@ -1,0 +1,46 @@
+// prefabs/player.ron: first-person laboratory tester with dual-mode Orb & Impulse Launcher.
+Prefab(
+    components: {
+        "CharacterController": (
+            radius: 0.34,
+            height: 1.8,
+            step_height: 0.38,
+            max_slope_degrees: 48.0,
+            snap_to_ground: 0.32,
+            skin: 0.01,
+        ),
+        "MovementParams": (
+            run_speed: 7.4,
+            walk_speed: 4.2,
+            ground_acceleration: 10.0,
+            friction: 5.5,
+            stop_speed: 2.0,
+            air_acceleration: 14.0,
+            air_speed_cap: 1.2,
+            jump_velocity: 6.2,
+            gravity: 16.5,
+            counter_strafe_stop: true,
+        ),
+        "CollisionLayers": (membership: [Player], filter: [World, Trigger, Debris]),
+        "InputControlled": (),
+        "ViewAngles": (yaw: 0.0, pitch: 0.0),
+        "OrbLauncher": (
+            orb_speed: 21.5,
+            orb_cooldown_ms: 340,
+            impulse_cooldown_ms: 550,
+            impulse_radius: 5.4,
+            impulse_strength: 12.8,
+        ),
+    },
+    children: [
+        (
+            name: "eye",
+            transform: (pos: (0, 1.62, 0)),
+            components: {
+                "Eye": (),
+                "Camera": (fov_y_degrees: 70.5, primary: true),
+                "AudioListener": (),
+            },
+        ),
+    ],
+)

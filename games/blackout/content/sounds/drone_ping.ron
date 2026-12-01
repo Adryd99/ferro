@@ -1,0 +1,1 @@
+SoundDef(files: ["sounds/drone_ping.wav"], volume: (0.62, 0.72), pitch: (0.96, 1.05), spatial: (min_distance: 3.0, max_distance: 32.0, rolloff: Inverse), bus: Sfx)

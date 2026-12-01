@@ -1,0 +1,14 @@
+// weapons/pulse_rifle.ron: rapid-fire full-auto neon pulse rifle (30 rounds, 3x core crit).
+Prefab(
+    components: {
+        "PulseWeapon": (
+            damage: 34,
+            multipliers: { "core": 3.0, "body": 1.0, "barrel": 2.0 },
+            fire_interval_ticks: 13,
+            magazine: 30,
+            reload_ticks: 160,
+            reload_action: "Reload",
+            full_auto: true,
+        ),
+    },
+)

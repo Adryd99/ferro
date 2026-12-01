@@ -1,0 +1,1 @@
+SoundDef(files: ["sounds/target_shatter.wav"], volume: (0.82, 0.9), pitch: (0.98, 1.04), bus: Sfx)

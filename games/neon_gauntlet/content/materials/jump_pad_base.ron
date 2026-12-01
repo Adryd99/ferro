@@ -1,0 +1,8 @@
+// materials/jump_pad_base.ron: dark titanium housing of an emerald jump pad.
+Material(
+    model: StandardPbr,
+    albedo_tint: (0.14, 0.2, 0.22),
+    roughness_scale: 0.42,
+    metallic_scale: 0.8,
+    style: StyleParams(rim: 0.25, wrap: 0.15, specular_clamp: 0.75, saturation: 1.0),
+)

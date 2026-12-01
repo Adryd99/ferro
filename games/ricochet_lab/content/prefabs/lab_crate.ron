@@ -1,0 +1,22 @@
+// prefabs/lab_crate.ron: dynamic porcelain-white test chamber crate for demolition stacks.
+Prefab(
+    components: {
+        "RigidBody": (kind: Dynamic, gravity_scale: 1.0, ccd: false),
+        "Collider": (
+            shape: Box(half_extents: (0.45, 0.45, 0.45)),
+            friction: 0.65,
+            restitution: 0.22,
+        ),
+        "CollisionLayers": (membership: [Debris], filter: [World, Player, Debris]),
+        "LabProp": (weighted: false),
+    },
+    children: [
+        (
+            name: "mesh",
+            transform: (scale: (0.9, 0.9, 0.9)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/crate_white.ron"),
+            },
+        ),
+    ],
+)

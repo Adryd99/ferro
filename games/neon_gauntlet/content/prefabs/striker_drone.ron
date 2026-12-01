@@ -1,0 +1,71 @@
+// prefabs/striker_drone.ron: hovering cyber-drone with swept wings and glowing crit eye core.
+Prefab(
+    components: {
+        "Health": (max: 90),
+        "Enemy": (
+            kind: Striker,
+            wave: 1,
+            patrol_radius: 4.2,
+            move_speed: 4.2,
+            hover_height: 2.8,
+            fire_interval_ms: 1250,
+            damage: 9,
+            accuracy: 0.36,
+            score_value: 100,
+            light_intensity: 14.0,
+        ),
+        "Highlight": (color: (2.4, 0.35, 1.6), tint: 0.0, outline_px: 2.0),
+        "Hitboxes": (parts: [
+            (name: "core", shape: Sphere(radius: 0.28), offset: (translation: (0, 0, -0.18)), damage_multiplier: 3.0),
+            (name: "body", shape: Box(half_extents: (0.72, 0.28, 0.42)), offset: (translation: (0, 0, 0.05)), damage_multiplier: 1.0),
+        ]),
+    },
+    children: [
+        // Central armored hull.
+        (
+            name: "hull",
+            transform: (pos: (0, 0, 0.05), scale: (0.68, 0.36, 0.68)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/striker_chassis.ron") },
+        ),
+        // Swept left & right wing blades.
+        (
+            name: "wing_left",
+            transform: (pos: (-0.64, 0.04, 0.14), roll_deg: -16, scale: (0.78, 0.09, 0.38)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/striker_chassis.ron") },
+        ),
+        (
+            name: "wing_right",
+            transform: (pos: (0.64, 0.04, 0.14), roll_deg: 16, scale: (0.78, 0.09, 0.38)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/striker_chassis.ron") },
+        ),
+        // Neon wingtip accent strips.
+        (
+            name: "trim_left",
+            transform: (pos: (-0.98, 0.14, 0.14), scale: (0.08, 0.12, 0.34)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_magenta.ron") },
+        ),
+        (
+            name: "trim_right",
+            transform: (pos: (0.98, 0.14, 0.14), scale: (0.08, 0.12, 0.34)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/neon_magenta.ron") },
+        ),
+        // Glowing critical eye core on the front (-Z).
+        (
+            name: "core",
+            transform: (pos: (0, 0, -0.24), scale: 0.44),
+            components: { "MeshRenderer": (primitive: Sphere, material: "materials/enemy_core.ron") },
+        ),
+        // Local glow light (dimmed when stowed).
+        (
+            name: "glow",
+            transform: (pos: (0, -0.1, -0.35)),
+            components: { "PointLight": (color: (1.0, 0.18, 0.65), intensity: 0.0, range: 7.5) },
+        ),
+        // Explosion burst emitter triggered on death.
+        (
+            name: "burst",
+            transform: (pos: (0, 0, 0)),
+            components: { "ParticleEmitter": (effect: "particles/enemy_burst.ron", autoplay: false) },
+        ),
+    ],
+)

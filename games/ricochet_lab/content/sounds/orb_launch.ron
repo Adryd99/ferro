@@ -1,0 +1,1 @@
+SoundDef(files: ["sounds/orb_launch.wav"], volume: (0.78, 0.86), pitch: (0.96, 1.04), bus: Sfx)

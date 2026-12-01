@@ -1,0 +1,27 @@
+// scenarios/full_chamber_solve.ron: completes all 3 objectives of Chamber 02 in 3 precision shots
+// (domino chain + amber wall bank-shot + Companion Cube pressure plate) for a FERRO rating!
+Scenario(
+    scene: "scenes/chamber_ricochet.ron",
+    seed: 302,
+    input: Script([
+        // 1. Trigger 6-slab domino cascade -> target_domino.
+        (tick: 10, look_at: "domino_0/cap"),
+        (tick: 12, look_at: "domino_0/cap", action: Fire),
+        // 2. Bank-shot off amber east wall around shield -> target_bank (require_bounces: 1).
+        (tick: 62, look_at: "bounce_wall_east"),
+        (tick: 64, look_at: "bounce_wall_east", action: Fire),
+        // 3. Blast weighted Companion Cube off pedestal onto plate_beta using radial Impulse (RMB)!
+        (tick: 118, look_at: "cube_pedestal"),
+        (tick: 120, look_at: "cube_pedestal", action: Impulse),
+    ]),
+    run_ticks: 420,
+    expect: [
+        Event(kind: "TargetActivated", entity: "target_domino", within_ticks: (80, 380)),
+        Event(kind: "TargetActivated", entity: "target_bank", within_ticks: (120, 290)),
+        Event(kind: "PlatePressed", entity: "plate_beta", within_ticks: (130, 390)),
+        Event(kind: "ChamberSolved", entity: "chamber", within_ticks: (150, 415)),
+        At(tick: 418, entity: "chamber", check: "ChamberState.phase == \"Solved\" && ChamberState.grade == \"Ferro\" && ChamberState.objectives_done == 3"),
+        NoErrors,
+    ],
+    shots: [165, 360],
+)

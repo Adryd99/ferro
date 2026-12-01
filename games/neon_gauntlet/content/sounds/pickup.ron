@@ -1,0 +1,6 @@
+SoundDef(
+    files: ["sounds/pickup.wav"],
+    volume: (0.8, 0.86),
+    pitch: (0.99, 1.02),
+    bus: Sfx,
+)

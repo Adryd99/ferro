@@ -1,0 +1,15 @@
+// prefabs/server_rack.ron: tall datacenter server cabinet providing full LoS shadow cover.
+Prefab(
+    components: {
+        "RigidBody": (kind: Static),
+        "Collider": (shape: Box(half_extents: (0.95, 1.55, 0.55))),
+        "CollisionLayers": (membership: [World], filter: [Player, Debris]),
+    },
+    children: [
+        (
+            name: "cabinet",
+            transform: (scale: (1.9, 3.1, 1.1)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/server_rack.ron") },
+        ),
+    ],
+)

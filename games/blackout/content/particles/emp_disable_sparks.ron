@@ -1,0 +1,22 @@
+// particles/emp_disable_sparks.ron: cascading blue-violet EMP arc sparks when a camera/drone shorts out.
+ParticleEffect(
+    emitters: [
+        (
+            max_particles: 44,
+            seed: 504,
+            duration: 0.02,
+            spawn: (bursts: [(time: 0.0, count: 36)]),
+            lifetime: (0.35, 0.9),
+            shape: Sphere(radius: 0.24),
+            speed: (2.5, 8.5),
+            gravity: (0.0, -7.5, 0.0),
+            drag: 1.4,
+            size: [(0.0, 0.03), (1.0, 0.008)],
+            opacity: [(0.0, 1.0), (0.7, 1.0), (1.0, 0.0)],
+            color: [(0.0, (4.0, 22.0, 36.0)), (0.5, (10.0, 8.0, 32.0)), (1.0, (2.0, 8.0, 16.0))],
+            render: Stretched(scale: 0.024),
+            blend: Additive,
+            collision: (restitution: 0.55, friction: 0.25),
+        ),
+    ],
+)

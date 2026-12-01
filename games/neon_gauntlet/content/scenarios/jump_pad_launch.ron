@@ -1,0 +1,17 @@
+// scenarios/jump_pad_launch.ron: runs onto the south-west emerald jump pad and verifies
+// the player is launched high into the air with JumpPadTriggered and 3D launch audio.
+Scenario(
+    scene: "scenes/neon_arena.ron",
+    seed: 2077,
+    input: Script([
+        (tick: 0, look_at: "pad_sw/pad_glow"),
+        (tick: 2, action: MoveForward, hold_ticks: 180),
+    ]),
+    run_ticks: 260,
+    expect: [
+        Event(kind: "JumpPadTriggered", by: "player", entity: "pad_sw", within_ticks: (100, 200)),
+        Event(kind: "SoundPlayed", entity: "pad_sw", within_ticks: (100, 205)),
+        At(tick: 215, entity: "player", check: "Transform.translation[1] > 2.2"),
+        NoErrors,
+    ],
+)

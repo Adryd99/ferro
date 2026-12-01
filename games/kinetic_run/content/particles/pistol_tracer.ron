@@ -1,0 +1,18 @@
+// particles/pistol_tracer.ron: bright gold-white kinetic bolt streak.
+ParticleEffect(
+    emitters: [
+        (
+            max_particles: 1,
+            seed: 202,
+            duration: 0.01,
+            spawn: (bursts: [(time: 0.0, count: 1)]),
+            lifetime: (0.35, 0.35),
+            shape: Cone(axis: (0, 0, -1), half_angle_degrees: 0.0),
+            speed: (280.0, 280.0),
+            size: [(0.0, 0.026)],
+            color: [(0.0, (32.0, 24.0, 10.0))],
+            render: Stretched(scale: 0.009),
+            blend: Additive,
+        ),
+    ],
+)

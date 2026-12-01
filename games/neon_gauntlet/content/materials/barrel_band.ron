@@ -1,0 +1,6 @@
+// materials/barrel_band.ron: bright glowing orange-amber hazard band on explosive barrels.
+Material(
+    model: Emissive,
+    albedo_tint: (1.0, 0.55, 0.1),
+    emissive: (14.0, 3.6, 0.35),
+)

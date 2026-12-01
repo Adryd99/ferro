@@ -1,0 +1,22 @@
+// scenarios/quick_restart.ron: starts running, destroys a target, then triggers Quick Restart (R),
+// verifying RunRestarted, restored target, zeroed bonus and player snapped back to start.
+Scenario(
+    scene: "scenes/sprint_trial.ron",
+    seed: 777,
+    input: Script([
+        (tick: 0, action: MoveForward, hold_ticks: 90),
+        (tick: 30, look_at: "target_lock_l/crystal"),
+        (tick: 34, look_at: "target_lock_l/crystal", action: Fire),
+        (tick: 100, action: Restart),
+    ]),
+    run_ticks: 130,
+    expect: [
+        Event(kind: "RunStarted", within_ticks: (20, 95)),
+        Event(kind: "TargetDestroyed", by: "player", entity: "target_lock_l", within_ticks: (34, 34)),
+        Event(kind: "RunRestarted", by: "player", within_ticks: (100, 100)),
+        At(tick: 110, entity: "course", check: "CourseState.phase == \"Ready\" && CourseState.targets_hit == 0 && CourseState.bonus_ms == 0 && CourseState.restarts == 1"),
+        At(tick: 110, entity: "target_lock_l", check: "CourseTarget.destroyed == false"),
+        At(tick: 110, entity: "player", check: "Transform.translation[2] > -0.5 && Transform.translation[2] < 0.5"),
+        NoErrors,
+    ],
+)

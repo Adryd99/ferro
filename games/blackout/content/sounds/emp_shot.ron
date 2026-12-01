@@ -1,0 +1,1 @@
+SoundDef(files: ["sounds/emp_shot.wav"], volume: (0.72, 0.80), pitch: (0.97, 1.04), bus: Sfx)

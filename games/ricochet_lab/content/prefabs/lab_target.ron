@@ -1,0 +1,35 @@
+// prefabs/lab_target.ron: hovering amber Energy Core switch activated by orbs or falling props.
+Prefab(
+    components: {
+        "LabTarget": (radius: 1.2, require_bounces: 0, light_intensity: 18.0),
+        "Highlight": (color: (3.0, 1.5, 0.2), tint: 0.0, outline_px: 1.8),
+    },
+    children: [
+        (
+            name: "core",
+            transform: (scale: (0.78, 0.78, 0.78)),
+            components: {
+                "MeshRenderer": (primitive: Sphere, material: "materials/target_amber.ron"),
+            },
+        ),
+        (
+            name: "ring_a",
+            transform: (pitch_deg: 45.0, roll_deg: 45.0, scale: (1.08, 0.14, 1.08)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/plate_frame.ron"),
+            },
+        ),
+        (
+            name: "glow",
+            components: {
+                "PointLight": (color: (1.0, 0.56, 0.12), intensity: 18.0, range: 9.0),
+            },
+        ),
+        (
+            name: "burst",
+            components: {
+                "ParticleEmitter": (effect: "particles/target_burst.ron", autoplay: false),
+            },
+        ),
+    ],
+)

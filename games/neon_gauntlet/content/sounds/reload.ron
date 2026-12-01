@@ -1,0 +1,6 @@
+SoundDef(
+    files: ["sounds/reload.wav"],
+    volume: (0.72, 0.78),
+    pitch: (0.98, 1.02),
+    bus: Sfx,
+)

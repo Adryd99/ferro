@@ -1,0 +1,6 @@
+// materials/neon_cyan.ron: electric cyan emissive neon strip.
+Material(
+    model: Emissive,
+    albedo_tint: (0.15, 0.9, 1.0),
+    emissive: (0.35, 7.5, 10.5),
+)

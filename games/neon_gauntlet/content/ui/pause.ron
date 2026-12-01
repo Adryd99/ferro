@@ -1,0 +1,21 @@
+// ui/pause.ron: pause menu overlay.
+Screen(
+    nodes: [
+        Rect(id: "dim", color: "#050712C8"),
+        Text(id: "title", anchor: Center, offset: (0, -280), text: Literal("PAUSA"), font_size: 64,
+             bold: true, color: "#00F5FF", shadow: "#FF2A9D80"),
+    ],
+    menu: (
+        anchor: Center,
+        offset: (0, -40),
+        item_size: (520, 62),
+        spacing: 12,
+        font_size: 28,
+        items: [
+            Button(id: "resume", label: "RIPRENDI", action: Resume),
+            Button(id: "settings", label: "IMPOSTAZIONI", action: Open("settings")),
+            Button(id: "start", label: "TORNA AL MENU", action: Custom("start")),
+            Button(id: "quit", label: "ESCI", action: Quit),
+        ],
+    ),
+)

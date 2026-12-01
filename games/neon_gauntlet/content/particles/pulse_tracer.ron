@@ -1,0 +1,18 @@
+// particles/pulse_tracer.ron: bright electric cyan plasma bolt streak.
+ParticleEffect(
+    emitters: [
+        (
+            max_particles: 1,
+            seed: 103,
+            duration: 0.01,
+            spawn: (bursts: [(time: 0.0, count: 1)]),
+            lifetime: (0.4, 0.4),
+            shape: Cone(axis: (0, 0, -1), half_angle_degrees: 0.0),
+            speed: (260.0, 260.0),
+            size: [(0.0, 0.032)],
+            color: [(0.0, (4.0, 34.0, 42.0))],
+            render: Stretched(scale: 0.01),
+            blend: Additive,
+        ),
+    ],
+)

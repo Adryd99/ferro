@@ -1,0 +1,24 @@
+// style/lab.ron: clean-room scientific laboratory look with crisp contrast and restrained glow.
+Style(
+    exposure_ev: -0.65,
+    tonemapper: agx,
+    indirect_intensity: 1.15,
+    shadows: (
+        color: (0.04, 0.06, 0.11),
+        intensity: 0.90,
+        softness: 1.25,
+    ),
+    ssao: (
+        radius: 0.55,
+        intensity: 1.05,
+    ),
+    bloom: (
+        intensity: 0.30,
+        threshold: 1.05,
+        knee: 0.5,
+    ),
+    lut: None,
+    lut_strength: 1.0,
+    vignette: 0.14,
+    sharpening: 0.16,
+)

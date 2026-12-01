@@ -1,0 +1,6 @@
+SoundDef(
+    files: ["sounds/crit_hit.wav"],
+    volume: (0.78, 0.85),
+    pitch: (0.98, 1.03),
+    bus: Sfx,
+)

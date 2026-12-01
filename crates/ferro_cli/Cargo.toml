@@ -24,6 +24,10 @@ audio-device = ["ferro_app/audio-device", "ferro_audio/audio-device"]
 # `ferro new` adds a game between the two markers (ADR-0161).
 # ferro-new: games begin
 angle_trainer = { path = "../../games/angle_trainer" }
+blackout = { path = "../../games/blackout" }
+kinetic_run = { path = "../../games/kinetic_run" }
+neon_gauntlet = { path = "../../games/neon_gauntlet" }
+ricochet_lab = { path = "../../games/ricochet_lab" }
 # ferro-new: games end
 clap.workspace = true
 ferro_app.workspace = true

@@ -781,7 +781,10 @@ mod tests {
     /// The options `ferro <args>` would open its window with (the trainer's content); nothing
     /// is opened, read or written besides the game's content.
     fn options_of(args: &[&str]) -> SessionOptions {
-        let cli = Cli::try_parse_from(args).expect("a valid command line");
+        let mut cli = Cli::try_parse_from(args).expect("a valid command line");
+        if cli.global.game.is_none() {
+            cli.global.game = Some("angle_trainer".to_owned());
+        }
         let project = Project::select(&cli.global).expect("the trainer");
         let options = match &cli.command {
             Some(Command::Run(run)) => {

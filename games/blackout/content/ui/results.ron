@@ -1,0 +1,54 @@
+// ui/results.ron: extraction debrief screen with Ghost/Shadow/Detected stealth rating.
+Screen(
+    nodes: [
+        Rect(id: "backdrop", color: "#05080DFA"),
+        Text(id: "title", anchor: Center, offset: (0, -370), text: Literal("ESTRAZIONE COMPLETATA"),
+             font_size: 60, bold: true, color: "#FFFFFF", shadow: "#22FF8888"),
+
+        Text(id: "rating_ghost", anchor: Center, offset: (0, -295), text: Literal("GRADO: FANTASMA  (0 ALLARMI)"),
+             font_size: 36, bold: true, color: "#22FF88", visible: "mission.rating_ghost"),
+        Text(id: "rating_shadow", anchor: Center, offset: (0, -295), text: Literal("GRADO: OMBRA"),
+             font_size: 36, bold: true, color: "#FF9500", visible: "mission.rating_shadow"),
+        Text(id: "rating_detected", anchor: Center, offset: (0, -295), text: Literal("GRADO: RILEVATO"),
+             font_size: 36, bold: true, color: "#FF3B30", visible: "mission.rating_detected"),
+
+        Text(id: "alerts_lbl", anchor: Center, offset: (-250, -205), text: Literal("ALLARMI SCATTATI"),
+             font_size: 16, color: "#8CA4B8"),
+        Text(id: "alerts_val", anchor: Center, offset: (-250, -165), text: Bind(key: "mission.alerts", format: "{}"),
+             font_size: 46, bold: true, color: "#FF9500"),
+        Text(id: "emp_lbl", anchor: Center, offset: (0, -205), text: Literal("DISPOSITIVI EMP"),
+             font_size: 16, color: "#8CA4B8"),
+        Text(id: "emp_val", anchor: Center, offset: (0, -165), text: Bind(key: "mission.emp_disables", format: "{}"),
+             font_size: 46, bold: true, color: "#38C8FF"),
+        Text(id: "time_lbl", anchor: Center, offset: (250, -205), text: Literal("TEMPO"),
+             font_size: 16, color: "#8CA4B8"),
+        Text(id: "time_val", anchor: Center, offset: (250, -165), text: Bind(key: "mission.time_secs", format: "{:.1} s"),
+             font_size: 40, bold: true, color: "#FFFFFF"),
+
+        Text(id: "terms_lbl", anchor: Center, offset: (-160, -82), text: Literal("TERMINALI HACKERATI"),
+             font_size: 15, color: "#8CA4B8"),
+        Text(id: "terms_val", anchor: Center, offset: (-160, -46), text: Bind(key: "mission.terminals_hacked", format: "{}"),
+             font_size: 34, bold: true, color: "#22FF88"),
+        Text(id: "cores_lbl", anchor: Center, offset: (160, -82), text: Literal("NUCLEI DISTRUTTI"),
+             font_size: 15, color: "#8CA4B8"),
+        Text(id: "cores_val", anchor: Center, offset: (160, -46), text: Bind(key: "mission.cores_destroyed", format: "{}"),
+             font_size: 34, bold: true, color: "#FF9500"),
+
+        Text(id: "saved_lbl", anchor: Center, offset: (0, 26), text: Literal("RAPPORTO SALVATO IN"),
+             font_size: 14, color: "#8CA4B8", visible: "run.saved"),
+        Text(id: "saved_val", anchor: Center, offset: (0, 50), text: Bind(key: "run.saved_file", format: "{}"),
+             font_size: 18, color: "#C8DCE8", visible: "run.saved"),
+    ],
+    menu: (
+        anchor: Center,
+        offset: (0, 220),
+        item_size: (520, 60),
+        spacing: 10,
+        font_size: 28,
+        items: [
+            Button(id: "again", label: "RIPETI INFILTRAZIONE", action: Play),
+            Button(id: "start", label: "CAMBIA SETTORE", action: Custom("start")),
+            Button(id: "quit", label: "ESCI", action: Quit),
+        ],
+    ),
+)

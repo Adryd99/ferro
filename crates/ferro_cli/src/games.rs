@@ -14,6 +14,10 @@ use crate::output::Failure;
 pub const GAMES: &[Game] = &[
     // ferro-new: games begin
     angle_trainer::GAME,
+    blackout::GAME,
+    kinetic_run::GAME,
+    neon_gauntlet::GAME,
+    ricochet_lab::GAME,
     // ferro-new: games end
 ];
 

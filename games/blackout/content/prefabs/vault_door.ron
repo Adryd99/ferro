@@ -1,0 +1,26 @@
+// prefabs/vault_door.ron: heavy armored kinematic security blast door unlocking extraction.
+Prefab(
+    components: {
+        "VaultDoor": (open_offset: (0.0, 3.6, 0.0), slide_speed: 0.9),
+        "RigidBody": (kind: Kinematic),
+        "Collider": (shape: Box(half_extents: (2.2, 1.9, 0.35))),
+        "CollisionLayers": (membership: [World], filter: [Player, Debris]),
+    },
+    children: [
+        (
+            name: "slab",
+            transform: (scale: (4.4, 3.8, 0.7)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/vault_door.ron") },
+        ),
+        (
+            name: "strip",
+            transform: (pos: (0, 0.0, 0.38), scale: (3.8, 0.16, 0.08)),
+            components: { "MeshRenderer": (primitive: Cube, material: "materials/vault_beacon.ron") },
+        ),
+        (
+            name: "glow",
+            transform: (pos: (0, 0.4, 0.8)),
+            components: { "PointLight": (color: (1.0, 0.14, 0.14), intensity: 18.0, range: 9.0) },
+        ),
+    ],
+)

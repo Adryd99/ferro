@@ -1,0 +1,21 @@
+// scenarios/shadow_cover_and_flashlight.ron: verifies the operative stays hidden in shadow cover
+// in Vault Sector while sweeping SpotLights cross the atrium, toggles flashlight, and tests Restart (R).
+Scenario(
+    scene: "scenes/vault_sector.ron",
+    seed: 401,
+    input: Script([
+        (tick: 8, action: ToggleFlashlight),
+        (tick: 40, action: ToggleFlashlight),
+        (tick: 80, action: Restart),
+    ]),
+    run_ticks: 110,
+    expect: [
+        Event(kind: "FlashlightToggled", by: "player", within_ticks: (8, 8)),
+        At(tick: 24, entity: "mission", check: "MissionState.flashlight_on == true && MissionState.alerts == 0 && MissionState.in_light == false"),
+        Event(kind: "FlashlightToggled", by: "player", within_ticks: (40, 40)),
+        Event(kind: "MissionReset", by: "player", within_ticks: (80, 80)),
+        At(tick: 95, entity: "mission", check: "MissionState.resets == 1 && MissionState.flashlight_on == false && MissionState.alerts == 0"),
+        NoErrors,
+    ],
+    shots: [24, 95],
+)

@@ -1,0 +1,1 @@
+SoundDef(files: ["sounds/bounce_combo.wav"], volume: (0.85, 0.95), pitch: (1.0, 1.12), spatial: (min_distance: 3.0, max_distance: 50.0, rolloff: Inverse), bus: Sfx)

@@ -1,0 +1,30 @@
+// prefabs/companion_cube.ron: weighted cobalt test cube highlighted for floor pressure plates.
+Prefab(
+    components: {
+        "RigidBody": (kind: Dynamic, gravity_scale: 1.0, ccd: true),
+        "Collider": (
+            shape: Box(half_extents: (0.52, 0.52, 0.52)),
+            friction: 0.72,
+            restitution: 0.18,
+        ),
+        "CollisionLayers": (membership: [Debris], filter: [World, Player, Debris]),
+        "LabProp": (weighted: true),
+        "Highlight": (color: (0.25, 1.8, 3.0), tint: 0.0, outline_px: 1.6),
+    },
+    children: [
+        (
+            name: "body",
+            transform: (scale: (1.04, 1.04, 1.04)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/crate_weighted.ron"),
+            },
+        ),
+        (
+            name: "stripe",
+            transform: (scale: (1.08, 0.18, 1.08)),
+            components: {
+                "MeshRenderer": (primitive: Cube, material: "materials/orb_cyan.ron"),
+            },
+        ),
+    ],
+)

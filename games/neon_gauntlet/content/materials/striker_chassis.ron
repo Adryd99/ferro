@@ -1,0 +1,9 @@
+// materials/striker_chassis.ron: dark indigo-metallic shell of hover Striker drones.
+Material(
+    model: StandardPbr,
+    albedo_tint: (0.18, 0.22, 0.36),
+    roughness_scale: 0.38,
+    metallic_scale: 0.7,
+    receive_decals: false,
+    style: StyleParams(rim: 0.5, wrap: 0.2, specular_clamp: 0.85, saturation: 1.1),
+)

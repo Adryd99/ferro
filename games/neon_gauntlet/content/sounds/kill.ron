@@ -1,0 +1,6 @@
+SoundDef(
+    files: ["sounds/kill.wav"],
+    volume: (0.76, 0.84),
+    pitch: (0.98, 1.05),
+    bus: Sfx,
+)

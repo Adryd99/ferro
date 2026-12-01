@@ -1,0 +1,29 @@
+// input/bindings.ron: Kinetic Run speedrun parkour controls.
+Bindings(
+    actions: [
+        (name: "Fire", kind: Button),
+        (name: "Restart", kind: Button),
+        (name: "Jump", kind: Button),
+        (name: "Crouch", kind: Button),
+        (name: "Walk", kind: Button),
+        (name: "Dash", kind: Button),
+        (name: "MoveForward", kind: Axis1),
+        (name: "MoveRight", kind: Axis1),
+        (name: "Look", kind: Axis2),
+    ],
+    bindings: [
+        (action: "Fire", input: MouseButton(Left)),
+        (action: "Dash", input: MouseButton(Right)),
+        (action: "Dash", input: Key("ShiftLeft")),
+        (action: "Restart", input: Key("KeyR")),
+        (action: "Jump", input: Key("Space")),
+        (action: "Jump", input: Wheel(Down)),
+        (action: "Crouch", input: Key("ControlLeft")),
+        (action: "Walk", input: Key("AltLeft")),
+        (action: "MoveForward", input: Key("KeyW")),
+        (action: "MoveForward", input: Key("KeyS"), scale: -1.0),
+        (action: "MoveRight", input: Key("KeyD")),
+        (action: "MoveRight", input: Key("KeyA"), scale: -1.0),
+        (action: "Look", input: MouseMotion),
+    ],
+)

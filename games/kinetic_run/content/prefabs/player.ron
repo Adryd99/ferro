@@ -1,0 +1,52 @@
+// prefabs/player.ron: high-speed Quake/Source parkour runner with AirDash and Kinetic Pistol.
+Prefab(
+    components: {
+        "CharacterController": (
+            radius: 0.32,
+            height: 1.8,
+            step_height: 0.42,
+            max_slope_degrees: 50.0,
+            snap_to_ground: 0.38,
+            skin: 0.01,
+        ),
+        "MovementParams": (
+            run_speed: 10.5,
+            walk_speed: 5.5,
+            ground_acceleration: 10.5,
+            friction: 4.8,
+            stop_speed: 2.4,
+            air_acceleration: 28.0,
+            air_speed_cap: 1.8,
+            jump_velocity: 7.4,
+            gravity: 17.5,
+            counter_strafe_stop: true,
+        ),
+        "CollisionLayers": (membership: [Player], filter: [World, Trigger, Debris]),
+        "InputControlled": (),
+        "ViewAngles": (yaw: 0.0, pitch: 0.0),
+        "Hitscan": (range_m: 180.0, fire_action: "Fire", eye_height: 1.62),
+        "ShotEffects": (
+            muzzle: ["particles/pistol_muzzle.ron"],
+            muzzle_offset: (0.18, -0.14, -0.6),
+            tracer: "particles/pistol_tracer.ron",
+            tracer_speed: 280.0,
+            impact: ["particles/impact_sparks.ron"],
+            blood: ["particles/target_shatter.ron"],
+            hole: (size: 0.09, roughness: 0.9, fade: (lifetime: 25.0, fade_out: 8.0)),
+            sound: "sounds/pistol_shot.ron",
+        ),
+        "AirDash": (speed: 17.5, lift: 2.6, cooldown_ms: 1800, action: "Dash"),
+    },
+    children: [
+        (
+            name: "eye",
+            transform: (pos: (0, 1.62, 0)),
+            components: {
+                "Eye": (),
+                "Camera": (fov_y_degrees: 77.3, primary: true),
+                "AudioListener": (),
+            },
+        ),
+        (name: "weapon", prefab: "weapons/kinetic_pistol.ron"),
+    ],
+)

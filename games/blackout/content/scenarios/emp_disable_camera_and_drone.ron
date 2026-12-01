@@ -1,0 +1,21 @@
+// scenarios/emp_disable_camera_and_drone.ron: fires silenced EMP bolts at cam_alpha and
+// drone_alpha on Server Wing, verifying both devices power down with EMP sparks.
+Scenario(
+    scene: "scenes/server_wing.ron",
+    seed: 402,
+    input: Script([
+        (tick: 10, look_at: "cam_alpha/body"),
+        (tick: 12, look_at: "cam_alpha/body", action: Fire),
+        // Wait for drone_alpha to cross the open central lane past rack_sw before disabling it.
+        (tick: 196, look_at: "drone_alpha/hull"),
+        (tick: 200, look_at: "drone_alpha/hull", action: Fire),
+    ]),
+    run_ticks: 230,
+    expect: [
+        Event(kind: "DeviceDisabled", by: "player", entity: "cam_alpha", within_ticks: (12, 12)),
+        Event(kind: "DeviceDisabled", by: "player", entity: "drone_alpha", within_ticks: (200, 200)),
+        At(tick: 215, entity: "mission", check: "MissionState.emp_disables == 2 && MissionState.alerts == 0"),
+        NoErrors,
+    ],
+    shots: [16, 204],
+)

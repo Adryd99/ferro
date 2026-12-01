@@ -1,0 +1,18 @@
+// scenarios/domino_chain_reaction.ron: topples domino_0 with a single ricochet orb and verifies
+// the deterministic 6-monolith domino cascade activates target_domino at the far end.
+Scenario(
+    scene: "scenes/chamber_ricochet.ron",
+    seed: 302,
+    input: Script([
+        (tick: 10, look_at: "domino_0/cap"),
+        (tick: 12, look_at: "domino_0/cap", action: Fire),
+    ]),
+    run_ticks: 380,
+    expect: [
+        Event(kind: "OrbLaunched", by: "player", within_ticks: (12, 12)),
+        Event(kind: "TargetActivated", entity: "target_domino", within_ticks: (80, 370)),
+        At(tick: 375, entity: "chamber", check: "ChamberState.objectives_done >= 1"),
+        NoErrors,
+    ],
+    shots: [95, 220],
+)

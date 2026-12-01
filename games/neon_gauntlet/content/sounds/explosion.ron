@@ -1,0 +1,7 @@
+SoundDef(
+    files: ["sounds/explosion.wav"],
+    volume: (0.95, 1.0),
+    pitch: (0.92, 1.04),
+    spatial: (min_distance: 4.0, max_distance: 65.0, rolloff: Inverse),
+    bus: Sfx,
+)

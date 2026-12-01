@@ -1,0 +1,35 @@
+// prefabs/ricochet_orb.ron: high-restitution CCD dynamic bouncing sphere (stowed Static until fired).
+Prefab(
+    components: {
+        "RigidBody": (kind: Static, gravity_scale: 0.52, ccd: true),
+        "Collider": (
+            shape: Sphere(radius: 0.26),
+            friction: 0.04,
+            restitution: 0.96,
+        ),
+        "CollisionLayers": (membership: [Debris], filter: [World, Debris]),
+        "RicochetOrb": (slot: 0, light_intensity: 20.0),
+        "Highlight": (color: (0.2, 2.2, 3.2), tint: 0.0, outline_px: 1.5),
+    },
+    children: [
+        (
+            name: "core",
+            transform: (scale: (0.52, 0.52, 0.52)),
+            components: {
+                "MeshRenderer": (primitive: Sphere, material: "materials/orb_cyan.ron"),
+            },
+        ),
+        (
+            name: "glow",
+            components: {
+                "PointLight": (color: (0.15, 0.88, 1.0), intensity: 0.0, range: 7.5),
+            },
+        ),
+        (
+            name: "sparks",
+            components: {
+                "ParticleEmitter": (effect: "particles/orb_bounce_sparks.ron", autoplay: false),
+            },
+        ),
+    ],
+)

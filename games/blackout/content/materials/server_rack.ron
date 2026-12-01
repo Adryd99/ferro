@@ -1,0 +1,12 @@
+Material(
+    model: StandardPbr,
+    albedo: Some("textures/server_rack_albedo.png"),
+    albedo_tint: (1.0, 1.0, 1.0),
+    normal: Some("textures/server_rack_normal.png"),
+    normal_strength: 1.0,
+    orm: Some("textures/server_rack_orm.png"),
+    roughness_scale: 0.85,
+    metallic_scale: 0.75,
+    uv_scale: (1.0, 1.0),
+    style: (rim: 0.18, wrap: 0.06, specular_clamp: 1.2, saturation: 1.05),
+)

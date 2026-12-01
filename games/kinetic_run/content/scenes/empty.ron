@@ -1,0 +1,6 @@
+// scenes/empty.ron: the empty scene `ferro new` starts the game with. Add entities (with
+// prefabs and materials), then check the content with `ferro validate`.
+Scene(
+    seed: 1,
+    entities: [],
+)

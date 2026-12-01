@@ -1,0 +1,36 @@
+// particles/target_shatter.ron: crisp electric cobalt-cyan crystal burst when a target shatters.
+ParticleEffect(
+    emitters: [
+        (
+            max_particles: 8,
+            seed: 204,
+            duration: 0.02,
+            spawn: (bursts: [(time: 0.0, count: 6)]),
+            lifetime: (0.14, 0.28),
+            shape: Sphere(radius: 0.2),
+            speed: (0.8, 3.0),
+            size: [(0.0, 0.3), (0.35, 1.0), (1.0, 0.15)],
+            opacity: [(0.0, 1.0), (1.0, 0.0)],
+            color: [(0.0, (3.0, 22.0, 32.0)), (1.0, (1.0, 6.0, 14.0))],
+            rotation: (initial: (0.0, 360.0)),
+            blend: Additive,
+        ),
+        (
+            max_particles: 44,
+            seed: 205,
+            duration: 0.02,
+            spawn: (bursts: [(time: 0.0, count: 36)]),
+            lifetime: (0.35, 0.8),
+            shape: Sphere(radius: 0.22),
+            speed: (4.5, 11.5),
+            gravity: (0.0, -8.5, 0.0),
+            drag: 1.2,
+            size: [(0.0, 0.032), (1.0, 0.01)],
+            opacity: [(0.0, 1.0), (0.7, 1.0), (1.0, 0.0)],
+            color: [(0.0, (4.0, 24.0, 34.0)), (0.6, (2.0, 12.0, 24.0)), (1.0, (18.0, 14.0, 3.0))],
+            render: Stretched(scale: 0.024),
+            blend: Additive,
+            collision: (restitution: 0.45, friction: 0.3),
+        ),
+    ],
+)
